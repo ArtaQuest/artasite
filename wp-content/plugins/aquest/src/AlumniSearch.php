@@ -363,6 +363,78 @@ final class AlumniSearch {
 		return $out;
 	}
 
+	// 1.25.38 (Arash 2026-11-22: reset Outreach Follow for people who do not follow artafather back on Instagram).
+	// Live state is per-platform (aq_alumni_pf_follows). These helpers are pure and tested in tools/test-alumni-follow-reset.php.
+	const FOLLOWS_ADMIN_SLUG = 'artafather';
+	const FOLLOWS_TS_RE      = '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/';
+
+	/**
+	 * Clear one platform on the given alumni ids in a per-platform follow map.
+	 * Never touches other platforms (including linkedin) or other ids. Refuses linkedin: returns $map unchanged.
+	 */
+	public static function pf_clear_ids( array $map, array $ids, $platform ) {
+		$pf = strtolower( preg_replace( '/[^a-z0-9_]/', '', (string) $platform ) );
+		if ( $pf === '' || $pf === 'linkedin' ) { return $map; }
+		foreach ( $ids as $id ) {
+			$id = (int) $id;
+			if ( $id <= 0 || ! isset( $map[ $id ] ) || ! is_array( $map[ $id ] ) ) { continue; }
+			unset( $map[ $id ][ $pf ] );
+			if ( ! $map[ $id ] ) { unset( $map[ $id ] ); }
+		}
+		return $map;
+	}
+
+	/**
+	 * Restore one platform's followed_at on the given ids (original timestamps kept).
+	 * $items is [id => 'Y-m-d H:i:s'] or a list of {id, followed_at}. Other platforms are left alone. Refuses linkedin.
+	 */
+	public static function pf_restore_ids( array $map, array $items, $platform ) {
+		$pf = strtolower( preg_replace( '/[^a-z0-9_]/', '', (string) $platform ) );
+		if ( $pf === '' || $pf === 'linkedin' ) { return $map; }
+		foreach ( self::follows_item_pairs( $items ) as $id => $at ) {
+			if ( ! isset( $map[ $id ] ) || ! is_array( $map[ $id ] ) ) { $map[ $id ] = []; }
+			$map[ $id ][ $pf ] = $at;
+		}
+		return $map;
+	}
+
+	/** Normalise {id, followed_at} lists or [id => timestamp] maps; invalid timestamps are dropped. @return array [id => 'Y-m-d H:i:s'] */
+	public static function follows_item_pairs( array $items ) {
+		$out = [];
+		$is_list = $items && array_keys( $items ) === range( 0, count( $items ) - 1 );
+		if ( $is_list ) {
+			foreach ( $items as $it ) {
+				if ( ! is_array( $it ) ) { continue; }
+				$id = (int) ( $it['id'] ?? 0 );
+				$at = (string) ( $it['followed_at'] ?? '' );
+				if ( $id > 0 && preg_match( self::FOLLOWS_TS_RE, $at ) ) { $out[ $id ] = $at; }
+			}
+		} else {
+			foreach ( $items as $id => $at ) {
+				$id = (int) $id;
+				$at = is_array( $at ) ? (string) ( $at['followed_at'] ?? '' ) : (string) $at;
+				if ( $id > 0 && preg_match( self::FOLLOWS_TS_RE, $at ) ) { $out[ $id ] = $at; }
+			}
+		}
+		return $out;
+	}
+
+	/** Remove ids from a legacy shared follow map (aq_alumni_follows). */
+	public static function legacy_clear_ids( array $legacy, array $ids ) {
+		foreach ( $ids as $id ) {
+			$id = (int) $id;
+			if ( $id <= 0 ) { continue; }
+			unset( $legacy[ $id ], $legacy[ (string) $id ] );
+		}
+		return $legacy;
+	}
+
+	/** Restore ids into a legacy shared follow map with their original timestamps. */
+	public static function legacy_restore_ids( array $legacy, array $items ) {
+		foreach ( self::follows_item_pairs( $items ) as $id => $at ) { $legacy[ $id ] = $at; }
+		return $legacy;
+	}
+
 	/** One-time per user: copy legacy shared + LinkedIn follow maps into PF_FOLLOW_META. Idempotent. */
 	private static function pf_backfill( $uid ) {
 		global $wpdb;
@@ -880,7 +952,7 @@ final class AlumniSearch {
 		if ( strlen( (string) $req->get_body() ) > self::BODY_MAX ) { return $reply( [ 'error' => 'too_large', 'message' => 'body over 2 MB' ], 413 ); }
 		$body = (array) $req->get_json_params();
 		$list = isset( $body['alumni'] ) && is_array( $body['alumni'] ) ? array_values( $body['alumni'] ) : null;
-		if ( $list === null && ( isset( $body['prune'] ) || isset( $body['verify'] ) || isset( $body['dump'] ) || isset( $body['delete'] ) || isset( $body['gpa'] ) ) ) { $list = []; }
+		if ( $list === null && ( isset( $body['prune'] ) || isset( $body['verify'] ) || isset( $body['dump'] ) || isset( $body['delete'] ) || isset( $body['gpa'] ) || isset( $body['follows'] ) ) ) { $list = []; }
 		if ( $list === null ) { return $reply( [ 'error' => 'alumni', 'message' => '{alumni:[…]} required' ], 400 ); }
 		if ( count( $list ) > self::ROWS_MAX ) { return $reply( [ 'error' => 'too_many', 'message' => 'max 500 rows per request' ], 413 ); }
 		// One shot (1.25.2): rows written under the 1.25.0 name-only key carry no '|' — drop them so the
@@ -986,7 +1058,117 @@ final class AlumniSearch {
 				}
 			}
 		}
+		// 1.25.38: {follows:{op:list|clear|restore, user:'artafather', platform:'instagram', ...}} — token-auth only,
+		// artafather's Instagram follow state (live: aq_alumni_pf_follows). Never touches LinkedIn or any other admin.
+		if ( isset( $body['follows'] ) && is_array( $body['follows'] ) ) {
+			$fo = self::follows_admin( $body['follows'] );
+			if ( is_wp_error( $fo ) ) { $out['errors'][] = [ 'row' => 'follows', 'error' => $fo->get_error_message() ]; }
+			else { $out['follows'] = $fo; }
+		}
 		$audit( "ok:{$out['inserted']}+{$out['updated']}" . ( isset( $out['pruned'] ) ? "-{$out['pruned']}" : '' ) );
 		return $reply( $out, 200 );
 	}
+
+	/**
+	 * Token-auth follow reset for the artafather account only (called from ingest).
+	 * list: Instagram follows + handle. clear: confirm:'clear-follows', ids[]≤500. restore: confirm:'restore-follows', items[{id,followed_at}]≤500.
+	 */
+	private static function follows_admin( array $req ) {
+		global $wpdb;
+		$user = sanitize_key( (string) ( $req['user'] ?? '' ) );
+		$pf   = sanitize_key( (string) ( $req['platform'] ?? '' ) );
+		$op   = sanitize_key( (string) ( $req['op'] ?? '' ) );
+		if ( $user !== self::FOLLOWS_ADMIN_SLUG ) { return new \WP_Error( 'follows', 'user must be ' . self::FOLLOWS_ADMIN_SLUG ); }
+		if ( $pf !== 'instagram' ) { return new \WP_Error( 'follows', 'platform must be instagram' ); }
+		$u = get_user_by( 'slug', self::FOLLOWS_ADMIN_SLUG );
+		if ( ! $u ) { return new \WP_Error( 'follows', 'artafather account not found' ); }
+		$uid = (int) $u->ID;
+		self::pf_backfill( $uid );
+		wp_cache_delete( $uid, 'user_meta' );
+		$map = get_user_meta( $uid, self::PF_FOLLOW_META, true );
+		$map = is_array( $map ) ? $map : [];
+		$legacy = get_user_meta( $uid, self::FOLLOW_META, true );
+		$legacy = is_array( $legacy ) ? $legacy : [];
+
+		if ( $op === 'list' ) {
+			$ids = [];
+			foreach ( $map as $id => $m ) {
+				$id = (int) $id;
+				if ( $id > 0 && is_array( $m ) && isset( $m[ $pf ] ) && is_string( $m[ $pf ] ) && $m[ $pf ] !== '' ) { $ids[] = $id; }
+			}
+			$alumni = [];
+			foreach ( array_chunk( $ids, 500 ) as $chunk ) {
+				$in = implode( ',', array_map( 'intval', $chunk ) );
+				foreach ( (array) $wpdb->get_results( 'SELECT id, full_name, grad_year, department, profiles FROM ' . self::t() . " WHERE id IN ({$in})", ARRAY_A ) as $r ) {
+					$alumni[ (int) $r['id'] ] = $r;
+				}
+			}
+			$items = [];
+			foreach ( $ids as $id ) {
+				$r   = $alumni[ $id ] ?? null;
+				$pr  = $r ? ( json_decode( (string) $r['profiles'], true ) ?: [] ) : [];
+				$url = is_array( $pr['instagram'] ?? null ) ? (string) ( $pr['instagram']['url'] ?? '' ) : '';
+				$h   = $url !== '' ? strtolower( self::handle_from( 'instagram', $url ) ) : '';
+				$leg = $legacy[ $id ] ?? $legacy[ (string) $id ] ?? null;
+				$items[] = [
+					'id' => $id,
+					'full_name' => $r['full_name'] ?? '',
+					'grad_year' => $r ? (int) $r['grad_year'] : 0,
+					'department' => $r['department'] ?? '',
+					'instagram_handle' => $h,
+					'instagram_url' => $url,
+					'followed_at' => (string) $map[ $id ][ $pf ],
+					'legacy_followed_at' => is_string( $leg ) && $leg !== '' ? $leg : null,
+					'platforms' => $map[ $id ],
+				];
+			}
+			$n_any = 0;
+			foreach ( $map as $m ) { if ( is_array( $m ) && $m ) { $n_any++; } }
+			$off = max( 0, (int) ( $req['offset'] ?? 0 ) );
+			$lim = min( 10000, max( 1, (int) ( $req['limit'] ?? 10000 ) ) );
+			return [
+				'user' => self::FOLLOWS_ADMIN_SLUG, 'platform' => $pf,
+				'n' => count( $items ), 'n_any' => $n_any,
+				'items' => array_slice( $items, $off, $lim ),
+			];
+		}
+
+		if ( $op === 'clear' ) {
+			$ids = isset( $req['ids'] ) && is_array( $req['ids'] ) ? array_values( array_unique( array_map( 'intval', $req['ids'] ) ) ) : [];
+			$ids = array_values( array_filter( $ids, function ( $id ) { return $id > 0; } ) );
+			if ( ( $req['confirm'] ?? '' ) !== 'clear-follows' || count( $ids ) < 1 || count( $ids ) > self::ROWS_MAX ) {
+				return new \WP_Error( 'follows', 'clear needs confirm:"clear-follows" and 1-500 ids' );
+			}
+			$have = [];
+			foreach ( $ids as $id ) {
+				if ( isset( $map[ $id ][ $pf ] ) ) { $have[] = $id; }
+			}
+			$new = self::pf_clear_ids( $map, $have, $pf );
+			update_user_meta( $uid, self::PF_FOLLOW_META, $new );
+			update_user_meta( $uid, self::FOLLOW_META, self::legacy_clear_ids( $legacy, $have ) );
+			// LinkedIn (aq_alumni_li_follows and platforms.linkedin) is never written here.
+			return [ 'cleared' => count( $have ), 'missing' => count( $ids ) - count( $have ), 'ids' => $have ];
+		}
+
+		if ( $op === 'restore' ) {
+			$raw = isset( $req['items'] ) && is_array( $req['items'] ) ? $req['items'] : [];
+			$pairs = self::follows_item_pairs( $raw );
+			if ( ( $req['confirm'] ?? '' ) !== 'restore-follows' || count( $pairs ) < 1 || count( $raw ) > self::ROWS_MAX ) {
+				return new \WP_Error( 'follows', 'restore needs confirm:"restore-follows" and 1-500 items with followed_at' );
+			}
+			update_user_meta( $uid, self::PF_FOLLOW_META, self::pf_restore_ids( $map, $pairs, $pf ) );
+			$legacy_items = [];
+			foreach ( $raw as $it ) {
+				if ( ! is_array( $it ) ) { continue; }
+				$id = (int) ( $it['id'] ?? 0 );
+				$at = (string) ( $it['legacy_followed_at'] ?? '' );
+				if ( $id > 0 && preg_match( self::FOLLOWS_TS_RE, $at ) ) { $legacy_items[ $id ] = $at; }
+			}
+			if ( $legacy_items ) { update_user_meta( $uid, self::FOLLOW_META, self::legacy_restore_ids( $legacy, $legacy_items ) ); }
+			return [ 'restored' => count( $pairs ), 'legacy_restored' => count( $legacy_items ), 'ids' => array_map( 'intval', array_keys( $pairs ) ) ];
+		}
+
+		return new \WP_Error( 'follows', 'op must be list, clear or restore' );
+	}
 }
+
