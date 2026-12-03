@@ -292,11 +292,19 @@ final class AlumniSearch {
 			$out['gpa_follow_score_inf'] = ( $gpa !== null && ! empty( $tally['follow_ratio_inf'] ) );
 			$out['view_platform'] = self::$view_pf;
 		}
+$out['follow_status'] = self::$view_pf === 'instagram' ? self::ig_follow_status( is_array( $p ) && isset( $p['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $p['instagram']['url'] ) ) : '', $out['followed_at'] ) : ( $out['followed_at'] ? 'followed' : 'not_followed' );
 		return $out;
 	}
 
 	/** The platform the current list/export is scoped to (empty = person-level totals, legacy). */
 	private static $view_pf = '';
+private static $ig_followers = null;
+private static $ig_following = null;
+private static $ig_sync = null;
+private static function reset_ig_sync() { self::$ig_followers = null; self::$ig_following = null; self::$ig_sync = null; }
+private static function parse_ig_blob( $blob ) { if ( ! is_array( $blob ) || ! array_key_exists( 'data', $blob ) || ! is_array( $blob['data'] ) ) { return null; } $d = $blob['data']; $raw = isset( $d['handles'] ) && is_array( $d['handles'] ) ? $d['handles'] : ( ! isset( $d['handles'] ) && ! isset( $d['at'] ) && ! isset( $d['complete'] ) ? $d : [] ); $set = []; foreach ( $raw as $h ) { if ( is_string( $h ) && ( $h = strtolower( trim( ltrim( $h, '@' ) ) ) ) !== '' ) { $set[ $h ] = true; } } $at = isset( $d['at'] ) && $d['at'] !== '' ? $d['at'] : ( $blob['updated'] ?? null ); return [ 'set' => $set, 'at' => $at, 'updated' => (int) ( $blob['updated'] ?? 0 ), 'count' => count( $set ) ]; }
+private static function load_ig_sync() { $uid = Rest::uid(); $f = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_followers.json' ) ) : null; $g = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_following.json' ) ) : null; self::$ig_followers = $f ? $f['set'] : null; self::$ig_following = $g ? $g['set'] : null; $now = time(); $stale = ! $f || ! $g || ( $now - $f['updated'] > DAY_IN_SECONDS ) || ( $now - $g['updated'] > DAY_IN_SECONDS ); self::$ig_sync = [ 'followers_at' => $f ? $f['at'] : null, 'following_at' => $g ? $g['at'] : null, 'followers_count' => $f ? $f['count'] : 0, 'following_count' => $g ? $g['count'] : 0, 'stale' => $stale ]; }
+private static function ig_follow_status( $handle, $followed_at ) { $has_sync = self::$ig_followers !== null || self::$ig_following !== null; $in_f = $handle !== '' && self::$ig_followers !== null && isset( self::$ig_followers[ $handle ] ); $in_g = $handle !== '' && self::$ig_following !== null && isset( self::$ig_following[ $handle ] ); $has_fa = ! empty( $followed_at ); if ( $in_f && ( $in_g || $has_fa ) ) { return 'mutual'; } if ( $in_f ) { return 'follows_you'; } if ( $in_g ) { return 'following'; } if ( $has_fa && $has_sync ) { return 'pending'; } if ( $has_fa ) { return 'followed'; } return 'not_followed'; }
 
 	// 1.25.12 Follow (Arash 2026-10-23): per admin user, in user meta (survives reloads and devices): {alumni id: followed_at UTC}.
 	// 1.25.37: that shared map is legacy. The live state is PF_FOLLOW_META: {alumni id: {platform: followed_at UTC}}.
@@ -653,6 +661,7 @@ final class AlumniSearch {
 			if ( $fo === '1' ) { $w[] = $ids ? 'id IN (' . implode( ',', $ids ) . ')' : '1=0'; }
 			elseif ( $ids ) { $w[] = 'id NOT IN (' . implode( ',', $ids ) . ')'; }
 		}
+elseif ( in_array( $fo, [ 'pending', 'following', 'mutual', 'follows_you' ], true ) ) { if ( self::$view_pf !== 'instagram' ) { $w[] = '1=0'; } else { $ig_rows = (array) $wpdb->get_results( 'SELECT id, profiles FROM ' . self::t() . " WHERE platforms LIKE '%,instagram,%'", ARRAY_A ); $ids = []; foreach ( $ig_rows as $ir ) { $ip = json_decode( (string) $ir['profiles'], true ); $ih = is_array( $ip ) && isset( $ip['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $ip['instagram']['url'] ) ) : ''; if ( self::ig_follow_status( $ih, self::followed_at_for( (int) $ir['id'], 'instagram' ) ) === $fo ) { $ids[] = (int) $ir['id']; } } $w[] = $ids ? 'id IN (' . implode( ',', $ids ) . ')' : '1=0'; } }
 		if ( ( $q = trim( sanitize_text_field( (string) Rest::p( $req, 'q' ) ) ) ) !== '' ) {
 			$like = '%' . $wpdb->esc_like( mb_substr( $q, 0, 100 ) ) . '%';
 			$w[] = '(full_name LIKE %s OR employer LIKE %s OR headline LIKE %s)'; array_push( $a, $like, $like, $like );
@@ -734,13 +743,16 @@ final class AlumniSearch {
 	public static function list( $req ) {
 		global $wpdb;
 		self::$view_pf = self::view_platform( $req );
+if ( self::$view_pf === 'instagram' ) { self::load_ig_sync(); } else { self::reset_ig_sync(); }
 		[ $w, $a ] = self::where( $req );
 		$total  = (int) $wpdb->get_var( $a ? $wpdb->prepare( 'SELECT COUNT(*) FROM ' . self::t() . " WHERE {$w}", $a ) : 'SELECT COUNT(*) FROM ' . self::t() . " WHERE {$w}" );
 		$cursor = max( 0, Rest::pint( $req, 'cursor' ) );
 		$sql    = 'SELECT * FROM ' . self::t() . " WHERE {$w} ORDER BY " . self::order( $req ) . ' LIMIT %d OFFSET %d';
 		$rows   = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $a, [ self::PER_PAGE, $cursor ] ) ), ARRAY_A );
 		$next   = count( $rows ) === self::PER_PAGE ? $cursor + self::PER_PAGE : 0;
-		return [ 'items' => array_map( [ self::class, 'out' ], $rows ), 'next' => $next, 'total' => $total ];
+		$out = [ 'items' => array_map( [ self::class, 'out' ], $rows ), 'next' => $next, 'total' => $total ]; 
+if ( self::$view_pf === 'instagram' ) { $out['ig_sync'] = self::$ig_sync; }
+return $out;
 	}
 
 	/** GET outreach/alumni/facets — the unique values of each filterable column (≤1000 each) + platform counts. */
