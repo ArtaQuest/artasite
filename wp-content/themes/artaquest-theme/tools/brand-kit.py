@@ -29,10 +29,10 @@ RING_R, RING_W, MOAT = 41.6, 11.66, 7.0
 PAD = 9.0                     # clear space around the 100-unit box, in the same units
 BOX = 100.0 + 2 * PAD         # 118 — matches the favicon viewBox "-9 -9 118 118"
 
-# ── colour: ONE canonical gold; blue is derived, never typed by hand ────────
-GOLD = (0xE8, 0xB9, 0x23)
-BLUE = tuple(255 - c for c in GOLD)                       # #1746DC
-assert all(g + b == 255 for g, b in zip(GOLD, BLUE)), "brand invariant broken"
+# — colour: Orbit v2 palette
+GOLD = (255, 166, 66)  # #FFA642 (Yang Orange)
+BLUE = (66, 166, 255)  # #42A6FF (Yin Blue)
+PURPLE = (166, 66, 255)  # #A642FF (Rare Purple)
 HEX = lambda c: "#%02X%02X%02X" % c
 SPACE = ((0x01, 0x0C, 0x17), (0x06, 0x12, 0x1E), (0x0C, 0x1E, 0x32))  # dark-space stops
 INK_DIM = (0x9A, 0xA6, 0xBC)
