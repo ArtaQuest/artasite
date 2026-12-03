@@ -22,7 +22,7 @@ function download(filename: string, csv: string) {
   a.href = url; a.download = filename; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
+type IgSyncInfo = { followers_at: string | null; following_at: string | null; followers_count: number; following_count: number; stale: boolean };
 // ── ArtaSearch — the alumni directory (src/AlumniSearch.php). Rows arrive from the scan box via the
 // key-protected ingest route; this tab only reads, filters, exports and copies a profile to the queue.
 const ALUMNI_PLATFORMS: AlumniPlatform[] = ["linkedin", "instagram", "facebook", "researchgate", "youtube", "github", "x", "strava", "bluesky", "spotify", "tiktok"];
@@ -143,15 +143,17 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
     { label: "Ratio", value: ratio, title: followRatioLabel(a.follow_ratio, a.follow_ratio_inf) ? `Following ÷ followers on ${platformLabel(platform)}: ${followRatioLabel(a.follow_ratio, a.follow_ratio_inf)}` : `Following ÷ followers on ${platformLabel(platform)}. Blank until both numbers are known.` },
     { label: "Score", value: score, hot: true, title: gpaFollowScoreLabel(a.gpa_follow_score, a.gpa_follow_score_inf) ? `Est. GPA × following/followers on ${platformLabel(platform)}: ${gpaFollowScoreLabel(a.gpa_follow_score, a.gpa_follow_score_inf)}` : "Est. GPA × following/followers. Blank if any of the three is missing." },
   ];
-  const showConn = isLi && !!c.connections;
+  const showConn = isLi && !!c.connections; 
+  const followStatus = (a as Alumnus & { follow_status?: string }).follow_status; const statusPill = platform === "instagram" && followStatus && followStatus !== "not_followed" ? followStatus === "pending" ? { label: "Pending", cls: "bg-amber-500/15 text-amber-400" } : followStatus === "mutual" ? { label: "Mutual", cls: "bg-emerald-500/15 text-emerald-400" } : followStatus === "following" ? { label: "Following", cls: "bg-yang/15 text-yang" } : followStatus === "follows_you" ? { label: "Follows you", cls: "bg-sky-500/15 text-sky-400" } : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null;
   return (
     <li className="min-w-0 overflow-hidden rounded-card border border-line bg-space-2 shadow-card [contain-intrinsic-size:auto_280px] [content-visibility:auto]">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={panelId} aria-label={`${a.full_name}: ${open ? "hide" : "show"} details`}
         className={cx("flex w-full items-start gap-2 px-3 pt-3 text-left sm:px-4", FOCUS)}>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-[16px] font-semibold leading-tight text-ink">{a.full_name}</span>
-            {followedAt && <span className="rounded-full bg-yang/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-yang">Followed</span>}
+            <span className="text-[16px] font-semibold leading-tight 
+              text-ink">{a.full_name}</span>
+            {statusPill && <span className={cx("rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide", statusPill.cls)}>{statusPill.label}</span>}
           </span>
           <span className="mt-0.5 block text-[13px] text-ink-3">{a.department}{a.department && a.grad_year ? " · " : ""}{a.grad_year ? `Class of ${a.grad_year}` : ""}</span>
           {headline && <span className="mt-0.5 line-clamp-1 break-words text-[13px] text-ink-2">{headline}</span>}
@@ -337,6 +339,7 @@ function AlumniSearch() {
   const [more, setMore] = useState(false);
   const [err, setErr] = useState("");
   const [panel, setPanel] = useState(false);
+  const [igSync, setIgSync] = useState<IgSyncInfo | null>(null);
   useEffect(() => { AlumniApi.facets().then(setFacets).catch(() => setErr("Couldn't load ArtaSearch.")); }, []);
   const platformKeys = (facets
     ? [...ALUMNI_PLATFORMS, ...Object.keys(facets.platforms).filter((k) => !ALUMNI_PLATFORMS.includes(k as AlumniPlatform))]
@@ -371,7 +374,7 @@ function AlumniSearch() {
     if (cursor) setMore(true);
     try {
       const r = await AlumniApi.list({ ...f, cursor });
-      setItems((old) => (cursor && old ? [...old, ...r.items] : r.items)); setNext(r.next); setTotal(r.total); setErr("");
+      setItems((old) => (cursor && old ? [...old, ...r.items] : r.items)); setNext(r.next); setTotal(r.total); setErr(""); setIgSync((r as { ig_sync?: IgSyncInfo | null }).ig_sync ?? null);
     } catch { setErr("Couldn't load alumni. Check your connection and try again."); if (!cursor) setItems([]); }
     finally { setMore(false); }
   }, [f]);
@@ -387,7 +390,7 @@ function AlumniSearch() {
     ...(f.department ? [{ key: "dept", label: f.department, clear: () => set("department")("") }] : []),
     ...(f.country ? [{ key: "country", label: f.country, clear: () => set("country")("") }] : []),
     ...(loc.trim() ? [{ key: "loc", label: `Near “${loc.trim()}”`, clear: () => setLoc("") }] : []),
-    ...(f.followed ? [{ key: "fol", label: f.followed === "1" ? "Followed" : "Not followed", clear: () => set("followed")("") }] : []),
+    ...(f.followed ? [{ key: "fol", label: f.followed === "1" ? "Followed" : f.followed === "pending" ? "Pending" : f.followed === "following" ? "Following" : f.followed === "mutual" ? "Mutual" : f.followed === "follows_you" ? "Follows you" : "Not followed", clear: () => set("followed")("") }] : []),
     ...(f.with_no_gpa ? [{ key: "nogpa", label: "Incl. no GPA", clear: () => set("with_no_gpa")("") }] : []),
   ];
   const sort = f.sort ?? "gpa_desc";
@@ -454,7 +457,7 @@ function AlumniSearch() {
             </label>
             <label className="flex min-w-0 flex-col gap-1 text-[12px] text-ink-3">Follow status
               <select value={f.followed ?? ""} onChange={(e) => set("followed")(e.target.value)} className={SELECT}>
-                <option value="" data-ay-skip="1">Followed or not</option><option value="1" data-ay-skip="1">Followed on {pfLabel}</option><option value="0" data-ay-skip="1">Not followed on {pfLabel}</option>
+                <option value="" data-ay-skip="1">Followed or not</option><option value="1" data-ay-skip="1">Followed on {pfLabel}</option><option value="0" data-ay-skip="1">Not followed on {pfLabel}</option>{viewPf === "instagram" && (<><option value="pending" data-ay-skip="1">Pending</option><option value="following" data-ay-skip="1">Following</option><option value="mutual" data-ay-skip="1">Mutual</option><option value="follows_you" data-ay-skip="1">Follows you</option></>)}
               </select>
             </label>
             <label className="col-span-2 flex min-w-0 flex-col gap-1 text-[12px] text-ink-3">City or country
@@ -486,6 +489,22 @@ function AlumniSearch() {
             ))}
           </ul>
         )}
+      {viewPf === "instagram" && (() => {
+        const lastAt = igSync?.following_at && igSync?.followers_at ? (igSync.following_at > igSync.followers_at ? igSync.following_at : igSync.followers_at) : (igSync?.following_at || igSync?.followers_at);
+        return (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-line bg-space-2/60 px-3 py-1.5 text-[12px] text-ink-3">
+            {lastAt && igSync ? (
+              <>
+                <span>IG daily export synced {relTime(lastAt)}</span>
+                <span>· {igSync.followers_count.toLocaleString()} followers · {igSync.following_count.toLocaleString()} following</span>
+                {igSync.stale && <span className="font-medium text-amber-400">· Stale</span>}
+              </>
+            ) : (
+              <span>IG daily export: not synced yet</span>
+            )}
+          </div>
+        );
+      })()}
       </Card>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[13px] text-ink-3" aria-live="polite">
         <span>
