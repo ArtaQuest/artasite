@@ -11,7 +11,7 @@
  * the Download Center (lib/offline/store.ts) from the server's self-contained course bundle.
  */
 import { idb, STORES } from "./idb";
-import { isOnline } from "./net";
+import { markOffline, markOnline } from "./net";
 
 /** The cache keys a request URL can match, most-specific first.
  *  "…/wp-json/aq/v1/threads?topic=course-77" → exact "threads?topic=course-77", base "threads".
@@ -80,33 +80,21 @@ export async function aqFetch(url: string, init?: RequestInit): Promise<Response
   const method = (init?.method ?? "GET").toUpperCase();
   const keys = keysFor(url);
 
-  if (method !== "GET") {
-    // Writes can't happen offline. Fail fast with a clear message instead of a confusing timeout.
-    if (!isOnline()) return jsonResponse({ error: "offline", message: OFFLINE_MSG }, 503);
-    return fetch(url, init);
-  }
-
-  // GET. Offline → serve the downloaded copy first.
-  if (keys && !isOnline()) {
-    const hit = await storedCopy(keys);
-    if (hit !== undefined) return jsonResponse(hit);
-    // No copy — let the caller's try/catch treat it as an unavailable read.
-    return jsonResponse({ error: "offline", message: OFFLINE_MSG }, 503);
-  }
-
-  // Online → network first, with a downloaded copy as a resilience fallback.
   try {
-    const r = await fetch(url, init);
-    if (!r.ok && keys) {
-      const hit = await storedCopy(keys);
-      if (hit !== undefined) return jsonResponse(hit);
-    }
-    return r;
-  } catch (e) {
-    if (keys) {
-      const hit = await storedCopy(keys);
-      if (hit !== undefined) return jsonResponse(hit);
-    }
-    throw e;
+const r = await fetch(url, init);
+markOnline();
+if (method === "GET" && !r.ok && keys) {
+const hit = await storedCopy(keys);
+if (hit !== undefined) return jsonResponse(hit);
+}
+return r;
+} catch (e) {
+if ((e as { name?: string })?.name === "AbortError") throw e;
+markOffline();
+if (method === "GET" && keys) {
+const hit = await storedCopy(keys);
+if (hit !== undefined) return jsonResponse(hit);
+}
+return jsonResponse({ error: "offline", message: OFFLINE_MSG }, 503);
   }
 }
