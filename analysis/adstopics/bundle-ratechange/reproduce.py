@@ -251,7 +251,7 @@ def main():
             rows = sorted([(r["arm"], r["acc"]) for r in b.rows], key=lambda x: x[1])
             fig, ax = plt.subplots(figsize=(7, 4))
             ax.barh([r[0] for r in rows], [r[1] - 0.45 for r in rows], left=0.45,
-                    color=["#E8B923" if r[0] == "CHAMPION_seasonal" else "#1746DC" for r in rows])
+                    color=["#ffa642" if r[0] == "CHAMPION_seasonal" else "#42a6ff" for r in rows])
             for i, r in enumerate(rows): ax.text(r[1] + .002, i, f"{r[1]:.4f}", va="center", fontsize=7)
             ax.axvline(0.5, color="gray", lw=.8); ax.axvline(o2, color="#b04a4a", lw=.8, ls=":")
             ax.set_xlim(0.45, 0.87); ax.set_xlabel("tie-excluded horizon-AUC"); fig.tight_layout()
@@ -261,10 +261,10 @@ def main():
             pa = np.array([((pr[i][~tiei[i]] == act[i][~tiei[i]]).mean() if (~tiei[i]).any() else np.nan) for i in range(len(names))])
             peak = np.array([np.bincount((b.moy[1:b.b][b.L[i, 1:b.b] == 1]) if (b.L[i, 1:b.b] == 1).any() else [0], minlength=12).argmax() for i in range(len(names))])
             fig, (axl, axr) = plt.subplots(1, 2, figsize=(9, 3.6))
-            axl.hist(pa[~np.isnan(pa)], bins=25, color="#1746DC", alpha=.85); axl.axvline(0.5, color="gray", lw=.8)
+            axl.hist(pa[~np.isnan(pa)], bins=25, color="#42a6ff", alpha=.85); axl.axvline(0.5, color="gray", lw=.8)
             axl.set_xlabel("per-topic test accuracy (moved months)"); axl.set_ylabel("topics")
             mn = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"]
-            cnt = np.bincount(peak, minlength=12); axr.bar(range(12), cnt, color="#E8B923")
+            cnt = np.bincount(peak, minlength=12); axr.bar(range(12), cnt, color="#ffa642")
             axr.set_xticks(range(12)); axr.set_xticklabels(mn); axr.set_xlabel("topic's peak-growth month"); axr.set_ylabel("topics")
             fig.tight_layout(); fig.savefig(os.path.join(HERE, "distributions.png"), dpi=160); print("fig3 -> distributions.png")
 

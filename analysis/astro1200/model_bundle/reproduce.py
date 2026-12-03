@@ -34,7 +34,7 @@ import topic500_reference_solution as r5                      # the platform mod
 
 SIGNS = r5.SIGNS
 BODIES = r5.BODIES
-GOLD, BLUE, INK = "#E8B923", "#1746DC", "#0C1E32"
+GOLD, BLUE, INK = "#ffa642", "#42a6ff", "#0C1E32"
 DATASETS = ["ImageTopics", "NewsTopics", "ShopTopics", "YouTubeTopics"]
 WELLFIT_R2 = 0.30
 N_PARAMS = 2 * r5.NB + 2

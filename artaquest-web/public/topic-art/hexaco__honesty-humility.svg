@@ -9,10 +9,10 @@
     <path d="M14,42 Q20,50 26,42 Z"/>
     <path d="M54,42 Q60,50 66,42 Z"/>
   </g>
-  <g stroke="var(--ico-gold,#E8B923)" stroke-width="2.2" stroke-linecap="round" fill="none">
+  <g stroke="var(--ico-gold,#ffa642)" stroke-width="2.2" stroke-linecap="round" fill="none">
     <line x1="20" y1="30" x2="60" y2="30"/>
     <line x1="40" y1="30" x2="40" y2="56"/>
     <line x1="31" y1="56" x2="49" y2="56"/>
   </g>
-  <circle cx="40" cy="26.5" r="2.4" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="26.5" r="2.4" fill="var(--ico-gold,#ffa642)"/>
 </svg>

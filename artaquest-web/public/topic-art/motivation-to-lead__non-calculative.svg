@@ -7,6 +7,6 @@
     <path d="M18 39 A6 6 0 0 0 30 39"/>
     <path d="M50 39 A6 6 0 0 0 62 39"/>
   </g>
-  <line x1="40" y1="62" x2="40" y2="22" stroke="var(--ico-gold,#E8B923)" stroke-width="3" stroke-linecap="round"/>
-  <polyline points="32,30 40,22 48,30" fill="none" stroke="var(--ico-gold,#E8B923)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="40" y1="62" x2="40" y2="22" stroke="var(--ico-gold,#ffa642)" stroke-width="3" stroke-linecap="round"/>
+  <polyline points="32,30 40,22 48,30" fill="none" stroke="var(--ico-gold,#ffa642)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

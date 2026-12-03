@@ -375,10 +375,10 @@ def main():
         # THE MANUSCRIPT'S FIGURE 1: every model in the text, always-rise included
         fig, ax = plt.subplots(figsize=(8, 4.5), dpi=160)
         style = (("meta", "meta majority", "#010C17", "-", "o"),
-                 ("astroattention", "AstroAttention", "#1746DC", "--", "^"),
+                 ("astroattention", "AstroAttention", "#42a6ff", "--", "^"),
                  ("pooled", "pooled logistic", "#555555", "-.", "s"),
                  ("memory_majority", "memory majority", "#8a6d1a", ":", "D"),
-                 ("snaive", "seasonal naive", "#E8B923", "--", ""),
+                 ("snaive", "seasonal naive", "#ffa642", "--", ""),
                  ("climatology", "climatology", "#b8912c", ":", ""),
                  ("furnace_vote", "furnace + month vote", "#4a6fe8", "--", ""),
                  ("furnace", "furnace alone", "#b04a4a", ":", ""),
@@ -412,10 +412,10 @@ def main():
             order = ["Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo", "Libra",
                      "Scorpio", "Sagittarius", "Capricorn", "Aquarius", "Pisces"]
             axA.bar(range(12), [int((led["sign"] == s).sum()) for s in order],
-                    color="#E8B923", edgecolor="#1746DC", lw=0.5)
+                    color="#ffa642", edgecolor="#42a6ff", lw=0.5)
             axA.set_xticks(range(12)); axA.set_xticklabels(order, rotation=45, ha="right", fontsize=7)
             axA.set_ylabel("season-led topics"); axA.set_title("The season-led core by sign", fontsize=9)
-            axB.plot(np.arange(1, len(led) + 1), led["r2_test"].to_numpy(), ".", ms=4, color="#1746DC")
+            axB.plot(np.arange(1, len(led) + 1), led["r2_test"].to_numpy(), ".", ms=4, color="#42a6ff")
             offs = [(6, 6), (6, -10), (6, 2), (6, -6), (6, 8)]
             for i in range(min(5, len(led))):
                 axB.annotate(led.iloc[i]["topic"], (i + 1, led.iloc[i]["r2_test"]),
@@ -435,12 +435,12 @@ def main():
             _, lph = furnace_levels(b, X)
             bins = np.arange(0, 361, 10)
             figp, axp = plt.subplots(figsize=(9, 4.2), dpi=160)
-            for ph_, lab, cc, ls in ((fph, "Gaussian window, Δ-fit (shared p)", "#1746DC", "-"),
+            for ph_, lab, cc, ls in ((fph, "Gaussian window, Δ-fit (shared p)", "#42a6ff", "-"),
                                      (lph, "Gaussian window, level-fit (shared p)", "#888888", "--")):
                 hist, _ = np.histogram(ph_ % 360, bins=bins, density=True)
                 axp.stairs(hist, bins, color=cc, ls=ls, lw=1.8, label=f"{lab} (n={len(ph_)})")
             for ccn in range(15, 360, 30):
-                axp.axvline(ccn, color="#1746DC", lw=0.5, ls=":", alpha=0.3)
+                axp.axvline(ccn, color="#42a6ff", lw=0.5, ls=":", alpha=0.3)
             axp.set_xlabel("optimised window direction p (degrees on the seasonal track)")
             axp.set_ylabel("density of topics")
             axp.set_xlim(0, 360); axp.set_xticks(range(0, 361, 30))

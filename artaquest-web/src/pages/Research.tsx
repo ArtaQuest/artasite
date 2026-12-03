@@ -23,8 +23,8 @@ type Lean = "yang" | "yin";
 type JournalSkin = { lean: Lean; glyph: ReactNode };
 function JournalEmblem({ lean, className }: { lean: Lean; className?: string }) {
   // A small two-colour emblem: a ring (the brand "A through a ring" motif) with a cyclical/orbital mark.
-  const ring = lean === "yang" ? "#E8B923" : "#2352E8";
-  const dot = lean === "yang" ? "#2352E8" : "#E8B923";
+  const ring = lean === "yang" ? "#ffa642" : "#2352E8";
+  const dot = lean === "yang" ? "#2352E8" : "#ffa642";
   return (
     <svg viewBox="0 0 32 32" aria-hidden className={className} width="32" height="32">
       <circle cx="16" cy="16" r="11" fill="none" stroke={ring} strokeWidth="2.4" opacity="0.9" />
@@ -813,7 +813,7 @@ function InReviewList({ open, onQueue, journalSlug }: { open: (id: number) => vo
 // A two-colour-derived, colour-blind-safe palette: the brand blue + gold, then tints/greys. Class is
 // NEVER carried by colour alone — series also differ by dash pattern and marker SHAPE, so a figure
 // reads correctly in greyscale (WCAG 1.4.1).
-const CHART_COLORS = ["#2352E8", "#E8B923", "#4A72FF", "#f0cd57", "#8ec5ff", "#c0922a", "#a6a8b0"];
+const CHART_COLORS = ["#2352E8", "#ffa642", "#7ac2ff", "#f0cd57", "#8ec5ff", "#c0922a", "#a6a8b0"];
 // Marker shapes, one per series index — the non-colour channel that distinguishes classes.
 type MarkerShape = "circle" | "square" | "triangle" | "diamond";
 const MARKERS: MarkerShape[] = ["circle", "square", "triangle", "diamond", "circle", "square", "triangle"];

@@ -1,6 +1,6 @@
 %% artaquest.cls — the official document class for Journal of Seasonality.
 %% A clean, single-column (two-column optional) article class in the journal's two-colour
-%% brand (gold #E8B923 · the why, blue #2352E8 · the how). Times-like text + matching maths,
+%% brand (gold #ffa642 · the why, blue #2352E8 · the how). Times-like text + matching maths,
 %% generous margins, a running header, numbered clickable references, cleveref cross-refs and
 %% a structured title block + end-matter. Drop it next to your main.tex (Overleaf: "Upload
 %% Project" the whole zip). Standard CTAN packages only; compiles with tectonic or pdflatex.

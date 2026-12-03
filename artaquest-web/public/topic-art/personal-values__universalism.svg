@@ -8,5 +8,5 @@
     <path d="M22 33 Q40 40 58 33"/>
     <path d="M22 51 Q40 44 58 51"/>
   </g>
-  <path d="M40 42 Q41 25 53 19 Q49 33 40 42 Z" fill="var(--ico-gold,#E8B923)"/>
+  <path d="M40 42 Q41 25 53 19 Q49 33 40 42 Z" fill="var(--ico-gold,#ffa642)"/>
 </svg>

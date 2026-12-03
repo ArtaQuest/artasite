@@ -50,7 +50,7 @@ class Mailer {
 			'sample'    => [
 				'name' => 'Arash', 'day' => 'Sunday 9 August', 'items' => '3', 'total' => '10.6515', 'usd' => '1.49',
 				'charged' => '10', 'carry' => '0.6515',
-				'summary' => '<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:2px 0 18px"><tr><td width="33%" style="padding:0 6px 0 0"><div style="background:#f6f8fb;border-radius:10px;padding:12px 14px"><div style="font-size:20px;font-weight:700;color:#1746DC">10.6515 &#8371;</div><div style="font-size:12px;color:#8a97a6;margin-top:2px">used today</div></div></td><td width="33%" style="padding:0 6px 0 0"><div style="background:#f6f8fb;border-radius:10px;padding:12px 14px"><div style="font-size:20px;font-weight:700;color:#1f2a37">10 &#8371;</div><div style="font-size:12px;color:#8a97a6;margin-top:2px">charged, in whole coins</div></div></td><td width="33%"><div style="background:#f6f8fb;border-radius:10px;padding:12px 14px"><div style="font-size:20px;font-weight:700;color:#1f2a37">99.00 &#8371;</div><div style="font-size:12px;color:#8a97a6;margin-top:2px">balance now</div></div></td></tr></table>',
+				'summary' => '<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:2px 0 18px"><tr><td width="33%" style="padding:0 6px 0 0"><div style="background:#f6f8fb;border-radius:10px;padding:12px 14px"><div style="font-size:20px;font-weight:700;color:#42a6ff">10.6515 &#8371;</div><div style="font-size:12px;color:#8a97a6;margin-top:2px">used today</div></div></td><td width="33%" style="padding:0 6px 0 0"><div style="background:#f6f8fb;border-radius:10px;padding:12px 14px"><div style="font-size:20px;font-weight:700;color:#1f2a37">10 &#8371;</div><div style="font-size:12px;color:#8a97a6;margin-top:2px">charged, in whole coins</div></div></td><td width="33%"><div style="background:#f6f8fb;border-radius:10px;padding:12px 14px"><div style="font-size:20px;font-weight:700;color:#1f2a37">99.00 &#8371;</div><div style="font-size:12px;color:#8a97a6;margin-top:2px">balance now</div></div></td></tr></table>',
 				'table'   => '<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 18px;border-collapse:collapse"><tr><th style="padding:0 8px 6px 0;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#8a97a6;text-align:left">What you asked</th><th style="padding:0 8px 6px 0;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#8a97a6;text-align:left">Mode</th><th style="padding:0 8px 6px 0;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#8a97a6;text-align:right">Time</th><th style="padding:0 8px 6px 0;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#8a97a6;text-align:right">Cost</th></tr><tr><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;color:#1f2a37">Plot y=sin(x) for x in 0..4pi and show me the picture</td><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;color:#8a97a6">Deep</td><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;color:#8a97a6;text-align:right">47s</td><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;font-weight:600;text-align:right">3.2317 &#8371;</td></tr><tr><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;color:#1f2a37">Terminal session</td><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;color:#8a97a6">Thoughtful</td><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;color:#8a97a6;text-align:right">10m 12s</td><td style="padding:9px 8px 9px 0;border-top:1px solid #eef2f7;font-size:13px;font-weight:600;text-align:right">0.5265 &#8371;</td></tr></table>',
 			],
 		],
@@ -599,7 +599,7 @@ class Mailer {
 		$html = esc_html( self::fill( $tpl['body'], $work ) );
 		$html = preg_replace_callback(
 			'#https?://[^\s<]+#',
-			fn( $m ) => '<a href="' . esc_url( html_entity_decode( $m[0] ) ) . '" style="color:#1746DC;word-break:break-all">' . $m[0] . '</a>',
+			fn( $m ) => '<a href="' . esc_url( html_entity_decode( $m[0] ) ) . '" style="color:#42a6ff;word-break:break-all">' . $m[0] . '</a>',
 			$html
 		);
 		$out = '';
@@ -608,7 +608,7 @@ class Mailer {
 			if ( $p !== '' ) { $out .= '<p style="margin:0 0 14px;color:#1f2a37;font-size:15px;line-height:1.65">' . $p . '</p>'; }
 		}
 		if ( $big !== '' ) {
-			$chip = '<span style="display:inline-block;background:#010C17;color:#E8B923;font-size:26px;font-weight:700;letter-spacing:6px;padding:12px 20px;border-radius:10px;font-family:ui-monospace,Menlo,Consolas,monospace">'
+			$chip = '<span style="display:inline-block;background:#010C17;color:#ffa642;font-size:26px;font-weight:700;letter-spacing:6px;padding:12px 20px;border-radius:10px;font-family:ui-monospace,Menlo,Consolas,monospace">'
 				. esc_html( (string) ( $vars[ $big ] ?? '' ) ) . '</span>';
 			$out = str_replace( "\x01AQBIG\x01", $chip, $out );
 		}
@@ -622,7 +622,7 @@ class Mailer {
 			$url = self::fill( (string) $tpl['cta'][1], $vars );
 			if ( $url !== '' && $url[0] === '/' ) { $url = home_url( $url ); }
 			$out .= '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 14px"><tr>'
-				. '<td bgcolor="#1746DC" style="border-radius:8px"><a href="' . esc_url( $url ) . '" '
+				. '<td bgcolor="#42a6ff" style="border-radius:8px"><a href="' . esc_url( $url ) . '" '
 				. 'style="display:inline-block;padding:11px 22px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none">'
 				. esc_html( (string) $tpl['cta'][0] ) . '</a></td></tr></table>';
 		}
@@ -637,7 +637,7 @@ class Mailer {
 			. '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f7"><tr><td align="center" style="padding:28px 12px">'
 			. '<table role="presentation" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%">'
 			. '<tr><td style="background:#010C17;border-radius:12px 12px 0 0;padding:18px 28px">'
-			. '<a href="' . $home . '" style="text-decoration:none;font-family:' . $font . ';font-size:18px;font-weight:800;color:#E8B923">ArtaQuest</a></td></tr>'
+			. '<a href="' . $home . '" style="text-decoration:none;font-family:' . $font . ';font-size:18px;font-weight:800;color:#ffa642">ArtaQuest</a></td></tr>'
 			. '<tr><td style="background:#ffffff;border-radius:0 0 12px 12px;padding:26px 28px 16px;font-family:' . $font . '">' . $inner . '</td></tr>'
 			. '<tr><td style="padding:16px 10px;font-family:' . $font . ';color:#8a97a6;font-size:12px;line-height:1.6">'
 			. 'Sent by ArtaQuest · <a href="' . $home . '" style="color:#8a97a6">artaquest.com</a><br>'
@@ -734,20 +734,20 @@ class Mailer {
 		return '<style>
 		.aq-mail{max-width:880px}
 		.aq-mail .aq-hero{display:flex;align-items:center;gap:16px;background:linear-gradient(120deg,#010C17,#0C1E32);border:1px solid #16324f;border-radius:12px;padding:18px 22px;margin:14px 0 20px;color:#eaf1f9}
-		.aq-mail .aq-mark{width:40px;height:40px;border-radius:50%;border:2px solid #1746DC;color:#E8B923;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center}
+		.aq-mail .aq-mark{width:40px;height:40px;border-radius:50%;border:2px solid #42a6ff;color:#ffa642;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center}
 		.aq-mail .aq-title{font-size:18px;font-weight:700}
 		.aq-mail .aq-tag{color:#9fb1c5;font-size:12.5px}
 		.aq-mail .aq-health{margin-left:auto;font-size:12.5px;padding:6px 12px;border-radius:999px;white-space:nowrap}
 		.aq-mail .aq-health.ok{background:rgba(23,70,220,.18);color:#9db8ff}
-		.aq-mail .aq-health.warn{background:rgba(232,185,35,.15);color:#E8B923}
+		.aq-mail .aq-health.warn{background:rgba(232,185,35,.15);color:#ffa642}
 		.aq-mail .aq-lead{max-width:72em}
 		.aq-mail .aq-card{background:#fff;border:1px solid #dcdfe5;border-radius:10px;padding:16px 18px;margin:0 0 16px}
 		.aq-mail .aq-card-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 		.aq-mail .aq-name{font-weight:600;font-size:14px;margin-right:8px}
 		.aq-mail .aq-key{color:#6b7682;font-size:12px}
 		.aq-mail .aq-pill{font-size:11px;padding:2px 9px;border-radius:999px;margin-right:6px;vertical-align:1px}
-		.aq-mail .aq-pill.mem{background:rgba(23,70,220,.12);color:#1746DC}
-		.aq-mail .aq-pill.op{background:#0C1E32;color:#E8B923}
+		.aq-mail .aq-pill.mem{background:rgba(23,70,220,.12);color:#42a6ff}
+		.aq-mail .aq-pill.op{background:#0C1E32;color:#ffa642}
 		.aq-mail .aq-pill.cust{background:rgba(232,185,35,.18);color:#8a6d00}
 		.aq-mail label{display:block;font-weight:600;font-size:12.5px;margin:8px 0}
 		.aq-mail input[type=text],.aq-mail textarea{display:block;width:100%;margin-top:4px;font-weight:400}

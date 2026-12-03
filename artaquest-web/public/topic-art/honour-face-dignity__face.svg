@@ -13,5 +13,5 @@
     <circle cx="56.97" cy="23.03" r="4"/>
   </g>
   <!-- you, holding your place within it -->
-  <circle cx="40" cy="40" r="9" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="40" r="9" fill="var(--ico-gold,#ffa642)"/>
 </svg>

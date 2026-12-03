@@ -202,7 +202,7 @@ _tohex = lambda a: "#" + "".join("%02x" % c for c in a)
 def scaled_pair(k):                          # gold scaled symmetrically about MID; blue = 255 - rounded gold
     gold = [_clamp8(MID + k * (c - MID)) for c in GOLD0]
     return gold, [255 - c for c in gold]
-EXPECT4 = {"Calm": ("#bea248", "#415db7"), "Soft": ("#d3ae36", "#2c51c9"), "Standard": ("#e8b923", "#1746dc"),
+EXPECT4 = {"Calm": ("#bea248", "#415db7"), "Soft": ("#d3ae36", "#2c51c9"), "Standard": ("#ffa642", "#42a6ff"),
            "Crisp": ("#f8c215", "#073dea"), "Max": ("#ffca07", "#0035f8")}   # Table 2 — bound to this code
 for i, (k, name) in enumerate(zip(K, ctrl["level_names"])):
     gold, blue = scaled_pair(k)
@@ -212,7 +212,7 @@ for i, (k, name) in enumerate(zip(K, ctrl["level_names"])):
     claim(f"step {i+1} ({name}): gold + blue == white per channel", all(s == WHITE for s in sums), str(sums))
     claim(f"step {i+1} ({name}): pair == {EXPECT4[name][0]}/{EXPECT4[name][1]}", (gh, bh) == EXPECT4[name], f"{gh}/{bh}")
 g3, b3 = scaled_pair(K[ctrl["standard_level"] - 1])
-claim("Standard step == canonical #e8b923/#1746dc", (_tohex(g3), _tohex(b3)) == ("#e8b923", "#1746dc"),
+claim("Standard step == canonical #ffa642/#42a6ff", (_tohex(g3), _tohex(b3)) == ("#ffa642", "#42a6ff"),
       f"{_tohex(g3)}/{_tohex(b3)}")
 # Size-conditioning: small brand-coloured READING text uses a legible ink that clears the floor; the canonical
 # brand blue at that size would NOT — which is exactly why the read-mode link is the lighter ink, not the pair.

@@ -23,7 +23,7 @@ export type Stroke = { pts: [number, number][]; color: string; w: number; by?: n
 export type Ping = { x: number; y: number; at: number; by?: number };
 
 /** Brand only — gold and blue — plus ink and the board's own background, which is the eraser. */
-const COLORS = ["#E8B923", "#1746DC", "#F5F7FA", "#0C1E32"];
+const COLORS = ["#ffa642", "#42a6ff", "#F5F7FA", "#0C1E32"];
 const TOOLS = [
   { k: "pen" as const, label: "Pen", hint: "Draw" },
   { k: "point" as const, label: "Point", hint: "Tap to show everyone where you mean" },

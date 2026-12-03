@@ -4,5 +4,5 @@
   <circle cx="40" cy="40" r="11" fill="none" stroke="#2352E8" stroke-width="3.5"/>
   <circle cx="40" cy="40" r="20" fill="none" stroke="#2352E8" stroke-width="3" opacity="0.62"/>
   <circle cx="40" cy="40" r="29" fill="none" stroke="#2352E8" stroke-width="2.5" opacity="0.34"/>
-  <circle cx="40" cy="40" r="5" fill="#E8B923"/>
+  <circle cx="40" cy="40" r="5" fill="#ffa642"/>
 </svg>

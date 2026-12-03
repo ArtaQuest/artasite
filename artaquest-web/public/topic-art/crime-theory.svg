@@ -8,7 +8,7 @@
     <line x1="40" y1="40" x2="19.2" y2="52"/>
     <line x1="40" y1="40" x2="19.2" y2="28"/>
   </g>
-  <g fill="#E8B923">
+  <g fill="#ffa642">
     <circle cx="40" cy="16" r="4.4"/>
     <circle cx="60.8" cy="28" r="4.4"/>
     <circle cx="60.8" cy="52" r="4.4"/>
@@ -16,5 +16,5 @@
     <circle cx="19.2" cy="52" r="4.4"/>
     <circle cx="19.2" cy="28" r="4.4"/>
   </g>
-  <circle cx="40" cy="40" r="7.6" fill="#2352E8" stroke="#E8B923" stroke-width="2.4"/>
+  <circle cx="40" cy="40" r="7.6" fill="#2352E8" stroke="#ffa642" stroke-width="2.4"/>
 </svg>

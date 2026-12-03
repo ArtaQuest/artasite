@@ -15,6 +15,6 @@
     <line x1="46" y1="29.61" x2="50.5" y2="21.81"/>
     <line x1="50.39" y1="34" x2="58.19" y2="29.5"/>
   </g>
-  <circle cx="40" cy="40" r="8.5" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="40" r="8.5" fill="var(--ico-gold,#ffa642)"/>
   <circle cx="40" cy="40" r="8.5" fill="none" stroke="#2352E8" stroke-width="1.2" stroke-opacity="0.5"/>
 </svg>

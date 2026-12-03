@@ -323,8 +323,8 @@ def main():
         for ax, i in zip(np.atleast_1d(axes), show):
             act = b.sq[i, b.b - 1:b.n - 1]
             prd = np.array([1 if pl_sq(t)[i] else -1 for t in ts])
-            ax.step(ts, act, where="mid", color="#1746DC", lw=1.8, label="actual square wave")
-            ax.step(ts, prd * 0.9, where="mid", color="#E8B923", lw=1.6, ls="--",
+            ax.step(ts, act, where="mid", color="#42a6ff", lw=1.8, label="actual square wave")
+            ax.step(ts, prd * 0.9, where="mid", color="#ffa642", lw=1.6, ls="--",
                     label="predicted square wave")
             ax.set_yticks([-1, 1]); ax.set_yticklabels(["fall", "rise"])
             ax.set_ylim(-1.6, 1.6)
@@ -379,11 +379,11 @@ def main():
         fig, axes = plt.subplots(2, 5, figsize=(16, 6), dpi=150)
         bins = np.arange(0, 361, 10)
         for ax, (name, ph) in zip(axes.ravel(), panels):
-            ax.hist(ph % 360.0, bins=bins, color="#E8B923", edgecolor="#1746DC", lw=0.4)
+            ax.hist(ph % 360.0, bins=bins, color="#ffa642", edgecolor="#42a6ff", lw=0.4)
             for sgn in range(0, 360, 30):
                 ax.axvline(sgn, color="#bbbbbb", lw=0.5, ls=":")
             for c in range(15, 360, 30):
-                ax.axvline(c, color="#1746DC", lw=0.5, ls="--", alpha=0.35)   # the 12 init centres
+                ax.axvline(c, color="#42a6ff", lw=0.5, ls="--", alpha=0.35)   # the 12 init centres
             ax.set_title(name, fontsize=8)
             ax.set_xlim(0, 360); ax.set_xticks([0, 90, 180, 270, 360])
             ax.tick_params(labelsize=7)
@@ -484,9 +484,9 @@ def main():
         fig, ax = plt.subplots(figsize=(8, 4.5), dpi=160)
         for acc, lab, c, ls in ((accE, "pooled + memory majority", "#010C17", "-"),
                                 (accP, "pooled global logistic", "#555555", "-"),
-                                (accV, "furnace + month vote", "#1746DC", "-"),
+                                (accV, "furnace + month vote", "#42a6ff", "-"),
                                 (accM, "furnace alone", "#4a6fe8", "--"),
-                                (accC, "climatology", "#E8B923", "-"),
+                                (accC, "climatology", "#ffa642", "-"),
                                 (accS, "seasonal naive", "#8a6d1a", "--")):
             ax.plot(b.hs, acc, lw=1.8, ls=ls, color=c,
                     label=f"{lab} (AUC {np.trapezoid(acc, b.hs)/(H-1):.3f})")

@@ -6,7 +6,7 @@
     <path d="M40 25 L55 53"/>
     <path d="M25 53 L55 53"/>
   </g>
-  <circle cx="40" cy="24" r="5.4" fill="#E8B923"/>
-  <circle cx="25" cy="53" r="5.4" fill="#E8B923"/>
-  <circle cx="55" cy="53" r="5.4" fill="#E8B923"/>
+  <circle cx="40" cy="24" r="5.4" fill="#ffa642"/>
+  <circle cx="25" cy="53" r="5.4" fill="#ffa642"/>
+  <circle cx="55" cy="53" r="5.4" fill="#ffa642"/>
 </svg>

@@ -56,7 +56,7 @@ One rule: **blue = white − gold.** The two accents sum to white (255) per chan
 additive complements (yin + yang complete to light), with the true-neutral midpoint **MID = white/2 = 127.5**.
 The contrast slider mutes both toward MID by a factor `k`; because `255 − mute(gold) = mute(255 − gold)`,
 the muted pair still sums to white at **every** level — the invariant is structural, not enforced per-step.
-Gold is kept canonical (`#E8B923`, the logo hue); blue is derived (`#1746DC` at full brand — the old
+Gold is kept canonical (`#ffa642`, the logo hue); blue is derived (`#42a6ff` at full brand — the old
 `#2352E8` summed to a super-white 267 that merely clipped). Brand-as-text uses the fixed `yin-ink`/`yang-ink`
 tokens (legibility), so the complement rule governs *fills/marks*, not text contrast.
 

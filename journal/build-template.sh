@@ -21,7 +21,7 @@ cat > "$OUT/style-guide.html" <<'HTML'
 <meta name="description" content="How to submit to Journal of Seasonality: a LaTeX manuscript plus open code and data, reviewed entirely by AI that runs your code and checks it reproduces.">
 <link rel="canonical" href="https://artaquest.org/papers/style-guide.html">
 <style>
-:root{--gold:#E8B923;--blue:#2352E8;--ink:#16181d;--grey:#5b6066;--line:#e6e7ea}
+:root{--gold:#ffa642;--blue:#2352E8;--ink:#16181d;--grey:#5b6066;--line:#e6e7ea}
 *{box-sizing:border-box}
 body{max-width:780px;margin:0 auto;padding:0 1.2rem 4rem;font:16px/1.65 Georgia,'Times New Roman',serif;color:var(--ink)}
 header.masthead{border-bottom:3px solid var(--gold);margin:2rem 0 1.6rem;padding-bottom:1rem}

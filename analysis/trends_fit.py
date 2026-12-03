@@ -461,12 +461,12 @@ def recompute_shares(reg, lon):
     return ys
 
 # ───────────────────────────── STYLE + CHARTS ─────────────────────
-GOLD, BLUE, INK, MUTE = "#E8B923", "#2352E8", "#0C1E32", "#6B7A90"
+GOLD, BLUE, INK, MUTE = "#ffa642", "#2352E8", "#0C1E32", "#6B7A90"
 plt.rcParams.update({"axes.edgecolor": "#d8deea", "axes.linewidth": .8, "grid.color": "#eef1f7",
                      "xtick.color": MUTE, "ytick.color": MUTE, "text.color": INK, "axes.labelcolor": MUTE,
                      "figure.facecolor": "white", "axes.facecolor": "white", "font.size": 11})
 STYLE = """<meta name=viewport content="width=device-width,initial-scale=1"><style>
-:root{--gold:#E8B923;--blue:#2352E8;--ink:#0C1E32;--mute:#6B7A90;--bg:#F6F8FC;--card:#fff;--line:#E7EBF3}
+:root{--gold:#ffa642;--blue:#2352E8;--ink:#0C1E32;--mute:#6B7A90;--bg:#F6F8FC;--card:#fff;--line:#E7EBF3}
 *{box-sizing:border-box}body{margin:0;font:16px/1.65 -apple-system,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
 .wrap{max-width:860px;margin:0 auto;padding:2.2rem 1.2rem 4rem}
 h1{font-size:2rem;line-height:1.15;margin:.3em 0}h2{font-size:1.2rem;margin:1.6em 0 .4em}

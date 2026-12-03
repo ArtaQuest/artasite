@@ -11,6 +11,6 @@
   <line x1="19" y1="50" x2="23" y2="49" stroke="#2352E8" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
   <line x1="40" y1="28" x2="40" y2="32" stroke="#2352E8" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
   <line x1="61" y1="50" x2="57" y2="49" stroke="#2352E8" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
-  <line x1="40" y1="50" x2="51" y2="35" stroke="#E8B923" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="40" cy="50" r="4.5" fill="#E8B923"/>
+  <line x1="40" y1="50" x2="51" y2="35" stroke="#ffa642" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="40" cy="50" r="4.5" fill="#ffa642"/>
 </svg>

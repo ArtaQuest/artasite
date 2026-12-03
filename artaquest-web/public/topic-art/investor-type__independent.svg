@@ -8,6 +8,6 @@
     <polygon points="25,57 19,47 31,47"/>
     <polygon points="55,57 49,47 61,47"/>
   </g>
-  <line x1="40" y1="58" x2="40" y2="28" stroke="#E8B923" stroke-width="3.8" stroke-linecap="round"/>
-  <polygon points="40,19 33,30 47,30" fill="#E8B923"/>
+  <line x1="40" y1="58" x2="40" y2="28" stroke="#ffa642" stroke-width="3.8" stroke-linecap="round"/>
+  <polygon points="40,19 33,30 47,30" fill="#ffa642"/>
 </svg>

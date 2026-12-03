@@ -5,7 +5,7 @@
     <circle cx="58" cy="34" r="7"/>
     <path d="M47 56 a11 11 0 0 1 22 0 Z"/>
   </g>
-  <g fill="var(--ico-gold,#E8B923)">
+  <g fill="var(--ico-gold,#ffa642)">
     <circle cx="40" cy="30" r="8"/>
     <path d="M27 54 a13 13 0 0 1 26 0 Z"/>
   </g>

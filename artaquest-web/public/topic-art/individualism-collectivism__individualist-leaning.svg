@@ -9,6 +9,6 @@
   <circle cx="59" cy="25" r="4" fill="#2352E8"/>
   <circle cx="58" cy="57" r="4" fill="#2352E8"/>
   <!-- the dominant self -->
-  <circle cx="33" cy="42" r="11.5" fill="none" stroke="var(--ico-gold,#E8B923)" stroke-width="1.4" stroke-opacity="0.55"/>
-  <circle cx="33" cy="42" r="9" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="33" cy="42" r="11.5" fill="none" stroke="var(--ico-gold,#ffa642)" stroke-width="1.4" stroke-opacity="0.55"/>
+  <circle cx="33" cy="42" r="9" fill="var(--ico-gold,#ffa642)"/>
 </svg>

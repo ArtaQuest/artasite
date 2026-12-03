@@ -10,5 +10,5 @@
   <circle cx="23.6" cy="49.5" r="7" fill="#2352E8"/>
   <circle cx="56.4" cy="49.5" r="7" fill="#2352E8"/>
   <!-- honour, face and dignity all ground the same sense of worth -->
-  <circle cx="40" cy="40" r="8" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="40" r="8" fill="var(--ico-gold,#ffa642)"/>
 </svg>

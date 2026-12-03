@@ -256,10 +256,10 @@ function TrendView({ cfg, initial }: { cfg: AxisCfg; initial: string }) {
             <svg viewBox={`0 0 ${W} ${Hh}`} className="w-full" role="img"
                  aria-label={`Recent history and the thirty-year forecast for ${field?.label || "this field"}`}>
               <rect x={xOf(hist.length - 1)} y={0} width={W - xOf(hist.length - 1)} height={Hh} fill="var(--color-yin)" opacity="0.07" />
-              <line x1={xOf(hist.length - 1)} y1={0} x2={xOf(hist.length - 1)} y2={Hh} stroke="var(--color-yin-ink, #1746DC)" strokeWidth="1" opacity="0.35" />
-              <path d={path(hist.map((r) => r.v), 0)} fill="none" stroke="var(--color-yin-ink, #1746DC)" strokeWidth="1.6" opacity="0.9" />
-              <path d={path(fitWin, 0)} fill="none" stroke="var(--ico-gold, #E8B923)" strokeWidth="1.8" opacity="0.75" />
-              <path d={path([fitWin[fitWin.length - 1], ...rows.map((r) => r.v)], hist.length - 1)} fill="none" stroke="var(--ico-gold, #E8B923)" strokeWidth="2.2" strokeDasharray="5 3" />
+              <line x1={xOf(hist.length - 1)} y1={0} x2={xOf(hist.length - 1)} y2={Hh} stroke="var(--color-yin-ink, #42a6ff)" strokeWidth="1" opacity="0.35" />
+              <path d={path(hist.map((r) => r.v), 0)} fill="none" stroke="var(--color-yin-ink, #42a6ff)" strokeWidth="1.6" opacity="0.9" />
+              <path d={path(fitWin, 0)} fill="none" stroke="var(--ico-gold, #ffa642)" strokeWidth="1.8" opacity="0.75" />
+              <path d={path([fitWin[fitWin.length - 1], ...rows.map((r) => r.v)], hist.length - 1)} fill="none" stroke="var(--ico-gold, #ffa642)" strokeWidth="2.2" strokeDasharray="5 3" />
               <text x={4} y={14} fontSize="9" fill="var(--color-ink-3, #888)">{hist[0]?.year} · blue observed · gold model</text>
               <text x={W - 4} y={14} fontSize="9" textAnchor="end" fill="var(--color-ink-3, #888)">gold forecast → {rows[rows.length - 1].year}</text>
             </svg>
@@ -473,9 +473,9 @@ export default function Fields({ cfg = SKILLS_CFG }: { cfg?: AxisCfg } = {}) {
 
                   <line x1={0} y1={yOf(0)} x2={W} y2={yOf(0)} stroke="var(--color-ink-3, #888)" strokeWidth="1" opacity="0.4" strokeDasharray="3 3" />
 
-                  <path d={`${c.map((v, k) => `${k === 0 ? "M" : "L"}${xOf(k).toFixed(1)},${yOf(Math.max(v, 0)).toFixed(1)}`).join(" ")} L${W},${yOf(0)} L0,${yOf(0)} Z`} fill="var(--ico-gold, #E8B923)" opacity="0.14" />
+                  <path d={`${c.map((v, k) => `${k === 0 ? "M" : "L"}${xOf(k).toFixed(1)},${yOf(Math.max(v, 0)).toFixed(1)}`).join(" ")} L${W},${yOf(0)} L0,${yOf(0)} Z`} fill="var(--ico-gold, #ffa642)" opacity="0.14" />
 
-                  <path d={d} fill="none" stroke="var(--ico-gold, #E8B923)" strokeWidth="2.2" />
+                  <path d={d} fill="none" stroke="var(--ico-gold, #ffa642)" strokeWidth="2.2" />
 
                   
 
@@ -488,9 +488,9 @@ export default function Fields({ cfg = SKILLS_CFG }: { cfg?: AxisCfg } = {}) {
 
                   <text x={W * 0.72} y={yOf(0) - 6} fontSize="9" textAnchor="middle" fill="var(--color-ink-3, #888)">0 — no better than the baseline</text>
 
-                  <text x={xOf(0) + 2} y={Math.max(yOf(c[0]) - 8, 12)} fontSize="9.5" fontWeight="700" fill="var(--ico-gold, #E8B923)">+{c[0].toFixed(2)}</text>
+                  <text x={xOf(0) + 2} y={Math.max(yOf(c[0]) - 8, 12)} fontSize="9.5" fontWeight="700" fill="var(--ico-gold, #ffa642)">+{c[0].toFixed(2)}</text>
 
-                  <text x={W - 6} y={Math.min(Math.max(yOf(c[c.length - 1]) - 10, 12), Hh - padB - 22)} fontSize="9.5" fontWeight="700" textAnchor="end" fill="var(--ico-gold, #E8B923)">{c[c.length - 1] >= 0 ? "+" : "−"}{Math.abs(c[c.length - 1]).toFixed(2)}</text>
+                  <text x={W - 6} y={Math.min(Math.max(yOf(c[c.length - 1]) - 10, 12), Hh - padB - 22)} fontSize="9.5" fontWeight="700" textAnchor="end" fill="var(--ico-gold, #ffa642)">{c[c.length - 1] >= 0 ? "+" : "−"}{Math.abs(c[c.length - 1]).toFixed(2)}</text>
 
                   <text x={4} y={Hh - 6} fontSize="9" fill="var(--color-ink-3, #888)">1 yr</text>
 
@@ -641,10 +641,10 @@ function FieldView({ d, loading, cfg }: { d: Discipline | null; loading: boolean
                         <svg viewBox={`0 0 ${W} ${Hh}`} className="w-full" role="img"
                              aria-label="Yearly citations-received share with the receiver model's in-sample fit and its out-of-sample forecast over the held-out final years">
                           <rect x={xOf(wallAbs)} y={0} width={W - xOf(wallAbs)} height={Hh} fill="var(--color-yin)" opacity="0.07" />
-                          <line x1={xOf(wallAbs)} y1={0} x2={xOf(wallAbs)} y2={Hh} stroke="var(--color-yin-ink, #1746DC)" strokeWidth="1" opacity="0.35" />
-                          <path d={path(act, 0, nAct, 0)} fill="none" stroke="var(--color-yin-ink, #1746DC)" strokeWidth="1.6" opacity="0.9" />
-                          <path d={path(pred, 0, wallAbs + 1, 0)} fill="none" stroke="var(--ico-gold, #E8B923)" strokeWidth="1.8" opacity="0.75" />
-                          <path d={path(pred, wallAbs, n, 0)} fill="none" stroke="var(--ico-gold, #E8B923)" strokeWidth="2.2" strokeDasharray="5 3" />
+                          <line x1={xOf(wallAbs)} y1={0} x2={xOf(wallAbs)} y2={Hh} stroke="var(--color-yin-ink, #42a6ff)" strokeWidth="1" opacity="0.35" />
+                          <path d={path(act, 0, nAct, 0)} fill="none" stroke="var(--color-yin-ink, #42a6ff)" strokeWidth="1.6" opacity="0.9" />
+                          <path d={path(pred, 0, wallAbs + 1, 0)} fill="none" stroke="var(--ico-gold, #ffa642)" strokeWidth="1.8" opacity="0.75" />
+                          <path d={path(pred, wallAbs, n, 0)} fill="none" stroke="var(--ico-gold, #ffa642)" strokeWidth="2.2" strokeDasharray="5 3" />
                           <line x1={xOf(nAct - 1)} y1={0} x2={xOf(nAct - 1)} y2={Hh} stroke="var(--color-ink-3, #888)" strokeWidth="1" strokeDasharray="2 3" opacity="0.5" />
                           <text x={Math.min(xOf(wallAbs) + 5, W - 150)} y={16} fontSize="9" fill="var(--color-ink-3, #888)">forecast <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></text>
                           <text x={W - 4} y={16} fontSize="9" textAnchor="end" fill="var(--color-ink-3, #888)">→ 2055</text>
@@ -814,10 +814,10 @@ function FieldView({ d, loading, cfg }: { d: Discipline | null; loading: boolean
                       <h2 className="mb-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-3">The honest test — a second model that never saw the last thirty years</h2>
                       <svg viewBox={`0 0 ${W} ${Hh}`} className="w-full" role="img" aria-label="Benchmark: a model fitted only before the wall, its forecast versus what actually happened">
                         <rect x={xOf(wallAbs)} y={0} width={W - xOf(wallAbs)} height={Hh} fill="var(--color-yin)" opacity="0.07" />
-                        <line x1={xOf(wallAbs)} y1={0} x2={xOf(wallAbs)} y2={Hh} stroke="var(--color-yin-ink, #1746DC)" strokeWidth="1" opacity="0.35" />
-                        <path d={path(act, 0, n)} fill="none" stroke="var(--color-yin-ink, #1746DC)" strokeWidth="1.6" opacity="0.9" />
-                        <path d={path(bench, 0, wallAbs + 1)} fill="none" stroke="var(--ico-gold, #E8B923)" strokeWidth="1.8" opacity="0.75" />
-                        <path d={path(bench, wallAbs, n)} fill="none" stroke="var(--ico-gold, #E8B923)" strokeWidth="2.2" strokeDasharray="5 3" />
+                        <line x1={xOf(wallAbs)} y1={0} x2={xOf(wallAbs)} y2={Hh} stroke="var(--color-yin-ink, #42a6ff)" strokeWidth="1" opacity="0.35" />
+                        <path d={path(act, 0, n)} fill="none" stroke="var(--color-yin-ink, #42a6ff)" strokeWidth="1.6" opacity="0.9" />
+                        <path d={path(bench, 0, wallAbs + 1)} fill="none" stroke="var(--ico-gold, #ffa642)" strokeWidth="1.8" opacity="0.75" />
+                        <path d={path(bench, wallAbs, n)} fill="none" stroke="var(--ico-gold, #ffa642)" strokeWidth="2.2" strokeDasharray="5 3" />
                         <text x={Math.min(xOf(wallAbs) + 5, W - 130)} y={16} fontSize="9" fill="var(--color-ink-3, #888)">never seen <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></text>
                       </svg>
                       <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-ink-3">

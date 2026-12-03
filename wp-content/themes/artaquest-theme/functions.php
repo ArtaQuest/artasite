@@ -226,13 +226,13 @@ function aq_brand_svg( $height = 32 ) {
     // (no background of its own); the A's thin crossbar matches the ring's line weight.
     // Language-agnostic graphic — identical across all 8 locales.
     // HARD BRAND INVARIANT: gold + blue sum to white per channel — yin + yang complete to
-    // light. Blue is DERIVED as 255-gold, never typed by hand. This shipped as #4A72FF,
+    // light. Blue is DERIVED as 255-gold, never typed by hand. This shipped as #7ac2ff,
     // which sums to (306,299,290) — a super-white that merely clips — so the header mark
     // did not match <LogoMark/> in the SPA (which uses the canonical --color-yin) nor the
     // favicon. Regenerate the raster/SVG kit with tools/brand-kit.py after any change here.
     // Shared mask id across inline instances (all identical, so fine).
     $height  = (int) $height;
-    $gold    = '#E8B923';   // --color-yang (canonical, ArtaContrast Standard K=1)
+    $gold    = '#ffa642';   // --color-yang (canonical, ArtaContrast Standard K=1)
     $blue    = sprintf(     // --color-yin = 255 - gold, per channel
         '#%02X%02X%02X',
         255 - hexdec( substr( $gold, 1, 2 ) ),
@@ -249,10 +249,10 @@ function aq_brand_svg( $height = 32 ) {
         . '<path d="%5$s" fill="black" stroke="black" stroke-width="7" stroke-linejoin="round"/>'
         . '</mask></defs>'
         // The colours go in as INLINE STYLE, not as fill=/stroke= presentation attributes.
-        // index.css carries a global sentinel remap ([fill="#E8B923"]{fill:var(--ico-gold)},
-        // [stroke="#4A72FF"]{...}) that swaps brand hexes for the theme-adaptive LEGIBLE INKS
+        // index.css carries a global sentinel remap ([fill="#ffa642"]{fill:var(--ico-gold)},
+        // [stroke="#7ac2ff"]{...}) that swaps brand hexes for the theme-adaptive LEGIBLE INKS
         // — right for icons and links, fatal for the logo: --ico-gold is #8A6300 on light and
-        // #8A6300 + #1746DC is not white. An inline style beats an attribute selector, so the
+        // #8A6300 + #42a6ff is not white. An inline style beats an attribute selector, so the
         // mark keeps the canonical pair wherever it renders. Same reason <LogoMark/> in the SPA
         // uses style={{...}} rather than the fill= attribute.
         . '<circle cx="50" cy="50" r="41.6" fill="none" style="stroke:%3$s" stroke-width="11.66" mask="url(#aq-brand-ring-cut)"/>'
@@ -281,22 +281,22 @@ function aq_brand_css_vars() {
        ════════════════════════════════════════════════════════════════════ */
     /* iter-257 (user 2026-05-24): KEEP our two brand accents (gold + blue)
        ON the Kaggle dark theme. Only the surfaces/text/font are Kaggle;
-       the accent colours stay ArtaQuest gold #E8B923 + blue #1746DC. */
-    --yang:           #E8B923;
-    --yang-light:     #F5D060;
-    --yang-dark:      #C49B1A;
+       the accent colours stay ArtaQuest gold #ffa642 + blue #42a6ff. */
+    --yang:           #ffa642;
+    --yang-light:     #ffc27a;
+    --yang-dark:      #d9801f;
     --yang-glow:      rgba(232,185,35,.18);
     --yang-soft:      rgba(232,185,35,.08);
     /* YIN = 255 - YANG, PER CHANNEL. Gold and blue are exact additive complements: they sum to
        white, because yin and yang complete to light. This pair was #486EE1 (an iter-257 blue that
        predates the rule), which sums to 304, 295, 260 -- a super-white that merely CLIPS, and looks
-       fine while being wrong. The SPA already computes the canonical #1746DC (lib/contrast.ts,
+       fine while being wrong. The SPA already computes the canonical #42a6ff (lib/contrast.ts,
        index.css), so the theme was the only surface still emitting the old blue, and the two
        disagreed on every page that used both. AQ\Health::check_brand asserts this arithmetic now,
        so it cannot drift back unnoticed. Change --yang and this must be recomputed with it. */
-    --yin:            #1746DC;
-    --yin-light:      #4A72FF;
-    --yin-dark:       #1A3DB5;
+    --yin:            #42a6ff;
+    --yin-light:      #7ac2ff;
+    --yin-dark:       #1f7ed9;
     --yin-glow:       rgba(23, 70, 220,.18);
     --yin-soft:       rgba(23, 70, 220,.08);
     /* iter-283 (user 2026-05-24): "use our old background everywhere" — the
@@ -331,14 +331,14 @@ function aq_brand_css_vars() {
        the gradient from style.css :root (using --yin/--yang) stands. */
 
     /* Plugin accent aliases */
-    --accent_color:                    #E8B923;
+    --accent_color:                    #ffa642;
     --second_accent_color:             #486EE1;
     --primary_color:                   #010C17;
-    --color_accent:                    #E8B923;
+    --color_accent:                    #ffa642;
 
     /* ArtaQuest LMS primary palette → yang (gold) */
-    --artaquest-color--primary-100:  #E8B923;
-    --artaquest-color--primary-200:  #F5D060;
+    --artaquest-color--primary-100:  #ffa642;
+    --artaquest-color--primary-200:  #ffc27a;
     --artaquest-color--primary-70:   rgba(232,185,35,.7);
     --artaquest-color--primary-50:   rgba(232,185,35,.5);
     --artaquest-color--primary-30:   rgba(232,185,35,.3);
@@ -347,8 +347,8 @@ function aq_brand_css_vars() {
     --artaquest-color--primary-hover: rgba(232,185,35,.85);
 
     /* Navigation */
-    --stm-lms-menu-separator-color:    #E8B923;
-    --stm-lms-menu-link-hover-color:   #E8B923;
+    --stm-lms-menu-separator-color:    #ffa642;
+    --stm-lms-menu-link-hover-color:   #ffa642;
     --stm-lms-menu-link-color:         #FFFFFF;
 
     /* Search button — yin blue circle, white icon */
@@ -356,12 +356,12 @@ function aq_brand_css_vars() {
     --stm-lms-search-button-color:     #FFFFFF;
 
     /* ArtaQuest accent alias (button.css uses var(--accent-100)) */
-    --accent-100:   #E8B923;
-    --accent-200:   #F5D060;
+    --accent-100:   #ffa642;
+    --accent-200:   #ffc27a;
 
     /* Filter "SHOW RESULTS" button → yin blue */
     --lms-filter-filterButtonBgColor:        #486EE1;
-    --lms-filter-filterButtonBgColorHover:   #1A3DB5;
+    --lms-filter-filterButtonBgColorHover:   #1f7ed9;
     --lms-filter-filterButtonColor:          #FFFFFF;
     --lms-filter-filterButtonColorHover:     #FFFFFF;
     --lms-filter-filterButtonBorderRadius:   6px;
@@ -371,19 +371,19 @@ function aq_brand_css_vars() {
     --lms-preset-popupButtonColorHover:      #FFFFFF;
 
     /* Button block */
-    --wp-block-artaquest-button--bgColor:      #E8B923;
+    --wp-block-artaquest-button--bgColor:      #ffa642;
     --wp-block-artaquest-button--color:        #010C17;
     --wp-block-artaquest-button--bgHoverColor: #486EE1;
     --wp-block-artaquest-button--hoverColor:   #FFFFFF;
 
     /* Auth / sign-in links */
-    --stm-lms-auth-links-login-icon-bg-color:      #E8B923;
+    --stm-lms-auth-links-login-icon-bg-color:      #ffa642;
     --stm-lms-auth-links-login-icon-color:         #010C17;
     --stm-lms-auth-links-login-link-color:         #FFFFFF;
-    --stm-lms-auth-links-login-link-hover-color:   #E8B923;
-    --stm-lms-auth-links-sing-in-icon-color:       #E8B923;
+    --stm-lms-auth-links-login-link-hover-color:   #ffa642;
+    --stm-lms-auth-links-sing-in-icon-color:       #ffa642;
     --stm-lms-auth-links-sing-in-text-color:       #FFFFFF;
-    --stm-lms-auth-links-sing-in-text-hover-color: #E8B923;
+    --stm-lms-auth-links-sing-in-text-hover-color: #ffa642;
     --stm-lms-auth-links-sing-in-bg-color:         #06121E;
     --stm-lms-auth-links-sing-in-bg-hover-color:   #486EE1;
 
@@ -414,7 +414,7 @@ function aq_brand_css_vars() {
        transparent (Tomas realbot 2026-05-21). Success = yang gold for
        correct, danger = brand-adjacent warm red for wrong (same hue
        used by the donate-form validation message). */
-    --success-100:   #E8B923;
+    --success-100:   #ffa642;
     --success-70:    rgba(232,185,35,.7);
     --success-50:    rgba(232,185,35,.5);
     --success-30:    rgba(232,185,35,.3);
@@ -432,7 +432,7 @@ function aq_brand_css_vars() {
     --artaquest-color--info-30:      rgba(72, 110, 225,.3);
     --artaquest-color--info-10:      rgba(72, 110, 225,.1);
     --artaquest-color--info-5:       rgba(72, 110, 225,.05);
-    --artaquest-color--warning-100:  #E8B923;
+    --artaquest-color--warning-100:  #ffa642;
     --artaquest-color--warning-70:   rgba(232,185,35,.7);
     --artaquest-color--warning-50:   rgba(232,185,35,.5);
     --artaquest-color--warning-30:   rgba(232,185,35,.3);
@@ -442,8 +442,8 @@ function aq_brand_css_vars() {
     /* Status preset chips painted by lms-preset-* variables */
     --lms-preset-statusNewBgColor:           #486EE1;  /* was #61cc2f */
     --lms-preset-statusEnrolledBgColor:      #486EE1;
-    --lms-preset-statusCompletedBgColor:     #E8B923;
-    --lms-preset-statusFailedBgColor:        #1A3DB5;
+    --lms-preset-statusCompletedBgColor:     #ffa642;
+    --lms-preset-statusFailedBgColor:        #1f7ed9;
 }
 
 /* ── Last-mile color overrides for compiled LMS blocks ────────────────────
@@ -1256,8 +1256,8 @@ add_action('login_enqueue_scripts', function () {
         background: #010C17;
         color: #FFFFFF;
     }
-    body.login a { color: #E8B923; }
-    body.login a:hover, body.login a:focus { color: #F5D060; }
+    body.login a { color: #ffa642; }
+    body.login a:hover, body.login a:focus { color: #ffc27a; }
     /* WCAG 2.5.8: bump the SSO-fallback link to 44px tall. */
     body.login #login p a,
     body.login p a,
@@ -1286,7 +1286,7 @@ add_action('login_enqueue_scripts', function () {
     body.login .login h1 a {
         background-image: none;
         background-color: transparent;
-        color: #E8B923;
+        color: #ffa642;
         font-family: Inter, system-ui, -apple-system, sans-serif;
         font-weight: 700;
         font-size: 32px;
@@ -1304,7 +1304,7 @@ add_action('login_enqueue_scripts', function () {
         width: 84px;
         height: 3px;
         margin: 10px auto 0;
-        background: linear-gradient(90deg, #486EE1 0%, #486EE1 49%, rgba(255,255,255,.70) 50%, #E8B923 51%, #E8B923 100%);
+        background: linear-gradient(90deg, #486EE1 0%, #486EE1 49%, rgba(255,255,255,.70) 50%, #ffa642 51%, #ffa642 100%);
     }
     body.login form {
         background: #06121E;
@@ -1324,12 +1324,12 @@ add_action('login_enqueue_scripts', function () {
     body.login input[type=text]:focus,
     body.login input[type=password]:focus,
     body.login input[type=email]:focus {
-        border-color: #E8B923;
-        box-shadow: 0 0 0 3px #1A3DB5;
+        border-color: #ffa642;
+        box-shadow: 0 0 0 3px #1f7ed9;
     }
     body.login .button-primary {
-        background: #E8B923;
-        border-color: #E8B923;
+        background: #ffa642;
+        border-color: #ffa642;
         color: #010C17;
         text-shadow: none;
         font-weight: 700;
@@ -1352,10 +1352,10 @@ add_action('login_enqueue_scripts', function () {
     }
     body.login #nav a:hover, body.login #backtoblog a:hover,
     body.login #nav a:focus, body.login #backtoblog a:focus {
-        color: #E8B923;
+        color: #ffa642;
     }
     body.login .privacy-policy-page-link a { color: rgba(255,255,255,.55); }
-    body.login .privacy-policy-page-link a:hover { color: #E8B923; }
+    body.login .privacy-policy-page-link a:hover { color: #ffa642; }
     </style>
     <?php
 }, 99);

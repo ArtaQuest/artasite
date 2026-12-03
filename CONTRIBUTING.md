@@ -26,7 +26,7 @@ The short version of the conventions:
 - Frontend: pages are presentational; NEW backend calls go through
   `artaquest-web/src/lib/api.ts`. Some older paths still use `lib/wp.ts`, the
   compatibility bridge — do not add to it. No permanently hardcoded English UI text.
-- Brand: gold `#E8B923` + blue `#1746DC`, never a third accent. British spelling.
+- Brand: gold `#ffa642` + blue `#42a6ff`, never a third accent. British spelling.
   The pair are exact complements — they sum to white per channel (0xE8+0x17, 0xB9+0x46,
   0x23+0xDC = 255, 255, 255). `#2352E8` was the old value and sums to 267, which clips.
 - Never commit secrets. The entire database is public by design — secrets live in

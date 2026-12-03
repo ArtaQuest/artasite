@@ -5,9 +5,9 @@
 <line x1="40" y1="24" x2="40" y2="56"/>
 <line x1="24" y1="40" x2="56" y2="40"/>
 </g>
-<rect x="42" y="26" width="12" height="12" rx="3" fill="var(--ico-gold,#E8B923)"/>
+<rect x="42" y="26" width="12" height="12" rx="3" fill="var(--ico-gold,#ffa642)"/>
 <g fill="none" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" opacity="0.45">
-<path d="M16 54 L16 27 M13.2 30.5 L16 26.5 L18.8 30.5" stroke="var(--ico-gold,#E8B923)"/>
+<path d="M16 54 L16 27 M13.2 30.5 L16 26.5 L18.8 30.5" stroke="var(--ico-gold,#ffa642)"/>
 <path d="M26 64 L54 64 M50.5 61.2 L54 64 L50.5 66.8" stroke="#2352E8"/>
 </g>
 </svg>

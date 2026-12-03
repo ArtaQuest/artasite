@@ -1,6 +1,6 @@
 %% artaquest.cls — the official document class for Journal of Seasonality.
 %% A clean, single-column (two-column optional), MATHS-first article class in the journal's
-%% two-colour brand (gold #E8B923 · the why, blue #2352E8 · the how). Times-like text +
+%% two-colour brand (gold #ffa642 · the why, blue #2352E8 · the how). Times-like text +
 %% matching maths, generous margins, a running header, numbered clickable references,
 %% cleveref cross-refs (equation/figure/table/section AND theorem-like envs), brand-styled
 %% theorem environments, a documented maths helper set, and a reusable pgfplots "house

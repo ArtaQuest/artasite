@@ -5,5 +5,5 @@
     <polyline points="46,64 40,51 34,64"/>
     <polyline points="16,46 29,40 16,34"/>
   </g>
-  <circle cx="40" cy="40" r="7" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="40" r="7" fill="var(--ico-gold,#ffa642)"/>
 </svg>

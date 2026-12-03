@@ -140,9 +140,9 @@ export function Spectrum({ el, playing, motionOff, className }: {
       vals.current = new Float32Array(bars);
       edges = null; // rebuilt on the next frame, once we know the analyser's bin count
       grad = ctx2d.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, cssVar("--color-yin-light", "#4a72ff"));  // cool at the peaks
-      grad.addColorStop(0.55, cssVar("--color-yang", "#e8b923"));    // warm through the body
-      grad.addColorStop(1, cssVar("--color-yang-dark", "#c49b1a"));
+      grad.addColorStop(0, cssVar("--color-yin-light", "#7ac2ff"));  // cool at the peaks
+      grad.addColorStop(0.55, cssVar("--color-yang", "#ffa642"));    // warm through the body
+      grad.addColorStop(1, cssVar("--color-yang-dark", "#d9801f"));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -176,7 +176,7 @@ export function Spectrum({ el, playing, motionOff, className }: {
       const gap = w / bars >= 5 ? 1.5 : 0.75;
       const bw = Math.max(1, w / bars - gap);
       const floor = 1.5; // the resting line: a silent track is still a track, not an empty box
-      ctx2d.fillStyle = grad || cssVar("--color-yang", "#e8b923");
+      ctx2d.fillStyle = grad || cssVar("--color-yang", "#ffa642");
       for (let i = 0; i < bars; i++) {
         const bh = Math.max(floor, v[i] * (h - 3));
         const x = i * (w / bars), y = h - bh;

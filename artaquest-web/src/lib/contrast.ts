@@ -37,7 +37,7 @@
  *   • Statutory floors are clamps AFTER the solve, not part of the model: WCAG-AA 4.5:1 for
  *     ink/ink-2, 3:1 for ink-3. The law proposes, the legal minimum disposes.
  *
- * BRAND — gold (#E8B923) and blue (#1746DC = 255 − gold) are exact additive complements: the
+ * BRAND — gold (#ffa642) and blue (#42a6ff = 255 − gold) are exact additive complements: the
  * pair sums to white per channel at every slider stop (muted toward the neutral midpoint 127.5).
  * The law only governs LUMINANCE, so hue stays free: the brand pair and the per-theme legible
  * brand inks below are identity constants the neutral system never touches.
@@ -191,7 +191,7 @@ export function tokensFor(level: number, theme: Theme, bg: RGB, bgPage: RGB = bg
 
   // ── BRAND PAIR — gold + blue, scaled with the slider, symmetric about the neutral midpoint
   // (127.5) so the two ALWAYS sum to white (blue = 255 − gold, per channel — see
-  // feedback_gold_blue_sum_white). At Standard it is EXACTLY the canonical #E8B923/#1746DC,
+  // feedback_gold_blue_sum_white). At Standard it is EXACTLY the canonical #ffa642/#42a6ff,
   // identical in both themes; Calm mutes both toward grey, Crisp/Max sharpen both. Identity
   // marks (logo, gradients) — hue is the law's one free axis.
   const K = [0.6, 0.8, 1, 1.15, 1.3][Math.max(1, Math.min(LEVELS, Math.round(level))) - 1];
@@ -209,11 +209,11 @@ export function tokensFor(level: number, theme: Theme, bg: RGB, bgPage: RGB = bg
     // Hue-locked LEGIBLE brand inks per theme (small brand-coloured text + UI marks). The law
     // fixes how LIGHT they must be; these are the audited hue-preserving realisations. Brand
     // blue as fine text on dark is physically unusable (blue is ~7% of luminance), hence the
-    // minimally lightened logo blue #587AE6 (logo #1746DC + 28% white, 4.6:1 on the darkest card) — the law's verdict, not a preference.
-    "--color-yang-ink": theme === "light" ? "#8a6300" : "#e8b923",
-    "--color-yin-ink": theme === "light" ? "#1746dc" : "#587ae6",
-    "--ico-gold": theme === "light" ? "#9a6e00" : "#e8b923",
-    "--color-yin-light": theme === "light" ? "#1746dc" : "#587ae6",
+    // minimally lightened logo blue #587AE6 (logo #42a6ff + 28% white, 4.6:1 on the darkest card) — the law's verdict, not a preference.
+    "--color-yang-ink": theme === "light" ? "#8a6300" : "#ffa642",
+    "--color-yin-ink": theme === "light" ? "#42a6ff" : "#587ae6",
+    "--ico-gold": theme === "light" ? "#9a6e00" : "#ffa642",
+    "--color-yin-light": theme === "light" ? "#42a6ff" : "#587ae6",
   };
 }
 

@@ -6,7 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 /**
  * ArtaMotion — an AI animation studio. The video sibling of ArtaPublishing (AQ\Library) and ArtaSound
  * (AQ\Music). It scripts 3Blue1Brown-style explanatory animations of a topic, in the ArtaQuest brand
- * style (gold #E8B923 + blue #1746DC on a dark space ground).
+ * style (gold #ffa642 + blue #42a6ff on a dark space ground).
  *
  * A member makes a REQUEST — a brief (the topic + what to explain) — and may attach reference images as
  * INSPIRATION. ArtaMotion writes an ORIGINAL animation SCRIPT (Manim) from the brief, renders it to a

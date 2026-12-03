@@ -7,7 +7,7 @@
     <line x1="40" y1="40" x2="18.35" y2="52.5"/>
     <line x1="40" y1="40" x2="18.35" y2="27.5"/>
   </g>
-  <g fill="var(--ico-gold,#E8B923)">
+  <g fill="var(--ico-gold,#ffa642)">
     <circle cx="40" cy="15" r="6"/>
     <circle cx="61.65" cy="27.5" r="6"/>
     <circle cx="61.65" cy="52.5" r="6"/>
@@ -15,5 +15,5 @@
     <circle cx="18.35" cy="52.5" r="6"/>
     <circle cx="18.35" cy="27.5" r="6"/>
   </g>
-  <circle cx="40" cy="40" r="8.5" fill="#2352E8" stroke="var(--ico-gold,#E8B923)" stroke-width="2.2"/>
+  <circle cx="40" cy="40" r="8.5" fill="#2352E8" stroke="var(--ico-gold,#ffa642)" stroke-width="2.2"/>
 </svg>

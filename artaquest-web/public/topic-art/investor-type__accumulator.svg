@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" role="img" aria-label="Accumulator">
   <circle cx="40" cy="40" r="40" fill="#06121E"/>
-  <g fill="#E8B923">
+  <g fill="#ffa642">
     <ellipse cx="30" cy="59" rx="14" ry="4.5"/>
     <ellipse cx="30" cy="50" rx="14" ry="4.5"/>
     <ellipse cx="30" cy="41" rx="14" ry="4.5"/>

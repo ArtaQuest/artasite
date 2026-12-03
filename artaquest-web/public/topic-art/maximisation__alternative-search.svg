@@ -13,6 +13,6 @@
   <circle cx="40" cy="51" r="2.8" fill="#2352E8"/>
   <circle cx="51" cy="51" r="2.8" fill="#2352E8"/>
   <circle cx="62" cy="51" r="2.8" fill="#2352E8"/>
-  <circle cx="40" cy="36" r="9" fill="none" stroke="#E8B923" stroke-width="3"/>
-  <line x1="46.4" y1="42.4" x2="54" y2="50" stroke="#E8B923" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="40" cy="36" r="9" fill="none" stroke="#ffa642" stroke-width="3"/>
+  <line x1="46.4" y1="42.4" x2="54" y2="50" stroke="#ffa642" stroke-width="3.2" stroke-linecap="round"/>
 </svg>

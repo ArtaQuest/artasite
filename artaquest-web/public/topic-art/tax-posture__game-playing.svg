@@ -8,7 +8,7 @@
     <line x1="40" y1="24" x2="40" y2="56"/>
     <line x1="56" y1="24" x2="56" y2="56"/>
   </g>
-  <path d="M32 52 V32 H46" fill="none" stroke="#E8B923" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M41 27 L47 32 L41 37" fill="none" stroke="#E8B923" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="32" cy="52" r="3.4" fill="#E8B923"/>
+  <path d="M32 52 V32 H46" fill="none" stroke="#ffa642" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M41 27 L47 32 L41 37" fill="none" stroke="#ffa642" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="52" r="3.4" fill="#ffa642"/>
 </svg>

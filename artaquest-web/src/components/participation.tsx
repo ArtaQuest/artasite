@@ -42,8 +42,8 @@ const BASE = import.meta.env.BASE_URL || "/";
  * carries data-ay-skip="1" — a person's name and a work's title are not ours to translate.
  */
 
-const GOLD = "#E8B923";
-const BLUE_INK = "#1746DC"; // the real yin. NOT the #2352E8 sentinel — that is remapped by ATTRIBUTE
+const GOLD = "#ffa642";
+const BLUE_INK = "#42a6ff"; // the real yin. NOT the #2352E8 sentinel — that is remapped by ATTRIBUTE
                             // selectors only, so it is right inside an SVG and wrong in a CSS border.
 
 function fmtDate(ts: number): string {

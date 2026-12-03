@@ -7,7 +7,7 @@
     <line x1="51" y1="42" x2="58" y2="60"/>
     <line x1="51" y1="42" x2="40" y2="60"/>
   </g>
-  <circle cx="40" cy="22" r="7" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="22" r="7" fill="var(--ico-gold,#ffa642)"/>
   <g fill="#2352E8">
     <circle cx="29" cy="42" r="6"/>
     <circle cx="51" cy="42" r="6"/>

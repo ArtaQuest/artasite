@@ -10,5 +10,5 @@
     <circle cx="46" cy="44" r="4"/>
   </g>
   <!-- the self: equal in weight to the whole group -->
-  <circle cx="24" cy="40" r="9" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="24" cy="40" r="9" fill="var(--ico-gold,#ffa642)"/>
 </svg>

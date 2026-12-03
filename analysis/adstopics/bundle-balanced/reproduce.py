@@ -502,7 +502,7 @@ def main():
             band = np.stack([ch_hits[rng.integers(0, len(ch_hits), len(ch_hits))].mean(0)
                              for _ in range(400)])
             ax.fill_between(hs, np.quantile(band, 0.025, 0), np.quantile(band, 0.975, 0),
-                            alpha=0.15, color="#1746DC",
+                            alpha=0.15, color="#42a6ff",
                             label="champion 95% band (topic bootstrap)")
             ax.axhline(o3, color="gray", lw=0.8, ls="-.")
             ax.annotate(f"ceiling {o3:.4f}", (1.2, o3), fontsize=7, color="gray",
@@ -517,7 +517,7 @@ def main():
         if "--fig2" in sys.argv:
             fig, ax = plt.subplots(figsize=(6, 3.6))
             ks = list(shares)
-            ax.bar(ks, [shares[k] for k in ks], color="#1746DC")
+            ax.bar(ks, [shares[k] for k in ks], color="#42a6ff")
             ax.set_yscale("log")
             ax.set_ylabel("topics (log scale)")
             for i, k in enumerate(ks):
@@ -530,7 +530,7 @@ def main():
             per_topic = b.hitmats["CHAMPION_selected5"].mean(1)
             dist = np.abs(b.Y[:, b.b:] - b.tau).mean(1)
             fig, (axl, axr) = plt.subplots(1, 2, figsize=(9, 3.6))
-            axl.hist(per_topic, bins=25, color="#1746DC", alpha=0.85)
+            axl.hist(per_topic, bins=25, color="#42a6ff", alpha=0.85)
             axl.set_xlabel("per-topic test accuracy (24 months)")
             axl.set_ylabel("topics")
             edges = np.quantile(dist, np.linspace(0, 1, 11))
@@ -540,7 +540,7 @@ def main():
                 if m.sum():
                     mids.append(dist[m].mean())
                     means.append(per_topic[m].mean())
-            axr.plot(mids, means, "o-", color="#1746DC")
+            axr.plot(mids, means, "o-", color="#42a6ff")
             axr.set_xlabel(r"mean $|$rate $- \tau|$ over the test window")
             axr.set_ylabel("mean per-topic accuracy")
             axr.axhline(0.5, color="gray", lw=0.8)

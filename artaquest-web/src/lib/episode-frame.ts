@@ -42,7 +42,7 @@ export type FrameInput = {
 };
 
 const INK1 = "#F4F4F5", INK2 = "#A6A8B0", INK3 = "#8B8E98";
-const SPACE = "#010C17", WINDOW = "#0C1E32", GOLD = "#E8B923", BLUE = "#1746DC";
+const SPACE = "#010C17", WINDOW = "#0C1E32", GOLD = "#ffa642", BLUE = "#42a6ff";
 const DISPLAY = 'Montserrat, "Helvetica Neue", Arial, sans-serif';
 const BODY = 'Inter, "Helvetica Neue", Arial, sans-serif';
 

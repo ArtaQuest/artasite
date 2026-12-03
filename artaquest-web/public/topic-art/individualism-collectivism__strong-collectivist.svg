@@ -15,5 +15,5 @@
     <circle cx="24" cy="31" r="3.8"/>
   </g>
   <!-- the self, equal among them, bound into the whole -->
-  <circle cx="40" cy="22" r="3.8" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="22" r="3.8" fill="var(--ico-gold,#ffa642)"/>
 </svg>

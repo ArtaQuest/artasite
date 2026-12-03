@@ -5,10 +5,10 @@
     <line x1="40" y1="49" x2="23" y2="46"/>
     <line x1="40" y1="49" x2="57" y2="46"/>
   </g>
-  <path d="M33 13 H47 L40 23 Z" fill="#E8B923"/>
+  <path d="M33 13 H47 L40 23 Z" fill="#ffa642"/>
   <rect x="33" y="28" width="14" height="11" rx="1" fill="#2352E8"/>
-  <path d="M40 41 L49 49 L40 57 L31 49 Z" fill="#E8B923"/>
+  <path d="M40 41 L49 49 L40 57 L31 49 Z" fill="#ffa642"/>
   <path d="M15 41 H28 L21.5 50 Z" fill="#2352E8"/>
-  <path d="M52 41 H65 L58.5 50 Z" fill="#E8B923"/>
+  <path d="M52 41 H65 L58.5 50 Z" fill="#ffa642"/>
   <rect x="33" y="57" width="14" height="9" rx="1" fill="#2352E8"/>
 </svg>

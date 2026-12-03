@@ -8,5 +8,5 @@
   <circle cx="40" cy="40" r="40" fill="url(#bg)"/>
   <!-- follow-through: making yourself act, the path seen through to completion and ticked off -->
   <path d="M16 48 L30 54" fill="none" stroke="#2352E8" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 5"/>
-  <path d="M30 54 L41 61 L62 26" fill="none" stroke="#E8B923" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M30 54 L41 61 L62 26" fill="none" stroke="#ffa642" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

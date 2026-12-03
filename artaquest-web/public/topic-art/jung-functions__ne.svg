@@ -10,5 +10,5 @@
     <circle cx="19" cy="26" r="2.9"/><circle cx="33" cy="28" r="2.9"/><circle cx="47" cy="28" r="2.9"/><circle cx="61" cy="26" r="2.9"/>
     <circle cx="28" cy="46" r="2.1"/><circle cx="52" cy="46" r="2.1"/>
   </g>
-  <circle cx="40" cy="64" r="5" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="64" r="5" fill="var(--ico-gold,#ffa642)"/>
 </svg>

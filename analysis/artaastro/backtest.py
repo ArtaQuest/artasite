@@ -131,23 +131,23 @@ def plots(res, bar):
     # 1) lead/lag
     plt.figure(figsize=(7,3.4))
     plt.axhline(0,color="#888",lw=.7); plt.axvline(0,color="#888",lw=.7,ls=":")
-    plt.plot(res["_lags"], res["_xcorr"], color="#1746DC")
+    plt.plot(res["_lags"], res["_xcorr"], color="#42a6ff")
     plt.title("Lead/lag: astro intensity vs GDELT conflict (detrended)")
     plt.xlabel("astro leads (days) →"); plt.ylabel("correlation"); plt.tight_layout()
     plt.savefig(os.path.join(OUT,"plot_leadlag.png"), dpi=110); plt.close()
     # 2) permutation null
     plt.figure(figsize=(7,3.4))
     plt.hist(res["_null"], bins=60, color="#bbb", edgecolor="none")
-    plt.axvline(res["spearman_detrended"], color="#E8B923", lw=2,
+    plt.axvline(res["spearman_detrended"], color="#ffa642", lw=2,
                 label=f"observed ρ={res['spearman_detrended']:.4f}\np={res['perm_p_detrended']:.3f}")
     plt.title("Permutation null (circular shifts) vs observed"); plt.legend(); plt.tight_layout()
     plt.savefig(os.path.join(OUT,"plot_null.png"), dpi=110); plt.close()
     # 3) Barbault annual overlay
     fig,ax1=plt.subplots(figsize=(8,3.4))
-    ax1.plot(bar["_years"], bar["_A"], color="#E8B923", label="astro intensity (annual mean)")
-    ax1.set_ylabel("astro intensity", color="#E8B923")
-    ax2=ax1.twinx(); ax2.plot(bar["_years"], bar["_G"], color="#1746DC", label="GDELT conflict (annual mean)")
-    ax2.set_ylabel("conflict share", color="#1746DC")
+    ax1.plot(bar["_years"], bar["_A"], color="#ffa642", label="astro intensity (annual mean)")
+    ax1.set_ylabel("astro intensity", color="#ffa642")
+    ax2=ax1.twinx(); ax2.plot(bar["_years"], bar["_G"], color="#42a6ff", label="GDELT conflict (annual mean)")
+    ax2.set_ylabel("conflict share", color="#42a6ff")
     plt.title(f"Barbault annual index  (ρ={bar['spearman']:.2f}, p={bar['perm_p']:.3f})")
     plt.tight_layout(); plt.savefig(os.path.join(OUT,"plot_annual.png"), dpi=110); plt.close()
 

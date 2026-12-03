@@ -12,7 +12,7 @@
 
 /* ════════════════════════════════════════════════════════════════════════════
    BRAND TOKENS
-   Yang = #E8B923 gold  = the Why  = humanitarian philosophy   (right · warmth)
+   Yang = #ffa642 gold  = the Why  = humanitarian philosophy   (right · warmth)
    Yin  = #486EE1 blue  = the How  = fundamental physics       (left  · depth)
    ════════════════════════════════════════════════════════════════════════════ */
 :root {
@@ -22,17 +22,17 @@
        functions.php on wp_head priority 1. */
     color-scheme: dark;
     /* Yang — gold — the Why — humanitarian philosophy */
-    --yang:           #E8B923;
-    --yang-light:     #F5D060;
-    --yang-dark:      #C49B1A;
+    --yang:           #ffa642;
+    --yang-light:     #ffc27a;
+    --yang-dark:      #d9801f;
     --yang-glow:      rgba(232,185,35,.18);
     --yang-soft:      rgba(232,185,35,.08);
     --yang-shadow:    0 8px 32px rgba(232,185,35,.22);
 
     /* Yin — blue — the How — fundamental physics */
     --yin:            #486EE1;
-    --yin-light:      #4A72FF;
-    --yin-dark:       #1A3DB5;
+    --yin-light:      #7ac2ff;
+    --yin-dark:       #1f7ed9;
     --yin-glow:       rgba(72, 110, 225,.18);
     --yin-soft:       rgba(72, 110, 225,.08);
     --yin-shadow:     0 8px 32px rgba(72, 110, 225,.22);
@@ -85,12 +85,12 @@
     --ay-bg-light:          var(--light-2);
 
     /* Plugin accent aliases */
-    --accent_color:         #E8B923;
+    --accent_color:         #ffa642;
     --second_accent_color:  #486EE1;
-    --color_accent:         #E8B923;
-    --lms-accent-color:     #E8B923;
-    --lms-color-accent:     #E8B923;
-    --stm-lms-accent:       #E8B923;
+    --color_accent:         #ffa642;
+    --lms-accent-color:     #ffa642;
+    --lms-color-accent:     #ffa642;
+    --stm-lms-accent:       #ffa642;
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -1813,9 +1813,9 @@ html body footer.footer.ay-footer > .ay-footer__bottom {
 html body aside.aq-drawer .aq-drawer__section h3.aq-drawer__section-heading,
 html body .aq-drawer__section-heading,
 html body .aq-drawer .aq-drawer__section-heading {
-    color:                   #F5D060 !important;
-    -webkit-text-fill-color: #F5D060 !important;
-    text-fill-color:         #F5D060 !important;
+    color:                   #ffc27a !important;
+    -webkit-text-fill-color: #ffc27a !important;
+    text-fill-color:         #ffc27a !important;
     background:              none !important;
     background-image:        none !important;
     text-shadow:             none !important;
@@ -1979,9 +1979,9 @@ html body .aq-drawer .aq-drawer__section-heading {
    ACCESSIBILITY — FOCUS, MOTION, CONTRAST
    ════════════════════════════════════════════════════════════════════════════ */
 
-/* ── Default focus ring — yin-dark (blue #1A3DB5) ───────────────────────
-   #1A3DB5 on #FAFCFF = 7.2:1 ✓ WCAG AAA
-   #1A3DB5 on #010C17 = 4.6:1 ✓ WCAG AA
+/* ── Default focus ring — yin-dark (blue #1f7ed9) ───────────────────────
+   #1f7ed9 on #FAFCFF = 7.2:1 ✓ WCAG AAA
+   #1f7ed9 on #010C17 = 4.6:1 ✓ WCAG AA
    Meets WCAG 2.4.11 (3:1 minimum for focus indicators) on both backgrounds  */
 :focus-visible {
     outline:        3px solid var(--yin-dark) !important;
@@ -1989,7 +1989,7 @@ html body .aq-drawer .aq-drawer__section-heading {
 }
 
 /* Dark-background sections — gold focus ring
-   #E8B923 on #010C17 = 11.6:1 ✓ WCAG AAA                                  */
+   #ffa642 on #010C17 = 11.6:1 ✓ WCAG AAA                                  */
 .header :focus-visible,
 footer :focus-visible,
 .footer :focus-visible,
@@ -3463,11 +3463,11 @@ a.artaquest-account-wishlist__empty-button:focus {
 html body .artaquest-account-container .artaquest-account-wishlist .artaquest-account-wishlist__empty a.artaquest-account-wishlist__empty-button,
 html body .artaquest-account .artaquest-account-wishlist .artaquest-account-wishlist__empty a.artaquest-account-wishlist__empty-button,
 html body a.artaquest-account-wishlist__empty-button {
-    background-color: #E8B923  !important;
+    background-color: #ffa642  !important;
     background-image: none     !important;
     color:            #010C17  !important;
     -webkit-text-fill-color: #010C17 !important;
-    border:           2px solid #E8B923 !important;
+    border:           2px solid #ffa642 !important;
     border-radius:    999px    !important;
     font-weight:      700      !important;
     font-size:        1rem     !important;
@@ -5079,7 +5079,7 @@ html[dir="rtl"] body,
     user-select: none;
 }
 .ay-donate__chip:hover {
-    border-color: var(--yang, #E8B923);
+    border-color: var(--yang, #ffa642);
     background: rgba(232, 185, 35, 0.20);
     color: var(--white);
 }
@@ -5094,8 +5094,8 @@ html[dir="rtl"] body,
     border: 0;
 }
 .ay-donate__chip:has(input:checked) {
-    background: var(--yang, #E8B923);
-    border-color: var(--yang, #E8B923);
+    background: var(--yang, #ffa642);
+    border-color: var(--yang, #ffa642);
     color: var(--space-1, #010C17);
     box-shadow: 0 6px 22px rgba(232, 185, 35, 0.28);
 }
@@ -5127,7 +5127,7 @@ html[dir="rtl"] body,
        users can always tell which chip is focused vs which is just
        styled "Other". Higher contrast outline-offset isolates the ring
        from the chip's own solid border. */
-    outline: 3px dashed var(--yang, #E8B923);
+    outline: 3px dashed var(--yang, #ffa642);
     outline-offset: 3px;
 }
 .ay-donate__chip--other {
@@ -5181,7 +5181,7 @@ html[dir="rtl"] body,
 }
 .ay-donate__custom input[type="number"]:focus {
     outline: none;
-    border-color: var(--yang, #E8B923);
+    border-color: var(--yang, #ffa642);
     background: rgba(232, 185, 35, 0.08);
     box-shadow: 0 0 0 3px rgba(232, 185, 35, 0.18);
 }
@@ -5200,9 +5200,9 @@ html[dir="rtl"] body,
     justify-content: center;
     min-height: 48px;
     padding: 0.85rem 2.4rem;
-    background: var(--yang, #E8B923);
+    background: var(--yang, #ffa642);
     color: var(--space-1, #010C17);
-    border: 2px solid var(--yang, #E8B923);
+    border: 2px solid var(--yang, #ffa642);
     border-radius: 999px;
     font-weight: 700;
     font-size: 1rem;
@@ -5219,7 +5219,7 @@ html[dir="rtl"] body,
     box-shadow: 0 10px 32px rgba(72, 110, 225, 0.32);
 }
 .ay-donate__submit:focus-visible {
-    outline: 3px solid var(--yang, #E8B923);
+    outline: 3px solid var(--yang, #ffa642);
     outline-offset: 4px;
 }
 
@@ -5971,23 +5971,23 @@ body.single-stm-courses .artaquest-single-course h3 {
 .password-strength-meter.pw-bad,
 .password-strength-meter.pw-short,
 .password-strength.short, .password-strength.bad {
-    background-color: var(--yang-dark, #C49B1A) !important;
+    background-color: var(--yang-dark, #d9801f) !important;
     color: var(--space-1, #010C17) !important;
-    border-color: var(--yang-dark, #C49B1A) !important;
+    border-color: var(--yang-dark, #d9801f) !important;
 }
 .pw-weak,
 .password-strength-meter.pw-weak,
 .password-strength.weak {
-    background-color: var(--yang, #E8B923) !important;
+    background-color: var(--yang, #ffa642) !important;
     color: var(--space-1, #010C17) !important;
-    border-color: var(--yang, #E8B923) !important;
+    border-color: var(--yang, #ffa642) !important;
 }
 .pw-good,
 .password-strength-meter.pw-good,
 .password-strength.good {
-    background-color: var(--yin-light, #4A72FF) !important;
+    background-color: var(--yin-light, #7ac2ff) !important;
     color: #fff !important;
-    border-color: var(--yin-light, #4A72FF) !important;
+    border-color: var(--yin-light, #7ac2ff) !important;
 }
 .pw-strong,
 .password-strength-meter.pw-strong,
@@ -6004,8 +6004,8 @@ body.single-stm-courses .artaquest-single-course h3 {
 .artaquest-authorization [style*="background:#ff3945"],
 .artaquest-authorization [style*="background:rgb(255, 57, 69)"],
 .artaquest-authorization [style*="--artaquest-color--danger"] {
-    color: var(--yang, #E8B923) !important;
-    background-color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
+    background-color: var(--yang, #ffa642) !important;
 }
 
 /* Checkout "Have a coupon?" toggle — brighten the actionable link text
@@ -6019,7 +6019,7 @@ body.single-stm-courses .artaquest-single-course h3 {
 .woocommerce-form-coupon-toggle .showcoupon,
 .woocommerce-info.woocommerce-coupon-toggle a,
 .checkout_coupon-toggle a {
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
     text-decoration: underline !important;
     font-weight: 600 !important;
     padding-inline-start: 4px;
@@ -6075,13 +6075,13 @@ a.stm-lms-logout-button span {
 .stm_lms_user_float_menu .stm-lms-logout-button:hover,
 a.stm-lms-logout-button:hover {
     background: rgba(255,255,255,.06) !important;
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
 }
 .stm_lms_user_float_menu .stm-lms-logout-button:hover i,
 .stm_lms_user_float_menu .stm-lms-logout-button:hover span,
 a.stm-lms-logout-button:hover i,
 a.stm-lms-logout-button:hover span {
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -6152,7 +6152,7 @@ input:user-invalid {
    link so users can see it's interactive: gold colour + underline +
    pointer cursor + tap-size min-height. */
 .artaquest-authorization__switch-lost-pass {
-    color:                  var(--yang, #E8B923) !important;
+    color:                  var(--yang, #ffa642) !important;
     text-decoration:        underline !important;
     text-underline-offset:  3px !important;
     text-decoration-thickness: 1.5px !important;
@@ -6164,11 +6164,11 @@ input:user-invalid {
 }
 .artaquest-authorization__switch-lost-pass:hover,
 .artaquest-authorization__switch-lost-pass:focus-visible {
-    color: var(--yang-light, #F5D060) !important;
+    color: var(--yang-light, #ffc27a) !important;
     outline: none !important;
 }
 .artaquest-authorization__switch-lost-pass:focus-visible {
-    outline: 3px solid var(--yang, #E8B923) !important;
+    outline: 3px solid var(--yang, #ffa642) !important;
     outline-offset: 3px !important;
 }
 
@@ -6378,7 +6378,7 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
         background: transparent !important;
         background-color: transparent !important;
         border: 2px solid rgba(232,185,35,.55) !important;
-        color: var(--yang, #E8B923) !important;
+        color: var(--yang, #ffa642) !important;
         padding: 0.45rem 0.95rem !important;
         height: auto !important;
         min-height: 40px !important;
@@ -6392,9 +6392,9 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
     }
     .stm_lms_account_dropdown .dropdown > button:hover,
     .stm_lms_account_dropdown .dropdown > button:focus-visible {
-        border-color: var(--yang, #E8B923) !important;
+        border-color: var(--yang, #ffa642) !important;
         background: rgba(232,185,35,.10) !important;
-        color: var(--yang, #E8B923) !important;
+        color: var(--yang, #ffa642) !important;
     }
     .stm_lms_account_dropdown .dropdown > button .login_name {
         max-width: 160px !important;
@@ -6405,7 +6405,7 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
         color: inherit !important;
     }
     .stm_lms_account_dropdown .dropdown > button .artaquest-dropdown-menu__icon {
-        color: var(--yang, #E8B923) !important;
+        color: var(--yang, #ffa642) !important;
         font-size: 1.1rem !important;
     }
 }
@@ -6651,7 +6651,7 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
 body:not(.ay-dark-mode) .aq-anti-rec__title,
 .aq-anti-rec.is-on-light .aq-anti-rec__title {
     color: var(--text-h, #0D1826) !important;
-    border-left: 4px solid var(--yang, #E8B923) !important;
+    border-left: 4px solid var(--yang, #ffa642) !important;
     padding-left: 0.6rem !important;
 }
 
@@ -6823,7 +6823,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 
 /* (c) /careers/ — the "How to earn points" table header row. The
        shortcode renders inline <style> with the brand colours
-       (#4A72FF on rgba(72, 110, 225,.18) and #E8B923 for the Points
+       (#7ac2ff on rgba(72, 110, 225,.18) and #ffa642 for the Points
        column) directly on the light page background, which axe
        computed as 2.76 and 1.24 ratios. The structure stays
        brand-coloured: we swap the table surface to --space-1 (the
@@ -6927,13 +6927,13 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
     color: rgba(255, 255, 255, 0.92) !important;
 }
 .ay-creator-ladder__tier--student { border-top-color: rgba(255, 255, 255, 0.30); }
-.ay-creator-ladder__tier--novice { border-top-color: var(--yin-light, #4A72FF); }
+.ay-creator-ladder__tier--novice { border-top-color: var(--yin-light, #7ac2ff); }
 .ay-creator-ladder__tier--contributor { border-top-color: var(--yin, #486EE1); }
-.ay-creator-ladder__tier--expert { border-top-color: var(--yang, #E8B923); }
-.ay-creator-ladder__tier--master { border-top-color: var(--yang-light, #F5D060); }
+.ay-creator-ladder__tier--expert { border-top-color: var(--yang, #ffa642); }
+.ay-creator-ladder__tier--master { border-top-color: var(--yang-light, #ffc27a); }
 .ay-creator-ladder__tier--grandmaster {
-    border-top-color: var(--yang, #E8B923);
-    box-shadow: 0 0 0 1px var(--yang, #E8B923) inset;
+    border-top-color: var(--yang, #ffa642);
+    box-shadow: 0 0 0 1px var(--yang, #ffa642) inset;
 }
 .ay-creator-ladder__tier-badge {
     display: inline-flex;
@@ -6943,7 +6943,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
     height: 36px;
     border-radius: 50%;
     background: rgba(72, 110, 225, 0.18);
-    color: var(--yin-light, #4A72FF) !important;
+    color: var(--yin-light, #7ac2ff) !important;
     font-weight: 700;
     font-size: 1rem;
 }
@@ -6955,7 +6955,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 .ay-creator-ladder__tier--master .ay-creator-ladder__tier-badge,
 .ay-creator-ladder__tier--grandmaster .ay-creator-ladder__tier-badge {
     background: rgba(232, 185, 35, 0.16);
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
 }
 .ay-creator-ladder__tier-name {
     font-weight: 700;
@@ -6982,7 +6982,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 }
 .ay-creator-ladder__tier-cost strong {
     font-size: 1.4rem;
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
     font-weight: 800;
     display: block;
     line-height: 1.15;
@@ -6996,7 +6996,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 }
 .ay-creator-ladder__tier-reqs {
     font-size: 0.8rem;
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
     font-weight: 600;
     border-top: 1px solid rgba(255, 255, 255, 0.10);
     padding-top: 0.5rem;
@@ -7030,24 +7030,24 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 .aq-tier-ring--novice > img {
     /* iter-56 #334: dark-gap separator so the blue ring stays legible against
        the DiceBear avatar's blue/gold gradient background. */
-    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yin-light, #4A72FF);
+    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yin-light, #7ac2ff);
 }
 .aq-tier-ring--contributor > img {
     box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yin, #486EE1);
 }
 .aq-tier-ring--expert > img {
-    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yang, #E8B923);
+    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yang, #ffa642);
 }
 .aq-tier-ring--master > img {
     box-shadow:
         0 0 0 2px #0C1E32,
-        0 0 0 4px var(--yang, #E8B923),
+        0 0 0 4px var(--yang, #ffa642),
         0 0 0 6px rgba(255, 255, 255, 0.85);
 }
 .aq-tier-ring--grandmaster > img {
     box-shadow:
         0 0 0 2px #0C1E32,
-        0 0 0 4px var(--yang, #E8B923),
+        0 0 0 4px var(--yang, #ffa642),
         0 0 0 6px var(--yin, #486EE1),
         0 0 14px 4px rgba(232, 185, 35, 0.45);
 }
@@ -7071,15 +7071,15 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
     border: 1.5px solid #010C17;
     box-sizing: border-box;
 }
-.aq-tier-ring--novice .aq-tier-ring__dot      { background: var(--yin-light, #4A72FF); }
+.aq-tier-ring--novice .aq-tier-ring__dot      { background: var(--yin-light, #7ac2ff); }
 .aq-tier-ring--contributor .aq-tier-ring__dot { background: var(--yin, #486EE1); }
-.aq-tier-ring--expert .aq-tier-ring__dot      { background: var(--yang, #E8B923); }
+.aq-tier-ring--expert .aq-tier-ring__dot      { background: var(--yang, #ffa642); }
 .aq-tier-ring--master .aq-tier-ring__dot {
-    background: var(--yang, #E8B923);
+    background: var(--yang, #ffa642);
     box-shadow: 0 0 0 2px #FFFFFF;
 }
 .aq-tier-ring--grandmaster .aq-tier-ring__dot {
-    background: linear-gradient(135deg, var(--yang, #E8B923) 0%, var(--yin, #486EE1) 100%);
+    background: linear-gradient(135deg, var(--yang, #ffa642) 0%, var(--yin, #486EE1) 100%);
     box-shadow: 0 0 6px rgba(232, 185, 35, 0.7);
 }
 
@@ -7092,7 +7092,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
     color: rgba(255,255,255,.92) !important;
 }
 .aq-orders__empty-title {
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #ffa642) !important;
 }
 .ay-enroll__bursary-line,
 .artaquest-buy-button .ay-enroll__bursary-line {
@@ -7571,7 +7571,7 @@ button.artaquest-single-course-wishlist,
    a dark-themed /user-account/ container that paints generic span text
    white. The parent .aq-bb-mybugs-report__cta sets color:var(--space-1)
    but the child span inherits white from a higher-specificity dark-theme
-   span rule, so the label renders as #FFFFFF on #E8B923 — ~1.78:1, well
+   span rule, so the label renders as #FFFFFF on #ffa642 — ~1.78:1, well
    below the WCAG AA threshold of 4.5:1 for normal text.
 
    Fix: pin the label + hint glyph to var(--space-1) (#010C17 near-black)

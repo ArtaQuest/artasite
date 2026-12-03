@@ -562,7 +562,7 @@ final class Tickets {
 			. '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
 			. 'background:#010C17;color:#fff;font:16px/1.6 -apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif">'
 			. '<div style="max-width:30rem;padding:2rem;text-align:center">'
-			. '<div style="font-size:1.6rem;font-weight:700;color:#E8B923;margin-bottom:.5rem">' . $h . '</div>'
+			. '<div style="font-size:1.6rem;font-weight:700;color:#ffa642;margin-bottom:.5rem">' . $h . '</div>'
 			. '<p style="color:#cdd7e3">' . $d . '</p>'
 			. '<p style="margin-top:1.5rem"><a href="' . $home . '" style="color:#2352E8;text-decoration:none">← Back to ArtaQuest</a></p>'
 			. '</div></body></html>';

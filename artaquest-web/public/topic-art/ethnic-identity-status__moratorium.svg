@@ -11,9 +11,9 @@
     <line x1="40" y1="40" x2="18" y2="26"/>
   </g>
   <!-- open questions at the reach of the search -->
-  <circle cx="40" cy="13" r="2.5" fill="var(--ico-gold,#E8B923)"/>
-  <circle cx="65" cy="48" r="2.1" fill="var(--ico-gold,#E8B923)"/>
-  <circle cx="27" cy="64" r="2.1" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="40" cy="13" r="2.5" fill="var(--ico-gold,#ffa642)"/>
+  <circle cx="65" cy="48" r="2.1" fill="var(--ico-gold,#ffa642)"/>
+  <circle cx="27" cy="64" r="2.1" fill="var(--ico-gold,#ffa642)"/>
   <!-- the centre still open: explored, not yet settled -->
-  <circle cx="40" cy="40" r="7.5" fill="var(--ico-ink,#06121E)" stroke="var(--ico-gold,#E8B923)" stroke-width="2"/>
+  <circle cx="40" cy="40" r="7.5" fill="var(--ico-ink,#06121E)" stroke="var(--ico-gold,#ffa642)" stroke-width="2"/>
 </svg>

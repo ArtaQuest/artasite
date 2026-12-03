@@ -10,5 +10,5 @@
     <line x1="40" y1="40" x2="59" y2="21"/>
     <line x1="40" y1="40" x2="21" y2="59"/>
   </g>
-  <circle cx="40" cy="40" r="9" fill="#E8B923"/>
+  <circle cx="40" cy="40" r="9" fill="#ffa642"/>
 </svg>

@@ -42,7 +42,7 @@ export default function Terminal({ onClose }: { onClose?: () => void }) {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
           // The brand's two colours, and nothing else invented: gold for what the machine says, the
           // page's own space tone behind it.
-          theme: { background: "#06121E", foreground: "#E6EDF5", cursor: "#E8B923", selectionBackground: "#1746DC" },
+          theme: { background: "#06121E", foreground: "#E6EDF5", cursor: "#ffa642", selectionBackground: "#42a6ff" },
           scrollback: 5000,
         });
         const fit = new FitAddon();

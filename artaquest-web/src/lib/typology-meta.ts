@@ -129,7 +129,7 @@ export const FIELDS = CATEGORY_DEFAULTS.map((g) => ({ key: g.key, label: AQ_LABE
  * in the UI (the date engine in astro.ts reads the sky under the hood). ⚠ STORAGE: the `sign` column holds
  * the STYLE key (HOW), the `planet` column holds the MOTIVATION key (WHY) — column names kept (note the SWAP
  * from the prior model). Keys mirror Topics::SIGNS (styles) / PLANETS (motivations) exactly. UI colour:
- * HOW renders BLUE (yin #2352E8), WHY renders GOLD (yang #E8B923), WHAT neutral ink. */
+ * HOW renders BLUE (yin #2352E8), WHY renders GOLD (yang #ffa642), WHAT neutral ink. */
 export const ASTRO_AXIS_MEANING = { house: "what", sign: "how" } as const; // WHY retired as a content tag (2026-06-24)
 // Contrast/theme-aware brand-ink tokens (set by applyContrast per theme): blue=how (yin) brightens to a
 // readable #9CB6FF on dark / canonical #2352E8 on light; gold=why (yang) reads on dark / deep amber on

@@ -2,7 +2,7 @@
 """Generate the paper's two figures from the open data (run after make_data.py):
      • seasonality2_fig1.png — a representative field: observed weekly interest + the 14-parameter Huber fit
      • seasonality2_fig2.png — the distribution of best-fit signs across the N fields
-Brand colours only (gold #E8B923, blue #2352E8). Writes PNGs next to this file and into ../paper/.
+Brand colours only (gold #ffa642, blue #2352E8). Writes PNGs next to this file and into ../paper/.
 
   python3 journal/seasonality2/code/make_figs.py
 """
@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import reproduce as R   # reuse the exact model
 
-GOLD, BLUE, INK = "#E8B923", "#2352E8", "#0C1E32"
+GOLD, BLUE, INK = "#ffa642", "#2352E8", "#0C1E32"
 HERE = os.path.dirname(__file__)
 PAPER = os.path.join(HERE, "..", "paper")
 

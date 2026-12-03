@@ -2,5 +2,5 @@
   <circle cx="40" cy="40" r="38" fill="#06121E"/>
   <circle cx="40" cy="40" r="36.5" stroke="#0C1E32" stroke-width="3"/>
   <circle cx="40" cy="40" r="19" stroke="#2352E8" stroke-width="3"/>
-  <path d="M35 30 L53 40 L35 50 Z" fill="#E8B923"/>
+  <path d="M35 30 L53 40 L35 50 Z" fill="#ffa642"/>
 </svg>

@@ -2,5 +2,5 @@
   <circle cx="40" cy="40" r="40" fill="#06121E"/>
   <rect x="20" y="47" width="10" height="13" rx="1.6" fill="#2352E8"/>
   <rect x="35" y="35" width="10" height="25" rx="1.6" fill="#2352E8"/>
-  <rect x="50" y="21" width="10" height="39" rx="1.6" fill="#E8B923"/>
+  <rect x="50" y="21" width="10" height="39" rx="1.6" fill="#ffa642"/>
 </svg>

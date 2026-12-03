@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 # One mid-grey ink for every annotation so both dark and light themes read it (ArtaContrast).
-GREY, GOLD, BLUE = "#808080", "#E8B923", "#1746DC"
+GREY, GOLD, BLUE = "#808080", "#ffa642", "#42a6ff"
 plt.rcParams.update({"text.color": GREY, "axes.edgecolor": GREY, "axes.labelcolor": GREY,
                      "xtick.color": GREY, "ytick.color": GREY, "grid.color": GREY,
                      "figure.dpi": 110, "figure.facecolor": (0, 0, 0, 0),

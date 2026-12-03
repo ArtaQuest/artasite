@@ -102,7 +102,7 @@ export function WorldMap({ data, selected, onToggle }: {
       }}
       strokeFor={(d) => {
         const isSel = !!d && (allMode || sel.has(d.code));
-        return { stroke: isSel ? "#4A72FF" : "var(--color-space-1)", width: isSel ? 1.2 : 0.4 };
+        return { stroke: isSel ? "#7ac2ff" : "var(--color-space-1)", width: isSel ? 1.2 : 0.4 };
       }}
       countryLabel={(d) => `${d.label}: ${d.pct}% , ${formatCoins(d.amount)}`}
       onSelect={onToggle ? (d) => onToggle(d.code) : undefined}

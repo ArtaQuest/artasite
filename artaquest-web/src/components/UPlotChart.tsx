@@ -14,8 +14,8 @@ const tok = (name: string, fallback: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim()) || fallback;
 
 export const theme = () => ({
-  gold: tok("--color-yang", "#E8B923"),
-  blue: tok("--color-yin-ink", "#9cb6ff"),   // brand blue as UI/data ink — same token as text/links, so charts + SignBars match the rest of the UI (yin-ink = #9cb6ff dark / #1746dc light). NOT yin-light (#4a72ff), which clashed.
+  gold: tok("--color-yang", "#ffa642"),
+  blue: tok("--color-yin-ink", "#9cb6ff"),   // brand blue as UI/data ink — same token as text/links, so charts + SignBars match the rest of the UI (yin-ink = #9cb6ff dark / #42a6ff light). NOT yin-light (#7ac2ff), which clashed.
   ink: tok("--color-ink", "#e8eef5"),
   mute: tok("--color-ink-3", "#7d93ac"),
   line: tok("--color-line", "#22364a"),

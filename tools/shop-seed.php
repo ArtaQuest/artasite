@@ -19,7 +19,7 @@ $rows = [
 	[
 		'kind' => 'merch', 'slug' => 'artaquest-mug',
 		'title' => 'ArtaMug',
-		'summary' => 'The brand equation on a ceramic mug: the gold A through the blue ring, and the two colours that complete to light — #E8B923 + #1746DC = #FFFFFF. Dark-space glaze, printed full-wrap, dishwasher safe. The print-ready wrap file is openly downloadable at https://artaquest.com/wp-content/uploads/shop/artamug-wrap-v1.svg if you would rather print your own.',
+		'summary' => 'The brand equation on a ceramic mug: the gold A through the blue ring, and the two colours that complete to light — #ffa642 + #42a6ff = #FFFFFF. Dark-space glaze, printed full-wrap, dishwasher safe. The print-ready wrap file is openly downloadable at https://artaquest.com/wp-content/uploads/shop/artamug-wrap-v1.svg if you would rather print your own.',
 		'image' => 'https://artaquest.com/wp-content/uploads/shop/artamug-v1.svg',
 		'price_coins' => 85, 'weight_g' => 380, 'stock' => -1,
 	],

@@ -2,8 +2,8 @@
   
   
   <!-- the lone individual: one bounded gold self -->
-  <circle cx="22" cy="40" r="13" fill="none" stroke="var(--ico-gold,#E8B923)" stroke-width="1.6" stroke-opacity="0.5"/>
-  <circle cx="22" cy="40" r="6.5" fill="var(--ico-gold,#E8B923)"/>
+  <circle cx="22" cy="40" r="13" fill="none" stroke="var(--ico-gold,#ffa642)" stroke-width="1.6" stroke-opacity="0.5"/>
+  <circle cx="22" cy="40" r="6.5" fill="var(--ico-gold,#ffa642)"/>
   <!-- the bonded collective: a connected blue group -->
   <g stroke="#2352E8" stroke-width="1.6" stroke-linejoin="round" fill="none">
     <polygon points="56,28 66,40 56,52 46,40"/>
