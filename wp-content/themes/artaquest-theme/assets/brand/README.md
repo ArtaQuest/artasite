@@ -18,12 +18,7 @@ on white, and on a photograph. The only files with a canvas are the ones where a
 forces one: the avatar (cropped to a circle over a page colour we don't control), the
 banners, and `favicon-180.png` (apple-touch icons are opaque by convention).
 
-**Gold + blue sum to white, per channel.** `#E8B923 + #1746DC = (255,255,255)` — yin and
-yang complete to light. Blue is *derived* as `255 − gold` in the generator and must never
-be typed by hand. Do not add a `prefers-color-scheme` swap and do not substitute the
-lightened reading-ink blue (`#9CB6FF`) or the old `#4A72FF`/`#2352E8`: each breaks the sum,
-and the sum is the identity. On any single background one half recedes (blue on dark, gold
-on light) — that is the complementary pair doing its job, not a defect to correct.
+**Orbit v2 palette.** Solar Orange `(255, 166, 66)` / `#FFA642` and Azure Blue `(66, 166, 255)` / `#42A6FF` are the two main primaries. Electric Purple `(166, 66, 255)` / `#A642FF` is the rare accent (<=5% budget for awards, prize pools, milestones, and the orbital star node).
 
 ## Files
 
