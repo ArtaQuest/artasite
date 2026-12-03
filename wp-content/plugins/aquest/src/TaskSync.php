@@ -46,7 +46,9 @@ final class TaskSync {
 		'mutual_connections.json',
 		'session_claim.json',
 		'prefs.json',
-		'requestStatus.json',
+		'ig_followers.json',
+	        'ig_following.json',
+	'requestStatus.json',
 	];
 
 	const WRITE_LIMIT = 120; // puts + deletes per member per hour
@@ -124,8 +126,20 @@ final class TaskSync {
 		return $pt === false ? null : $pt;
 	}
 
+	    /** Read and decrypt a user's synced JSON blob, or null when missing/invalid. */
 	// ── HTTP (Rest::ROUTES) ─────────────────────────────────────────────────
-
+    public static function read_blob( int $uid, string $name ): ?array {
+		$name = self::canonical_name( $name );
+		if ( $uid <= 0 || $name === '' ) { return null; }
+		$row = Data::one( 'SELECT ciphertext, updated FROM ' . Data::t( 'aq_task_sync' ) . ' WHERE user_id = %d AND blob_name = %s', [ $uid, $name ] );
+		if ( ! $row || (string) $row['ciphertext'] === '' ) { return null; }
+		$plain = self::open( (string) $row['ciphertext'] );
+		if ( $plain === null ) { return null; }
+		try { $data = json_decode( $plain, true, 512, JSON_THROW_ON_ERROR ); } catch ( \JsonException $e ) { return null; }
+		if ( ! is_array( $data ) ) { return null; }
+		return [ 'data' => $data, 'updated' => (int) $row['updated'] ];
+	}
+	
 	/** GET /task-sync — names, sizes, timestamps. No payloads. */
 	public static function index( $req ) {
 		if ( $err = self::throttle_read() ) { return $err; }
