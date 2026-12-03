@@ -679,7 +679,8 @@ elseif ( in_array( $fo, [ 'pending', 'following', 'mutual', 'follows_you' ], tru
 	/** ?sort= (1.25.20, Arash 2026-10-29): the DEFAULT is estimated GPA high to low with people who have none last; the id tie-break keeps
 	 *  the cursor (an offset) stable. 'class' is the previous order. */
 	const ORDERS = [
-		'gpa_desc' => '(gpa IS NULL) ASC, gpa DESC, grad_year DESC, department ASC, full_name ASC, id ASC',
+		'year_gpa_desc' => 'grad_year DESC, (gpa IS NULL) ASC, gpa DESC, full_name ASC, id ASC',
+			'gpa_desc' => '(gpa IS NULL) ASC, gpa DESC, grad_year DESC, department ASC, full_name ASC, id ASC',
 		'gpa_asc'  => '(gpa IS NULL) ASC, gpa ASC, grad_year DESC, department ASC, full_name ASC, id ASC',
 		'class'    => self::ORDER,
 		'name'     => 'full_name ASC, grad_year DESC, department ASC, id ASC',
@@ -708,7 +709,7 @@ elseif ( in_array( $fo, [ 'pending', 'following', 'mutual', 'follows_you' ], tru
 			&& in_array( $s, [ 'followers_total_desc', 'followers_max_desc', 'following_total_desc', 'follow_ratio_desc', 'gpa_follow_score_desc' ], true ) ) {
 			return self::platform_order( $pf, $s );
 		}
-		return self::ORDERS[ $s ] ?? self::ORDERS['gpa_desc'];
+		return self::ORDERS[ $s ] ?? self::ORDERS['year_gpa_desc'];
 	}
 
 	/** ORDER BY for the selected platform's own counts (JSON paths; $pf is a sanitised key). */
@@ -762,7 +763,7 @@ return $out;
 		$t = self::t(); $out = [];
 		foreach ( [ 'grad_year' => 'years', 'department' => 'departments', 'country' => 'countries' ] as $col => $key ) {
 			$out[ $key ] = array_map( function ( $r ) use ( $col ) { return [ 'value' => $col === 'grad_year' ? (int) $r['v'] : $r['v'], 'n' => (int) $r['n'] ]; },
-				(array) $wpdb->get_results( "SELECT {$col} AS v, COUNT(*) AS n FROM {$t} WHERE {$col} <> '' AND {$col} IS NOT NULL AND gpa IS NOT NULL GROUP BY {$col} ORDER BY {$col}" . ( $col === 'grad_year' ? ' DESC' : '' ) . " LIMIT " . self::FACET_MAX, ARRAY_A ) );
+				(array) $wpdb->get_results( "SELECT {$col} AS v, COUNT(*) AS n FROM {$t} WHERE {$col} <> '' AND {$col} IS NOT NULL GROUP BY {$col} ORDER BY {$col}" . ( $col === 'grad_year' ? ' DESC' : '' ) . " LIMIT " . self::FACET_MAX, ARRAY_A ) );
 		}
 		$out['platforms'] = [];
 		$seen = [];
