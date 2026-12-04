@@ -1,0 +1,63 @@
+name: Apply Orbit v2 Brand
+on:
+  push:
+    branches: [orbit-v2-universal-brand]
+permissions:
+  contents: write
+jobs:
+  rebrand:
+    if: "!contains(github.event.head_commit.message, 'Refactor ArtaQuest brand')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Universal Orbit v2 sweep & brand-kit regeneration
+        run: |
+          python3 -m pip install --quiet pillow cairosvg || python3 -m pip install --quiet pillow
+          python3 - << 'PY'
+          from pathlib import Path
+
+          REPLACEMENTS = [
+              ("#e8b923", "#ffa642"), ("#E8B923", "#FFA642"),
+              ("232, 185, 35", "255, 166, 66"), ("232,185,35", "255,166,66"),
+              ("#f5d060", "#ffc27a"), ("#F5D060", "#FFC27A"),
+              ("#c49b1a", "#d9801f"), ("#C49B1A", "#D9801F"),
+              ("#8a6300", "#7a4400"), ("#8A6300", "#7A4400"),
+              ("#1746dc", "#42a6ff"), ("#1746DC", "#42A6FF"),
+              ("23, 70, 220", "66, 166, 255"), ("23,70,220", "66,166,255"),
+              ("#4a72ff", "#7ac2ff"), ("#4A72FF", "#7AC2FF"),
+              ("#1a3db5", "#1f7ed9"), ("#1A3DB5", "#1F7ED9"),
+              ("#587ae6", "#6eb9ff"), ("#587AE6", "#6EB9FF"),
+              ("#2352e8", "#004e99"), ("#2352E8", "#004E99"),
+          ]
+
+          roots = [Path("artaquest-web"), Path("wp-content/themes/artaquest-theme"), Path("wp-content/plugins/aquest")]
+          exts = {".css", ".ts", ".tsx", ".js", ".jsx", ".php", ".py", ".md", ".html", ".json", ".svg"}
+          changed = 0
+          for root in roots:
+              if not root.exists():
+                  continue
+              for p in root.rglob("*"):
+                  if "node_modules" in p.parts or "dist" in p.parts:
+                      continue
+                  if p.suffix.lower() in exts and p.is_file():
+                      txt = p.read_text(encoding="utf-8", errors="ignore")
+                      new_txt = txt
+                      for old, new in REPLACEMENTS:
+                          new_txt = new_txt.replace(old, new)
+                      if new_txt != txt:
+                          p.write_text(new_txt, encoding="utf-8")
+                          changed += 1
+          print(f"Updated {changed} files")
+          PY
+          python3 wp-content/themes/artaquest-theme/tools/brand-kit.py
+          cp wp-content/themes/artaquest-theme/assets/favicon.svg artaquest-web/public/favicon.svg
+          git config user.name "artafather"
+          git config user.email "artafather@users.noreply.github.com"
+          git add artaquest-web wp-content
+          git diff --cached --quiet || git commit -m "Refactor ArtaQuest brand universally to Orbit v2 palette"
+          git push origin HEAD:orbit-v2-universal-brand
