@@ -99,10 +99,12 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
   const [followedAt, setFollowedAt] = useState<string | null>(a.followed_at ?? a.follows?.[platform] ?? null); const [followStatus, setFollowStatus] = useState<string | undefined>(a.follow_status); const [followAttempts, setFollowAttempts] = useState<number>(a.follow_attempts ?? 0); const [pendingUntil, setPendingUntil] = useState<string | null>(a.pending_until ?? null);
   const [fBusy, setFBusy] = useState(false);
   const [fMsg, setFMsg] = useState("");
-  const url = (() => { const u = pr?.url; try { return u && /^https?:$/.test(new URL(u).protocol) ? u : undefined; } catch { return undefined; } })();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+    const url = (() => { const u = pr?.url; try { return u && /^https?:$/.test(new URL(u).protocol) ? u : undefined; } catch { return undefined; } })();
   const isLi = platform === "linkedin";
   const toggleFollow = (e: ReactMouseEvent<HTMLElement>) => {
     e.preventDefault();
+    setNowMs(Date.now());
     const follow = !followedAt;
     if (follow && url) {
       const x = window.scrollX, y = window.scrollY;
@@ -144,7 +146,7 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
     { label: "Score", value: score, hot: true, title: gpaFollowScoreLabel(a.gpa_follow_score, a.gpa_follow_score_inf) ? `Est. GPA × following/followers on ${platformLabel(platform)}: ${gpaFollowScoreLabel(a.gpa_follow_score, a.gpa_follow_score_inf)}` : "Est. GPA × following/followers. Blank if any of the three is missing." },
   ];
   const showConn = isLi && !!c.connections; 
-  const pendingMs = pendingUntil ? Date.parse(pendingUntil.includes("T") ? pendingUntil : `${pendingUntil.replace(" ", "T")}Z`) : NaN; const pendingDays = Number.isFinite(pendingMs) ? Math.max(0, Math.ceil((pendingMs - Date.now()) / 86_400_000)) : null; const statusPill: { label: string; cls: string; title?: string } | null = platform === "instagram" && followStatus && followStatus !== "not_followed" ? followStatus === "pending" ? { label: `Pending${followAttempts > 1 ? ` #${followAttempts}` : ""}${pendingDays !== null ? ` · ${pendingDays}d` : ""}`, cls: "bg-amber-500/15 text-amber-400", title: `Pending confirmation from IG export (auto-confirmed within 24h if matched; expires${pendingDays !== null ? ` in ${pendingDays}d` : ""}${pendingUntil ? ` on ${istanbulTime(pendingUntil) || pendingUntil}` : ""}).` } : followStatus === "mutual" ? { label: "Mutual", cls: "bg-emerald-500/15 text-emerald-400" } : followStatus === "following" ? { label: "Following", cls: "bg-yang/15 text-yang" } : followStatus === "follows_you" ? { label: "Follows you", cls: "bg-sky-500/15 text-sky-400" } : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null;
+  const pendingMs = pendingUntil ? Date.parse(pendingUntil.includes("T") ? pendingUntil : `${pendingUntil.replace(" ", "T")}Z`) : NaN; const pendingDays = Number.isFinite(pendingMs) ? Math.max(0, Math.ceil((pendingMs - nowMs) / 86_400_000)) : null; const statusPill: { label: string; cls: string; title?: string } | null = platform === "instagram" && followStatus && followStatus !== "not_followed" ? followStatus === "pending" ? { label: `Pending${followAttempts > 1 ? ` #${followAttempts}` : ""}${pendingDays !== null ? ` · ${pendingDays}d` : ""}`, cls: "bg-amber-500/15 text-amber-400", title: `Pending confirmation from IG export (auto-confirmed within 24h if matched; expires${pendingDays !== null ? ` in ${pendingDays}d` : ""}${pendingUntil ? ` on ${istanbulTime(pendingUntil) || pendingUntil}` : ""}).` } : followStatus === "mutual" ? { label: "Mutual", cls: "bg-emerald-500/15 text-emerald-400" } : followStatus === "following" ? { label: "Following", cls: "bg-yang/15 text-yang" } : followStatus === "follows_you" ? { label: "Follows you", cls: "bg-sky-500/15 text-sky-400" } : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null;
   return (
     <li className="min-w-0 overflow-hidden rounded-card border border-line bg-space-2 shadow-card [contain-intrinsic-size:auto_280px] [content-visibility:auto]">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={panelId} aria-label={`${a.full_name}: ${open ? "hide" : "show"} details`}
