@@ -96,13 +96,15 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
   const [open, setOpen] = useState(false);
   const pr = a.profiles[platform];
   const emails = alumniEmails(a);
-  const [followedAt, setFollowedAt] = useState<string | null>(a.followed_at ?? a.follows?.[platform] ?? null);
+  const [followedAt, setFollowedAt] = useState<string | null>(a.followed_at ?? a.follows?.[platform] ?? null); const [followStatus, setFollowStatus] = useState<string | undefined>(a.follow_status); const [followAttempts, setFollowAttempts] = useState<number>(a.follow_attempts ?? 0); const [pendingUntil, setPendingUntil] = useState<string | null>(a.pending_until ?? null);
   const [fBusy, setFBusy] = useState(false);
   const [fMsg, setFMsg] = useState("");
-  const url = (() => { const u = pr?.url; try { return u && /^https?:$/.test(new URL(u).protocol) ? u : undefined; } catch { return undefined; } })();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+    const url = (() => { const u = pr?.url; try { return u && /^https?:$/.test(new URL(u).protocol) ? u : undefined; } catch { return undefined; } })();
   const isLi = platform === "linkedin";
   const toggleFollow = (e: ReactMouseEvent<HTMLElement>) => {
     e.preventDefault();
+    setNowMs(Date.now());
     const follow = !followedAt;
     if (follow && url) {
       const x = window.scrollX, y = window.scrollY;
@@ -112,9 +114,9 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
       const bg = e.metaKey || e.ctrlKey;
       setFMsg(bg ? "" : "Tip: ⌘/Ctrl-click Follow to open the profile behind this page.");
     } else setFMsg("");
-    const prev = followedAt;
-    setFollowedAt(follow ? new Date().toISOString().slice(0, 19).replace("T", " ") : null); setFBusy(true);
-    AlumniApi.follow(a.id, follow, platform).then((r) => setFollowedAt(r.followed_at)).catch(() => { setFollowedAt(prev); setFMsg(`Couldn't save ${platformLabel(platform)} follow state.`); }).finally(() => setFBusy(false));
+    const prev = followedAt; const prevStatus = followStatus; const prevAttempts = followAttempts; const prevPendingUntil = pendingUntil;
+    setFollowedAt(follow ? new Date().toISOString().slice(0, 19).replace("T", " ") : null); if (platform === "instagram") { setFollowStatus(follow ? "pending" : "not_followed"); if (!follow) setPendingUntil(null); } setFBusy(true);
+    AlumniApi.follow(a.id, follow, platform).then((r) => { setFollowedAt(r.followed_at); if (r.follow_status !== undefined) setFollowStatus(r.follow_status); if (r.follow_attempts !== undefined) setFollowAttempts(r.follow_attempts); if (r.pending_until !== undefined) setPendingUntil(r.pending_until); }).catch(() => { setFollowedAt(prev); setFollowStatus(prevStatus); setFollowAttempts(prevAttempts); setPendingUntil(prevPendingUntil); setFMsg(`Couldn't save ${platformLabel(platform)} follow state.`); }).finally(() => setFBusy(false));
   };
   const toQueue = async () => {
     setBusy(true); setMsg("");
@@ -126,7 +128,7 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
   };
   const followTitle = followedAt
     ? `Followed on ${platformLabel(platform)} ${istanbulTime(followedAt) || followedAt} — click to mark as not followed`
-    : url ? `Open the ${platformLabel(platform)} profile in a new tab` : `Mark as followed on ${platformLabel(platform)}`;
+    : `${url ? `Open the ${platformLabel(platform)} profile in a new tab` : `Mark as followed on ${platformLabel(platform)}`}${platform === "instagram" && followAttempts > 0 ? ` (retry #${followAttempts + 1} – ${2 ** followAttempts}w backoff window)` : ""}`;
   const gpa = gpaLabel(a.gpa);
   const headline = cleanHeadline(a.full_name, a.headline, a.employer);
   const location = (a.location || "").trim() || [a.city, a.country].filter(Boolean).join(", ");
@@ -144,7 +146,7 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
     { label: "Score", value: score, hot: true, title: gpaFollowScoreLabel(a.gpa_follow_score, a.gpa_follow_score_inf) ? `Est. GPA × following/followers on ${platformLabel(platform)}: ${gpaFollowScoreLabel(a.gpa_follow_score, a.gpa_follow_score_inf)}` : "Est. GPA × following/followers. Blank if any of the three is missing." },
   ];
   const showConn = isLi && !!c.connections; 
-  const followStatus = (a as Alumnus & { follow_status?: string }).follow_status; const statusPill = platform === "instagram" && followStatus && followStatus !== "not_followed" ? followStatus === "pending" ? { label: "Pending", cls: "bg-amber-500/15 text-amber-400" } : followStatus === "mutual" ? { label: "Mutual", cls: "bg-emerald-500/15 text-emerald-400" } : followStatus === "following" ? { label: "Following", cls: "bg-yang/15 text-yang" } : followStatus === "follows_you" ? { label: "Follows you", cls: "bg-sky-500/15 text-sky-400" } : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null;
+  const pendingMs = pendingUntil ? Date.parse(pendingUntil.includes("T") ? pendingUntil : `${pendingUntil.replace(" ", "T")}Z`) : NaN; const pendingDays = Number.isFinite(pendingMs) ? Math.max(0, Math.ceil((pendingMs - nowMs) / 86_400_000)) : null; const statusPill: { label: string; cls: string; title?: string } | null = platform === "instagram" && followStatus && followStatus !== "not_followed" ? followStatus === "pending" ? { label: `Pending${followAttempts > 1 ? ` #${followAttempts}` : ""}${pendingDays !== null ? ` · ${pendingDays}d` : ""}`, cls: "bg-amber-500/15 text-amber-400", title: `Pending confirmation from IG export (auto-confirmed within 24h if matched; expires${pendingDays !== null ? ` in ${pendingDays}d` : ""}${pendingUntil ? ` on ${istanbulTime(pendingUntil) || pendingUntil}` : ""}).` } : followStatus === "mutual" ? { label: "Mutual", cls: "bg-emerald-500/15 text-emerald-400" } : followStatus === "following" ? { label: "Following", cls: "bg-yang/15 text-yang" } : followStatus === "follows_you" ? { label: "Follows you", cls: "bg-sky-500/15 text-sky-400" } : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null : followedAt ? { label: "Followed", cls: "bg-yang/15 text-yang" } : null;
   return (
     <li className="min-w-0 overflow-hidden rounded-card border border-line bg-space-2 shadow-card [contain-intrinsic-size:auto_280px] [content-visibility:auto]">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={panelId} aria-label={`${a.full_name}: ${open ? "hide" : "show"} details`}
@@ -153,7 +155,7 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
           <span className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-[16px] font-semibold leading-tight 
               text-ink">{a.full_name}</span>
-            {statusPill && <span className={cx("rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide", statusPill.cls)}>{statusPill.label}</span>}
+            {statusPill && <span title={statusPill.title} className={cx("rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide", statusPill.cls)}>{statusPill.label}</span>}
           </span>
           <span className="mt-0.5 block text-[13px] text-ink-3">{a.department}{a.department && a.grad_year ? " · " : ""}{a.grad_year ? `Class of ${a.grad_year}` : ""}</span>
           {headline && <span className="mt-0.5 line-clamp-1 break-words text-[13px] text-ink-2">{headline}</span>}
@@ -303,7 +305,7 @@ const INPUT = "h-11 w-full rounded-lg border border-line bg-space-1 px-3 text-[1
 const SELECT = "h-11 w-full min-w-0 rounded-lg border border-line bg-space-1 px-2 text-[13px] sm:px-3 sm:text-[14px] text-ink sm:h-10 " + FOCUS;
 const SORT_GROUPS: { group: string; options: { value: AlumniSort; label: string }[] }[] = [
   { group: "Academic", options: [
-    { value: "gpa_desc", label: "Est. GPA: high to low" },
+    { value: "year_gpa_desc", label: "Newest first, highest GPA" }, { value: "gpa_desc", label: "Est. GPA: high to low" },
     { value: "gpa_asc", label: "Est. GPA: low to high" },
     { value: "class", label: "Class: newest first" },
     { value: "name", label: "Name A–Z" },
@@ -393,7 +395,7 @@ function AlumniSearch() {
     ...(f.followed ? [{ key: "fol", label: f.followed === "1" ? "Followed" : f.followed === "pending" ? "Pending" : f.followed === "following" ? "Following" : f.followed === "mutual" ? "Mutual" : f.followed === "follows_you" ? "Follows you" : "Not followed", clear: () => set("followed")("") }] : []),
     ...(f.with_no_gpa ? [{ key: "nogpa", label: "Incl. no GPA", clear: () => set("with_no_gpa")("") }] : []),
   ];
-  const sort = f.sort ?? "gpa_desc";
+  const sort = f.sort ?? "year_gpa_desc";
   const pfLabel = viewPf ? platformLabel(viewPf) : "a platform";
   return (
     <div className="flex min-w-0 flex-col gap-3">
