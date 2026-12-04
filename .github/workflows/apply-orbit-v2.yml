@@ -17,22 +17,22 @@ jobs:
           python-version: '3.12'
       - name: Universal Orbit v2 sweep & brand-kit regeneration
         run: |
-          python3 -m pip install --quiet pillow cairosvg || python3 -m pip install --quiet pillow
+          python3 -m pip install --quiet pillow fonttools cairosvg || python3 -m pip install --quiet pillow fonttools
           python3 - << 'PY'
           from pathlib import Path
 
           REPLACEMENTS = [
               ("#e8b923", "#ffa642"), ("#E8B923", "#FFA642"),
               ("232, 185, 35", "255, 166, 66"), ("232,185,35", "255,166,66"),
-              ("#f5d060", "#ffc27a"), ("#F5D060", "#FFC27A"),
-              ("#c49b1a", "#d9801f"), ("#C49B1A", "#D9801F"),
-              ("#8a6300", "#7a4400"), ("#8A6300", "#7A4400"),
+              ("#f5d060", "#ffa642"), ("#F5D060", "#FFA642"),
+              ("#c49b1a", "#ffa642"), ("#C49B1A", "#FFA642"),
+              ("#8a6300", "#ffa642"), ("#8A6300", "#FFA642"),
               ("#1746dc", "#42a6ff"), ("#1746DC", "#42A6FF"),
               ("23, 70, 220", "66, 166, 255"), ("23,70,220", "66,166,255"),
-              ("#4a72ff", "#7ac2ff"), ("#4A72FF", "#7AC2FF"),
-              ("#1a3db5", "#1f7ed9"), ("#1A3DB5", "#1F7ED9"),
-              ("#587ae6", "#6eb9ff"), ("#587AE6", "#6EB9FF"),
-              ("#2352e8", "#004e99"), ("#2352E8", "#004E99"),
+              ("#4a72ff", "#42a6ff"), ("#4A72FF", "#42A6FF"),
+              ("#1a3db5", "#42a6ff"), ("#1A3DB5", "#42A6FF"),
+              ("#587ae6", "#42a6ff"), ("#587AE6", "#42A6FF"),
+              ("#2352e8", "#42a6ff"), ("#2352E8", "#42A6FF"),
           ]
 
           roots = [Path("artaquest-web"), Path("wp-content/themes/artaquest-theme"), Path("wp-content/plugins/aquest")]
