@@ -292,7 +292,7 @@ final class AlumniSearch {
 			$out['gpa_follow_score_inf'] = ( $gpa !== null && ! empty( $tally['follow_ratio_inf'] ) );
 			$out['view_platform'] = self::$view_pf;
 		}
-$out['follow_status'] = self::$view_pf === 'instagram' ? self::ig_follow_status( is_array( $p ) && isset( $p['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $p['instagram']['url'] ) ) : '', $out['followed_at'] ) : ( $out['followed_at'] ? 'followed' : 'not_followed' );
+$attempts = self::$view_pf !== '' ? self::follow_attempts_for( (int) $r['id'], self::$view_pf ) : 0; $out['follow_attempts'] = $attempts; $out['pending_until'] = null; if ( self::$view_pf === 'instagram' ) { $ig = self::ig_follow_state( is_array( $p ) && isset( $p['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $p['instagram']['url'] ) ) : '', $out['followed_at'], $attempts ); $out['followed_at'] = $ig['followed_at']; $out['follow_status'] = $ig['status']; $out['pending_until'] = $ig['pending_until']; } else { $out['follow_status'] = $out['followed_at'] ? 'followed' : 'not_followed'; }
 		return $out;
 	}
 
@@ -303,15 +303,16 @@ private static $ig_following = null;
 private static $ig_sync = null;
 private static function reset_ig_sync() { self::$ig_followers = null; self::$ig_following = null; self::$ig_sync = null; }
 private static function parse_ig_blob( $blob ) { if ( ! is_array( $blob ) || ! array_key_exists( 'data', $blob ) || ! is_array( $blob['data'] ) ) { return null; } $d = $blob['data']; $raw = isset( $d['handles'] ) && is_array( $d['handles'] ) ? $d['handles'] : ( ! isset( $d['handles'] ) && ! isset( $d['at'] ) && ! isset( $d['complete'] ) ? $d : [] ); $set = []; foreach ( $raw as $h ) { if ( is_string( $h ) && ( $h = strtolower( trim( ltrim( $h, '@' ) ) ) ) !== '' ) { $set[ $h ] = true; } } $ts = 0; foreach ( [ $d['at'] ?? null, $blob['updated'] ?? null ] as $cand ) { if ( $cand === null || $cand === '' ) { continue; } if ( is_numeric( $cand ) ) { $n = (float) $cand; if ( $n > 0 ) { $ts = $n > 1e12 ? (int) floor( $n / 1000 ) : (int) $n; break; } } elseif ( is_string( $cand ) ) { $p = strtotime( $cand ); if ( $p !== false && $p > 0 ) { $ts = (int) $p; break; } } } $at = $ts > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $ts ) : null; return [ 'set' => $set, 'at' => $at, 'updated' => $ts, 'count' => count( $set ) ]; }
-private static function load_ig_sync() { $uid = Rest::uid(); $f = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_followers.json' ) ) : null; $g = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_following.json' ) ) : null; self::$ig_followers = $f ? $f['set'] : null; self::$ig_following = $g ? $g['set'] : null; $now = time(); $stale = ! $f || ! $g || ( $now - $f['updated'] > DAY_IN_SECONDS ) || ( $now - $g['updated'] > DAY_IN_SECONDS ); self::$ig_sync = [ 'followers_at' => $f ? $f['at'] : null, 'following_at' => $g ? $g['at'] : null, 'followers_count' => $f ? $f['count'] : 0, 'following_count' => $g ? $g['count'] : 0, 'stale' => $stale ]; }
-private static function ig_follow_status( $handle, $followed_at ) { $has_sync = self::$ig_followers !== null || self::$ig_following !== null; $in_f = $handle !== '' && self::$ig_followers !== null && isset( self::$ig_followers[ $handle ] ); $in_g = $handle !== '' && self::$ig_following !== null && isset( self::$ig_following[ $handle ] ); $has_fa = ! empty( $followed_at ); if ( $in_f && ( $in_g || $has_fa ) ) { return 'mutual'; } if ( $in_f ) { return 'follows_you'; } if ( $in_g ) { return 'following'; } if ( $has_fa && $has_sync ) { return 'pending'; } if ( $has_fa ) { return 'followed'; } return 'not_followed'; }
+private static function load_ig_sync() { $uid = Rest::uid(); $f = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_followers.json' ) ) : null; $g = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_following.json' ) ) : null; self::$ig_followers = $f ? $f['set'] : null; self::$ig_followers_ts = $f ? (int) $f['updated'] : 0; self::$ig_following = $g ? $g['set'] : null; $now = time(); $stale = ! $f || ! $g || ( $now - $f['updated'] > DAY_IN_SECONDS ) || ( $now - $g['updated'] > DAY_IN_SECONDS ); self::$ig_sync = [ 'followers_at' => $f ? $f['at'] : null, 'following_at' => $g ? $g['at'] : null, 'followers_count' => $f ? $f['count'] : 0, 'following_count' => $g ? $g['count'] : 0, 'stale' => $stale ]; }
+private static function ig_follow_state( $handle, $followed_at, $attempts = 0 ) { $in_f = $handle !== '' && self::$ig_followers !== null && isset( self::$ig_followers[ $handle ] ); $in_g = $handle !== '' && self::$ig_following !== null && isset( self::$ig_following[ $handle ] ); $has_fa = ! empty( $followed_at ); if ( $has_fa ) { $fa_ts = self::parse_utc_ts( (string) $followed_at ); if ( $in_f && self::$ig_followers_ts > 0 && $fa_ts > 0 && ( self::$ig_followers_ts - $fa_ts ) >= DAY_IN_SECONDS ) { return [ 'status' => 'mutual', 'followed_at' => $followed_at, 'pending_until' => null ]; } $win = self::pending_window( $attempts ?: 1 ); $p_ts = $fa_ts > 0 ? ( $fa_ts + $win ) : 0; if ( $p_ts > 0 && time() < $p_ts ) { return [ 'status' => 'pending', 'followed_at' => $followed_at, 'pending_until' => gmdate( 'Y-m-d\TH:i:s\Z', $p_ts ) ]; } return [ 'status' => 'not_followed', 'followed_at' => null, 'pending_until' => null ]; } if ( $in_f ) { return [ 'status' => 'follows_you', 'followed_at' => null, 'pending_until' => null ]; } if ( $in_g ) { return [ 'status' => 'following', 'followed_at' => null, 'pending_until' => null ]; } return [ 'status' => 'not_followed', 'followed_at' => null, 'pending_until' => null ]; } private static function ig_follow_status( $handle, $followed_at, $attempts = 0 ) { return self::ig_follow_state( $handle, $followed_at, $attempts )['status']; }
 
 	// 1.25.12 Follow (Arash 2026-10-23): per admin user, in user meta (survives reloads and devices): {alumni id: followed_at UTC}.
 	// 1.25.37: that shared map is legacy. The live state is PF_FOLLOW_META: {alumni id: {platform: followed_at UTC}}.
 	const FOLLOW_META = 'aq_alumni_follows';
 	const PF_FOLLOW_META    = 'aq_alumni_pf_follows';
+	const PF_ATTEMPTS_META = 'aq_alumni_pf_attempts';
 	const PF_BACKFILL_FLAG  = 'aq_alumni_pf_follows_v1';
-	private static $pf_bf_done = [];
+	private static $pf_bf_done = []; private static $ig_followers_ts = 0; private static function pf_attempts( $uid = 0 ) { $uid = $uid ?: get_current_user_id(); if ( $uid <= 0 ) { return []; } $m = get_user_meta( $uid, self::PF_ATTEMPTS_META, true ); return is_array( $m ) ? $m : []; } private static function follow_attempts_for( $id, $pf ) { $m = self::pf_attempts()[ (int) $id ] ?? []; return ( is_array( $m ) && $pf !== '' && isset( $m[ $pf ] ) ) ? max( 0, (int) $m[ $pf ] ) : 0; } private static function pending_window( $attempts ) { return 7 * DAY_IN_SECONDS * ( 1 << min( max( (int) $attempts - 1, 0 ), 6 ) ); } private static function parse_utc_ts( $s ) { $s = trim( (string) $s ); if ( $s === '' ) { return 0; } $ts = preg_match( '/(Z|[+-]\d{2}:?\d{2}|UTC)$/i', $s ) ? strtotime( $s ) : strtotime( $s . ' UTC' ); return $ts ? (int) $ts : 0; }
 
 	/** The current user's legacy shared follows: [id => 'Y-m-d H:i:s' UTC]. Used only to migrate. */
 	private static function follows() {
@@ -605,10 +606,10 @@ private static function ig_follow_status( $handle, $followed_at ) { $has_sync = 
 			}
 		}
 		wp_cache_delete( $uid, 'user_meta' );
-		$map = self::pf_follows( $uid );
+		$map = self::pf_follows( $uid ); $attempts_map = self::pf_attempts( $uid ); $attempts = isset( $attempts_map[ $id ][ $pf ] ) ? max( 0, (int) $attempts_map[ $id ][ $pf ] ) : 0; $pending_until = null;
 		if ( $on ) {
 			if ( ! isset( $map[ $id ] ) || ! is_array( $map[ $id ] ) ) { $map[ $id ] = []; }
-			$map[ $id ][ $pf ] = $map[ $id ][ $pf ] ?? ( $at ?: gmdate( 'Y-m-d H:i:s' ) );
+			$existing = $map[ $id ][ $pf ] ?? null; $expired = $pf === 'instagram' && $existing && ( ( $ets = self::parse_utc_ts( $existing ) ) <= 0 || time() >= $ets + self::pending_window( $attempts ) ); $map[ $id ][ $pf ] = ( ! $existing || $expired ) ? ( $at ?: gmdate( 'Y-m-d H:i:s' ) ) : $existing; if ( ! isset( $attempts_map[ $id ] ) || ! is_array( $attempts_map[ $id ] ) ) { $attempts_map[ $id ] = []; } $attempts++; $attempts_map[ $id ][ $pf ] = $attempts; update_user_meta( $uid, self::PF_ATTEMPTS_META, $attempts_map ); if ( $pf === 'instagram' && ( $ts = self::parse_utc_ts( $map[ $id ][ $pf ] ) ) ) { $pending_until = gmdate( 'Y-m-d H:i:s', $ts + self::pending_window( $attempts ) ); }
 			$at = $map[ $id ][ $pf ];
 		} else {
 			if ( isset( $map[ $id ][ $pf ] ) ) { unset( $map[ $id ][ $pf ] ); }
@@ -616,7 +617,7 @@ private static function ig_follow_status( $handle, $followed_at ) { $has_sync = 
 			$at = null;
 		}
 		update_user_meta( $uid, self::PF_FOLLOW_META, $map );
-		$out = [ 'id' => $id, 'platform' => $pf, 'followed_at' => $at ];
+		$out = [ 'id' => $id, 'platform' => $pf, 'followed_at' => $at, 'follow_status' => $on ? ( $pf === 'instagram' ? 'pending' : 'followed' ) : 'not_followed', 'follow_attempts' => $attempts, 'pending_until' => $pending_until ];
 		if ( $pf === 'linkedin' ) { $out['li_followed_at'] = $at; $out['quota'] = $quota; }
 		return $out;
 	}
@@ -649,7 +650,7 @@ private static function ig_follow_status( $handle, $followed_at ) { $has_sync = 
 		}
 		// ?followed=1 / 0: people the current admin follows / does not follow. 1.25.37: when ?platform= is set, that platform only.
 		$fo = (string) Rest::p( $req, 'followed' );
-		if ( $fo === '1' || $fo === '0' ) {
+		if ( ( $fo === '1' || $fo === '0' ) && self::$view_pf !== 'instagram' ) {
 			$view = sanitize_key( (string) Rest::p( $req, 'platform' ) );
 			$view = ( $view !== '' && $view !== 'email' && preg_match( '/^[a-z0-9_]{1,40}$/', $view ) ) ? $view : '';
 			$ids = [];
@@ -661,7 +662,7 @@ private static function ig_follow_status( $handle, $followed_at ) { $has_sync = 
 			if ( $fo === '1' ) { $w[] = $ids ? 'id IN (' . implode( ',', $ids ) . ')' : '1=0'; }
 			elseif ( $ids ) { $w[] = 'id NOT IN (' . implode( ',', $ids ) . ')'; }
 		}
-elseif ( in_array( $fo, [ 'pending', 'following', 'mutual', 'follows_you' ], true ) ) { if ( self::$view_pf !== 'instagram' ) { $w[] = '1=0'; } else { $ig_rows = (array) $wpdb->get_results( 'SELECT id, profiles FROM ' . self::t() . " WHERE platforms LIKE '%,instagram,%'", ARRAY_A ); $ids = []; foreach ( $ig_rows as $ir ) { $ip = json_decode( (string) $ir['profiles'], true ); $ih = is_array( $ip ) && isset( $ip['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $ip['instagram']['url'] ) ) : ''; if ( self::ig_follow_status( $ih, self::followed_at_for( (int) $ir['id'], 'instagram' ) ) === $fo ) { $ids[] = (int) $ir['id']; } } $w[] = $ids ? 'id IN (' . implode( ',', $ids ) . ')' : '1=0'; } }
+elseif ( in_array( $fo, [ 'pending', 'following', 'mutual', 'follows_you' ], true ) || ( ( $fo === '1' || $fo === '0' ) && self::$view_pf === 'instagram' ) ) { if ( self::$view_pf !== 'instagram' ) { $w[] = '1=0'; } else { $ig_rows = (array) $wpdb->get_results( 'SELECT id, profiles FROM ' . self::t() . " WHERE platforms LIKE '%,instagram,%'", ARRAY_A ); $ids = []; foreach ( $ig_rows as $ir ) { $ip = json_decode( (string) $ir['profiles'], true ); $ih = is_array( $ip ) && isset( $ip['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $ip['instagram']['url'] ) ) : ''; $st = self::ig_follow_status( $ih, self::followed_at_for( (int) $ir['id'], 'instagram' ), self::follow_attempts_for( (int) $ir['id'], 'instagram' ) ); $match = $fo === '1' ? ( $st === 'pending' || $st === 'mutual' ) : ( $fo === '0' ? $st === 'not_followed' : $st === $fo ); if ( $match ) { $ids[] = (int) $ir['id']; } } $w[] = $ids ? 'id IN (' . implode( ',', $ids ) . ')' : '1=0'; } }
 		if ( ( $q = trim( sanitize_text_field( (string) Rest::p( $req, 'q' ) ) ) ) !== '' ) {
 			$like = '%' . $wpdb->esc_like( mb_substr( $q, 0, 100 ) ) . '%';
 			$w[] = '(full_name LIKE %s OR employer LIKE %s OR headline LIKE %s)'; array_push( $a, $like, $like, $like );
@@ -678,7 +679,8 @@ elseif ( in_array( $fo, [ 'pending', 'following', 'mutual', 'follows_you' ], tru
 	/** ?sort= (1.25.20, Arash 2026-10-29): the DEFAULT is estimated GPA high to low with people who have none last; the id tie-break keeps
 	 *  the cursor (an offset) stable. 'class' is the previous order. */
 	const ORDERS = [
-		'gpa_desc' => '(gpa IS NULL) ASC, gpa DESC, grad_year DESC, department ASC, full_name ASC, id ASC',
+		'year_gpa_desc' => 'grad_year DESC, (gpa IS NULL) ASC, gpa DESC, full_name ASC, id ASC',
+			'gpa_desc' => '(gpa IS NULL) ASC, gpa DESC, grad_year DESC, department ASC, full_name ASC, id ASC',
 		'gpa_asc'  => '(gpa IS NULL) ASC, gpa ASC, grad_year DESC, department ASC, full_name ASC, id ASC',
 		'class'    => self::ORDER,
 		'name'     => 'full_name ASC, grad_year DESC, department ASC, id ASC',
@@ -707,7 +709,7 @@ elseif ( in_array( $fo, [ 'pending', 'following', 'mutual', 'follows_you' ], tru
 			&& in_array( $s, [ 'followers_total_desc', 'followers_max_desc', 'following_total_desc', 'follow_ratio_desc', 'gpa_follow_score_desc' ], true ) ) {
 			return self::platform_order( $pf, $s );
 		}
-		return self::ORDERS[ $s ] ?? self::ORDERS['gpa_desc'];
+		return self::ORDERS[ $s ] ?? self::ORDERS['year_gpa_desc'];
 	}
 
 	/** ORDER BY for the selected platform's own counts (JSON paths; $pf is a sanitised key). */
@@ -761,7 +763,7 @@ return $out;
 		$t = self::t(); $out = [];
 		foreach ( [ 'grad_year' => 'years', 'department' => 'departments', 'country' => 'countries' ] as $col => $key ) {
 			$out[ $key ] = array_map( function ( $r ) use ( $col ) { return [ 'value' => $col === 'grad_year' ? (int) $r['v'] : $r['v'], 'n' => (int) $r['n'] ]; },
-				(array) $wpdb->get_results( "SELECT {$col} AS v, COUNT(*) AS n FROM {$t} WHERE {$col} <> '' AND {$col} IS NOT NULL AND gpa IS NOT NULL GROUP BY {$col} ORDER BY {$col}" . ( $col === 'grad_year' ? ' DESC' : '' ) . " LIMIT " . self::FACET_MAX, ARRAY_A ) );
+				(array) $wpdb->get_results( "SELECT {$col} AS v, COUNT(*) AS n FROM {$t} WHERE {$col} <> '' AND {$col} IS NOT NULL GROUP BY {$col} ORDER BY {$col}" . ( $col === 'grad_year' ? ' DESC' : '' ) . " LIMIT " . self::FACET_MAX, ARRAY_A ) );
 		}
 		$out['platforms'] = [];
 		$seen = [];

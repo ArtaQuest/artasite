@@ -3322,7 +3322,7 @@ export type Alumnus = {
   follows?: Record<string, string>;
   /** 1.25.37: set when the list is scoped to one platform (counts/ratio/score are for that platform). */
   view_platform?: string;
-  profiles: Partial<Record<string, AlumniProfile>>; updated_at: string;
+  follow_status?: string; follow_attempts?: number; pending_until?: string | null; profiles: Partial<Record<string, AlumniProfile>>; updated_at: string;
 };
 /** platforms: comma list of AlumniPlatform | "email"; a row matches when it has ALL of them (1.25.13; absent = everyone). location: free text against location/city/country (1.25.19). */
 /** 1.25.23: the signed-in admin's LinkedIn follow quota over a rolling 7 days (UTC times). */
@@ -3332,7 +3332,7 @@ export type AlumniFilter = { year?: string; department?: string; country?: strin
   /** 1.25.22: "1" = also list people without an estimated GPA (hidden by default; the rows are never deleted) */ with_no_gpa?: string };
 /** 1.25.20: list order. The default (no sort sent) is gpa_desc = highest estimated GPA first, people without one last.
  *  1.25.33 adds follower/following totals and following/followers ratio (high to low). */
-export type AlumniSort = "gpa_desc" | "gpa_asc" | "class" | "name" | "followers_total_desc" | "followers_max_desc" | "following_total_desc" | "follow_ratio_desc" | "gpa_follow_score_desc" | "followers_platform";
+export type AlumniSort = "year_gpa_desc" | "gpa_desc" | "gpa_asc" | "class" | "name" | "followers_total_desc" | "followers_max_desc" | "following_total_desc" | "follow_ratio_desc" | "gpa_follow_score_desc" | "followers_platform";
 export type AlumniFacet = { value: string | number; n: number };
 export type AlumniFacets = {
   years: AlumniFacet[]; departments: AlumniFacet[]; countries: AlumniFacet[];
@@ -3347,7 +3347,7 @@ export const AlumniApi = {
   exportCsv: (p: AlumniFilter) => get<{ filename: string; rows: number; csv: string }>("/outreach/alumni/export", alumniParams(p)),
   /** 1.25.37: platform is required; state is stored per platform. */
   follow: (id: number, follow: boolean, platform: string) =>
-    post<{ id: number; platform: string; followed_at: string | null; li_followed_at?: string | null; quota?: LinkedInQuota }>("/outreach/alumni/follow", { id, follow, platform }),
+    post<{ id: number; platform: string; followed_at: string | null; li_followed_at?: string | null; follow_status?: string; follow_attempts?: number; pending_until?: string | null; quota?: LinkedInQuota }>("/outreach/alumni/follow", { id, follow, platform }),
   /** LinkedIn keeps its own action (same endpoint with platform=linkedin; still logs the click). */
   followLinkedIn: (id: number, follow: boolean) =>
     post<{ id: number; platform: string; followed_at: string | null; li_followed_at: string | null; quota: LinkedInQuota }>("/outreach/alumni/follow", { id, follow, platform: "linkedin" }),
