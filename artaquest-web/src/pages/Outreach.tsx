@@ -332,7 +332,7 @@ function writeStoredPlatform(k: string) {
 function AlumniSearch() {
   const [facets, setFacets] = useState<AlumniFacets | null>(null);
   const [viewPf, setViewPf] = useState(readStoredPlatform);
-  const [f, setF] = useState<AlumniFilter>(() => { const p = readStoredPlatform(); return p ? { platform: p } : {}; });
+  const [f, setF] = useState<AlumniFilter>(() => { const p = readStoredPlatform(); return p ? { platform: p, followed: "0" } : { followed: "0" }; });
   const [q, setQ] = useState("");
   const [loc, setLoc] = useState("");
   const [items, setItems] = useState<Alumnus[] | null>(null);
@@ -361,7 +361,11 @@ function AlumniSearch() {
   }, [facets]);
   const choosePf = (k: string) => { setViewPf(k); writeStoredPlatform(k); };
   useEffect(() => {
-    setF((o) => (o.platform === viewPf || !viewPf ? o : { ...o, platform: viewPf }));
+    setF((o) => {
+      if (o.platform === viewPf || !viewPf) return o;
+      const igOnly = o.followed && ["pending", "following", "mutual", "follows_you"].includes(o.followed);
+      return { ...o, platform: viewPf, ...(viewPf !== "instagram" && igOnly ? { followed: "0" } : {}) };
+    });
   }, [viewPf]);
   useEffect(() => { const t = setTimeout(() => setF((o) => ((o.q ?? "") === q ? o : { ...o, q })), 300); return () => clearTimeout(t); }, [q]);
   useEffect(() => { const t = setTimeout(() => setF((o) => ((o.location ?? "") === loc.trim() ? o : { ...o, location: loc.trim() || undefined })), 300); return () => clearTimeout(t); }, [loc]);
@@ -385,16 +389,29 @@ function AlumniSearch() {
   const exportCsv = async () => { try { const r = await AlumniApi.exportCsv(f); download(r.filename, r.csv); } catch { setErr("Couldn't export CSV."); } };
   const opt = (all: string, list: { value: string | number; n: number }[] = []) =>
     [{ value: "", label: all }, ...list.map((x) => ({ value: String(x.value), label: `${x.value} (${x.n})` }))];
-  const active = !!(q || loc || f.year || f.department || f.country || f.followed || f.with_no_gpa);
-  const reset = () => { setQ(""); setLoc(""); setF({ sort: f.sort, platform: viewPf || f.platform }); };
+  const active = !!(q || loc || f.year || f.department || f.country || (f.followed !== "0") || f.with_no_gpa);
+  const reset = () => { setQ(""); setLoc(""); setF({ sort: "year_gpa_desc", platform: viewPf || f.platform, followed: "0" }); };
   const chips: { key: string; label: string; clear: () => void }[] = [
     ...(f.year ? [{ key: "year", label: `Class of ${f.year}`, clear: () => set("year")("") }] : []),
     ...(f.department ? [{ key: "dept", label: f.department, clear: () => set("department")("") }] : []),
     ...(f.country ? [{ key: "country", label: f.country, clear: () => set("country")("") }] : []),
     ...(loc.trim() ? [{ key: "loc", label: `Near “${loc.trim()}”`, clear: () => setLoc("") }] : []),
-    ...(f.followed ? [{ key: "fol", label: f.followed === "1" ? "Followed" : f.followed === "pending" ? "Pending" : f.followed === "following" ? "Following" : f.followed === "mutual" ? "Mutual" : f.followed === "follows_you" ? "Follows you" : "Not followed", clear: () => set("followed")("") }] : []),
     ...(f.with_no_gpa ? [{ key: "nogpa", label: "Incl. no GPA", clear: () => set("with_no_gpa")("") }] : []),
   ];
+  const statusPills: { value: string; label: string }[] = viewPf === "instagram"
+    ? [
+        { value: "0", label: "To follow" },
+        { value: "pending", label: "Pending" },
+        { value: "following", label: "Following" },
+        { value: "mutual", label: "Mutual" },
+        { value: "follows_you", label: "Follows you" },
+        { value: "", label: "All" },
+      ]
+    : [
+        { value: "0", label: "To follow" },
+        { value: "1", label: "Followed" },
+        { value: "", label: "All" },
+      ];
   const sort = f.sort ?? "year_gpa_desc";
   const pfLabel = viewPf ? platformLabel(viewPf) : "a platform";
   return (
@@ -417,6 +434,18 @@ function AlumniSearch() {
               );
             })}
           </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Follow status">
+          {statusPills.map((p) => {
+            const on = (f.followed ?? "") === p.value;
+            return (
+              <button key={p.value || "all"} type="button" aria-pressed={on} onClick={() => set("followed")(p.value)}
+                className={cx("inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-[12px] font-semibold transition-colors", FOCUS,
+                  on ? "border-yang bg-yang/15 text-ink" : "border-line text-ink-2 hover:text-ink")}>
+                {p.label}
+              </button>
+            );
+          })}
         </div>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2">
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or employer" aria-label="Search alumni" className={cx(INPUT, "col-span-2")} />
