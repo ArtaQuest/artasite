@@ -738,7 +738,7 @@ class Mailer {
 		.aq-mail .aq-title{font-size:18px;font-weight:700}
 		.aq-mail .aq-tag{color:#9fb1c5;font-size:12.5px}
 		.aq-mail .aq-health{margin-left:auto;font-size:12.5px;padding:6px 12px;border-radius:999px;white-space:nowrap}
-		.aq-mail .aq-health.ok{background:rgba(66,166,255,.18);color:#9db8ff}
+		.aq-mail .aq-health.ok{background:rgba(66,166,255,.18);color:#6EB9FF}
 		.aq-mail .aq-health.warn{background:rgba(255,166,66,.15);color:#FFA642}
 		.aq-mail .aq-lead{max-width:72em}
 		.aq-mail .aq-card{background:#fff;border:1px solid #dcdfe5;border-radius:10px;padding:16px 18px;margin:0 0 16px}
@@ -748,7 +748,7 @@ class Mailer {
 		.aq-mail .aq-pill{font-size:11px;padding:2px 9px;border-radius:999px;margin-right:6px;vertical-align:1px}
 		.aq-mail .aq-pill.mem{background:rgba(66,166,255,.12);color:#42A6FF}
 		.aq-mail .aq-pill.op{background:#0C1E32;color:#FFA642}
-		.aq-mail .aq-pill.cust{background:rgba(255,166,66,.18);color:#8a6d00}
+		.aq-mail .aq-pill.cust{background:rgba(255,166,66,.18);color:#7A4400}
 		.aq-mail label{display:block;font-weight:600;font-size:12.5px;margin:8px 0}
 		.aq-mail input[type=text],.aq-mail textarea{display:block;width:100%;margin-top:4px;font-weight:400}
 		.aq-mail textarea{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}

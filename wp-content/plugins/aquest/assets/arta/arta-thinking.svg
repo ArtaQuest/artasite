@@ -4,9 +4,9 @@
   <desc>Avatar v5. artalife's think() pose (src/rig/arta.ts): one hand raised to the chin, the other arm relaxed, upper-body crop. Faceless, gold #FFA642 on the brand night disc. v5 centres the figure's visual mass in the circle, keeps a light line (20 on 400, the same weight-to-head ratio as the live figure) that still reads at 16-24 px, and adds a thin gold rim so the disc separates from dark backgrounds as well as light ones. Pure vector, crisp at any size and pixel density.</desc>
   <defs>
     <radialGradient id="bg" cx="42%" cy="30%" r="80%">
-      <stop offset="0" stop-color="#22306a"/>
-      <stop offset="0.55" stop-color="#141a36"/>
-      <stop offset="1" stop-color="#0a0b12"/>
+      <stop offset="0" stop-color="#202024"/>
+      <stop offset="0.55" stop-color="#161619"/>
+      <stop offset="1" stop-color="#0d0d0f"/>
     </radialGradient>
     <radialGradient id="glow" cx="50%" cy="38%" r="40%">
       <stop offset="0" stop-color="#FFA642" stop-opacity="0.16"/>

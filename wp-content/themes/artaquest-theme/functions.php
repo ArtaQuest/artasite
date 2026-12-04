@@ -232,38 +232,33 @@ function aq_brand_svg( $height = 32 ) {
     // favicon. Regenerate the raster/SVG kit with tools/brand-kit.py after any change here.
     // Shared mask id across inline instances (all identical, so fine).
     $height  = (int) $height;
-    $gold    = '#FFA642';   // --color-yang (canonical, ArtaContrast Standard K=1)
-    $blue    = sprintf(     // --color-yin = 255 - gold, per channel
-        '#%02X%02X%02X',
-        255 - hexdec( substr( $gold, 1, 2 ) ),
-        255 - hexdec( substr( $gold, 3, 2 ) ),
-        255 - hexdec( substr( $gold, 5, 2 ) )
-    );
+    $gold    = '#FFA642';   // --color-yang (Orbit v2 Solar Orange)
+    $blue    = '#42A6FF';   // --color-yin  (Orbit v2 Azure Blue)
+    $purple  = '#A642FF';   // --color-rare (Orbit v2 Rare Purple orbital star node)
     $a_outer = 'M43.33 21.21L56.52 21.21L90.61 96.67L78.18 96.67L66.52 70.3L33.48 70.3L22.73 96.67L9.09 96.67Z';
     $a_full  = $a_outer . 'M50 34.55L38.57 59.3L61.43 59.3Z';   // + triangular counter
+    $star    = 'M79.42 12.38L81.92 18.08L87.62 20.58L81.92 23.08L79.42 28.78L76.92 23.08L71.22 20.58L76.92 18.08Z';
     return sprintf(
         '<svg class="aq-brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" '
         . 'width="%1$d" height="%1$d" role="img" aria-label="%2$s" focusable="false" fill="none">'
         . '<defs><mask id="aq-brand-ring-cut">'
         . '<rect width="100" height="100" fill="white"/>'
         . '<path d="%5$s" fill="black" stroke="black" stroke-width="7" stroke-linejoin="round"/>'
+        . '<path d="%7$s" fill="black" stroke="black" stroke-width="7" stroke-linejoin="round"/>'
         . '</mask></defs>'
-        // The colours go in as INLINE STYLE, not as fill=/stroke= presentation attributes.
-        // index.css carries a global sentinel remap ([fill="#FFA642"]{fill:var(--ico-gold)},
-        // [stroke="#42A6FF"]{...}) that swaps brand hexes for the theme-adaptive LEGIBLE INKS
-        // — right for icons and links, fatal for the logo: --ico-gold is #FFA642 on light and
-        // #FFA642 + #42A6FF is not white. An inline style beats an attribute selector, so the
-        // mark keeps the canonical pair wherever it renders. Same reason <LogoMark/> in the SPA
-        // uses style={{...}} rather than the fill= attribute.
+        // Colours go in as inline style so SVG attribute sentinel remaps never swap in reading inks.
         . '<circle cx="50" cy="50" r="41.6" fill="none" style="stroke:%3$s" stroke-width="11.66" mask="url(#aq-brand-ring-cut)"/>'
         . '<path style="fill:%4$s" fill-rule="evenodd" d="%6$s"/>'
+        . '<path style="fill:%8$s" d="%7$s"/>'
         . '</svg>',
         $height,
         esc_attr( get_bloginfo( 'name' ) ),
         $blue,
         $gold,
         $a_outer,
-        $a_full
+        $a_full,
+        $star,
+        $purple
     );
 }
 
@@ -279,26 +274,20 @@ function aq_brand_css_vars() {
          text #E8EAED · secondary #9AA0A6 · border #5F6368 · accent #20BEFF
        (See [[full-kaggle-theme]].)
        ════════════════════════════════════════════════════════════════════ */
-    /* iter-257 (user 2026-05-24): KEEP our two brand accents (gold + blue)
-       ON the Kaggle dark theme. Only the surfaces/text/font are Kaggle;
-       the accent colours stay ArtaQuest gold #FFA642 + blue #42A6FF. */
+    /* Orbit v2 palette: Solar Orange (#FFA642), Azure Blue (#42A6FF), Rare Purple (#A642FF). */
     --yang:           #FFA642;
-    --yang-light:     #FFA642;
-    --yang-dark:      #FFA642;
+    --yang-light:     #FFC27A;
+    --yang-dark:      #D9801F;
     --yang-glow:      rgba(255,166,66,.18);
     --yang-soft:      rgba(255,166,66,.08);
-    /* YIN = 255 - YANG, PER CHANNEL. Gold and blue are exact additive complements: they sum to
-       white, because yin and yang complete to light. This pair was #486EE1 (an iter-257 blue that
-       predates the rule), which sums to 304, 295, 260 -- a super-white that merely CLIPS, and looks
-       fine while being wrong. The SPA already computes the canonical #42A6FF (lib/contrast.ts,
-       index.css), so the theme was the only surface still emitting the old blue, and the two
-       disagreed on every page that used both. AQ\Health::check_brand asserts this arithmetic now,
-       so it cannot drift back unnoticed. Change --yang and this must be recomputed with it. */
     --yin:            #42A6FF;
-    --yin-light:      #42A6FF;
-    --yin-dark:       #42A6FF;
+    --yin-light:      #7AC2FF;
+    --yin-dark:       #1F7ED9;
     --yin-glow:       rgba(66, 166, 255,.18);
     --yin-soft:       rgba(66, 166, 255,.08);
+    --rare:           #A642FF;
+    --rare-light:     #C685FF;
+    --rare-dark:      #7A1FD9;
     /* iter-283 (user 2026-05-24): "use our old background everywhere" — the
        Kaggle gray surfaces are reverted to the ArtaQuest signature deep-space
        palette. The Kaggle LAYOUT/structure + Inter font stay; only the surface
@@ -332,7 +321,7 @@ function aq_brand_css_vars() {
 
     /* Plugin accent aliases */
     --accent_color:                    #FFA642;
-    --second_accent_color:             #486EE1;
+    --second_accent_color:             #42A6FF;
     --primary_color:                   #010C17;
     --color_accent:                    #FFA642;
 
@@ -352,7 +341,7 @@ function aq_brand_css_vars() {
     --stm-lms-menu-link-color:         #FFFFFF;
 
     /* Search button — yin blue circle, white icon */
-    --stm-lms-search-button-bg:        #486EE1;
+    --stm-lms-search-button-bg:        #42A6FF;
     --stm-lms-search-button-color:     #FFFFFF;
 
     /* ArtaQuest accent alias (button.css uses var(--accent-100)) */
@@ -360,7 +349,7 @@ function aq_brand_css_vars() {
     --accent-200:   #FFA642;
 
     /* Filter "SHOW RESULTS" button → yin blue */
-    --lms-filter-filterButtonBgColor:        #486EE1;
+    --lms-filter-filterButtonBgColor:        #42A6FF;
     --lms-filter-filterButtonBgColorHover:   #42A6FF;
     --lms-filter-filterButtonColor:          #FFFFFF;
     --lms-filter-filterButtonColorHover:     #FFFFFF;
@@ -373,7 +362,7 @@ function aq_brand_css_vars() {
     /* Button block */
     --wp-block-artaquest-button--bgColor:      #FFA642;
     --wp-block-artaquest-button--color:        #010C17;
-    --wp-block-artaquest-button--bgHoverColor: #486EE1;
+    --wp-block-artaquest-button--bgHoverColor: #42A6FF;
     --wp-block-artaquest-button--hoverColor:   #FFFFFF;
 
     /* Auth / sign-in links */
@@ -385,7 +374,7 @@ function aq_brand_css_vars() {
     --stm-lms-auth-links-sing-in-text-color:       #FFFFFF;
     --stm-lms-auth-links-sing-in-text-hover-color: #FFA642;
     --stm-lms-auth-links-sing-in-bg-color:         #06121E;
-    --stm-lms-auth-links-sing-in-bg-hover-color:   #486EE1;
+    --stm-lms-auth-links-sing-in-bg-hover-color:   #42A6FF;
 
     /* ── LMS status/state colors → mapped to brand tokens ─────────────────
        The LMS ships with default "success" (#61cc2f green),
@@ -396,18 +385,18 @@ function aq_brand_css_vars() {
        (gold + blue) only allows yin (positive) and yang (highlight)
        for any state we surface to the learner, so we remap all of
        them to brand tokens. */
-    --artaquest-color--success-100:  #486EE1;
-    --artaquest-color--success-70:   rgba(72, 110, 225,.7);
-    --artaquest-color--success-50:   rgba(72, 110, 225,.5);
-    --artaquest-color--success-30:   rgba(72, 110, 225,.3);
-    --artaquest-color--success-10:   rgba(72, 110, 225,.1);
-    --artaquest-color--success-5:    rgba(72, 110, 225,.05);
-    --artaquest-color--danger-100:   #486EE1;
-    --artaquest-color--danger-70:    rgba(72, 110, 225,.7);
-    --artaquest-color--danger-50:    rgba(72, 110, 225,.5);
-    --artaquest-color--danger-30:    rgba(72, 110, 225,.3);
-    --artaquest-color--danger-10:    rgba(72, 110, 225,.1);
-    --artaquest-color--danger-5:     rgba(72, 110, 225,.05);
+    --artaquest-color--success-100:  #42A6FF;
+    --artaquest-color--success-70:   rgba(66, 166, 255,.7);
+    --artaquest-color--success-50:   rgba(66, 166, 255,.5);
+    --artaquest-color--success-30:   rgba(66, 166, 255,.3);
+    --artaquest-color--success-10:   rgba(66, 166, 255,.1);
+    --artaquest-color--success-5:    rgba(66, 166, 255,.05);
+    --artaquest-color--danger-100:   #42A6FF;
+    --artaquest-color--danger-70:    rgba(66, 166, 255,.7);
+    --artaquest-color--danger-50:    rgba(66, 166, 255,.5);
+    --artaquest-color--danger-30:    rgba(66, 166, 255,.3);
+    --artaquest-color--danger-10:    rgba(66, 166, 255,.1);
+    --artaquest-color--danger-5:     rgba(66, 166, 255,.05);
 
     /* Bare aliases for marker-question feedback. CSS uses unnamespaced
        var(--success-10) etc; without these defined the bg fell to
@@ -426,12 +415,12 @@ function aq_brand_css_vars() {
     --danger-30:     rgba(255,107,107,.3);
     --danger-10:     rgba(255,107,107,.18);
     --danger-5:      rgba(255,107,107,.08);
-    --artaquest-color--info-100:     #486EE1;
-    --artaquest-color--info-70:      rgba(72, 110, 225,.7);
-    --artaquest-color--info-50:      rgba(72, 110, 225,.5);
-    --artaquest-color--info-30:      rgba(72, 110, 225,.3);
-    --artaquest-color--info-10:      rgba(72, 110, 225,.1);
-    --artaquest-color--info-5:       rgba(72, 110, 225,.05);
+    --artaquest-color--info-100:     #42A6FF;
+    --artaquest-color--info-70:      rgba(66, 166, 255,.7);
+    --artaquest-color--info-50:      rgba(66, 166, 255,.5);
+    --artaquest-color--info-30:      rgba(66, 166, 255,.3);
+    --artaquest-color--info-10:      rgba(66, 166, 255,.1);
+    --artaquest-color--info-5:       rgba(66, 166, 255,.05);
     --artaquest-color--warning-100:  #FFA642;
     --artaquest-color--warning-70:   rgba(255,166,66,.7);
     --artaquest-color--warning-50:   rgba(255,166,66,.5);
@@ -440,8 +429,8 @@ function aq_brand_css_vars() {
     --artaquest-color--warning-5:    rgba(255,166,66,.05);
 
     /* Status preset chips painted by lms-preset-* variables */
-    --lms-preset-statusNewBgColor:           #486EE1;  /* was #61cc2f */
-    --lms-preset-statusEnrolledBgColor:      #486EE1;
+    --lms-preset-statusNewBgColor:           #42A6FF;  /* was #61cc2f */
+    --lms-preset-statusEnrolledBgColor:      #42A6FF;
     --lms-preset-statusCompletedBgColor:     #FFA642;
     --lms-preset-statusFailedBgColor:        #42A6FF;
 }
@@ -1304,12 +1293,12 @@ add_action('login_enqueue_scripts', function () {
         width: 84px;
         height: 3px;
         margin: 10px auto 0;
-        background: linear-gradient(90deg, #486EE1 0%, #486EE1 49%, rgba(255,255,255,.70) 50%, #FFA642 51%, #FFA642 100%);
+        background: linear-gradient(90deg, #42A6FF 0%, #42A6FF 49%, rgba(255,255,255,.70) 50%, #FFA642 51%, #FFA642 100%);
     }
     body.login form {
         background: #06121E;
         border: 1px solid rgba(255,166,66,.18);
-        box-shadow: 0 8px 32px rgba(72, 110, 225,.22);
+        box-shadow: 0 8px 32px rgba(66, 166, 255,.22);
         color: #FFFFFF;
     }
     body.login label { color: rgba(255,255,255,.72); }
@@ -1339,10 +1328,10 @@ add_action('login_enqueue_scripts', function () {
     }
     body.login .button-primary:hover,
     body.login .button-primary:focus {
-        background: #486EE1;
-        border-color: #486EE1;
+        background: #42A6FF;
+        border-color: #42A6FF;
         color: #FFFFFF;
-        box-shadow: 0 8px 32px rgba(72, 110, 225,.22);
+        box-shadow: 0 8px 32px rgba(66, 166, 255,.22);
     }
     body.login #nav, body.login #backtoblog {
         text-align: center;

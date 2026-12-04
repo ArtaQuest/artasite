@@ -18,47 +18,71 @@ const HEX = "25,0 75,0 100,43.3 75,86.6 25,86.6 0,43.3";
 const HEX_W = 80; // default hexagon width (the detail dialog overrides with a larger size)
 
 /**
- * Kaggle-style colour: each CATEGORY owns a vibrant hue, so the wall reads as a colourful mosaic
- * rather than a gold+blue duo; the TIER then shades that hue (gold brightest → bronze deepest).
- * (User-directed 2026-06-08 — a scoped override of the two-colour brand, for the badge medallions.)
+ * Orbit v2 palette for engagement badges: Yang Orange (#FFA642) and Yin Blue (#42A6FF) carry the
+ * core learning, discussion, community, economy, and service tracks; Rare Purple (#A642FF) marks
+ * competition victories and standing milestones (<=5% rare budget). Tiers step through the
+ * sanctioned light / base / dark stops of each hue so every pixel stays strictly on-palette.
  */
-const CAT: Record<string, { h: string; glyph: string }> = {
-  learning:    { h: "#3b82f6", glyph: "#f7faff" }, // blue
-  discussion:  { h: "#a855f7", glyph: "#fbf6ff" }, // violet
-  competition: { h: "#f5b301", glyph: "#231a02" }, // gold (dark glyph on bright fill)
-  community:   { h: "#22c55e", glyph: "#f3fff8" }, // green
-  economy:     { h: "#fb923c", glyph: "#231202" }, // orange (dark glyph)
-  service:     { h: "#ef4444", glyph: "#fff5f5" }, // red
-  standing:    { h: "#06b6d4", glyph: "#effdff" }, // cyan
+type Family = { light: string; base: string; dark: string; glyph: string; ink: string; rare?: boolean };
+const FAMILIES: Record<"yang" | "yin" | "rare", Family> = {
+  yang: { light: "#ffc27a", base: "#ffa642", dark: "#d9801f", glyph: "#0d0d0f", ink: "var(--color-yang-ink)" },
+  yin:  { light: "#7ac2ff", base: "#42a6ff", dark: "#1f7ed9", glyph: "#0d0d0f", ink: "var(--color-yin-ink)" },
+  rare: { light: "#c685ff", base: "#a642ff", dark: "#7a1fd9", glyph: "#ffffff", ink: "var(--color-rare-ink)", rare: true },
+};
+const CAT: Record<string, Family> = {
+  learning:    FAMILIES.yin,
+  discussion:  FAMILIES.yin,
+  competition: FAMILIES.rare,
+  community:   FAMILIES.yang,
+  economy:     FAMILIES.yang,
+  service:     FAMILIES.yang,
+  standing:    FAMILIES.rare,
 };
 
-/** Tier shades the category hue — gold is light-dominant (brightest), bronze the deepest. */
-const SHADE: Record<Award["tier"], { l: number; d: number }> = {
-  gold:   { l: 0.34, d: 0.06 },
-  silver: { l: 0.16, d: 0.24 },
-  bronze: { l: 0.04, d: 0.40 },
-};
 const TIER_NAME: Record<Award["tier"], string> = { bronze: "Bronze", silver: "Silver", gold: "Gold" };
 
-/** Clamp to a 2-digit hex byte. */
-function hx(n: number) { return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0"); }
-/** Linear blend of two #rrggbb colours by amt (0..1). */
-function mix(hex: string, target: string, amt: number) {
-  const a = hex.replace("#", ""), b = target.replace("#", "");
-  const c = (s: number) => parseInt(a.slice(s, s + 2), 16), d = (s: number) => parseInt(b.slice(s, s + 2), 16);
-  return "#" + hx(c(0) + (d(0) - c(0)) * amt) + hx(c(2) + (d(2) - c(2)) * amt) + hx(c(4) + (d(4) - c(4)) * amt);
-}
-/** The full colour set for one badge: gradient top/bottom, rim, glyph ink, glow + tier name. */
+/** The full colour set for one badge: 4 gradient stops, rim, glyph ink, glow + tier name. */
 function palette(group: string, tier: Award["tier"]) {
-  const c = CAT[group] ?? CAT.learning;
-  const s = SHADE[tier] ?? SHADE.silver;
+  const f = CAT[group] ?? FAMILIES.yin;
+  if (tier === "gold") {
+    return {
+      s0: "#ffffff",
+      s1: f.light,
+      s2: f.base,
+      s3: f.dark,
+      edge: f.dark,
+      glyph: f.glyph,
+      fill: f.base,
+      ink: f.ink,
+      rare: !!f.rare,
+      name: TIER_NAME.gold,
+    };
+  }
+  if (tier === "silver") {
+    return {
+      s0: f.light,
+      s1: f.base,
+      s2: f.base,
+      s3: f.dark,
+      edge: f.dark,
+      glyph: f.glyph,
+      fill: f.base,
+      ink: f.ink,
+      rare: !!f.rare,
+      name: TIER_NAME.silver,
+    };
+  }
   return {
-    light: mix(c.h, "#ffffff", s.l),
-    dark: mix(c.h, "#000000", s.d),
-    edge: mix(c.h, "#000000", 0.34),
-    glyph: c.glyph,
-    fill: c.h,
-    name: TIER_NAME[tier] ?? "",
+    s0: f.light,
+    s1: f.base,
+    s2: f.dark,
+    s3: "#161619",
+    edge: f.dark,
+    glyph: "#ffffff",
+    fill: f.dark,
+    ink: f.ink,
+    rare: !!f.rare,
+    name: TIER_NAME.bronze,
   };
 }
 
@@ -170,13 +194,12 @@ function Hex({ award, size = HEX_W }: { award: Award; size?: number }) {
   const pct = award.need > 0 ? Math.min(100, Math.round((award.have / award.need) * 100)) : 0;
   const id = `${award.key}-${size}`;
   const big = size >= 90;
-  // MULTI-SHADE fill (Kaggle-style): four tones of the category hue down a slightly diagonal axis,
-  // plus an off-centre light bloom (top-left) and a deep shadow (bottom-right) → a painterly,
-  // many-shaded medallion rather than a flat two-stop gradient. Locked badges stay neutral grey.
-  const s0 = earned ? mix(t.fill, "#ffffff", 0.5) : "#2c2c33"; // bright corner
-  const s1 = earned ? t.light : "#232329";
-  const s2 = earned ? t.fill : "#1b1b20";
-  const s3 = earned ? t.dark : "#141417";
+  // MULTI-SHADE fill: four Orbit v2 palette stops down a slightly diagonal axis, plus an off-centre
+  // light bloom (top-left) and shadow (bottom-right). Locked badges stay neutral grey.
+  const s0 = earned ? t.s0 : "#2a2a31";
+  const s1 = earned ? t.s1 : "#202024";
+  const s2 = earned ? t.s2 : "#161619";
+  const s3 = earned ? t.s3 : "#0d0d0f";
   return (
     <svg viewBox="0 0 100 86.6" width={size} height={size * 0.866} className="block" overflow="visible">
       <defs>
@@ -209,7 +232,7 @@ function Hex({ award, size = HEX_W }: { award: Award; size?: number }) {
           </filter>
         )}
       </defs>
-      <polygon points={HEX} fill={`url(#f-${id})`} stroke={earned ? t.edge : "#2f2f37"} strokeWidth="2.5" strokeLinejoin="round" filter={earned && big ? `url(#s-${id})` : undefined} />
+      <polygon points={HEX} fill={`url(#f-${id})`} stroke={earned ? t.edge : "#2a2a31"} strokeWidth="2.5" strokeLinejoin="round" filter={earned && big ? `url(#s-${id})` : undefined} />
       <g clipPath={`url(#c-${id})`}>
         <rect x="0" y="0" width="100" height="86.6" fill={`url(#sh-${id})`} />
         <rect x="0" y="0" width="100" height="86.6" fill={`url(#hl-${id})`} />
@@ -227,7 +250,7 @@ function Hex({ award, size = HEX_W }: { award: Award; size?: number }) {
       {/* Kaggle-style threshold number on tiered badges (need > 1) → makes each tier of a ladder unique. */}
       {award.need > 1 && (
         <g>
-          <rect x="33" y="62" width="34" height="18" rx="9" fill="#0a0e16" fillOpacity="0.92" stroke={earned ? t.edge : "#2f2f37"} strokeWidth="1.4" />
+          <rect x="33" y="62" width="34" height="18" rx="9" fill="#0d0d0f" fillOpacity="0.92" stroke={earned ? t.edge : "#2a2a31"} strokeWidth="1.4" />
           <text x="50" y="75.5" textAnchor="middle" fontSize="13" fontWeight="800" fill={earned ? "#ffffff" : "#9a9da6"} style={{ fontFamily: "ui-sans-serif, system-ui, sans-serif" }}>{kfmt(award.need)}</text>
         </g>
       )}
@@ -356,7 +379,7 @@ function AwardDialog({ award, onClose }: { award: Award; onClose: () => void }) 
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="text-[22px] font-bold leading-tight tracking-tight">{award.label}</h3>
-            <p className="mt-1 text-[13px] font-semibold uppercase tracking-wide" style={{ color: award.earned ? t.fill : "var(--color-ink-3)" }}>
+            <p className="mt-1 text-[13px] font-semibold uppercase tracking-wide" style={{ color: award.earned ? t.ink : "var(--color-ink-3)" }}>
               {(GROUP_LABEL[award.group] ?? award.group) + " · " + t.name + " · " + (award.earned ? "Awarded" : "Locked")}
             </p>
             <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{award.desc}.</p>
@@ -369,7 +392,7 @@ function AwardDialog({ award, onClose }: { award: Award; onClose: () => void }) 
               <span className="tabular-nums">{award.have} / {award.need}</span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-space-3">
-              <div className="h-full rounded-full bg-yin-light" style={{ width: `${pct}%` }} />
+              <div className={`h-full rounded-full ${t.rare ? "bg-rare" : "bg-yin-light"}`} style={{ width: `${pct}%` }} />
             </div>
           </div>
         )}

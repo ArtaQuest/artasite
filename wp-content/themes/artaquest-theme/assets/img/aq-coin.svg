@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ArtaQuest coin">
   <defs>
     <radialGradient id="aqCoinFace" cx="50%" cy="38%" r="62%">
-      <stop offset="0%" stop-color="#FFA642"/>
+      <stop offset="0%" stop-color="#FFC27A"/>
       <stop offset="65%" stop-color="#FFA642"/>
-      <stop offset="100%" stop-color="#FFA642"/>
+      <stop offset="100%" stop-color="#D9801F"/>
     </radialGradient>
     <linearGradient id="aqCoinEdge" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFA642"/>
-      <stop offset="100%" stop-color="#FFA642"/>
+      <stop offset="0%" stop-color="#FFC27A"/>
+      <stop offset="100%" stop-color="#7A4400"/>
     </linearGradient>
   </defs>
   <circle cx="32" cy="32" r="30" fill="url(#aqCoinEdge)"/>

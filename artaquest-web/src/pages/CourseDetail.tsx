@@ -53,7 +53,7 @@ const TABS = ["About", "Videos", "Rankings", "Reviews", "Discussion"] as const;
 type TabKey = (typeof TABS)[number];
 
 // Kaggle-style medal disc for the top three questers.
-const MEDAL: Record<string, string> = { gold: "#FFA642", silver: "#C7CBD1", bronze: "#CD7F32" };
+const MEDAL: Record<string, string> = { gold: "#FFA642", silver: "#C7CBD1", bronze: "#D9801F" };
 function Medal({ kind, rank }: { kind: string; rank: number }) {
   const c = MEDAL[kind];
   if (!c) return <span className="text-[14px] font-bold tabular-nums text-ink-3">{rank}</span>;
@@ -142,7 +142,7 @@ function CourseRankingsPanel({ courseId }: { courseId: number }) {
         ))}
       </div>
       <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3">
-        <span>Pool: <strong className="text-yang"><Coins n={r.pool} /></strong></span>
+        <span>Pool: <strong className="text-rare"><Coins n={r.pool} /></strong></span>
         <span>Paid out: <strong className="text-ink"><Coins n={r.paid} /></strong></span>
         <span className={r.eligible ? "text-ink-2" : ""}>Enrolled: <strong className={r.eligible ? "text-ink" : "text-ink-3"}>{r.enrolled}</strong>{!r.eligible && ` / ${r.min_enrol} to unlock prizes`}</span>
       </p>
@@ -184,7 +184,7 @@ function CourseRankingsPanel({ courseId }: { courseId: number }) {
                   <td className="py-3 ps-1 pr-gutter text-end align-middle text-[14px] tabular-nums">
                     {it.prize > 0
                       ? (it.reward > 0
-                          ? <span className="font-semibold text-yang"><Coins n={it.reward} /></span>
+                          ? <span className="font-semibold text-rare"><Coins n={it.reward} /></span>
                           : <span className="text-ink-3" title="Finish the course to collect"><Coins n={it.prize} /> <span className="text-[11px] text-ink-2">pending</span></span>)
                       : <span className="text-ink-3">—</span>}
                   </td>

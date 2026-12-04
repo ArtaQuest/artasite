@@ -3,10 +3,10 @@
   "site_description": "Just another WordPress site",
   "favicon": "",
   "text_color": "#303441",
-  "primary_color": "#234dd4",
-  "secondary_color": "#43C370",
+  "primary_color": "#42A6FF",
+  "secondary_color": "#FFA642",
   "heading_color": "#303441",
-  "link_color": "#234dd4",
+  "link_color": "#42A6FF",
   "link_color_action": "#303441",
   "body_font": {
 	"font-family": "Open Sans",

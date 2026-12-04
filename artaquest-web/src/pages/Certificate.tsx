@@ -105,7 +105,7 @@ export function CertificateDoc({ cert }: { cert: Cert }) {
     <article className="aq-cert relative mx-auto max-w-4xl overflow-hidden rounded-card bg-space-2 p-2.5">
       {/* double ornamental frame: gold outer, fine blue inner */}
       <div className="relative rounded-[14px] border-2 p-1.5" style={{ borderColor: "rgba(255,166,66,0.55)" }}>
-        <div className="relative overflow-hidden rounded-[10px] border bg-space-1 px-7 py-12 text-center sm:px-20 sm:py-16" style={{ borderColor: "rgba(35,82,232,0.45)" }}>
+        <div className="relative overflow-hidden rounded-[10px] border bg-space-1 px-7 py-12 text-center sm:px-20 sm:py-16" style={{ borderColor: "rgba(66,166,255,0.45)" }}>
           {/* ambient glows (hidden in print) + faint guilloché watermark */}
           <div className="aq-glow pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-yang/10 blur-3xl" aria-hidden />
           <div className="aq-glow pointer-events-none absolute -bottom-28 -left-24 h-72 w-72 rounded-full bg-yin/10 blur-3xl" aria-hidden />
@@ -146,7 +146,7 @@ export function CertificateDoc({ cert }: { cert: Cert }) {
                   {ordinal(cert.rank || 0)} place · {cert.votes ?? 0} peer {cert.votes === 1 ? "vote" : "votes"}
                 </p>
                 {!!(cert.reward || cert.prize) && (
-                  <span className="mt-3 inline-flex items-center gap-1.5 rounded-pill border border-yang/40 bg-yang/10 px-3.5 py-1 text-[11.5px] font-semibold tracking-wide text-yang" data-ay-skip="1">
+                  <span className="mt-3 inline-flex items-center gap-1.5 rounded-pill border border-rare/40 bg-rare/10 px-3.5 py-1 text-[11.5px] font-semibold tracking-wide text-rare" data-ay-skip="1">
                     ₳ {cert.reward || cert.prize} {cert.reward ? "awarded" : "prize"}
                   </span>
                 )}
@@ -217,9 +217,9 @@ function FounderSignature() {
  * A ribboned, metal-struck medal — gold / silver / bronze — pinned with brand-blue ribbon tails.
  * The course's top-three questers (peer-vote winners) wear it on their certificate. */
 const METAL: Record<Exclude<Medal, "">, { hi: string; mid: string; lo: string; ring: string }> = {
-  gold:   { hi: "#FFE9A8", mid: "#FFA642", lo: "#8A6E12", ring: "#FFA642" },
-  silver: { hi: "#F4F6F9", mid: "#C7CDD6", lo: "#7C8593", ring: "#9AA3AE" },
-  bronze: { hi: "#F0C9A0", mid: "#C77B3C", lo: "#7A431B", ring: "#9C5A28" },
+  gold:   { hi: "#FFC27A", mid: "#FFA642", lo: "#7A4400", ring: "#FFA642" },
+  silver: { hi: "#F4F4F5", mid: "#C7CDD6", lo: "#646A78", ring: "#8B8E98" },
+  bronze: { hi: "#FFC27A", mid: "#D9801F", lo: "#7A4400", ring: "#D9801F" },
 };
 function Medallion({ medal, rank }: { medal: Medal; rank: number }) {
   const id = useId();

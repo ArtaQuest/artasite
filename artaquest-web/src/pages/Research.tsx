@@ -813,7 +813,7 @@ function InReviewList({ open, onQueue, journalSlug }: { open: (id: number) => vo
 // A two-colour-derived, colour-blind-safe palette: the brand blue + gold, then tints/greys. Class is
 // NEVER carried by colour alone — series also differ by dash pattern and marker SHAPE, so a figure
 // reads correctly in greyscale (WCAG 1.4.1).
-const CHART_COLORS = ["#42A6FF", "#FFA642", "#42A6FF", "#f0cd57", "#8ec5ff", "#c0922a", "#a6a8b0"];
+const CHART_COLORS = ["#42A6FF", "#FFA642", "#A642FF", "#FFC27A", "#7AC2FF", "#D9801F", "#A6A8B0"];
 // Marker shapes, one per series index — the non-colour channel that distinguishes classes.
 type MarkerShape = "circle" | "square" | "triangle" | "diamond";
 const MARKERS: MarkerShape[] = ["circle", "square", "triangle", "diamond", "circle", "square", "triangle"];

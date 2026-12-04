@@ -59,7 +59,7 @@ function CompetitionRow({ c }: { c: CompetitionCard }) {
             </span>
           )}
           {c.prize > 0 && (
-            <span className="inline-flex items-center rounded-pill bg-yang/15 px-2 py-0.5 text-[11px] font-bold text-yang">₳{c.prize} prize</span>
+            <span className="inline-flex items-center rounded-pill bg-rare/15 px-2 py-0.5 text-[11px] font-bold text-rare">₳{c.prize} prize</span>
           )}
           {c.n_targets > 1 && (
             <span><span className="font-semibold tabular-nums text-ink-2">{c.n_targets.toLocaleString()}</span> topics</span>

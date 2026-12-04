@@ -11,12 +11,12 @@ $search_options = array(
 	'search_placeholder' => get_theme_mod( 'ms_lms_starter__search_placeholder' ),
 );
 
-$search_button_bg                  = get_theme_mod( 'ms_lms_starter_search_button_bg' ) ? get_theme_mod( 'ms_lms_starter_search_button_bg' ) : '#227AFF';
+$search_button_bg                  = get_theme_mod( 'ms_lms_starter_search_button_bg' ) ? get_theme_mod( 'ms_lms_starter_search_button_bg' ) : '#42A6FF';
 $search_button_color               = get_theme_mod( 'ms_lms_starter_search_button_color' ) ? get_theme_mod( 'ms_lms_starter_search_button_color' ) : '#ffffff';
 $search_category_button_color      = get_theme_mod( 'ms_lms_starter_search_category_button_color' ) ? get_theme_mod( 'ms_lms_starter_search_category_button_color' ) : '#4D5E6F';
 $search_category_button_bg_color   = get_theme_mod( 'ms_lms_starter_search_category_button_bg_color' ) ? get_theme_mod( 'ms_lms_starter_search_category_button_bg_color' ) : '#EEF1F7';
 $search_category_dropdown_color    = get_theme_mod( 'ms_lms_starter_search_category_dropdown_color' ) ? get_theme_mod( 'ms_lms_starter_search_category_dropdown_color' ) : '#ffffff';
-$search_category_dropdown_bg_color = get_theme_mod( 'ms_lms_starter_search_category_dropdown_bg_color' ) ? get_theme_mod( 'ms_lms_starter_search_category_dropdown_bg_color' ) : '#227AFF';
+$search_category_dropdown_bg_color = get_theme_mod( 'ms_lms_starter_search_category_dropdown_bg_color' ) ? get_theme_mod( 'ms_lms_starter_search_category_dropdown_bg_color' ) : '#42A6FF';
 ?>
 <style>
 :root {

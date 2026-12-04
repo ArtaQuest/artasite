@@ -541,7 +541,7 @@ final class Vault {
 		.aq-title{font-size:20px;font-weight:700;letter-spacing:.2px}
 		.aq-tag{font-size:13px;color:#9db4cc;margin-top:2px}
 		.aq-health{margin-left:auto;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px}
-		.aq-health.ok{background:rgba(35,82,232,.18);color:#9db9ff;border:1px solid #42A6FF}
+		.aq-health.ok{background:rgba(66,166,255,.18);color:#6EB9FF;border:1px solid #42A6FF}
 		.aq-health.warn{background:rgba(255,166,66,.16);color:#FFA642;border:1px solid #FFA642}
 		.aq-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 18px}
 		.aq-card{background:#fff;border:1px solid #dcdfe4;border-left-width:4px;border-radius:8px;padding:12px 14px}
@@ -564,11 +564,11 @@ final class Vault {
 		.aq-used{font-size:11px;color:#8a919a}
 		.aq-tail{background:#f0f2f4;border-radius:4px;padding:1px 5px;font-size:12px}
 		.aq-pill{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;padding:2px 9px;border-radius:999px}
-		.aq-pill.ok{background:rgba(35,82,232,.12);color:#42A6FF}
-		.aq-pill.brand{background:rgba(255,166,66,.18);color:#9a7400}
+		.aq-pill.ok{background:rgba(66,166,255,.12);color:#42A6FF}
+		.aq-pill.brand{background:rgba(255,166,66,.18);color:#7A4400}
 		.aq-pill.bad{background:rgba(179,45,46,.12);color:#b32d2e}
 		.aq-pill.mute{background:#eef0f2;color:#6a7280}
-		.aq-muted{color:#9aa3ad;font-size:12.5px}.aq-bad{color:#b32d2e;font-weight:600;font-size:12.5px}.aq-warn{color:#9a7400;font-size:12.5px}
+		.aq-muted{color:#9aa3ad;font-size:12.5px}.aq-bad{color:#b32d2e;font-weight:600;font-size:12.5px}.aq-warn{color:#7A4400;font-size:12.5px}
 		.aq-act-col{min-width:300px}
 		.aq-act form{display:inline-block}
 		.aq-rotate input[type=password]{width:140px;height:30px}

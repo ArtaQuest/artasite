@@ -3140,8 +3140,8 @@ final class Extra {
 		// Presentation attrs are the dark-scheme fallback if <style> is dropped; every colour is a
 		// static literal (no user input), so nothing below needs escaping.
 		$gold  = ( $h & 1 ) === 1;
-		$dark  = $gold ? '#FFA642' : '#3F6BFF';   // reads on the dark cosmos
-		$light = $gold ? '#9A6E00' : '#42A6FF';   // contrast-safe on a light canvas
+		$dark  = $gold ? '#FFB866' : '#6EB9FF';   // reads on the dark cosmos
+		$light = $gold ? '#7A4400' : '#004E99';   // contrast-safe on a light canvas
 		$svg   = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="' . esc_attr( $label ) . '">'
 			. '<defs><style>.em-ring{stroke:' . $dark . '}.em-ink{fill:' . $dark . '}'
 			. '@media (prefers-color-scheme:light){.em-ring{stroke:' . $light . '}.em-ink{fill:' . $light . '}}</style></defs>'
@@ -3181,7 +3181,7 @@ final class Extra {
 		$im   = imagecreatetruecolor( $W, $H );
 		$bg   = imagecolorallocate( $im, 6, 18, 30 );     // space #06121E
 		$gold = imagecolorallocate( $im, 255, 166, 66 );  // yang #FFA642
-		$blue = imagecolorallocate( $im, 35, 82, 232 );   // yin  #42A6FF
+		$blue = imagecolorallocate( $im, 66, 166, 255 );  // yin  #42A6FF
 		$ink  = imagecolorallocate( $im, 240, 244, 250 );
 		$dim  = imagecolorallocate( $im, 150, 160, 175 );
 		imagefilledrectangle( $im, 0, 0, $W, $H, $bg );
