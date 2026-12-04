@@ -22,9 +22,12 @@ from fontTools.pens.svgPathPen import SVGPathPen
 A_OUTER_D = ("M43.33 21.21L56.52 21.21L90.61 96.67L78.18 96.67L66.52 70.3"
              "L33.48 70.3L22.73 96.67L9.09 96.67Z")
 A_COUNTER_D = "M50 34.55L38.57 59.3L61.43 59.3Z"
+STAR_D = "M79.42 12.38L81.92 18.08L87.62 20.58L81.92 23.08L79.42 28.78L76.92 23.08L71.22 20.58L76.92 18.08Z"
 A_OUTER = [(43.33, 21.21), (56.52, 21.21), (90.61, 96.67), (78.18, 96.67),
            (66.52, 70.30), (33.48, 70.30), (22.73, 96.67), (9.09, 96.67)]
 A_COUNTER = [(50.0, 34.55), (38.57, 59.30), (61.43, 59.30)]
+STAR_PTS = [(79.42, 12.38), (81.92, 18.08), (87.62, 20.58), (81.92, 23.08),
+            (79.42, 28.78), (76.92, 23.08), (71.22, 20.58), (76.92, 18.08)]
 RING_R, RING_W, MOAT = 41.6, 11.66, 7.0
 PAD = 9.0                     # clear space around the 100-unit box, in the same units
 BOX = 100.0 + 2 * PAD         # 118 — matches the favicon viewBox "-9 -9 118 118"
@@ -58,7 +61,7 @@ def _dilate(d, pts, s, off, radius, fill):
 
 
 def mark_masks(size, pad=PAD):
-    """(gold A, blue ring) alpha masks, `size`x`size`, art inset by `pad` units."""
+    """(orange A, blue ring, rare purple star) alpha masks, `size`x`size`, art inset by `pad` units."""
     span, S = 100.0 + 2 * pad, size * SS
     s = S / span
     off = (pad * s, pad * s)
@@ -70,29 +73,28 @@ def mark_masks(size, pad=PAD):
         rr = r * s
         rd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=v)
     _dilate(rd, A_OUTER, s, off, MOAT / 2, 0)
+    _dilate(rd, STAR_PTS, s, off, MOAT / 2, 0)
 
     a = Image.new("L", (S, S), 0)
     ad = ImageDraw.Draw(a)
     ad.polygon([(x * s + off[0], y * s + off[1]) for x, y in A_OUTER], fill=255)
     ad.polygon([(x * s + off[0], y * s + off[1]) for x, y in A_COUNTER], fill=0)
 
+    star = Image.new("L", (S, S), 0)
+    sd = ImageDraw.Draw(star)
+    sd.polygon([(x * s + off[0], y * s + off[1]) for x, y in STAR_PTS], fill=255)
+
     L = Image.Resampling.LANCZOS
-    return a.resize((size, size), L), ring.resize((size, size), L)
+    return a.resize((size, size), L), ring.resize((size, size), L), star.resize((size, size), L)
 
 
 def mark_rgba(size, pad=PAD):
-    """The mark on a fully transparent canvas — this IS the background-removed logo.
-
-    Each half is a layer that is its brand colour at EVERY pixel and carries the shape
-    only in its alpha, then the two are source-over composited. Do not build this with
-    Image.paste(colour, mask): paste blends RGB as well as alpha, so against a transparent
-    (0,0,0,0) canvas every antialiased edge pixel gets multiplied toward black and the
-    finished logo wears a dark halo on any light background — the exact artefact that makes
-    a "transparent" logo look cut out."""
-    a, ring = mark_masks(size, pad)
+    """The mark on a fully transparent canvas — this IS the background-removed logo."""
+    a, ring, star = mark_masks(size, pad)
     lo = Image.new("RGBA", (size, size), BLUE + (255,)); lo.putalpha(ring)
     hi = Image.new("RGBA", (size, size), GOLD + (255,)); hi.putalpha(a)
-    return Image.alpha_composite(lo, hi)
+    st = Image.new("RGBA", (size, size), PURPLE + (255,)); st.putalpha(star)
+    return Image.alpha_composite(Image.alpha_composite(lo, hi), st)
 
 
 def space_bg(w, h):
@@ -127,7 +129,7 @@ def orbit_rings(w, h, cx, cy, r_inner, opacity=1.0, bodies=True):
         d.arc([CX - rr, CY - rr, CX + rr, CY + rr], arc[0], arc[1],
               fill=colour + (int(alpha * 255 * opacity),), width=max(1, round(2.2 * u)))
     if bodies:
-        for (dx, dy), r, colour in (((0, -108), 6.5, GOLD), ((162, 0), 5.5, BLUE)):
+        for (dx, dy), r, colour in (((0, -108), 6.5, GOLD), ((162, 0), 5.5, BLUE), ((138.6, -138.6), 4.8, PURPLE)):
             px, py, rr = CX + dx * u, CY + dy * u, r * u
             m = 0.075 * min(w, h) * k + rr
             if m < px < w * k - m and m < py < h * k - m:
@@ -245,20 +247,19 @@ def draw_lockup(im, face, cap_px, cx, top):
 # ═══════════════════════════════════════════════════════════════════════════
 def svg_mark():
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-9 -9 118 118" fill="none" role="img" aria-label="ArtaQuest">
-  <!-- ArtaQuest brand mark — a solid gold "A" (the Why) cutting through a blue ring (the How).
-       NO BACKGROUND: the moat where the A crosses the ring is transparent, so the mark adopts
-       whatever it is placed on. HARD BRAND INVARIANT — gold + blue = (255,255,255) per channel
-       ({HEX(GOLD)} + {HEX(BLUE)}); blue is derived as 255-gold and must never be typed by hand.
-       Both themes use the canonical pair (ArtaContrast Standard, K=1) — do not add a
-       prefers-color-scheme swap: any non-complementary blue breaks the identity. -->
+  <!-- ArtaQuest brand mark (Orbit v2) — Solar Orange "A" ({HEX(GOLD)}) cutting through an Azure Blue
+       ring ({HEX(BLUE)}), accented by a Rare Purple orbital star node ({HEX(PURPLE)}).
+       NO BACKGROUND: transparent moat where the A and orbital star cross the ring. -->
   <defs>
     <mask id="aq-moat">
       <rect x="-9" y="-9" width="118" height="118" fill="#fff"/>
       <path d="{A_OUTER_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
+      <path d="{STAR_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
     </mask>
   </defs>
   <circle cx="50" cy="50" r="{RING_R:g}" fill="none" stroke="{HEX(BLUE)}" style="stroke:{HEX(BLUE)}" stroke-width="{RING_W:g}" mask="url(#aq-moat)"/>
   <path fill="{HEX(GOLD)}" style="fill:{HEX(GOLD)}" fill-rule="evenodd" d="{A_OUTER_D}{A_COUNTER_D}"/>
+  <path fill="{HEX(PURPLE)}" style="fill:{HEX(PURPLE)}" d="{STAR_D}"/>
 </svg>
 '''
 
@@ -307,19 +308,19 @@ def svg_lockup(face):
     mx = PAD + (m["width"] - m["mark"]) / 2               # mark box left edge
     g = f'translate({mx:.2f} {PAD:g}) scale({ms:.6f}) translate({PAD:g} {PAD:g})'
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.2f} {H:.2f}" width="{W:.0f}" height="{H:.0f}" fill="none" role="img" aria-label="ArtaQuest">
-  <!-- ArtaQuest lockup — the A-in-ring mark STACKED over the wordmark. Stacked, not
-       side-by-side: the mark is itself an A, so setting it beside "ArtaQuest" reads
-       "A ArtaQuest". NO BACKGROUND anywhere, including the moat where the A crosses
-       the ring. Gold {HEX(GOLD)} + blue {HEX(BLUE)} = white per channel (hard invariant). -->
+  <!-- ArtaQuest lockup (Orbit v2) — the A-in-ring mark STACKED over the wordmark.
+       NO BACKGROUND anywhere. Solar Orange {HEX(GOLD)} + Azure Blue {HEX(BLUE)} + Rare Purple {HEX(PURPLE)}. -->
   <defs>
     <mask id="aql-moat">
       <rect x="0" y="0" width="{W:.2f}" height="{H:.2f}" fill="#fff"/>
       <path transform="{g}" d="{A_OUTER_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
+      <path transform="{g}" d="{STAR_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
     </mask>
   </defs>
   <g transform="{g}">
     <circle cx="50" cy="50" r="{RING_R:g}" fill="none" stroke="{HEX(BLUE)}" style="stroke:{HEX(BLUE)}" stroke-width="{RING_W:g}" mask="url(#aql-moat)"/>
     <path fill="{HEX(GOLD)}" style="fill:{HEX(GOLD)}" fill-rule="evenodd" d="{A_OUTER_D}{A_COUNTER_D}"/>
+    <path fill="{HEX(PURPLE)}" style="fill:{HEX(PURPLE)}" d="{STAR_D}"/>
   </g>
   {_word_paths(face, cap, PAD + (m["width"] - w["width"]) / 2, PAD + m["baseline"])}
 </svg>

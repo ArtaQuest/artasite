@@ -471,7 +471,7 @@ final class Usage {
 				. '<div style="font-size:12px;color:#8a97a6;margin-top:2px">' . $small . '</div></div></td>';
 		};
 		return '<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:2px 0 18px"><tr>'
-			. $cell( esc_html( number_format( (float) $inv['total_coins'], 4 ) ) . ' &#8371;', 'used today', '#1746DC' )
+			. $cell( esc_html( number_format( (float) $inv['total_coins'], 4 ) ) . ' &#8371;', 'used today', '#42A6FF' )
 			. $cell( esc_html( (string) (int) ( $st['charged'] ?? 0 ) ) . ' &#8371;', 'charged, in whole coins' )
 			. $cell( esc_html( number_format( (float) Economy::coin_balance( $uid ), 2 ) ) . ' &#8371;', 'balance now' )
 			. '</tr></table>';

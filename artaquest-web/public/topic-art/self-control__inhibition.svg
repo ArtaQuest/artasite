@@ -7,7 +7,7 @@
   </defs>
   <circle cx="40" cy="40" r="40" fill="url(#bg)"/>
   <!-- restraint: a rising impulse held back by a firm barrier -->
-  <line x1="40" y1="62" x2="40" y2="46" stroke="#E8B923" stroke-width="3" stroke-linecap="round"/>
-  <path d="M33 51 L40 44 L47 51" fill="none" stroke="#E8B923" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="22" y1="38" x2="58" y2="38" stroke="#2352E8" stroke-width="4.4" stroke-linecap="round"/>
+  <line x1="40" y1="62" x2="40" y2="46" stroke="#FFA642" stroke-width="3" stroke-linecap="round"/>
+  <path d="M33 51 L40 44 L47 51" fill="none" stroke="#FFA642" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="22" y1="38" x2="58" y2="38" stroke="#42A6FF" stroke-width="4.4" stroke-linecap="round"/>
 </svg>

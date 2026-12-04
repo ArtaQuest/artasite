@@ -25,10 +25,10 @@ export function HandDefs() {
     <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
       <defs>
         <linearGradient id="aqhand" x1="0" y1="0" x2="0" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#F6D46E" /><stop offset=".55" stopColor="#E8B923" /><stop offset="1" stopColor="#C08E13" />
+          <stop offset="0" stopColor="#FFC27A" /><stop offset=".55" stopColor="#FFA642" /><stop offset="1" stopColor="#D9801F" />
         </linearGradient>
         <linearGradient id="aqhandB" x1="0" y1="0" x2="0" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#8FA3F2" /><stop offset=".55" stopColor="#3B62F0" /><stop offset="1" stopColor="#1D3BA8" />
+          <stop offset="0" stopColor="#7AC2FF" /><stop offset=".55" stopColor="#42A6FF" /><stop offset="1" stopColor="#1F7ED9" />
         </linearGradient>
         <filter id="aqhsh" x="-25%" y="-25%" width="150%" height="150%">
           <feDropShadow dx="0" dy="1.1" stdDeviation="1" floodColor="#000" floodOpacity=".38" />

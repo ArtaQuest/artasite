@@ -37,7 +37,7 @@ final class Health {
 		'build' => 'The app the browser gets',
 		'api'   => 'The routes the app calls',
 		'data'  => 'The shape the code expects',
-		'brand' => 'The two colours',
+		'brand' => 'Orbit v2 palette',
 		'ops'   => 'Jobs and credentials',
 	];
 
@@ -289,34 +289,25 @@ final class Health {
 	}
 
 	/**
-	 * BRAND — the one design rule that is arithmetic rather than taste: gold + blue sum to WHITE on
-	 * every channel (yin = 255 − yang). Yin/yang complete to light; a pair that sums to more than 255
-	 * merely CLIPS, which looks fine and is wrong. The eye cannot audit this, so a machine should.
-	 *
-	 * The theme emits its own pair as `--yang` / `--yin` in <style id="ay-brand-vars"> on every page
-	 * (aq_brand_css_vars), and ~58 rules across the theme consume var(--yin). That is the pair the
-	 * SERVER controls, so it is the pair checked here. The SPA's canonical `--color-yang` /
-	 * `--color-yin` are computed per contrast level in the browser (lib/contrast.ts) and can only be
-	 * read from the RENDERED DOM — tools/ui-health.mjs does exactly that. Neither check substitutes
-	 * for the other, and reading the source instead of the render is how you get a false pass.
+	 * BRAND — Orbit v2 palette invariant: Yang Orange (#FFA642), Yin Blue (#42A6FF), and Rare Purple
+	 * (#A642FF) emitted by aq_brand_css_vars() must match the canonical RGB values.
 	 */
 	private static function check_brand() {
 		if ( ! function_exists( 'aq_brand_css_vars' ) ) {
-			return [ self::c( 'brand.tokens', 'brand', 'Gold + blue', self::WARN, 'aq_brand_css_vars() is not loaded — cannot read the theme tokens', 'the SPA pair is measured by tools/ui-health.mjs' ) ];
+			return [ self::c( 'brand.tokens', 'brand', 'Orbit v2 palette', self::WARN, 'aq_brand_css_vars() is not loaded — cannot read the theme tokens', 'the SPA tokens are measured by tools/ui-health.mjs' ) ];
 		}
 		$css  = (string) aq_brand_css_vars();
 		$yang = self::hex_of( $css, 'yang' );
 		$yin  = self::hex_of( $css, 'yin' );
+		$rare = self::hex_of( $css, 'rare' );
 		if ( ! $yang || ! $yin ) {
-			return [ self::c( 'brand.tokens', 'brand', 'Gold + blue', self::WARN, 'could not parse --yang / --yin out of the theme CSS', '' ) ];
+			return [ self::c( 'brand.tokens', 'brand', 'Orbit v2 palette', self::WARN, 'could not parse --yang / --yin out of the theme CSS', '' ) ];
 		}
-		$hex  = function ( $c ) { return '#' . strtoupper( implode( '', array_map( function ( $v ) { return str_pad( dechex( max( 0, min( 255, (int) $v ) ) ), 2, '0', STR_PAD_LEFT ); }, $c ) ) ); };
-		$sums = [ $yang[0] + $yin[0], $yang[1] + $yin[1], $yang[2] + $yin[2] ];
-		$want = [ 255 - $yang[0], 255 - $yang[1], 255 - $yang[2] ];
-		$ok   = ( $sums === [ 255, 255, 255 ] );
+		$hex = function ( $c ) { return '#' . strtoupper( implode( '', array_map( function ( $v ) { return str_pad( dechex( max( 0, min( 255, (int) $v ) ) ), 2, '0', STR_PAD_LEFT ); }, $c ) ) ); };
+		$ok  = ( $yang === [ 255, 166, 66 ] && $yin === [ 66, 166, 255 ] && ( ! $rare || $rare === [ 166, 66, 255 ] ) );
 		return [ $ok
-			? self::c( 'brand.tokens', 'brand', 'Gold + blue', self::OK, $hex( $yang ) . ' + ' . $hex( $yin ) . ' = white', 'per channel: ' . implode( ', ', $sums ) )
-			: self::c( 'brand.tokens', 'brand', 'Gold + blue', self::WARN, 'the theme pair does not sum to white: ' . $hex( $yang ) . ' + ' . $hex( $yin ) . ' = ' . implode( ', ', $sums ) . ' (want 255, 255, 255)', 'the complement of ' . $hex( $yang ) . ' is ' . $hex( $want ) . ' — var(--yin) is consumed by theme rules, so this is a live pair, not a dead token' ),
+			? self::c( 'brand.tokens', 'brand', 'Orbit v2 palette', self::OK, $hex( $yang ) . ' · ' . $hex( $yin ) . ( $rare ? ' · ' . $hex( $rare ) : '' ), 'canonical Orbit v2 tokens match' )
+			: self::c( 'brand.tokens', 'brand', 'Orbit v2 palette', self::WARN, 'theme brand tokens drifted: ' . $hex( $yang ) . ' / ' . $hex( $yin ) . ( $rare ? ' / ' . $hex( $rare ) : '' ), 'expected #FFA642 / #42A6FF / #A642FF' ),
 		];
 	}
 

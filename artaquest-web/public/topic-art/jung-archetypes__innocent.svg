@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" role="img" aria-label="The Innocent — an open sun, optimism and simple goodness">
-  <circle cx="40" cy="40" r="12" fill="var(--ico-gold,#E8B923)"/>
-  <g stroke="#2352E8" stroke-width="3" stroke-linecap="round">
+  <circle cx="40" cy="40" r="12" fill="var(--ico-gold,#FFA642)"/>
+  <g stroke="#42A6FF" stroke-width="3" stroke-linecap="round">
     <line x1="40" y1="14" x2="40" y2="22"/>
     <line x1="40" y1="58" x2="40" y2="66"/>
     <line x1="14" y1="40" x2="22" y2="40"/>

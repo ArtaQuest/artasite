@@ -54,13 +54,13 @@ export function CoinMark({
       "defs",
       null,
       h("radialGradient", { id: `${u}-metal`, cx: "36%", cy: "34%", r: "78%" },
-        stop("0%", "#FFE9A8"), stop("40%", "#F5D060"), stop("74%", "#E8B923"), stop("100%", "#C49B1A")),
+        stop("0%", "#FFC27A"), stop("40%", "#FFA642"), stop("74%", "#FFA642"), stop("100%", "#D9801F")),
       h("linearGradient", { id: `${u}-rim`, x1: "0", y1: "0", x2: "0", y2: "1" },
-        stop("0%", "#FFE9A8"), stop("50%", "#E8B923"), stop("100%", "#8A6E12")),
+        stop("0%", "#FFC27A"), stop("50%", "#FFA642"), stop("100%", "#7A4400")),
       h("linearGradient", { id: `${u}-enamel`, x1: "0", y1: "0", x2: "0", y2: "1" },
-        stop("0%", "#1A3DB5"), stop("55%", "#2352E8"), stop("100%", "#4A72FF")),
+        stop("0%", "#7AC2FF"), stop("55%", "#42A6FF"), stop("100%", "#1F7ED9")),
       h("radialGradient", { id: `${u}-agold`, cx: "38%", cy: "30%", r: "82%" },
-        stop("0%", "#FFE9A8"), stop("52%", "#F5D060"), stop("100%", "#C49B1A")),
+        stop("0%", "#FFC27A"), stop("52%", "#FFA642"), stop("100%", "#D9801F")),
       h("mask", { id: `${u}-cut` },
         h("rect", { width: 100, height: 100, fill: "#fff" }),
         h("path", { d: A_OUTER, fill: "#000", stroke: "#000", strokeWidth: 7, strokeLinejoin: "round" as const })),
@@ -69,15 +69,15 @@ export function CoinMark({
     h("ellipse", { cx: 50, cy: 52, rx: 46, ry: 46, fill: "#000", opacity: 0.18 }),
     h("circle", { cx: 50, cy: 50, r: 46, fill: `url(#${u}-rim)` }),
     h("circle", { cx: 50, cy: 50, r: 42, fill: `url(#${u}-metal)` }),
-    h("circle", { cx: 50, cy: 50, r: 42, fill: "none", stroke: "#8A6E12", strokeWidth: 1, opacity: 0.45 }),
-    h("circle", { cx: 50, cy: 50, r: 43.4, fill: "none", stroke: "#FFE9A8", strokeWidth: 0.9, opacity: 0.6 }),
+    h("circle", { cx: 50, cy: 50, r: 42, fill: "none", stroke: "#7A4400", strokeWidth: 1, opacity: 0.45 }),
+    h("circle", { cx: 50, cy: 50, r: 43.4, fill: "none", stroke: "#FFC27A", strokeWidth: 0.9, opacity: 0.6 }),
     // brand mark in a nested viewport (logo proportions) — ring NOTCHED by the A, A counter hollow
     h("svg", { x: 15, y: 15, width: 70, height: 70, viewBox: "0 0 100 100", overflow: "visible" },
-      h("circle", { cx: 50, cy: 50, r: 41.6, fill: "none", stroke: "#1A3DB5", strokeWidth: 14, mask: `url(#${u}-cut)` }),
+      h("circle", { cx: 50, cy: 50, r: 41.6, fill: "none", stroke: "#1F7ED9", strokeWidth: 14, mask: `url(#${u}-cut)` }),
       h("circle", { cx: 50, cy: 50, r: 41.6, fill: "none", stroke: `url(#${u}-enamel)`, strokeWidth: 11.66, mask: `url(#${u}-cut)` }),
-      h("circle", { cx: 50, cy: 50, r: 41.6, fill: "none", stroke: "#4A72FF", strokeWidth: 2.2, opacity: 0.55, strokeDasharray: "30 80", transform: "rotate(-120 50 50)", mask: `url(#${u}-cut)` }),
-      h("path", { fillRule: "evenodd" as const, fill: "#8A6E12", opacity: 0.85, transform: "translate(1.6 1.8)", d: A_FULL }),
-      h("path", { fillRule: "evenodd" as const, fill: "#FFE9A8", transform: "translate(-1.3 -1.5)", d: A_FULL }),
+      h("circle", { cx: 50, cy: 50, r: 41.6, fill: "none", stroke: "#7AC2FF", strokeWidth: 2.2, opacity: 0.55, strokeDasharray: "30 80", transform: "rotate(-120 50 50)", mask: `url(#${u}-cut)` }),
+      h("path", { fillRule: "evenodd" as const, fill: "#7A4400", opacity: 0.85, transform: "translate(1.6 1.8)", d: A_FULL }),
+      h("path", { fillRule: "evenodd" as const, fill: "#FFC27A", transform: "translate(-1.3 -1.5)", d: A_FULL }),
       h("path", { fillRule: "evenodd" as const, fill: `url(#${u}-agold)`, d: A_FULL }),
     ),
   );
@@ -141,7 +141,7 @@ export function PointsMark({ size = "1em", className = "", title }: { size?: str
     },
     title ? h("title", null, title) : null,
     // four-point sparkle in brand gold
-    h("path", { fill: "#E8B923", d: "M12 1.6l2.2 6.0 6.0 2.2-6.0 2.2L12 18.4l-2.2-6.4-6.0-2.2 6.0-2.2z" }),
+    h("path", { fill: "#FFA642", d: "M12 1.6l2.2 6.0 6.0 2.2-6.0 2.2L12 18.4l-2.2-6.4-6.0-2.2 6.0-2.2z" }),
   );
 }
 

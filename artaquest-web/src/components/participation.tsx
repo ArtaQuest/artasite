@@ -42,8 +42,8 @@ const BASE = import.meta.env.BASE_URL || "/";
  * carries data-ay-skip="1" — a person's name and a work's title are not ours to translate.
  */
 
-const GOLD = "#E8B923";
-const BLUE_INK = "#1746DC"; // the real yin. NOT the #2352E8 sentinel — that is remapped by ATTRIBUTE
+const GOLD = "#FFA642";
+const BLUE_INK = "#42A6FF"; // the real yin. NOT the #42A6FF sentinel — that is remapped by ATTRIBUTE
                             // selectors only, so it is right inside an SVG and wrong in a CSS border.
 
 function fmtDate(ts: number): string {
@@ -112,7 +112,7 @@ export function ParticipationDoc({ cert, sample = false }: { cert: PartCert; sam
           actually in — about 55px at 686, 46px at 570, and floored at the original 28px once the
           sheet drops below ~350px — and print is unaffected, because @media print lays .aq-cert out
           at 100% of the page box, where 8% lands back on ~56px. */}
-      <div className="relative px-[clamp(1.75rem,8%,3.5rem)] py-10 sm:py-14" style={{ border: "1px solid rgba(232,185,35,0.45)", borderRadius: "12px" }}>
+      <div className="relative px-[clamp(1.75rem,8%,3.5rem)] py-10 sm:py-14" style={{ border: "1px solid rgba(255,166,66,0.45)", borderRadius: "12px" }}>
 
         {sample && (
           <p className="aq-no-print absolute right-5 top-5 text-[9.5px] font-semibold uppercase tracking-[0.24em] text-ink-3">
@@ -170,7 +170,7 @@ export function ParticipationDoc({ cert, sample = false }: { cert: PartCert; sam
         )}
 
         {/* ── one hairline, then the plates ── */}
-        <div className="mt-11 h-px w-full" style={{ backgroundColor: "rgba(232,185,35,0.28)" }} aria-hidden />
+        <div className="mt-11 h-px w-full" style={{ backgroundColor: "rgba(255,166,66,0.28)" }} aria-hidden />
 
         {/* auto-fit, not `sm:grid-cols-3` / `sm:grid-cols-2` (operator 2026-08-21). `sm:` asks the
             VIEWPORT, and the viewport is not what this document gets: inside the shell's content
@@ -187,7 +187,7 @@ export function ParticipationDoc({ cert, sample = false }: { cert: PartCert; sam
           {/* the Foundation's plate */}
           <div className="flex flex-col items-center sm:items-start">
             <FounderSignature />
-            <div className="mt-1.5 w-full pt-2 text-center sm:text-start" style={{ borderTop: "1px solid rgba(232,185,35,0.28)" }}>
+            <div className="mt-1.5 w-full pt-2 text-center sm:text-start" style={{ borderTop: "1px solid rgba(255,166,66,0.28)" }}>
               <p className="text-[15.5px] font-semibold leading-none tracking-tight text-ink" data-ay-skip="1">Arash Ashrafnejad</p>
               <p className="mt-1 whitespace-nowrap text-[9px] tracking-[0.02em] text-ink-2">Founder · ArtaQuest Foundation</p>
             </div>

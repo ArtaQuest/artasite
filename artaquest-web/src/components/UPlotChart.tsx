@@ -3,6 +3,7 @@
  *   • a hover crosshair + legend reads off the exact values
  * Colours are pulled live from the design tokens (getComputedStyle) so the chart follows the day/night theme.
  * uPlot is canvas (fast for thousands of points) with a tiny DOM legend; we theme the legend in index.css. */
+/* eslint-disable react-refresh/only-export-components -- shared chart module: exports UPlotChart alongside its theme/axis helpers. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
@@ -14,11 +15,11 @@ const tok = (name: string, fallback: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim()) || fallback;
 
 export const theme = () => ({
-  gold: tok("--color-yang", "#E8B923"),
-  blue: tok("--color-yin-ink", "#9cb6ff"),   // brand blue as UI/data ink — same token as text/links, so charts + SignBars match the rest of the UI (yin-ink = #9cb6ff dark / #1746dc light). NOT yin-light (#4a72ff), which clashed.
-  ink: tok("--color-ink", "#e8eef5"),
-  mute: tok("--color-ink-3", "#7d93ac"),
-  line: tok("--color-line", "#22364a"),
+  gold: tok("--color-yang", "#FFA642"),
+  blue: tok("--color-yin-ink", "#6EB9FF"),   // brand blue as UI/data ink — matches text/links across themes (#6EB9FF dark / #004E99 light).
+  ink: tok("--color-ink", "#f4f4f5"),
+  mute: tok("--color-ink-3", "#8b8e98"),
+  line: tok("--color-line", "#2a2a31"),
 });
 
 /** Re-render counter that bumps whenever the contrast/theme changes (applyContrast dispatches
@@ -83,7 +84,7 @@ export function UPlotChart({ data, height, build, draw }: {
 }) {
   const host = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
-  const opts = useMemo(build, [build]);
+  const opts = useMemo(() => build(), [build]);
 
   useEffect(() => {
     const el = host.current;

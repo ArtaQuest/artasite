@@ -9,7 +9,7 @@ defined( 'ABSPATH' ) || exit;
  *   feed  1080×1350  — an Instagram feed post
  *   story 1080×1920  — an Instagram Story
  * Each card carries the post text, the author (name + @handle), the post's first photo when it has
- * one, and an artaquest.com footer, in brand style (logo blue #1746DC, gold #E8B923). The cache key
+ * one, and an artaquest.com footer, in brand style (logo blue #42A6FF, gold #FFA642). The cache key
  * is a hash of everything drawn, so an edited post gets a new file and URL; unchanged posts are
  * rendered once. Fonts (Inter, OFL) ship with the plugin, so the look never depends on the host.
  */

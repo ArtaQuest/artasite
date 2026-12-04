@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 /* ════════════════════════════════════════════════════════════════════════════
-   ArtaQuest design system — "Orbit". Our own UI, designed from the brand: gold
-   (#E8B923 · the Why) + blue (#1746DC = 255−gold, the EXACT complement so gold+blue=white · the How;
-   #4A72FF is its light variant, --color-yin-light, for highlights/gradients), the only two accents, on a
-   neutral dark-gray cosmos. Montserrat display + Inter body, soft geometry,
+   ArtaQuest design system — "Orbit v2". Our own UI, designed from the brand:
+   Yang Orange (#FFA642 · the Why) + Yin Blue (#42A6FF · the How), with Rare Purple
+   (#A642FF, <=5% budget for awards, prize pools, milestones, and the orbital star node)
+   on a neutral dark-gray cosmos. Montserrat display + Inter body, soft geometry,
    orbital motif (degrees of freedom). Single source of truth — Tailwind v4
    @theme generates the utilities (bg-space-1, text-yang, font-display,
    rounded-card, w-sidebar…). No override CSS, no inherited leaks.
@@ -19,7 +19,7 @@
   --font-sans: Inter, Vazirmatn, "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif;
   --font-display: Montserrat, "Noto Kufi Arabic", Vazirmatn, Inter, ui-sans-serif, system-ui, sans-serif;
 
-  /* Brand — Yang (gold · the Why) / Yin (blue · the How). The only two accents. */
+  /* Brand — Orbit v2: Yang (Orange · the Why), Yin (Blue · the How), Rare (Purple · <=5% budget). */
   --color-yang: #ffa642;
   --color-yang-light: #ffc27a;
   --color-yang-dark: #d9801f;
@@ -27,12 +27,12 @@
   --color-yin-light: #7ac2ff;
   --color-yin-dark: #1f7ed9;
   --color-rare: #a642ff;
-   --color-rare-light: #c685ff;
-   --color-rare-dark: #7a1fd9;
+  --color-rare-light: #c685ff;
+  --color-rare-dark: #7a1fd9;
    
   /* ARTA — the mascot's line. GOLD EVERYWHERE, in both themes (operator call):
      the mascot is a single recognisable character, and a character that changes
-     colour with the canvas is two characters. Noted for the record: #E8B923 on
+     colour with the canvas is two characters. Noted for the record: #FFA642 on
      the white light canvas measures ~1.8:1, below the 3:1 WCAG floor for a
      non-text graphic, so on light Arta reads as a soft mark rather than a crisp
      one. If that ever needs fixing without giving up gold, the lever is a
@@ -44,44 +44,31 @@
      makes is yin (the how), which is the brand pair doing actual narrative work
      rather than decorating.
 
-     This is --color-yin-LIGHT rather than canonical #1746DC because a tool has
+     This is --color-yin-LIGHT rather than canonical #42A6FF because a tool has
      to read on BOTH canvases and canonical yin measures only ~2.0:1 on the dark
-     cosmos — the exact mirror of gold's problem on white. #4A72FF is ~4.0:1 on
+     cosmos — the exact mirror of gold's problem on white. #42A6FF is ~4.0:1 on
      the cosmos and ~4.6:1 on white, so one value serves both, and it is already
      a sanctioned brand token. */
   --color-arta-tool: #7ac2ff;
 
-  /* Brand INK — accessible, hue-locked brand colours for when gold/blue is used as TEXT or a
-     meaningful UI mark (links, chips, scores, verdict tones, status dots), NOT a large decorative
-     fill (a11y audit, ticket: colour-accessibility). The display tokens above stay canonical for
-     fills (the on-accent label carries the contrast there); these meet WCAG-AA as small text:
-       • yang-ink — gold reads on the DARK cosmos (#E8B923 ≈ 7.2:1 on space-2); the light override
-         deepens it to a still-golden amber (#8A6300 ≈ 5.1:1 on space-1), since bright gold on white
-         is only ~1.8:1.
-       • yin-ink — brand blue is too dark for text on the dark canvas, so it BRIGHTENS to #587AE6
-         (APCA Lc ~63 on space-2, hue preserved — readable even at the small/uppercase eyebrow + link
-         sizes the live browser audit flagged; the old #6088FF was only Lc ~41); on the light canvas the
-         canonical #2352E8 reads (Lc ~75).
-     The brand pair now SCALES with the slider (symmetric about 127.5, sum stays white; Standard=canonical) via
-     applyContrast() keeps them in lock-step with the active theme. */
+  /* Brand INK — accessible, hue-locked Orbit v2 brand colours for small text and UI marks:
+       • yang-ink — #FFB866 on dark, #7A4400 on light
+       • yin-ink  — #6EB9FF on dark, #004E99 on light
+       • rare-ink — #D19EFF on dark, #5B0FA8 on light */
   --color-yang-ink: #ffb866;
-  /* #587AE6, not the canonical #1746DC — this is the DARK canvas, and the note above says so.
-     Every html[data-contrast=1..5] override already sets the brightened value, so this base
-     was reachable only in the moment before applyContrast() stamps the attribute: brand blue
-     on the near-black cosmos measures 2.53:1, which is a link nobody can read, flashing. */
   --color-yin-ink: #6eb9ff;
   --color-rare-ink: #d19eff;
    
   /* Icon ink — the two colours used INSIDE the background-less typology/topic SVGs (ticket
      #97). The marks are now transparent (no dark disc), rendered inline so these tokens reach
-     them. --ico-gold: gold #E8B923 fails WCAG non-text contrast (~1.8:1) on the light canvas,
+     them. --ico-gold: gold #FFA642 fails WCAG non-text contrast (~1.8:1) on the light canvas,
      so it adapts — vivid on the dark cosmos, deepened to a still-golden amber (≥4:1 on white)
      in light mode. --ico-ink: the deep-space fill used for an icon's NEGATIVE space (eye
      pupils, "hollow/distant" markers, gear hubs) — it must read as the surface showing
      through, so it tracks the canvas (deep space on dark, the light surface on light); baked
-     dark, it became a hard speck on the light canvas. Blue (#2352E8 ≈ 3.2:1 dark / 6.1:1
+     dark, it became a hard speck on the light canvas. Blue (#42A6FF ≈ 3.2:1 dark / 6.1:1
      light) reads on both, so it stays constant. */
-  --ico-gold: #e8b923;
+  --ico-gold: #ffa642;
   --ico-ink: #06121e;
 
   /* Surfaces — neutral dark-gray cosmos (canvas → raised panel → elevated/hover) */
@@ -166,7 +153,7 @@ html[data-theme="light"] {
   --color-line: #e2e4ea;
 
   /* Brand ink for the light canvas — gold deepens to an AA amber, blue stays canonical (see @theme).
-     #8A6300, not #E8B923: contrast.ts already resolves it to this on light, and the raw gold it
+     #FFA642, not #FFA642: contrast.ts already resolves it to this on light, and the raw gold it
      used to hold measures ~1.8:1 on white — unreadable for the moment before applyContrast runs. */
   --color-yang-ink: #7a4400;
   --color-yin-ink: #004e99;
@@ -178,12 +165,8 @@ html[data-theme="light"] {
   --shadow-card: 0 1px 2px rgba(16, 20, 30, 0.06), 0 8px 20px -10px rgba(16, 20, 30, 0.12);
   --shadow-pop: 0 6px 16px rgba(16, 20, 30, 0.08), 0 24px 48px -16px rgba(16, 20, 30, 0.16);
 
-  /* Icon gold deepens to a contrast-safe amber on the light canvas (#9a6e00 ≈ 4.6:1 on
-     white / 4.3:1 on space-1) — see --ico-gold above. The brand text/chrome gold stays
-     #e8b923; this only repaints the inline typology/topic icons (ticket #97). The icon's
-     negative-space ink flips to the light canvas so pupils/hollow markers read as the
-     surface showing through, not a dark speck (matches space-1, the icons' usual card). */
-  --ico-gold: #e8b923;
+  /* Icon orange deepens to #7a4400 on the light canvas for AA non-text contrast — see --ico-gold above. */
+  --ico-gold: #7a4400;
   --ico-ink: #f6f7f9;
 
   /* Status text (rose-*) — Tailwind's light shades are dark-canvas text; deepen
@@ -200,24 +183,17 @@ html[data-theme="light"] {
    these. Un-layered so it beats Tailwind's @layer :root. NEVER hand-edit — regenerate with:
      node tools/gen-contrast-ramp.mjs        (--check to verify in CI/pre-deploy) */
 /* AQ_CONTRAST_RAMP_START — generated by tools/gen-contrast-ramp.mjs; do not hand-edit */
-html[data-contrast="1"]{--color-ink:#b6b6b6;--color-ink-2:#acacac;--color-ink-3:#a1a1a1;--color-line:#404040;--color-yang:#bea248;--color-yang-light:#bea248;--color-yang-dark:#bea248;--color-yin:#415db7;--color-yin-dark:#415db7;--color-yang-ink:#e8b923;--color-yin-ink:#587ae6;--ico-gold:#e8b923;--color-yin-light:#587ae6}
-html[data-contrast="2"]{--color-ink:#c3c3c3;--color-ink-2:#b7b7b7;--color-ink-3:#ababab;--color-line:#515151;--color-yang:#d3ae36;--color-yang-light:#d3ae36;--color-yang-dark:#d3ae36;--color-yin:#2c51c9;--color-yin-dark:#2c51c9;--color-yang-ink:#e8b923;--color-yin-ink:#587ae6;--ico-gold:#e8b923;--color-yin-light:#587ae6}
-html[data-contrast="3"]{--color-ink:#d1d1d1;--color-ink-2:#c3c3c3;--color-ink-3:#b5b5b5;--color-line:#626262;--color-yang:#e8b923;--color-yang-light:#e8b923;--color-yang-dark:#e8b923;--color-yin:#1746dc;--color-yin-dark:#1746dc;--color-yang-ink:#e8b923;--color-yin-ink:#587ae6;--ico-gold:#e8b923;--color-yin-light:#587ae6}
-html[data-contrast="4"]{--color-ink:#dfdfdf;--color-ink-2:#d0d0d0;--color-ink-3:#c0c0c0;--color-line:#747474;--color-yang:#f8c215;--color-yang-light:#f8c215;--color-yang-dark:#f8c215;--color-yin:#073dea;--color-yin-dark:#073dea;--color-yang-ink:#e8b923;--color-yin-ink:#587ae6;--ico-gold:#e8b923;--color-yin-light:#587ae6}
-html[data-contrast="5"]{--color-ink:#efefef;--color-ink-2:#dddddd;--color-ink-3:#cbcbcb;--color-line:#878787;--color-yang:#ffca07;--color-yang-light:#ffca07;--color-yang-dark:#ffca07;--color-yin:#0035f8;--color-yin-dark:#0035f8;--color-yang-ink:#e8b923;--color-yin-ink:#587ae6;--ico-gold:#e8b923;--color-yin-light:#587ae6}
-html[data-theme="light"][data-contrast="1"]{--color-ink:#6d6d6d;--color-ink-2:#767676;--color-ink-3:#909090;--color-line:#e8e8e8;--color-yang:#bea248;--color-yang-light:#bea248;--color-yang-dark:#bea248;--color-yin:#415db7;--color-yin-dark:#415db7;--color-yang-ink:#8a6300;--color-yin-ink:#1746dc;--ico-gold:#9a6e00;--color-yin-light:#1746dc}
-html[data-theme="light"][data-contrast="2"]{--color-ink:#606060;--color-ink-2:#757575;--color-ink-3:#898989;--color-line:#dedede;--color-yang:#d3ae36;--color-yang-light:#d3ae36;--color-yang-dark:#d3ae36;--color-yin:#2c51c9;--color-yin-dark:#2c51c9;--color-yang-ink:#8a6300;--color-yin-ink:#1746dc;--ico-gold:#9a6e00;--color-yin-light:#1746dc}
-html[data-theme="light"][data-contrast="3"]{--color-ink:#505050;--color-ink-2:#6a6a6a;--color-ink-3:#808080;--color-line:#d2d2d2;--color-yang:#e8b923;--color-yang-light:#e8b923;--color-yang-dark:#e8b923;--color-yin:#1746dc;--color-yin-dark:#1746dc;--color-yang-ink:#8a6300;--color-yin-ink:#1746dc;--ico-gold:#9a6e00;--color-yin-light:#1746dc}
-html[data-theme="light"][data-contrast="4"]{--color-ink:#3c3c3c;--color-ink-2:#5e5e5e;--color-ink-3:#787878;--color-line:#c5c5c5;--color-yang:#f8c215;--color-yang-light:#f8c215;--color-yang-dark:#f8c215;--color-yin:#073dea;--color-yin-dark:#073dea;--color-yang-ink:#8a6300;--color-yin-ink:#1746dc;--ico-gold:#9a6e00;--color-yin-light:#1746dc}
-html[data-theme="light"][data-contrast="5"]{--color-ink:#131313;--color-ink-2:#4f4f4f;--color-ink-3:#6e6e6e;--color-line:#b6b6b6;--color-yang:#ffca07;--color-yang-light:#ffca07;--color-yang-dark:#ffca07;--color-yin:#0035f8;--color-yin-dark:#0035f8;--color-yang-ink:#8a6300;--color-yin-ink:#1746dc;--ico-gold:#9a6e00;--color-yin-light:#1746dc}
+html[data-contrast="1"]{--color-ink:#b6b6b6;--color-ink-2:#acacac;--color-ink-3:#a1a1a1;--color-line:#404040;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#ffb866;--color-yin-ink:#6eb9ff;--color-rare-ink:#d19eff;--ico-gold:#ffa642}
+html[data-contrast="2"]{--color-ink:#c3c3c3;--color-ink-2:#b7b7b7;--color-ink-3:#ababab;--color-line:#515151;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#ffb866;--color-yin-ink:#6eb9ff;--color-rare-ink:#d19eff;--ico-gold:#ffa642}
+html[data-contrast="3"]{--color-ink:#d1d1d1;--color-ink-2:#c3c3c3;--color-ink-3:#b5b5b5;--color-line:#626262;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#ffb866;--color-yin-ink:#6eb9ff;--color-rare-ink:#d19eff;--ico-gold:#ffa642}
+html[data-contrast="4"]{--color-ink:#dfdfdf;--color-ink-2:#d0d0d0;--color-ink-3:#c0c0c0;--color-line:#747474;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#ffb866;--color-yin-ink:#6eb9ff;--color-rare-ink:#d19eff;--ico-gold:#ffa642}
+html[data-contrast="5"]{--color-ink:#efefef;--color-ink-2:#dddddd;--color-ink-3:#cbcbcb;--color-line:#878787;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#ffb866;--color-yin-ink:#6eb9ff;--color-rare-ink:#d19eff;--ico-gold:#ffa642}
+html[data-theme="light"][data-contrast="1"]{--color-ink:#6d6d6d;--color-ink-2:#767676;--color-ink-3:#909090;--color-line:#e8e8e8;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#7a4400;--color-yin-ink:#004e99;--color-rare-ink:#5b0fa8;--ico-gold:#7a4400}
+html[data-theme="light"][data-contrast="2"]{--color-ink:#606060;--color-ink-2:#757575;--color-ink-3:#898989;--color-line:#dedede;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#7a4400;--color-yin-ink:#004e99;--color-rare-ink:#5b0fa8;--ico-gold:#7a4400}
+html[data-theme="light"][data-contrast="3"]{--color-ink:#505050;--color-ink-2:#6a6a6a;--color-ink-3:#808080;--color-line:#d2d2d2;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#7a4400;--color-yin-ink:#004e99;--color-rare-ink:#5b0fa8;--ico-gold:#7a4400}
+html[data-theme="light"][data-contrast="4"]{--color-ink:#3c3c3c;--color-ink-2:#5e5e5e;--color-ink-3:#787878;--color-line:#c5c5c5;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#7a4400;--color-yin-ink:#004e99;--color-rare-ink:#5b0fa8;--ico-gold:#7a4400}
+html[data-theme="light"][data-contrast="5"]{--color-ink:#131313;--color-ink-2:#4f4f4f;--color-ink-3:#6e6e6e;--color-line:#b6b6b6;--color-yang:#ffa642;--color-yang-light:#ffc27a;--color-yang-dark:#d9801f;--color-yin:#42a6ff;--color-yin-light:#7ac2ff;--color-yin-dark:#1f7ed9;--color-rare:#a642ff;--color-rare-light:#c685ff;--color-rare-dark:#7a1fd9;--color-yang-ink:#7a4400;--color-yin-ink:#004e99;--color-rare-ink:#5b0fa8;--ico-gold:#7a4400}
 /* AQ_CONTRAST_RAMP_END */
-
-/* yin-light is consolidated onto yin-ink (ONE consistent UI blue: #587ae6 dark / #1746dc light) — matches
-   text, links, charts, bars, chips, hovers. Overrides the ramp above (equal specificity, placed after) so
-   the pre-paint matches the runtime (contrast.ts) — no flash. The logo keeps --color-yin (#1746dc), the only
-   place gold + blue must sum to white. */
-html[data-contrast]{--color-yin-light:var(--color-yin-ink)}
-html[data-theme="light"][data-contrast]{--color-yin-light:var(--color-yin-ink)}
 
 *,
 *::before,
@@ -386,14 +362,13 @@ html[data-theme="light"] .aq-grad {
    stroke/stop-color property overrides the SVG presentation attribute — so all of them follow the
    setting without editing each component. Every target token scales via the [data-contrast] ramp
    above; dark → --ico-ink (tracks the canvas rather than scaling, since it's a background fill). */
-[fill="#E8B923"]{fill:var(--ico-gold)} [stroke="#E8B923"]{stroke:var(--ico-gold)} [stop-color="#E8B923"]{stop-color:var(--ico-gold)}
-[fill="#FFE9A8"]{fill:var(--color-yang-light)} [stop-color="#FFE9A8"]{stop-color:var(--color-yang-light)}
-[fill="#F5D060"]{fill:var(--color-yang-light)} [stroke="#F5D060"]{stroke:var(--color-yang-light)} [stop-color="#F5D060"]{stop-color:var(--color-yang-light)}
-[fill="#C49B1A"]{fill:var(--color-yang-dark)} [stroke="#C49B1A"]{stroke:var(--color-yang-dark)} [stop-color="#C49B1A"]{stop-color:var(--color-yang-dark)}
-[fill="#8A6E12"]{fill:var(--color-yang-dark)} [stop-color="#8A6E12"]{stop-color:var(--color-yang-dark)}
-[fill="#2352E8"]{fill:var(--color-yin-ink)} [stroke="#2352E8"]{stroke:var(--color-yin-ink)} [stop-color="#2352E8"]{stop-color:var(--color-yin-ink)}
-[fill="#4A72FF"]{fill:var(--color-yin-light)} [stroke="#4A72FF"]{stroke:var(--color-yin-light)} [stop-color="#4A72FF"]{stop-color:var(--color-yin-light)}
-[fill="#1A3DB5"]{fill:var(--color-yin-dark)} [stroke="#1A3DB5"]{stroke:var(--color-yin-dark)} [stop-color="#1A3DB5"]{stop-color:var(--color-yin-dark)}
+[fill="#FFA642"],[fill="#ffa642"]{fill:var(--ico-gold)} [stroke="#FFA642"],[stroke="#ffa642"]{stroke:var(--ico-gold)} [stop-color="#FFA642"],[stop-color="#ffa642"]{stop-color:var(--ico-gold)}
+[fill="#FFC27A"],[fill="#ffc27a"]{fill:var(--color-yang-light)} [stroke="#FFC27A"],[stroke="#ffc27a"]{stroke:var(--color-yang-light)} [stop-color="#FFC27A"],[stop-color="#ffc27a"]{stop-color:var(--color-yang-light)}
+[fill="#D9801F"],[fill="#d9801f"]{fill:var(--color-yang-dark)} [stroke="#D9801F"],[stroke="#d9801f"]{stroke:var(--color-yang-dark)} [stop-color="#D9801F"],[stop-color="#d9801f"]{stop-color:var(--color-yang-dark)}
+[fill="#42A6FF"],[fill="#42a6ff"]{fill:var(--color-yin-ink)} [stroke="#42A6FF"],[stroke="#42a6ff"]{stroke:var(--color-yin-ink)} [stop-color="#42A6FF"],[stop-color="#42a6ff"]{stop-color:var(--color-yin-ink)}
+[fill="#7AC2FF"],[fill="#7ac2ff"]{fill:var(--color-yin-light)} [stroke="#7AC2FF"],[stroke="#7ac2ff"]{stroke:var(--color-yin-light)} [stop-color="#7AC2FF"],[stop-color="#7ac2ff"]{stop-color:var(--color-yin-light)}
+[fill="#1F7ED9"],[fill="#1f7ed9"]{fill:var(--color-yin-dark)} [stroke="#1F7ED9"],[stroke="#1f7ed9"]{stroke:var(--color-yin-dark)} [stop-color="#1F7ED9"],[stop-color="#1f7ed9"]{stop-color:var(--color-yin-dark)}
+[fill="#A642FF"],[fill="#a642ff"]{fill:var(--color-rare-ink)} [stroke="#A642FF"],[stroke="#a642ff"]{stroke:var(--color-rare-ink)} [stop-color="#A642FF"],[stop-color="#a642ff"]{stop-color:var(--color-rare-ink)}
 [fill="#06121E"],[fill="#0C1E32"],[fill="#010C17"]{fill:var(--ico-ink)}
 [stroke="#06121E"],[stroke="#0C1E32"],[stroke="#010C17"]{stroke:var(--ico-ink)}
 
@@ -427,11 +402,14 @@ html[data-theme="light"] .aq-grad {
 @layer utilities {
   .text-yang { color: var(--color-yang-ink); }
   .text-yin-light { color: var(--color-yin-ink); }
+  .text-rare { color: var(--color-rare-ink); }
   /* hover/active brand text must stay accessible too (gold-on-light fails on hover just as at rest). */
   .hover\:text-yang:hover { color: var(--color-yang-ink); }
   .hover\:text-yin-light:hover { color: var(--color-yin-ink); }
+  .hover\:text-rare:hover { color: var(--color-rare-ink); }
   .group:hover .group-hover\:text-yang { color: var(--color-yang-ink); }
   .group:hover .group-hover\:text-yin-light { color: var(--color-yin-ink); }
+  .group:hover .group-hover\:text-rare { color: var(--color-rare-ink); }
 }
 
 /* NOTE: raw `text-yin` as TEXT is 2.53:1 on the dark canvas and must not be used — write
@@ -440,7 +418,7 @@ html[data-theme="light"] .aq-grad {
    tried and verified against the built stylesheet). So the call sites carry the right class
    instead, which is also easier to read than an override acting at a distance. */
 
-::selection { background: rgba(232, 185, 35, 0.26); color: var(--color-ink); }
+::selection { background: rgba(255, 166, 66, 0.26); color: var(--color-ink); }
 
 /* Themed scrollbars (redesign it.2) — a hairline-coloured thumb on a transparent track, so scrollbars
    read as part of the cosmos instead of the OS default. */
@@ -564,7 +542,7 @@ select option, select optgroup { color: #111; background: #fff; }
 .aq-prose .aq-md-ul { list-style: disc; }
 .aq-prose .aq-md-ol { list-style: decimal; }
 .aq-prose li { margin: 0.25em 0; line-height: 1.65; }
-.aq-prose .aq-md-bq { margin: 0.9em 0; padding: 0.5em 0.9em; border-inline-start: 3px solid var(--color-yang); background: rgba(232, 185, 35, 0.06); color: var(--color-ink-2); border-start-end-radius: 4px; border-end-end-radius: 4px; }
+.aq-prose .aq-md-bq { margin: 0.9em 0; padding: 0.5em 0.9em; border-inline-start: 3px solid var(--color-yang); background: rgba(255, 166, 66, 0.06); color: var(--color-ink-2); border-start-end-radius: 4px; border-end-end-radius: 4px; }
 /* An audio player sized for a chat bubble rather than a page. */
 .aq-prose .aq-md-audio { display: block; width: 100%; margin: 0.6em 0; height: 40px; }
 /* An interactive panel Arta built. Tall enough to be usable, capped so it never eats the thread. */
@@ -639,7 +617,7 @@ select option, select optgroup { color: #111; background: #fff; }
    distinctive lead, an accented key-findings box, a gold pull-quote, clean tables,
    well-set references with a back-reference highlight, figure/equation styling, and
    KaTeX that inherits the ink colour and never breaks the layout on a wide equation.
-   Two accents only — gold (#E8B923) + blue (#2352E8). No third colour.
+   Two accents only — gold (#FFA642) + blue (#42A6FF). No third colour.
    ════════════════════════════════════════════════════════════════════════════ */
 
 /* A comfortable reading measure (~68ch) for the running text, while figures, tables,
@@ -685,7 +663,7 @@ select option, select optgroup { color: #111; background: #fff; }
   border: 1px solid color-mix(in srgb, var(--color-yang) 36%, transparent);
   border-inline-start: 3px solid var(--color-yang);
   border-radius: var(--radius-card);
-  background: rgba(232, 185, 35, 0.06);
+  background: rgba(255, 166, 66, 0.06);
 }
 .aq-article-body .key-findings > li {
   position: relative;
@@ -735,8 +713,8 @@ select option, select optgroup { color: #111; background: #fff; }
   transition: background-color 0.5s ease;
 }
 .aq-article-body li[id^="ref-"]:target {
-  background: rgba(232, 185, 35, 0.16);
-  box-shadow: 0 0 0 6px rgba(232, 185, 35, 0.16);
+  background: rgba(255, 166, 66, 0.16);
+  box-shadow: 0 0 0 6px rgba(255, 166, 66, 0.16);
 }
 
 /* Numbered display equations — scrollable so a wide one never breaks the page. */
@@ -748,7 +726,7 @@ select option, select optgroup { color: #111; background: #fff; }
   overflow-y: hidden;
   scroll-margin-top: 6rem;
 }
-.aq-article-body figure.aq-eq:target { background: rgba(232, 185, 35, 0.12); border-radius: 8px; }
+.aq-article-body figure.aq-eq:target { background: rgba(255, 166, 66, 0.12); border-radius: 8px; }
 
 /* KaTeX — inherit the surrounding ink colour (readable on the dark canvas), centre display
    math, and keep a wide equation scrollable instead of overflowing the column. */
@@ -814,7 +792,7 @@ html[data-theme="light"] .aq-sig-img { filter: none; }
   .aq-no-print { display: none !important; }
   body * { visibility: hidden !important; }
   .aq-cert, .aq-cert * { visibility: visible !important; color: #1a1a1a !important; background: transparent !important; box-shadow: none !important; }
-  .aq-cert { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; border: 3px solid #c49b1a !important;
+  .aq-cert { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; border: 3px solid #ffa642 !important;
     print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .aq-cert .aq-glow { display: none !important; }
   /* The PARTICIPATION certificate carries its own single hairline on the inner panel (2026-08-15,
@@ -833,14 +811,14 @@ html[data-theme="light"] .aq-sig-img { filter: none; }
 .uplot-aq .u-legend .u-value { color: var(--color-ink); font-weight: 600; }
 .uplot-aq .u-legend .u-marker { width: 10px; height: 10px; }
 .uplot-aq .u-cursor-x, .uplot-aq .u-cursor-y { border-right-color: var(--color-ink-3); border-bottom-color: var(--color-ink-3); }
-.uplot-aq .u-select { background: rgba(232, 185, 35, 0.12); }   /* drag-to-zoom marquee in gold */
+.uplot-aq .u-select { background: rgba(255, 166, 66, 0.12); }   /* drag-to-zoom marquee in gold */
 
 /* ════════════════════════════════════════════════════════════════════════════
    READ MODE — the distraction-free, full-viewport immersive reader (Research.tsx
    <ReadMode/>). A single centred reading column over a calm canvas: no site chrome,
    no TOC, no rail, no AI-review. Tunable text size (--aq-read-scale) and reading
    face (serif default for long-form legibility, or sans), persisted to localStorage.
-   Two accents only — gold (#E8B923) + blue. Honours light + dark + prefers-reduced-motion.
+   Two accents only — gold (#FFA642) + blue. Honours light + dark + prefers-reduced-motion.
    ════════════════════════════════════════════════════════════════════════════ */
 .aq-read-overlay {
   position: fixed;
@@ -1288,10 +1266,10 @@ html {
 .tk-b { color: var(--color-yang-ink); }
 .tk-d { color: var(--color-yang-ink); }
 .tk-c { color: var(--color-ink-3); font-style: italic; }
-.tk-s { color: #86c790; }
-.tk-n { color: #d0a8ff; }
-html[data-theme="light"] .tk-s { color: #1d7a35; }
-html[data-theme="light"] .tk-n { color: #7a3fbf; }
+.tk-s { color: var(--color-yin-ink); }
+.tk-n { color: var(--color-rare-ink); }
+html[data-theme="light"] .tk-s { color: var(--color-yin-ink); }
+html[data-theme="light"] .tk-n { color: var(--color-rare-ink); }
 
 /* ── Scientific messaging: code + maths inside a conversation ──────────────────
    Messages carry equations and code, and both fail in ways ordinary body type hides.
@@ -1371,7 +1349,7 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
   position: fixed; inset: 0; z-index: 2147483000;
   display: flex; flex-direction: column;
   background:
-    radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--color-yin, #1746dc) 6%, transparent), transparent 60%),
+    radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--color-yin, #42a6ff) 6%, transparent), transparent 60%),
     var(--color-space-1);
   color: var(--color-ink);
   overscroll-behavior: contain; touch-action: pan-y;
@@ -1380,7 +1358,7 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
 .aq-book-overlay[data-theme="light"] { background: radial-gradient(120% 80% at 50% 0%, #eef2f8, transparent 60%), #dfe5ee; }
 
 .aq-book-topbar { flex: 0 0 auto; display: flex; align-items: baseline; gap: 0.6rem; padding: 0.55rem 1rem 0.2rem; min-width: 0; }
-.aq-book-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-yang, #e8b923); flex: 0 0 auto; }
+.aq-book-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-yang, #ffa642); flex: 0 0 auto; }
 .aq-book-title { font-size: 13.5px; font-weight: 600; opacity: 0.82; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* Stage: the 3D scene. */
@@ -1425,7 +1403,7 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
 .aq-book-body p { margin: 0 0 0.7em; }
 .aq-book-body .aq-pdf-crop { margin: 0.9rem auto; }
 .aq-book-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
-.aq-book-spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid color-mix(in srgb, currentColor 20%, transparent); border-top-color: var(--color-yang, #e8b923); animation: aq-book-spin 0.8s linear infinite; }
+.aq-book-spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid color-mix(in srgb, currentColor 20%, transparent); border-top-color: var(--color-yang, #ffa642); animation: aq-book-spin 0.8s linear infinite; }
 @keyframes aq-book-spin { to { transform: rotate(360deg); } }
 .aq-book-err { opacity: 0.6; font-style: italic; padding-top: 3rem; text-align: center; }
 
@@ -1457,13 +1435,13 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
 .aq-book-tools { display: inline-flex; align-items: center; gap: 0.4rem; }
 .aq-book-count { font-variant-numeric: tabular-nums; font-size: 12.5px; opacity: 0.85; min-width: 5.5em; text-align: center; }
 .aq-book-ctl { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.6rem; border-radius: 9px; border: 1px solid transparent; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; cursor: pointer; font-size: 12.5px; font-weight: 600; }
-.aq-book-ctl:hover:not(:disabled) { background: color-mix(in srgb, var(--color-yin, #1746dc) 26%, transparent); }
+.aq-book-ctl:hover:not(:disabled) { background: color-mix(in srgb, var(--color-yin, #42a6ff) 26%, transparent); }
 .aq-book-ctl:disabled { opacity: 0.35; cursor: default; }
 .aq-book-mini { padding: 0.35rem 0.5rem; }
 .aq-book-label { font-size: 12px; }
 .aq-book-aa { display: inline-flex; gap: 0.25rem; }
 .aq-book-seg { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.55rem; border-radius: 9px; background: color-mix(in srgb, currentColor 8%, transparent); }
-.aq-book-crange { width: 74px; accent-color: var(--color-yang, #e8b923); }
+.aq-book-crange { width: 74px; accent-color: var(--color-yang, #ffa642); }
 @media (max-width: 560px) { .aq-book-label { display: none; } .aq-book-seg { display: none; } .aq-book-title { display: none; } }
 @media (prefers-reduced-motion: reduce) { .aq-book-flip-next, .aq-book-flip-prev, .aq-book-flip-shadow { animation-duration: 1ms; } }
 
@@ -1476,7 +1454,7 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
 .aq-book-rtl.aq-book-overlay .aq-book-mobile .aq-book-leaf { border-radius: 10px 4px 4px 10px; }
 
 .aq-book-progress { position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 9; background: color-mix(in srgb, currentColor 10%, transparent); }
-.aq-book-progress > span { display: block; height: 100%; background: var(--color-yang, #e8b923); transition: width 0.45s ease; }
+.aq-book-progress > span { display: block; height: 100%; background: var(--color-yang, #ffa642); transition: width 0.45s ease; }
 
 /* stacked page edges: the closed part of the book on each side (depth of what remains) */
 .aq-book-leaf::before { content: ""; position: absolute; top: 6px; bottom: 6px; width: 7px; z-index: -1;
@@ -1498,10 +1476,10 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
   .aq-book-stage:has(.aq-book-turn-prev:hover:not(:disabled)) .aq-book-left { transform: perspective(1600px) rotateY(3deg); transition: transform 0.35s ease; transform-origin: right center; }
   .aq-book-leaf { transition: transform 0.35s ease; }
 }
-.aq-book-jump { width: clamp(60px, 12vw, 150px); accent-color: var(--color-yang, #e8b923); }
+.aq-book-jump { width: clamp(60px, 12vw, 150px); accent-color: var(--color-yang, #ffa642); }
 @media (max-width: 560px) { .aq-book-jump { width: 56px; } }
 .aq-book-listen { display: inline-flex; align-items: center; gap: 0.35rem; }
-.aq-book-on { background: color-mix(in srgb, var(--color-yang, #e8b923) 22%, transparent); }
+.aq-book-on { background: color-mix(in srgb, var(--color-yang, #ffa642) 22%, transparent); }
 .aq-book-voice { max-width: 9.5rem; padding: 0.35rem 0.4rem; border-radius: 9px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; font-size: 12px; }
 .aq-book-voice option, .aq-book-voice optgroup { color: initial; }
 .aq-book-tr { flex: 0 0 auto; max-height: 5.2em; overflow-y: auto; padding: 0.45rem clamp(0.8rem, 4vw, 2rem); font-size: 13.5px; line-height: 1.55; background: color-mix(in srgb, var(--color-space-1) 86%, transparent); border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
@@ -1512,7 +1490,7 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
 .aq-book-load-cap { font-size: 12.5px; font-weight: 600; opacity: 0.8; }
 .aq-book-load-sub { font-size: 11px; opacity: 0.55; font-variant-numeric: tabular-nums; }
 .aq-book-load-bar { width: min(58%, 220px); height: 3px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, currentColor 14%, transparent); }
-.aq-book-load-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--color-yang, #e8b923); transition: width 0.45s cubic-bezier(.3,.1,.3,1); }
+.aq-book-load-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--color-yang, #ffa642); transition: width 0.45s cubic-bezier(.3,.1,.3,1); }
 .aq-book-dl { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.3rem; }
 .aq-book-dl-bar { width: min(46%, 240px); }
 .aq-book-dl-pct { font-size: 11.5px; font-variant-numeric: tabular-nums; opacity: 0.75; }
@@ -1850,9 +1828,9 @@ html[dir="rtl"] .aq-bot-panel { right: auto; left: calc(1.25rem + env(safe-area-
      right. Mixing them straight would pass through grey, so they meet over navy instead. */
   background:
     radial-gradient(55% 150% at 6% 8%, color-mix(in srgb, var(--color-yang) 92%, transparent), transparent 62%),
-    radial-gradient(55% 160% at 96% 92%, rgba(74, 114, 255, 0.92), transparent 64%),
-    radial-gradient(28% 90% at 52% 30%, color-mix(in srgb, var(--color-yang) 22%, transparent), transparent 70%),
-    linear-gradient(105deg, #1b2148, #0f1533);
+    radial-gradient(55% 160% at 96% 92%, color-mix(in srgb, var(--color-yin) 92%, transparent), transparent 64%),
+    radial-gradient(28% 90% at 52% 30%, color-mix(in srgb, var(--color-rare) 22%, transparent), transparent 70%),
+    linear-gradient(105deg, var(--color-space-2), var(--color-space-1));
   background-size: 180% 180%, 180% 180%, 200% 200%, 100% 100%;
   background-position: 0% 0%, 100% 100%, 30% 0%, 0 0;
   animation: aq-arta-drift 22s ease-in-out infinite alternate;

@@ -37,9 +37,8 @@
  *   • Statutory floors are clamps AFTER the solve, not part of the model: WCAG-AA 4.5:1 for
  *     ink/ink-2, 3:1 for ink-3. The law proposes, the legal minimum disposes.
  *
- * BRAND — gold (#E8B923) and blue (#1746DC = 255 − gold) are exact additive complements: the
- * pair sums to white per channel at every slider stop (muted toward the neutral midpoint 127.5).
- * The law only governs LUMINANCE, so hue stays free: the brand pair and the per-theme legible
+ * BRAND — Orbit v2 palette: Yang Orange (#FFA642), Yin Blue (#42A6FF), and Rare Purple (#A642FF).
+ * The law only governs LUMINANCE, so hue stays free: the brand tokens and the per-theme legible
  * brand inks below are identity constants the neutral system never touches.
  */
 
@@ -189,31 +188,28 @@ export function tokensFor(level: number, theme: Theme, bg: RGB, bgPage: RGB = bg
     Math.min(visibility(DENSITY.line, lumY(c), Yb), visibility(DENSITY.line, lumY(c), lumY(bgPage)));
   const line = worst(linePage) > worst(lineCard) ? linePage : lineCard;
 
-  // ── BRAND PAIR — gold + blue, scaled with the slider, symmetric about the neutral midpoint
-  // (127.5) so the two ALWAYS sum to white (blue = 255 − gold, per channel — see
-  // feedback_gold_blue_sum_white). At Standard it is EXACTLY the canonical #E8B923/#1746DC,
-  // identical in both themes; Calm mutes both toward grey, Crisp/Max sharpen both. Identity
-  // marks (logo, gradients) — hue is the law's one free axis.
-  const K = [0.6, 0.8, 1, 1.15, 1.3][Math.max(1, Math.min(LEVELS, Math.round(level))) - 1];
-  const MID = 127.5, cl = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  const gold = ([232, 185, 35] as RGB).map((c) => cl(MID + K * (c - MID))) as RGB;
-  const blue: RGB = [255 - gold[0], 255 - gold[1], 255 - gold[2]];
-  const g = toHex(gold), b = toHex(blue);
+  // ── BRAND PALETTE — Orbit v2 canonical tokens + per-theme legible brand inks.
+  // Neutral surfaces and inks scale across levels 1..5 via the Density Law above; chromatic brand
+  // tokens stay strictly locked to the Orbit v2 palette (Orange #FFA642, Blue #42A6FF, Rare Purple
+  // #A642FF, plus their sanctioned light/dark/ink stops).
   return {
     "--color-ink": toHex(ink),
     "--color-ink-2": toHex(ink2),
     "--color-ink-3": toHex(ink3),
     "--color-line": toHex(line),
-    "--color-yang": g, "--color-yang-light": g, "--color-yang-dark": g,
-    "--color-yin": b, "--color-yin-dark": b,
-    // Hue-locked LEGIBLE brand inks per theme (small brand-coloured text + UI marks). The law
-    // fixes how LIGHT they must be; these are the audited hue-preserving realisations. Brand
-    // blue as fine text on dark is physically unusable (blue is ~7% of luminance), hence the
-    // minimally lightened logo blue #587AE6 (logo #1746DC + 28% white, 4.6:1 on the darkest card) — the law's verdict, not a preference.
-    "--color-yang-ink": theme === "light" ? "#8a6300" : "#e8b923",
-    "--color-yin-ink": theme === "light" ? "#1746dc" : "#587ae6",
-    "--ico-gold": theme === "light" ? "#9a6e00" : "#e8b923",
-    "--color-yin-light": theme === "light" ? "#1746dc" : "#587ae6",
+    "--color-yang": "#ffa642",
+    "--color-yang-light": "#ffc27a",
+    "--color-yang-dark": "#d9801f",
+    "--color-yin": "#42a6ff",
+    "--color-yin-light": "#7ac2ff",
+    "--color-yin-dark": "#1f7ed9",
+    "--color-rare": "#a642ff",
+    "--color-rare-light": "#c685ff",
+    "--color-rare-dark": "#7a1fd9",
+    "--color-yang-ink": theme === "light" ? "#7a4400" : "#ffb866",
+    "--color-yin-ink": theme === "light" ? "#004e99" : "#6eb9ff",
+    "--color-rare-ink": theme === "light" ? "#5b0fa8" : "#d19eff",
+    "--ico-gold": theme === "light" ? "#7a4400" : "#ffa642",
   };
 }
 

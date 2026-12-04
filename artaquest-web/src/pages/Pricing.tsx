@@ -21,7 +21,7 @@ function WorldCoinMap({ countries }: { countries: CoinWorldCountry[] }) {
       <GeoMap<CoinWorldCountry>
         byId={byId}
         ariaLabel="What 1 Arta Coin is worth around the world"
-        fillFor={(d) => (d ? "rgba(232,185,35,0.42)" : "rgba(255,255,255,0.05)")}
+        fillFor={(d) => (d ? "rgba(255,166,66,0.42)" : "rgba(255,255,255,0.05)")}
         countryLabel={(d) => `${d.name}: buy ${local(d.buy, d.currency)}, sell ${local(d.sell, d.currency)}`}
         renderTooltip={(d) => (
           <>

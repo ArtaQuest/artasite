@@ -26,13 +26,9 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
 export type ButtonVariant = "primary" | "primaryYin" | "outline" | "ghost" | "subtle";
 export type ButtonSize = "sm" | "md" | "lg" | "xl";
 
-// Signature: primary rests gold (the Why), lifts to blue (the How) with a glow on
+// Signature: primary rests orange (the Why), lifts to blue (the How) with a glow on
 // hover — the duality in motion. Outline/ghost/subtle stay quiet for dense UI.
-// Derived from the LIVE yin token, not a literal. #2352E8 is a legitimate sentinel elsewhere — the
-// global remap in index.css rewrites [fill]/[stroke]/[stop-color] of that exact hex to the theme's
-// blue — but a box-shadow is none of those, so the literal here was simply the retired blue, frozen.
-// It stayed rgb(35,82,232) while the button's fill and text followed --color-yin (#1746DC) through
-// every theme and contrast level: the one part of the button that did not move with the rest.
+// Derived from the live --color-yin token so the glow tracks the active theme.
 const GLOW_YIN = "hover:shadow-[0_8px_28px_color-mix(in_srgb,var(--color-yin)_38%,transparent)]";
 const BTN_VARIANT: Record<ButtonVariant, string> = {
   primary: `rounded-pill bg-yang font-bold text-on-accent shadow-card hover:-translate-y-0.5 active:translate-y-0 hover:bg-yin hover:text-white ${GLOW_YIN}`,
@@ -881,26 +877,27 @@ export function RichText({ html, className, srcLang }: { html: string; className
 }
 
 /* ───────────────────────── LogoMark (brand A-in-ring) ───────────────────────── */
-/** The ArtaQuest brand mark: a solid gold "A" (the Why) cutting through a blue ring
- *  (the How). The ring is notched wherever the A crosses it (a dark moat); the A's
- *  crossbar matches the ring's line weight. Square; size via className (default h-8 w-8). */
+/** The ArtaQuest brand mark: a solid orange "A" (the Why) cutting through a blue ring
+ *  (the How), accented by a rare-purple orbital star node on the upper-right arc. The ring
+ *  is notched wherever the A or the star crosses it (a transparent moat). */
 export function LogoMark({ className }: { className?: string; iconSize?: number }) {
   const id = useId();
   const aOuter = "M43.33 21.21L56.52 21.21L90.61 96.67L78.18 96.67L66.52 70.3L33.48 70.3L22.73 96.67L9.09 96.67Z";
+  const starNode = "M79.42 12.38L81.92 18.08L87.62 20.58L81.92 23.08L79.42 28.78L76.92 23.08L71.22 20.58L76.92 18.08Z";
   return (
     <svg className={cx("h-8 w-8 shrink-0", className)} viewBox="0 0 100 100" fill="none" role="img" aria-label="ArtaQuest" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <mask id={id}>
           <rect width="100" height="100" fill="#fff" />
           <path d={aOuter} fill="#000" stroke="#000" strokeWidth="7" strokeLinejoin="round" />
+          <path d={starNode} fill="#000" stroke="#000" strokeWidth="7" strokeLinejoin="round" />
         </mask>
       </defs>
-      {/* HARD BRAND INVARIANT: gold A + blue ring sum to WHITE per channel — yin + yang complete to light.
-          Use the CANONICAL tokens (--color-yang #E8B923 + --color-yin #1746DC = (255,255,255)) directly via
-          inline style, NOT the #E8B923/#2352E8 sentinels: the global contrast remaps would swap in the
-          deepened ico-gold / lightened yin-ink, which do NOT sum to white and break the brand mark. */}
+      {/* Orbit v2 canonical tokens (--color-yang #FFA642, --color-yin #42A6FF, --color-rare #A642FF)
+          applied via inline style so SVG attribute sentinel remaps never swap in reading inks. */}
       <circle cx="50" cy="50" r="41.6" fill="none" style={{ stroke: "var(--color-yin)" }} strokeWidth="11.66" mask={`url(#${id})`} />
       <path style={{ fill: "var(--color-yang)" }} fillRule="evenodd" d={`${aOuter}M50 34.55L38.57 59.3L61.43 59.3Z`} />
+      <path style={{ fill: "var(--color-rare)" }} d={starNode} />
     </svg>
   );
 }
@@ -936,12 +933,8 @@ export function Logo({ className, size = "text-2xl" }: { className?: string; siz
       data-ay-skip="1"
       dir={rtl ? "rtl" : "ltr"}
     >
-      {/* The wordmark IS the brand lockup (gold + blue TOGETHER = the identity), so the pair must sum to white
-          (hard constraint) and match the A-in-ring <LogoMark/>. Use the CANONICAL tokens via INLINE STYLE,
-          exactly as the icon does — NOT the text-yang/text-yin-ink utilities, which resolve to the theme-adaptive
-          legible inks (text-yang → #8a6300 on light) and so break the sum. --color-yang + --color-yin are
-          255−each per channel → white on both themes, identical to the icon. On each theme one half recedes
-          (blue on dark, gold on light): that IS the complementary pair summing to white, and it matches the icon. */}
+      {/* The wordmark uses the canonical Orbit v2 pair (--color-yang #FFA642 + --color-yin #42A6FF)
+          via inline style so both halves match <LogoMark/> across themes. */}
       <span style={{ color: "var(--color-yang)" }}>{a}</span>
       <span style={{ color: "var(--color-yin)" }}>{q}</span>
     </span>
@@ -949,9 +942,8 @@ export function Logo({ className, size = "text-2xl" }: { className?: string; siz
 }
 
 /* ───────────────────────── OrbitRings (signature motif) ───────────────────────── */
-/** Concentric orbit rings with a gold + blue body orbiting — ArtaQuest's ambient brand
- *  motif (a quest for the truth). Decorative only; tint the rings via the parent's
- *  text colour (currentColor). Size/position via className. */
+/** Concentric orbit rings with orange + blue bodies and a rare-purple outer star node —
+ *  ArtaQuest's ambient brand motif. Decorative only; tint the rings via currentColor. */
 export function OrbitRings({ className }: { className?: string }) {
   return (
     <svg className={cx("pointer-events-none select-none", className)} viewBox="0 0 400 400" fill="none" aria-hidden>
@@ -961,11 +953,12 @@ export function OrbitRings({ className }: { className?: string }) {
         <circle cx="200" cy="200" r="162" strokeOpacity="0.07" />
         <circle cx="200" cy="200" r="196" strokeOpacity="0.045" />
       </g>
-      {/* arcs imply motion; bodies mark the two forces on their orbits */}
-      <path d="M200 92 A108 108 0 0 1 308 200" stroke="#E8B923" strokeOpacity="0.55" strokeWidth="2" strokeLinecap="round" />
-      <path d="M38 200 A162 162 0 0 0 200 362" stroke="#4A72FF" strokeOpacity="0.5" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="200" cy="92" r="6" fill="#E8B923" />
-      <circle cx="362" cy="200" r="5" fill="#4A72FF" />
+      {/* arcs imply motion; bodies mark the two primary forces + rare outer orbital star node */}
+      <path d="M200 92 A108 108 0 0 1 308 200" stroke="#FFA642" strokeOpacity="0.55" strokeWidth="2" strokeLinecap="round" />
+      <path d="M38 200 A162 162 0 0 0 200 362" stroke="#42A6FF" strokeOpacity="0.5" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="200" cy="92" r="6" fill="#FFA642" />
+      <circle cx="362" cy="200" r="5" fill="#42A6FF" />
+      <path d="M338.6 54.4L340.6 59.4L345.6 61.4L340.6 63.4L338.6 68.4L336.6 63.4L331.6 61.4L336.6 59.4Z" style={{ fill: "var(--color-rare)" }} />
     </svg>
   );
 }
@@ -1141,7 +1134,7 @@ export function DrillDownFilter({
    The small card-footer metric pill. `gold` for the headline/earned metric, `neutral`
    for counts. Generalises Courses' AvgViews pill so every domain's metric reads alike. */
 export function MetricChip({ tone = "neutral", dense, icon, title, children, className }: {
-  tone?: "gold" | "neutral"; dense?: boolean; icon?: ReactNode; title?: string; children: ReactNode; className?: string;
+  tone?: "gold" | "rare" | "neutral"; dense?: boolean; icon?: ReactNode; title?: string; children: ReactNode; className?: string;
 }) {
   // `dense` shrinks the pill (shorter, tighter padding, 11px) so several stat chips fit on ONE row
   // inside a narrow card — used by the course card's footer, where the 4-up (xl) column is only
@@ -1149,7 +1142,9 @@ export function MetricChip({ tone = "neutral", dense, icon, title, children, cla
   return (
     <span title={title} className={cx("inline-flex items-center whitespace-nowrap rounded-pill font-semibold",
       dense ? "h-5 gap-0.5 px-1.5 text-[11px]" : "h-6 gap-1 px-2 text-[12px]",
-      tone === "gold" ? "bg-yang/15 text-yang ring-1 ring-yang/25" : "bg-veil/[0.06] text-ink-2", className)}>
+      tone === "rare" ? "bg-rare/15 text-rare ring-1 ring-rare/25"
+        : tone === "gold" ? "bg-yang/15 text-yang ring-1 ring-yang/25"
+        : "bg-veil/[0.06] text-ink-2", className)}>
       {icon}{children}
     </span>
   );

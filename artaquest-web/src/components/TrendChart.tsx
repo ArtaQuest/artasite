@@ -27,14 +27,14 @@ export default function TrendChart({ series, height = 120, from, to, showAxis = 
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label || "Search interest over time"} style={{ width: "100%", height, display: "block" }}>
         <defs>
           <linearGradient id="aqTrendFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#E8B923" stopOpacity="0.34" />
-            <stop offset="100%" stopColor="#E8B923" stopOpacity="0" />
+            <stop offset="0%" stopColor="#FFA642" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="#FFA642" stopOpacity="0" />
           </linearGradient>
         </defs>
         {showAxis && <line x1="0" y1={H - 0.5} x2={W} y2={H - 0.5} stroke="currentColor" strokeOpacity="0.18" strokeWidth="1" vectorEffect="non-scaling-stroke" />}
         <path d={area} fill="url(#aqTrendFill)" />
-        <path d={line} fill="none" stroke="#E8B923" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-        <circle cx={x(peakI)} cy={y(max)} r="2.5" fill="#E8B923" />
+        <path d={line} fill="none" stroke="#FFA642" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        <circle cx={x(peakI)} cy={y(max)} r="2.5" fill="#FFA642" />
       </svg>
       {showAxis && (from || to) && (
         <figcaption className="mt-1 flex justify-between text-[11px] font-medium text-ink-2">

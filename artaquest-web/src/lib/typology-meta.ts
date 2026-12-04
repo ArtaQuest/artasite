@@ -129,12 +129,10 @@ export const FIELDS = CATEGORY_DEFAULTS.map((g) => ({ key: g.key, label: AQ_LABE
  * in the UI (the date engine in astro.ts reads the sky under the hood). ⚠ STORAGE: the `sign` column holds
  * the STYLE key (HOW), the `planet` column holds the MOTIVATION key (WHY) — column names kept (note the SWAP
  * from the prior model). Keys mirror Topics::SIGNS (styles) / PLANETS (motivations) exactly. UI colour:
- * HOW renders BLUE (yin #2352E8), WHY renders GOLD (yang #E8B923), WHAT neutral ink. */
+ * HOW renders BLUE (yin #42A6FF), WHY renders GOLD (yang #FFA642), WHAT neutral ink. */
 export const ASTRO_AXIS_MEANING = { house: "what", sign: "how" } as const; // WHY retired as a content tag (2026-06-24)
-// Contrast/theme-aware brand-ink tokens (set by applyContrast per theme): blue=how (yin) brightens to a
-// readable #9CB6FF on dark / canonical #2352E8 on light; gold=why (yang) reads on dark / deep amber on
-// light. The hardcoded hex used to render the small "How · styles" axis label at Lc 21 on the dark canvas
-// (live-audit critical); the var() keeps every axis-coloured label legible on both themes + every level.
+// Contrast/theme-aware brand-ink tokens (set by applyContrast per theme): blue=how (yin) resolves to
+// #6EB9FF on dark / #004E99 on light; orange=why (yang) resolves to #FFB866 on dark / #7A4400 on light.
 export const AXIS_COLOR = { how: "var(--color-yin-ink)", why: "var(--color-yang-ink)" } as const;
 // HOW — the 12 styles (column `sign`). `how` reads after "How:"; `kw` = ranked keywords for 2-gram search.
 const STYLE_DEFAULTS: { key: string; label: string; how: string; kw: string[] }[] = [

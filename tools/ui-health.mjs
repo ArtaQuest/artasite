@@ -70,12 +70,13 @@ function measure() {
     }
     return { h, s: mx ? d / mx : 0, v: mx };
   };
-  // Gold ~38-60deg, blue ~205-245deg. Rose/red is allowed for errors. Anything else is a third accent.
+  // Orbit v2 hues: Orange ~25-45deg, Blue ~195-225deg, Rare Purple ~260-290deg. Rose/red allowed for errors.
   const classify = (rgb) => {
     const { h, s, v } = hsv(rgb);
     if (s < 0.25 || v < 0.12) return "neutral";
-    if (h >= 38 && h <= 60) return "gold";
-    if (h >= 205 && h <= 245) return "blue";
+    if (h >= 24 && h <= 46) return "orange";
+    if (h >= 195 && h <= 228) return "blue";
+    if (h >= 258 && h <= 292) return "purple";
     if (h >= 330 || h <= 16) return "rose";
     return "OFFBRAND(" + Math.round(h) + "deg)";
   };
@@ -100,10 +101,11 @@ function measure() {
     return (el.tagName.toLowerCase() + id + cls).slice(0, 70);
   };
 
-  // ── brand: the canonical rendered pair must complete to white ────────────
+  // ── brand: Orbit v2 canonical tokens (#FFA642 orange, #42A6FF blue, #A642FF rare purple) ──
   const yang = hex2rgb(cs.getPropertyValue("--color-yang")) || parse(cs.getPropertyValue("--color-yang"));
   const yin = hex2rgb(cs.getPropertyValue("--color-yin")) || parse(cs.getPropertyValue("--color-yin"));
-  const sums = yang && yin ? [yang[0] + yin[0], yang[1] + yin[1], yang[2] + yin[2]] : null;
+  const rare = hex2rgb(cs.getPropertyValue("--color-rare")) || parse(cs.getPropertyValue("--color-rare"));
+  const orbitV2 = !!yang && !!yin && yang[0] === 255 && yang[1] === 166 && yang[2] === 66 && yin[0] === 66 && yin[1] === 166 && yin[2] === 255;
 
   // ── off-brand accent sweep over what is actually painted ─────────────────
   const accents = {};
@@ -169,7 +171,7 @@ function measure() {
     headings: document.querySelectorAll("h1,h2").length,
     h1: (document.querySelector("h1,h2")?.textContent || "").trim().slice(0, 60),
     bodyText: document.body.innerText.trim().length,
-    brand: { yang, yin, sums, complements: !!sums && sums.every((s) => s === 255) },
+    brand: { yang, yin, rare, orbitV2 },
     offbrand: Object.keys(accents),
     viewportW: docW,
     scrollW: document.body.scrollWidth,
@@ -283,7 +285,7 @@ for (const route of ROUTES) {
   if (d.bodyText < 200) problems.push(`almost no text (${d.bodyText} chars)`);
   if (d.consoleErrors.length) problems.push(`${d.consoleErrors.length} console error(s): ${d.consoleErrors[0]}`);
   if (d.badResponses.length) problems.push(`${d.badResponses.length} failed request(s): ${d.badResponses[0]}`);
-  if (d.brand.sums && !d.brand.complements) problems.push(`brand pair sums to ${d.brand.sums.join(",")} not 255,255,255`);
+  if (d.brand && !d.brand.orbitV2) problems.push(`brand tokens drifted from Orbit v2 (#FFA642 / #42A6FF)`);
   if (mob.overflow.length) problems.push(`overflows ${MOBILE_W}px: ${mob.overflow[0].el} reaches ${mob.overflow[0].right}px`);
 
   const soft = [];

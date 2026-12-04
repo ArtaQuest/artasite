@@ -186,7 +186,7 @@ export function ResultCard(p: ResultCardProps) {
     // Live prize pool + season countdown — the strongest enrol signal a card can carry.
     const daysLeft = daysFromNow(p.seasonEnds);
     const poolChip = p.pool && p.pool > 0
-      ? <MetricChip dense tone="gold" title={`This season's prize pool is ₳${p.pool.toLocaleString("en")} — the top three questers share it${daysLeft ? `; the season closes in ${daysLeft} day${daysLeft === 1 ? "" : "s"}` : ""}`}>₳{compact(p.pool)} pool{daysLeft ? ` · ${daysLeft}d` : ""}</MetricChip>
+      ? <MetricChip dense tone="rare" title={`This season's prize pool is ₳${p.pool.toLocaleString("en")} — the top three questers share it${daysLeft ? `; the season closes in ${daysLeft} day${daysLeft === 1 ? "" : "s"}` : ""}`}>₳{compact(p.pool)} pool{daysLeft ? ` · ${daysLeft}d` : ""}</MetricChip>
       : null;
     return (
       <Shell href={p.href} onClick={p.onClick} selected={p.selected} label={p.title}>

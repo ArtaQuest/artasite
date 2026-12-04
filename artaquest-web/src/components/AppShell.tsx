@@ -465,7 +465,7 @@ function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: b
             const on = navSeg === active && (wantsQuery ? hasSettings : !(navSeg === "/user-account" && hasSettings));
             // Active item: a NEUTRAL selected state — no brand colour, at the member's request (ticket
             // #149). Earlier passes coloured the active pill gold: as TEXT it deepened to a muddy amber on
-            // the light canvas (text-yang → --color-yang-ink #8a6300, unfixable without failing WCAG), and
+            // the light canvas (text-yang → --color-yang-ink #ffa642, unfixable without failing WCAG), and
             // even the follow-up solid-gold FILL still read as "coloured" to the member. Selection now
             // reads purely through a faint NEUTRAL wash (bg-veil — the same hover tint, a touch stronger)
             // plus a semibold, full-strength-ink label + icon: a clear "you are here" on both themes, no hue.

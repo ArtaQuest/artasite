@@ -98,11 +98,11 @@ export function WorldMap({ data, selected, onToggle }: {
         if (!d) return "var(--color-space-3)";
         const t = d.amount / max;
         const a = allMode || sel.has(d.code) ? 0.3 + 0.6 * t : 0.12;
-        return `rgba(232,185,35,${a.toFixed(2)})`;
+        return `rgba(255,166,66,${a.toFixed(2)})`;
       }}
       strokeFor={(d) => {
         const isSel = !!d && (allMode || sel.has(d.code));
-        return { stroke: isSel ? "#4A72FF" : "var(--color-space-1)", width: isSel ? 1.2 : 0.4 };
+        return { stroke: isSel ? "#42A6FF" : "var(--color-space-1)", width: isSel ? 1.2 : 0.4 };
       }}
       countryLabel={(d) => `${d.label}: ${d.pct}% , ${formatCoins(d.amount)}`}
       onSelect={onToggle ? (d) => onToggle(d.code) : undefined}
