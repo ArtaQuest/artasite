@@ -7,17 +7,17 @@
   </defs>
   <circle cx="40" cy="40" r="40" fill="url(#bg)"/>
   <!-- one present, several possible futures still open -->
-  <circle cx="22" cy="40" r="5" fill="#E8B923"/>
-  <g stroke="#2352E8" stroke-width="2.6" stroke-linecap="round" fill="none">
+  <circle cx="22" cy="40" r="5" fill="#FFA642"/>
+  <g stroke="#42A6FF" stroke-width="2.6" stroke-linecap="round" fill="none">
     <path d="M27 40 Q44 24 59 22"/>
     <path d="M27 40 H59"/>
     <path d="M27 40 Q44 56 59 58"/>
   </g>
-  <g fill="#E8B923">
+  <g fill="#FFA642">
     <circle cx="61" cy="22" r="2.4"/>
     <circle cx="61" cy="40" r="2.4"/>
     <circle cx="61" cy="58" r="2.4"/>
   </g>
   <!-- and perhaps others not yet imagined -->
-  <path d="M44 33 Q52 31 58 30" stroke="#E8B923" stroke-width="1.2" fill="none" opacity="0.35" stroke-dasharray="2 3"/>
+  <path d="M44 33 Q52 31 58 30" stroke="#FFA642" stroke-width="1.2" fill="none" opacity="0.35" stroke-dasharray="2 3"/>
 </svg>

@@ -2,7 +2,7 @@
 
 The entire ArtaQuest front-end, built in React (Vite + React Router + Tailwind v4).
 It carbon-copies Kaggle's geometry while keeping ArtaQuest's two-colour brand
-(gold #E8B923 "the Why" / blue #2352E8 "the How") on deep-space surfaces.
+(gold #FFA642 "the Why" / blue #42A6FF "the How") on deep-space surfaces.
 
 ## Architecture (hybrid, WordPress.com-Business deployable — no Node runtime)
 

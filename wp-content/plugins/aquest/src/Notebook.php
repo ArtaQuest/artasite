@@ -2214,11 +2214,11 @@ final class Notebook {
 					. 'style="width:100%;height:24rem;border:1px solid #24425f;border-radius:.6rem;background:#06121E;margin:.4rem 0" '
 					. 'sandbox="allow-scripts allow-pointer-lock"></iframe>';
 			}
-			$preview .= '<div style="margin:.2rem 0 .6rem;font-size:.85rem"><a href="' . esc_url( $url ) . '" target="_blank" rel="noopener" style="color:#1746DC;text-decoration:none">'
+			$preview .= '<div style="margin:.2rem 0 .6rem;font-size:.85rem"><a href="' . esc_url( $url ) . '" target="_blank" rel="noopener" style="color:#42A6FF;text-decoration:none">'
 				. esc_html( (string) $f['label'] ) . '</a> <span style="color:#8fa3b8">' . esc_html( size_format( (int) $f['bytes'] ) ) . '</span></div>';
 		}
 		if ( '' !== (string) ( $r['kg_url'] ?? '' ) ) {
-			$preview .= '<div style="margin:.3rem 0 .8rem;font-size:.85rem"><a href="' . esc_url( (string) $r['kg_url'] ) . '" target="_blank" rel="noopener" style="color:#1746DC;text-decoration:none">Open the notebook on Kaggle &#8599;</a></div>';
+			$preview .= '<div style="margin:.3rem 0 .8rem;font-size:.85rem"><a href="' . esc_url( (string) $r['kg_url'] ) . '" target="_blank" rel="noopener" style="color:#42A6FF;text-decoration:none">Open the notebook on Kaggle &#8599;</a></div>';
 		}
 		// Enrolled authors co-sign with their DEVICE: the Publish button runs the WebAuthn
 		// ceremony with the work's source sig as the challenge, so the passkey literally signs
@@ -2249,20 +2249,20 @@ final class Notebook {
 		}
 		self::decide_page(
 			'Publish this work?',
-			'<span style="color:#E8B923">' . esc_html( $r['title'] ) . '</span><br>'
+			'<span style="color:#FFA642">' . esc_html( $r['title'] ) . '</span><br>'
 			. 'Your work cleared every reproducibility check. Confirming publishes it NOW: it is listed publicly, its files enter the Library for any member to post with, and its <b>permanent DOI</b> mints — a DOI is forever, so look it over first (the checklist below, the working deliverable, the full draft). If you did not request this, withdraw: nothing publishes without you.'
 			. ( $enrolled ? '<br><span style="font-size:.85rem;color:#8fa3b8">Publishing will ask your passkey to sign this exact version — approve with your fingerprint or face. On a computer you can use your phone: the browser shows a QR to scan (or just open this email link on the phone that holds your passkey). The signature becomes part of the public record.</span>' : '' )
 			. ( $need_key ? '<div style="margin:.8rem 0;padding:.7rem .9rem;border:1px solid #54471d;border-radius:.5rem;background:#1a1710;color:#e8d9a8;font-size:.9rem">To publish, first add a <b>passkey</b> in Settings → Publication signing key. That device signature is what makes your publication impossible for anyone else — even us — to forge. Add one, then open this link again.</div>' : '' )
 			. $sliders
 			. $preview
-			. '<div style="margin:.2rem 0 .6rem;font-size:.9rem"><a href="' . $draft . '" target="_blank" rel="noopener" style="color:#1746DC;text-decoration:none">Read the full draft ↗</a></div>'
-			. '<div style="margin:.2rem 0 .6rem;font-size:.9rem"><a href="' . $book . '" target="_blank" rel="noopener" style="color:#1746DC;text-decoration:none">Read it as a book &#8599;</a></div>'
+			. '<div style="margin:.2rem 0 .6rem;font-size:.9rem"><a href="' . $draft . '" target="_blank" rel="noopener" style="color:#42A6FF;text-decoration:none">Read the full draft ↗</a></div>'
+			. '<div style="margin:.2rem 0 .6rem;font-size:.9rem"><a href="' . $book . '" target="_blank" rel="noopener" style="color:#42A6FF;text-decoration:none">Read it as a book &#8599;</a></div>'
 			. '<form method="post" action="' . $post . '" style="margin-top:1rem" id="aq-confirm-form">'
 			. '<input type="hidden" name="pk_cred" id="pk_cred"><input type="hidden" name="pk_cdj" id="pk_cdj">'
 			. '<input type="hidden" name="pk_auth" id="pk_auth"><input type="hidden" name="pk_sig" id="pk_sig">'
 			. ( $need_key
-				? '<a href="' . esc_url( home_url( '/user-account/' ) ) . '" style="display:inline-block;padding:.6rem 1.4rem;border-radius:.5rem;background:#E8B923;color:#010C17;font-weight:700;text-decoration:none">Add a passkey to publish</a> '
-				: '<button name="act" value="confirm" id="aq-pub-btn" style="padding:.6rem 1.4rem;border-radius:.5rem;border:0;background:#E8B923;color:#010C17;font-weight:700;cursor:pointer">Publish — mint the permanent DOI</button> ' )
+				? '<a href="' . esc_url( home_url( '/user-account/' ) ) . '" style="display:inline-block;padding:.6rem 1.4rem;border-radius:.5rem;background:#FFA642;color:#010C17;font-weight:700;text-decoration:none">Add a passkey to publish</a> '
+				: '<button name="act" value="confirm" id="aq-pub-btn" style="padding:.6rem 1.4rem;border-radius:.5rem;border:0;background:#FFA642;color:#010C17;font-weight:700;cursor:pointer">Publish — mint the permanent DOI</button> ' )
 			. '<button name="act" value="withdraw" style="padding:.6rem 1.4rem;border-radius:.5rem;border:1px solid #24425f;background:transparent;color:#cdd7e3;cursor:pointer">Withdraw</button>'
 			. '<div id="aq-pk-status" style="margin-top:.5rem;font-size:.85rem;color:#8fa3b8"></div>'
 			. '</form>'
@@ -2292,7 +2292,7 @@ final class Notebook {
 		$out = '<div style="max-width:460px;margin:6px auto 8px;text-align:left;font-size:13px;color:' . $ink . '">'
 			. '<div style="font-weight:600;margin-bottom:6px">' . (int) $pass . ' reproducibility checks passed</div>';
 		foreach ( $warn as $i ) {
-			$out .= '<div style="margin:4px 0;padding:6px 8px;border-left:3px solid #E8B923">'
+			$out .= '<div style="margin:4px 0;padding:6px 8px;border-left:3px solid #FFA642">'
 				. '<strong>' . esc_html( (string) ( $i['title'] ?? '' ) ) . '</strong><br>'
 				. '<span style="color:' . $muted . '">' . esc_html( (string) ( $i['detail'] ?? '' ) ) . '</span></div>';
 		}
@@ -2459,7 +2459,7 @@ final class Notebook {
 			. '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
 			. 'background:#010C17;color:#fff;font:16px/1.6 -apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif">'
 			. '<div style="max-width:34rem;padding:2rem;text-align:center">'
-			. '<div style="font-size:1.5rem;font-weight:700;color:#E8B923;margin-bottom:.6rem">' . $h . '</div>'
+			. '<div style="font-size:1.5rem;font-weight:700;color:#FFA642;margin-bottom:.6rem">' . $h . '</div>'
 			. '<div style="color:#cdd7e3">' . $d . '</div>'
 			. '</div></body></html>';
 		exit;

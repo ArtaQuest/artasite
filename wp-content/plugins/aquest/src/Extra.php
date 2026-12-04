@@ -3135,13 +3135,13 @@ final class Extra {
 		// now no opaque background at all — just a thin brand ring + the initials, so it reads cleanly
 		// on the dark cosmos AND a light canvas (matching the background-less topic-art icons). An
 		// <img>-loaded SVG honours an embedded @media, so — exactly like the favicon — we deepen the
-		// brand accent to a contrast-safe value on a light background (gold #E8B923 is only ~1.8:1 on
+		// brand accent to a contrast-safe value on a light background (gold #FFA642 is only ~1.8:1 on
 		// white). One brand identity per seed: gold (the Why) or blue (the How) — never a third hue.
 		// Presentation attrs are the dark-scheme fallback if <style> is dropped; every colour is a
 		// static literal (no user input), so nothing below needs escaping.
 		$gold  = ( $h & 1 ) === 1;
-		$dark  = $gold ? '#E8B923' : '#3F6BFF';   // reads on the dark cosmos
-		$light = $gold ? '#9A6E00' : '#2352E8';   // contrast-safe on a light canvas
+		$dark  = $gold ? '#FFA642' : '#3F6BFF';   // reads on the dark cosmos
+		$light = $gold ? '#9A6E00' : '#42A6FF';   // contrast-safe on a light canvas
 		$svg   = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="' . esc_attr( $label ) . '">'
 			. '<defs><style>.em-ring{stroke:' . $dark . '}.em-ink{fill:' . $dark . '}'
 			. '@media (prefers-color-scheme:light){.em-ring{stroke:' . $light . '}.em-ink{fill:' . $light . '}}</style></defs>'
@@ -3180,8 +3180,8 @@ final class Extra {
 		$W = 1200; $H = 630;
 		$im   = imagecreatetruecolor( $W, $H );
 		$bg   = imagecolorallocate( $im, 6, 18, 30 );     // space #06121E
-		$gold = imagecolorallocate( $im, 232, 185, 35 );  // yang #E8B923
-		$blue = imagecolorallocate( $im, 35, 82, 232 );   // yin  #2352E8
+		$gold = imagecolorallocate( $im, 255, 166, 66 );  // yang #FFA642
+		$blue = imagecolorallocate( $im, 35, 82, 232 );   // yin  #42A6FF
 		$ink  = imagecolorallocate( $im, 240, 244, 250 );
 		$dim  = imagecolorallocate( $im, 150, 160, 175 );
 		imagefilledrectangle( $im, 0, 0, $W, $H, $bg );

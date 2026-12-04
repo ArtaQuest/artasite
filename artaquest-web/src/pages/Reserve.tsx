@@ -46,10 +46,10 @@ function PriceChart({ history, fiat }: { history: ReservePoint[]; fiat: string }
         {/* Y-axis price scale (period high/low) so the chart reads as real prices, not just shapes */}
         <text x={padL - 8} y={padY + 4} textAnchor="end" fill="var(--color-ink-3)" fontSize="10">{perCoin(maxY, fiat)}</text>
         <text x={padL - 8} y={H - padY + 3} textAnchor="end" fill="var(--color-ink-3)" fontSize="10">{perCoin(minY, fiat)}</text>
-        <path d={line("buy")} fill="none" stroke="#E8B923" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
-        <path d={line("sell")} fill="none" stroke="#4A72FF" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={x(last.ts)} cy={y(last.buy)} r="3.5" fill="#E8B923" />
-        <circle cx={x(last.ts)} cy={y(last.sell)} r="3.5" fill="#4A72FF" />
+        <path d={line("buy")} fill="none" stroke="#FFA642" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+        <path d={line("sell")} fill="none" stroke="#42A6FF" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+        <circle cx={x(last.ts)} cy={y(last.buy)} r="3.5" fill="#FFA642" />
+        <circle cx={x(last.ts)} cy={y(last.sell)} r="3.5" fill="#42A6FF" />
       </svg>
       <div className="mt-2 flex items-center justify-between text-[12px] text-ink-3">
         <span>{fmtDate(minX)}</span>

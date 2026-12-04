@@ -14,7 +14,7 @@ export const FRAME_W = 1920;
 export const FRAME_H = 1080;
 
 const INK1 = "#F4F4F5", INK2 = "#A6A8B0";
-const SPACE = "#010C17", WINDOW = "#0C1E32", GOLD = "#E8B923";
+const SPACE = "#010C17", WINDOW = "#0C1E32", GOLD = "#FFA642";
 const DISPLAY = 'Montserrat, "Helvetica Neue", Arial, sans-serif';
 const BODY = 'Inter, "Helvetica Neue", Arial, sans-serif';
 

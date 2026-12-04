@@ -7,12 +7,12 @@
   </defs>
   <circle cx="40" cy="40" r="40" fill="url(#bg)"/>
   <!-- an endless cycle: collapse seeds a new expansion -->
-  <path d="M40 19 A21 21 0 1 1 25 25" fill="none" stroke="#2352E8" stroke-width="3" stroke-linecap="round"/>
-  <path d="M25 25 l-5 -4 l8 -1 z" fill="#2352E8"/>
-  <circle cx="40" cy="40" r="11" fill="none" stroke="#E8B923" stroke-width="1" opacity="0.4"/>
+  <path d="M40 19 A21 21 0 1 1 25 25" fill="none" stroke="#42A6FF" stroke-width="3" stroke-linecap="round"/>
+  <path d="M25 25 l-5 -4 l8 -1 z" fill="#42A6FF"/>
+  <circle cx="40" cy="40" r="11" fill="none" stroke="#FFA642" stroke-width="1" opacity="0.4"/>
   <!-- the bounce flash where one cosmos rekindles the next -->
-  <circle cx="40" cy="40" r="5" fill="#E8B923"/>
-  <g stroke="#E8B923" stroke-width="1.3" stroke-linecap="round">
+  <circle cx="40" cy="40" r="5" fill="#FFA642"/>
+  <g stroke="#FFA642" stroke-width="1.3" stroke-linecap="round">
     <line x1="40" y1="31" x2="40" y2="27"/>
     <line x1="40" y1="49" x2="40" y2="53"/>
     <line x1="31" y1="40" x2="27" y2="40"/>

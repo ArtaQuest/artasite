@@ -11,11 +11,11 @@ $menu_args = array(
 // Original starter-theme defaults included a green (#61CE70) hover that
 // violates the no-third-accent rule.
 $menu_link_color       = get_theme_mod( 'ms_lms_starter_menu_link_color' ) ? get_theme_mod( 'ms_lms_starter_menu_link_color' ) : '#FFFFFF';
-$menu_link_hover_color = get_theme_mod( 'ms_lms_starter_menu_link_hover_color' ) ? get_theme_mod( 'ms_lms_starter_menu_link_hover_color' ) : '#E8B923';
+$menu_link_hover_color = get_theme_mod( 'ms_lms_starter_menu_link_hover_color' ) ? get_theme_mod( 'ms_lms_starter_menu_link_hover_color' ) : '#FFA642';
 $menu_link_size        = get_theme_mod( 'ms_lms_starter_menu_link_size' ) ? get_theme_mod( 'ms_lms_starter_menu_link_size' ) : '15';
 $menu_link_line_height = get_theme_mod( 'ms_lms_starter_menu_link_line_height' ) ? get_theme_mod( 'ms_lms_starter_menu_link_line_height' ) : '15';
 $menu_link_font_weight = get_theme_mod( 'ms_lms_starter_menu_link_font_weight' ) ? get_theme_mod( 'ms_lms_starter_menu_link_font_weight' ) : '15';
-$menu_separator_color  = get_theme_mod( 'ms_lms_starter_menu_separator_color' ) ? get_theme_mod( 'ms_lms_starter_menu_separator_color' ) : '#2352E8';
+$menu_separator_color  = get_theme_mod( 'ms_lms_starter_menu_separator_color' ) ? get_theme_mod( 'ms_lms_starter_menu_separator_color' ) : '#42A6FF';
 ?>
 <style>
 	:root {

@@ -537,19 +537,19 @@ final class Vault {
 		return '<style>
 		.aq-sec{max-width:1180px}
 		.aq-hero{display:flex;align-items:center;gap:16px;background:linear-gradient(120deg,#010C17,#0C1E32);border:1px solid #16324f;border-radius:12px;padding:18px 22px;margin:14px 0 20px;color:#eaf1f9}
-		.aq-mark{width:44px;height:44px;border-radius:50%;border:3px solid #2352E8;color:#E8B923;font:700 24px/38px Georgia,serif;text-align:center;flex:none}
+		.aq-mark{width:44px;height:44px;border-radius:50%;border:3px solid #42A6FF;color:#FFA642;font:700 24px/38px Georgia,serif;text-align:center;flex:none}
 		.aq-title{font-size:20px;font-weight:700;letter-spacing:.2px}
 		.aq-tag{font-size:13px;color:#9db4cc;margin-top:2px}
 		.aq-health{margin-left:auto;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px}
-		.aq-health.ok{background:rgba(35,82,232,.18);color:#9db9ff;border:1px solid #2352E8}
-		.aq-health.warn{background:rgba(232,185,35,.16);color:#E8B923;border:1px solid #E8B923}
+		.aq-health.ok{background:rgba(35,82,232,.18);color:#9db9ff;border:1px solid #42A6FF}
+		.aq-health.warn{background:rgba(255,166,66,.16);color:#FFA642;border:1px solid #FFA642}
 		.aq-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 18px}
 		.aq-card{background:#fff;border:1px solid #dcdfe4;border-left-width:4px;border-radius:8px;padding:12px 14px}
 		.aq-card-l{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#6a7280;font-weight:600}
 		.aq-card-v{font-size:26px;font-weight:700;line-height:1.1;margin:2px 0;color:#0C1E32}
 		.aq-card-v .aq-of{font-size:15px;color:#9aa3ad;font-weight:600}
 		.aq-card-s{font-size:12px;color:#6a7280}
-		.aq-card.ok{border-left-color:#2352E8}.aq-card.bad{border-left-color:#b32d2e}.aq-card.info{border-left-color:#E8B923}
+		.aq-card.ok{border-left-color:#42A6FF}.aq-card.bad{border-left-color:#b32d2e}.aq-card.info{border-left-color:#FFA642}
 		.aq-lead{max-width:880px;color:#3c434a;font-size:13.5px}
 		.aq-h{font-size:16px;margin:24px 0 8px}.aq-h .aq-sub{font-weight:400;font-size:13px;color:#6a7280}
 		.aq-h3{font-size:14px;margin:20px 0 8px}
@@ -564,8 +564,8 @@ final class Vault {
 		.aq-used{font-size:11px;color:#8a919a}
 		.aq-tail{background:#f0f2f4;border-radius:4px;padding:1px 5px;font-size:12px}
 		.aq-pill{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;padding:2px 9px;border-radius:999px}
-		.aq-pill.ok{background:rgba(35,82,232,.12);color:#2352E8}
-		.aq-pill.brand{background:rgba(232,185,35,.18);color:#9a7400}
+		.aq-pill.ok{background:rgba(35,82,232,.12);color:#42A6FF}
+		.aq-pill.brand{background:rgba(255,166,66,.18);color:#9a7400}
 		.aq-pill.bad{background:rgba(179,45,46,.12);color:#b32d2e}
 		.aq-pill.mute{background:#eef0f2;color:#6a7280}
 		.aq-muted{color:#9aa3ad;font-size:12.5px}.aq-bad{color:#b32d2e;font-weight:600;font-size:12.5px}.aq-warn{color:#9a7400;font-size:12.5px}
@@ -573,7 +573,7 @@ final class Vault {
 		.aq-act form{display:inline-block}
 		.aq-rotate input[type=password]{width:140px;height:30px}
 		.aq-more{margin-top:6px;display:flex;gap:2px;flex-wrap:wrap}
-		.aq-link{color:#2352E8!important;text-decoration:none;padding:0 6px!important}
+		.aq-link{color:#42A6FF!important;text-decoration:none;padding:0 6px!important}
 		.aq-add{margin:14px 0 4px;display:flex;gap:8px;align-items:center}
 		.aq-newname{width:230px;text-transform:uppercase}.aq-newval{width:300px}
 		.aq-actions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px}.aq-actions form{display:inline-block}
@@ -581,7 +581,7 @@ final class Vault {
 		.aq-log td{padding:8px 12px;border-bottom:1px solid #eef0f2}.aq-log tr:last-child td{border-bottom:0}
 		.aq-when{white-space:nowrap;color:#9aa3ad;font-size:12px;width:160px}
 		.aq-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:middle}
-		.aq-dot.crit{background:#b32d2e}.aq-dot.ok{background:#2352E8}.aq-dot.info{background:#E8B923}
+		.aq-dot.crit{background:#b32d2e}.aq-dot.ok{background:#42A6FF}.aq-dot.info{background:#FFA642}
 		</style>';
 	}
 }

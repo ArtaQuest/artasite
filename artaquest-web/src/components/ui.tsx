@@ -28,10 +28,10 @@ export type ButtonSize = "sm" | "md" | "lg" | "xl";
 
 // Signature: primary rests gold (the Why), lifts to blue (the How) with a glow on
 // hover — the duality in motion. Outline/ghost/subtle stay quiet for dense UI.
-// Derived from the LIVE yin token, not a literal. #2352E8 is a legitimate sentinel elsewhere — the
+// Derived from the LIVE yin token, not a literal. #42A6FF is a legitimate sentinel elsewhere — the
 // global remap in index.css rewrites [fill]/[stroke]/[stop-color] of that exact hex to the theme's
 // blue — but a box-shadow is none of those, so the literal here was simply the retired blue, frozen.
-// It stayed rgb(35,82,232) while the button's fill and text followed --color-yin (#1746DC) through
+// It stayed rgb(35,82,232) while the button's fill and text followed --color-yin (#42A6FF) through
 // every theme and contrast level: the one part of the button that did not move with the rest.
 const GLOW_YIN = "hover:shadow-[0_8px_28px_color-mix(in_srgb,var(--color-yin)_38%,transparent)]";
 const BTN_VARIANT: Record<ButtonVariant, string> = {
@@ -896,8 +896,8 @@ export function LogoMark({ className }: { className?: string; iconSize?: number 
         </mask>
       </defs>
       {/* HARD BRAND INVARIANT: gold A + blue ring sum to WHITE per channel — yin + yang complete to light.
-          Use the CANONICAL tokens (--color-yang #E8B923 + --color-yin #1746DC = (255,255,255)) directly via
-          inline style, NOT the #E8B923/#2352E8 sentinels: the global contrast remaps would swap in the
+          Use the CANONICAL tokens (--color-yang #FFA642 + --color-yin #42A6FF = (255,255,255)) directly via
+          inline style, NOT the #FFA642/#42A6FF sentinels: the global contrast remaps would swap in the
           deepened ico-gold / lightened yin-ink, which do NOT sum to white and break the brand mark. */}
       <circle cx="50" cy="50" r="41.6" fill="none" style={{ stroke: "var(--color-yin)" }} strokeWidth="11.66" mask={`url(#${id})`} />
       <path style={{ fill: "var(--color-yang)" }} fillRule="evenodd" d={`${aOuter}M50 34.55L38.57 59.3L61.43 59.3Z`} />
@@ -939,7 +939,7 @@ export function Logo({ className, size = "text-2xl" }: { className?: string; siz
       {/* The wordmark IS the brand lockup (gold + blue TOGETHER = the identity), so the pair must sum to white
           (hard constraint) and match the A-in-ring <LogoMark/>. Use the CANONICAL tokens via INLINE STYLE,
           exactly as the icon does — NOT the text-yang/text-yin-ink utilities, which resolve to the theme-adaptive
-          legible inks (text-yang → #8a6300 on light) and so break the sum. --color-yang + --color-yin are
+          legible inks (text-yang → #ffa642 on light) and so break the sum. --color-yang + --color-yin are
           255−each per channel → white on both themes, identical to the icon. On each theme one half recedes
           (blue on dark, gold on light): that IS the complementary pair summing to white, and it matches the icon. */}
       <span style={{ color: "var(--color-yang)" }}>{a}</span>
@@ -962,10 +962,10 @@ export function OrbitRings({ className }: { className?: string }) {
         <circle cx="200" cy="200" r="196" strokeOpacity="0.045" />
       </g>
       {/* arcs imply motion; bodies mark the two forces on their orbits */}
-      <path d="M200 92 A108 108 0 0 1 308 200" stroke="#E8B923" strokeOpacity="0.55" strokeWidth="2" strokeLinecap="round" />
-      <path d="M38 200 A162 162 0 0 0 200 362" stroke="#4A72FF" strokeOpacity="0.5" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="200" cy="92" r="6" fill="#E8B923" />
-      <circle cx="362" cy="200" r="5" fill="#4A72FF" />
+      <path d="M200 92 A108 108 0 0 1 308 200" stroke="#FFA642" strokeOpacity="0.55" strokeWidth="2" strokeLinecap="round" />
+      <path d="M38 200 A162 162 0 0 0 200 362" stroke="#42A6FF" strokeOpacity="0.5" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="200" cy="92" r="6" fill="#FFA642" />
+      <circle cx="362" cy="200" r="5" fill="#42A6FF" />
     </svg>
   );
 }

@@ -53,7 +53,7 @@ const TABS = ["About", "Videos", "Rankings", "Reviews", "Discussion"] as const;
 type TabKey = (typeof TABS)[number];
 
 // Kaggle-style medal disc for the top three questers.
-const MEDAL: Record<string, string> = { gold: "#E8B923", silver: "#C7CBD1", bronze: "#CD7F32" };
+const MEDAL: Record<string, string> = { gold: "#FFA642", silver: "#C7CBD1", bronze: "#CD7F32" };
 function Medal({ kind, rank }: { kind: string; rank: number }) {
   const c = MEDAL[kind];
   if (!c) return <span className="text-[14px] font-bold tabular-nums text-ink-3">{rank}</span>;
@@ -203,7 +203,7 @@ function Stars({ n, size = 14 }: { n: number; size?: number }) {
   return (
     <span className="inline-flex items-center gap-0.5" role="img" aria-label={`${n} out of 5 stars`}>
       {[1, 2, 3, 4, 5].map((i) => (
-        <svg key={i} viewBox="0 0 24 24" width={size} height={size} fill={i <= Math.round(n) ? "#E8B923" : "none"} stroke="#E8B923" strokeWidth="1.5" aria-hidden>
+        <svg key={i} viewBox="0 0 24 24" width={size} height={size} fill={i <= Math.round(n) ? "#FFA642" : "none"} stroke="#FFA642" strokeWidth="1.5" aria-hidden>
           <path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 18l-6.2 3.3L7 14.2l-5-4.9 6.9-1z" strokeLinejoin="round" />
         </svg>
       ))}
@@ -294,12 +294,12 @@ function CommentRateChart({ courseId, history }: { courseId: number; history: Co
           aria-label={`Average per-video discussion rate across ${pts.length} snapshots — ${h.perDay} comments per video per day now`}>
           <defs>
             <linearGradient id={`crc-${courseId}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#E8B923" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#E8B923" stopOpacity="0" />
+              <stop offset="0%" stopColor="#FFA642" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#FFA642" stopOpacity="0" />
             </linearGradient>
           </defs>
           <path d={sp.area} fill={`url(#crc-${courseId})`} stroke="none" />
-          <path d={sp.line} fill="none" stroke="#E8B923" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <path d={sp.line} fill="none" stroke="#FFA642" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         </svg>
         {/* X-axis: start date · snapshot count · end date. The dates are pinned to the edges and
             never break mid-word (shrink-0 + nowrap); the snapshot count takes the middle and
@@ -338,12 +338,12 @@ function SectionRateChart({ video, series, fallbackRate }: { video: string; seri
             aria-label={`This video's discussion rate over time — ${rate} per day now`}>
             <defs>
               <linearGradient id={`sg-${video}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#E8B923" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#E8B923" stopOpacity="0" />
+                <stop offset="0%" stopColor="#FFA642" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#FFA642" stopOpacity="0" />
               </linearGradient>
             </defs>
             <path d={sp.area} fill={`url(#sg-${video})`} stroke="none" />
-            <path d={sp.line} fill="none" stroke="#E8B923" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            <path d={sp.line} fill="none" stroke="#FFA642" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </svg>
         )}
       </span>
@@ -577,7 +577,7 @@ export default function CourseDetail() {
                   <div className="mb-2 flex gap-1">
                     {[1, 2, 3, 4, 5].map((i) => (
                       <button key={i} type="button" aria-label={`${i} star${i > 1 ? "s" : ""}`} onClick={() => setRStars(i)}>
-                        <svg viewBox="0 0 24 24" width="22" height="22" fill={i <= rStars ? "#E8B923" : "none"} stroke="#E8B923" strokeWidth="1.5" aria-hidden><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 18l-6.2 3.3L7 14.2l-5-4.9 6.9-1z" strokeLinejoin="round" /></svg>
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill={i <= rStars ? "#FFA642" : "none"} stroke="#FFA642" strokeWidth="1.5" aria-hidden><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 18l-6.2 3.3L7 14.2l-5-4.9 6.9-1z" strokeLinejoin="round" /></svg>
                       </button>
                     ))}
                   </div>

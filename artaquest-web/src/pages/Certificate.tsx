@@ -104,7 +104,7 @@ export function CertificateDoc({ cert }: { cert: Cert }) {
   return (
     <article className="aq-cert relative mx-auto max-w-4xl overflow-hidden rounded-card bg-space-2 p-2.5">
       {/* double ornamental frame: gold outer, fine blue inner */}
-      <div className="relative rounded-[14px] border-2 p-1.5" style={{ borderColor: "rgba(232,185,35,0.55)" }}>
+      <div className="relative rounded-[14px] border-2 p-1.5" style={{ borderColor: "rgba(255,166,66,0.55)" }}>
         <div className="relative overflow-hidden rounded-[10px] border bg-space-1 px-7 py-12 text-center sm:px-20 sm:py-16" style={{ borderColor: "rgba(35,82,232,0.45)" }}>
           {/* ambient glows (hidden in print) + faint guilloché watermark */}
           <div className="aq-glow pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-yang/10 blur-3xl" aria-hidden />
@@ -217,7 +217,7 @@ function FounderSignature() {
  * A ribboned, metal-struck medal — gold / silver / bronze — pinned with brand-blue ribbon tails.
  * The course's top-three questers (peer-vote winners) wear it on their certificate. */
 const METAL: Record<Exclude<Medal, "">, { hi: string; mid: string; lo: string; ring: string }> = {
-  gold:   { hi: "#FFE9A8", mid: "#E8B923", lo: "#8A6E12", ring: "#C49B1A" },
+  gold:   { hi: "#FFE9A8", mid: "#FFA642", lo: "#8A6E12", ring: "#FFA642" },
   silver: { hi: "#F4F6F9", mid: "#C7CDD6", lo: "#7C8593", ring: "#9AA3AE" },
   bronze: { hi: "#F0C9A0", mid: "#C77B3C", lo: "#7A431B", ring: "#9C5A28" },
 };
@@ -234,8 +234,8 @@ function Medallion({ medal, rank }: { medal: Medal; rank: number }) {
         </radialGradient>
       </defs>
       {/* ribbon tails (behind the disc) */}
-      <path d="M37 60 L52 60 L52 114 L44.5 103 L37 114 Z" fill="#2352E8" />
-      <path d="M48 60 L63 60 L63 114 L55.5 103 L48 114 Z" fill="#1A3DB5" />
+      <path d="M37 60 L52 60 L52 114 L44.5 103 L37 114 Z" fill="#42A6FF" />
+      <path d="M48 60 L63 60 L63 114 L55.5 103 L48 114 Z" fill="#42A6FF" />
       {/* disc */}
       <circle cx="50" cy="42" r="33" fill={m.lo} opacity="0.45" />
       <circle cx="50" cy="40" r="33" fill={`url(#${id}-d)`} stroke={m.ring} strokeWidth="2.5" />
@@ -249,7 +249,7 @@ function Medallion({ medal, rank }: { medal: Medal; rank: number }) {
 
 /* A corner ornament; rotate it for each of the four corners. Gold via fixed fill so it survives print. */
 function CornerFlourish({ className, rotate }: { className: string; rotate: number }) {
-  const gold = "#C49B1A";
+  const gold = "#FFA642";
   return (
     <svg className={cx("pointer-events-none absolute h-10 w-10", className)} viewBox="0 0 40 40" fill="none" aria-hidden style={{ transform: `rotate(${rotate}deg)` }}>
       <path d="M3 3 H24 M3 3 V24" stroke={gold} strokeWidth="1.4" strokeLinecap="round" />
@@ -263,10 +263,10 @@ function CornerFlourish({ className, rotate }: { className: string; rotate: numb
 function Guilloche() {
   return (
     <svg className="pointer-events-none absolute left-1/2 top-1/2 h-[120%] w-[120%] -translate-x-1/2 -translate-y-1/2 opacity-[0.05]" viewBox="0 0 400 400" fill="none" aria-hidden>
-      <g stroke="#E8B923" strokeWidth="1">
+      <g stroke="#FFA642" strokeWidth="1">
         {[150, 130, 110, 90, 70].map((r) => <circle key={r} cx="200" cy="200" r={r} />)}
       </g>
-      <g stroke="#2352E8" strokeWidth="1">
+      <g stroke="#42A6FF" strokeWidth="1">
         {[160, 140, 120, 100, 80].map((r) => <circle key={r} cx="200" cy="200" r={r} strokeOpacity="0.8" />)}
       </g>
     </svg>

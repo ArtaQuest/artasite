@@ -11,7 +11,7 @@
  * Source art converted from CUCtu.jpg → trimmed transparent PNG
  * (824×294) at assets/images/quest-logo.png + a 2x retina asset.
  * Geometry copies Kaggle (mark anchored top-left, ~28px tall); brand
- * colours stay ours (Yin #2352E8 + Yang #E8B923).
+ * colours stay ours (Yin #42A6FF + Yang #FFA642).
  */
 $ay_lang = class_exists( 'AQ_I18N_Router' ) ? AQ_I18N_Router::current() : 'en';
 $ay_rtl  = in_array( $ay_lang, array( 'ar', 'fa', 'ur' ), true );

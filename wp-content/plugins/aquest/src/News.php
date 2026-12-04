@@ -495,7 +495,7 @@ final class News {
 			. '<style>body{font:16px/1.6 system-ui;max-width:44rem;margin:3rem auto;padding:0 1rem;background:#06121E;color:#e9eef5}'
 			. 'h1{font-size:1.35rem}.m{background:#0C1E32;padding:1rem;border-radius:8px}'
 			. 'button{font:inherit;padding:.7rem 1.2rem;border:0;border-radius:6px;cursor:pointer}'
-			. '.p{background:#E8B923;color:#06121E;font-weight:700}.d{background:#22354a;color:#e9eef5;margin-left:.5rem}</style>';
+			. '.p{background:#FFA642;color:#06121E;font-weight:700}.d{background:#22354a;color:#e9eef5;margin-left:.5rem}</style>';
 		if ( ! $ok ) {
 			$html .= '<h1>Nothing to decide</h1><p>This report is not pending — it may already have been published or discarded.</p>';
 		} else {
@@ -1522,10 +1522,10 @@ final class News {
 		// NEVER nudged inward — that would move a measured coordinate to make it look better, which is
 		// the one thing a figure on this platform may not do.
 		$ping = static function ( $cx, $cy ) {
-			return '<circle cx="' . $cx . '" cy="' . $cy . '" r="5" fill="none" stroke="#E8B923" stroke-width="1.6">'
+			return '<circle cx="' . $cx . '" cy="' . $cy . '" r="5" fill="none" stroke="#FFA642" stroke-width="1.6">'
 				. '<animate attributeName="r" values="5;17;5" dur="2.8s" repeatCount="indefinite"/>'
 				. '<animate attributeName="opacity" values="1;0;1" dur="2.8s" repeatCount="indefinite"/></circle>'
-				. '<circle cx="' . $cx . '" cy="' . $cy . '" r="3.6" fill="#E8B923" stroke="#06121E" stroke-width="1"/>';
+				. '<circle cx="' . $cx . '" cy="' . $cy . '" r="3.6" fill="#FFA642" stroke="#06121E" stroke-width="1"/>';
 		};
 		$o .= $ping( $mx, $my );
 		// Only when the twin could actually be seen, so the ordinary case adds no markup.
@@ -1616,27 +1616,27 @@ final class News {
 		$o .= '<text x="' . ( $l - 8 ) . '" y="' . ( $t + 4 ) . '" fill="#8b98a5" font-size="11" text-anchor="end">' . $txt( $fmt( $hi - $pad ) ) . '</text>';
 		$o .= '<text x="' . ( $l - 8 ) . '" y="' . $b . '" fill="#8b98a5" font-size="11" text-anchor="end">' . $txt( $fmt( $lo + $pad ) ) . '</text>';
 		$o .= '<text x="' . $l . '" y="' . ( (float) $h - 8 ) . '" fill="#8b98a5" font-size="11">' . $txt( (string) $keys[0] ) . '</text>';
-		$o .= '<text x="' . $fx . '" y="' . ( (float) $h - 8 ) . '" fill="#E8B923" font-size="11" font-weight="bold" text-anchor="end">' . $txt( $month ) . '</text>';
+		$o .= '<text x="' . $fx . '" y="' . ( (float) $h - 8 ) . '" fill="#FFA642" font-size="11" font-weight="bold" text-anchor="end">' . $txt( $month ) . '</text>';
 		// THE DATA IS NEVER ANIMATION-GATED. A dash-in draw was tried here and the first raster
 		// check showed an empty chart: at frame zero the offset hides the whole line, so any
 		// renderer without SMIL — crawlers, thumbnailers, reduced-motion readers — got a figure
 		// with no figure in it. The other builders' rule holds: the record is always visible and
 		// only decoration animates.
-		$o .= '<path d="' . $d . '" fill="none" stroke="#1746DC" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+		$o .= '<path d="' . $d . '" fill="none" stroke="#42A6FF" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
 		// the flagged month's own segment, gold and static — the measurement itself, not decor
 		if ( $n >= 2 ) {
 			$px = round( $sx( $n - 2 ), 1 );
 			$py = round( $sy( $vals[ $n - 2 ] ), 1 );
-			$o .= '<path d="M' . $px . ' ' . $py . ' L' . $fx . ' ' . $fy . '" fill="none" stroke="#E8B923" stroke-width="2.6" stroke-linecap="round"/>';
+			$o .= '<path d="M' . $px . ' ' . $py . ' L' . $fx . ' ' . $fy . '" fill="none" stroke="#FFA642" stroke-width="2.6" stroke-linecap="round"/>';
 		}
 		// THE measurement: the flagged month, gold, with its size beside it
-		$o .= '<circle cx="' . $fx . '" cy="' . $fy . '" r="5" fill="none" stroke="#E8B923" stroke-width="1.6">'
+		$o .= '<circle cx="' . $fx . '" cy="' . $fy . '" r="5" fill="none" stroke="#FFA642" stroke-width="1.6">'
 			. '<animate attributeName="r" values="5;9;5" dur="2.4s" repeatCount="indefinite"/>'
 			. '<animate attributeName="opacity" values="0.9;0.2;0.9" dur="2.4s" repeatCount="indefinite"/></circle>'
-			. '<circle cx="' . $fx . '" cy="' . $fy . '" r="3.4" fill="#E8B923" stroke="#06121E" stroke-width="1"/>';
+			. '<circle cx="' . $fx . '" cy="' . $fy . '" r="3.4" fill="#FFA642" stroke="#06121E" stroke-width="1"/>';
 		// Anchored END at the right margin: anchored start it painted past the viewBox and the
 		// raster check showed the sigma clipped mid-word.
-		$o .= '<text x="' . $r . '" y="' . ( $t - 10 ) . '" fill="#E8B923" font-size="12.5" font-weight="bold" text-anchor="end">'
+		$o .= '<text x="' . $r . '" y="' . ( $t - 10 ) . '" fill="#FFA642" font-size="12.5" font-weight="bold" text-anchor="end">'
 			. $txt( $move . ( $sig ? ' - ' . $sig : '' ) ) . '</text>';
 		return $o . '</svg>';
 	}
@@ -1686,17 +1686,17 @@ final class News {
 			. 'country should be, and nothing about why the level fell.' ) . '</desc>';
 		// The baseline: gold, full width, the thing being compared against.
 		$o .= '<text x="' . ( $left - 12 ) . '" y="66" fill="#8fa3b8" font-size="12" text-anchor="end">its own normal</text>'
-			. '<rect x="' . $left . '" y="50" width="' . round( $full, 1 ) . '" height="22" rx="4" fill="#E8B923" opacity="0.30"/>'
-			. '<rect x="' . $left . '" y="50" width="' . round( $full, 1 ) . '" height="22" rx="4" fill="none" stroke="#E8B923" stroke-width="1.5"/>'
-			. '<text x="' . ( $right + 10 ) . '" y="66" fill="#E8B923" font-size="12">100%</text>';
+			. '<rect x="' . $left . '" y="50" width="' . round( $full, 1 ) . '" height="22" rx="4" fill="#FFA642" opacity="0.30"/>'
+			. '<rect x="' . $left . '" y="50" width="' . round( $full, 1 ) . '" height="22" rx="4" fill="none" stroke="#FFA642" stroke-width="1.5"/>'
+			. '<text x="' . ( $right + 10 ) . '" y="66" fill="#FFA642" font-size="12">100%</text>';
 		// What was actually reachable: blue, animating down from the baseline so the fall is visible.
 		$o .= '<text x="' . ( $left - 12 ) . '" y="116" fill="#8fa3b8" font-size="12" text-anchor="end">when measured</text>'
-			. '<rect x="' . $left . '" y="100" width="' . $wnow . '" height="22" rx="4" fill="#1746DC">'
+			. '<rect x="' . $left . '" y="100" width="' . $wnow . '" height="22" rx="4" fill="#42A6FF">'
 			. '<animate attributeName="width" values="' . round( $full, 1 ) . ';' . $wnow . ';' . $wnow
 			. '" keyTimes="0;0.45;1" dur="3.2s" repeatCount="indefinite"/></rect>'
-			. '<text x="' . ( $right + 10 ) . '" y="116" fill="#1746DC" font-size="12">' . round( $now ) . '%</text>';
+			. '<text x="' . ( $right + 10 ) . '" y="116" fill="#42A6FF" font-size="12">' . round( $now ) . '%</text>';
 		// The drop itself, stated as the measurement rather than left for the reader to subtract.
-		$o .= '<text x="' . $left . '" y="160" fill="#E8B923" font-size="15" font-weight="600">'
+		$o .= '<text x="' . $left . '" y="160" fill="#FFA642" font-size="15" font-weight="600">'
 			. $txt( round( $drop ) . '% below' ) . '</text>'
 			. '<text x="' . ( $left + 96 ) . '" y="160" fill="#8fa3b8" font-size="12">'
 			. $txt( ( '' !== $ctry ? $ctry . '’s' : 'this country’s' ) . ' own recent normal' ) . '</text>';
@@ -1747,19 +1747,19 @@ final class News {
 				. '>' . (int) $d . ' km</text>';
 		}
 		// the surface
-		$o .= '<line x1="58" y1="' . $surf . '" x2="' . ( $w - 18 ) . '" y2="' . $surf . '" stroke="#E8B923" stroke-width="2"/>'
-			. '<text x="58" y="' . ( $surf - 10 ) . '" fill="#E8B923" font-size="12" '
+		$o .= '<line x1="58" y1="' . $surf . '" x2="' . ( $w - 18 ) . '" y2="' . $surf . '" stroke="#FFA642" stroke-width="2"/>'
+			. '<text x="58" y="' . ( $surf - 10 ) . '" fill="#FFA642" font-size="12" '
 			. '>surface</text>';
 		// epicentre tick on the surface, and the vertical to the hypocentre
 		$o .= '<line x1="' . $cx . '" y1="' . ( $surf - 7 ) . '" x2="' . $cx . '" y2="' . $cy
-			. '" stroke="#1746DC" stroke-width="1.4" stroke-dasharray="4 4"/>';
+			. '" stroke="#42A6FF" stroke-width="1.4" stroke-dasharray="4 4"/>';
 		// the hypocentre, pulsing once per cycle so it reads as an event rather than a dot
-		$o .= '<circle cx="' . $cx . '" cy="' . $cy . '" r="' . $r . '" fill="#E8B923" opacity=".28">'
+		$o .= '<circle cx="' . $cx . '" cy="' . $cy . '" r="' . $r . '" fill="#FFA642" opacity=".28">'
 			. '<animate attributeName="r" values="' . $r . ';' . round( $r * 1.9, 1 ) . ';' . $r
 			. '" dur="2.6s" repeatCount="indefinite"/>'
 			. '<animate attributeName="opacity" values=".28;0;.28" dur="2.6s" repeatCount="indefinite"/></circle>';
 		$o .= '<circle cx="' . $cx . '" cy="' . $cy . '" r="' . round( max( 4.0, $r * 0.42 ), 1 )
-			. '" fill="#E8B923" stroke="#06121E" stroke-width="1.5"/>';
+			. '" fill="#FFA642" stroke="#06121E" stroke-width="1.5"/>';
 		// the measurements, as real text
 		$o .= '<text x="' . ( $cx + $r + 14 ) . '" y="' . ( $cy + 5 ) . '" fill="#e9eef5" '
 			. 'font-size="14">M' . number_format( $mag, 1 )
@@ -1845,13 +1845,13 @@ final class News {
 			foreach ( $f['px'] as $p ) {
 				$r = max( 2.5, min( 11, 2.5 + 0.5 * sqrt( max( 0.0, (float) $p[2] ) ) ) );
 				$o .= '<circle cx="' . round( $sx( (float) $p[1] ), 1 ) . '" cy="' . round( $sy( (float) $p[0] ), 1 )
-					. '" r="' . $r . '" fill="#E8B923" opacity="0">'
+					. '" r="' . $r . '" fill="#FFA642" opacity="0">'
 					. '<animate attributeName="opacity" values="' . implode( ';', $vis ) . '" keyTimes="' . $kt
 					. '" dur="' . $dur . 's" repeatCount="indefinite" calcMode="discrete"/></circle>';
 			}
 		}
 		// the measured extent circle, growing with the real observations
-		$o .= '<circle fill="none" stroke="#E8B923" stroke-width="1.6" stroke-dasharray="5 4" opacity=".9">'
+		$o .= '<circle fill="none" stroke="#FFA642" stroke-width="1.6" stroke-dasharray="5 4" opacity=".9">'
 			. '<animate attributeName="cx" values="' . implode( ';', $cxs ) . '" keyTimes="' . $kt . '" dur="' . $dur . 's" repeatCount="indefinite"/>'
 			. '<animate attributeName="cy" values="' . implode( ';', $cys ) . '" keyTimes="' . $kt . '" dur="' . $dur . 's" repeatCount="indefinite"/>'
 			. '<animate attributeName="r"  values="' . implode( ';', $rs )  . '" keyTimes="' . $kt . '" dur="' . $dur . 's" repeatCount="indefinite"/></circle>';

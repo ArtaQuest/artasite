@@ -460,7 +460,7 @@ final class Artaai {
 		$now = $snap['now'];
 		echo '<div class="wrap" style="max-width:1180px">';
 		echo '<h1 style="display:flex;align-items:center;gap:10px">ArtaAI '
-			. '<span style="font:600 12px/1 -apple-system;color:#fff;background:' . ( $snap['laptop_online'] ? '#2352E8' : '#b32d2e' ) . ';padding:5px 10px;border-radius:999px">'
+			. '<span style="font:600 12px/1 -apple-system;color:#fff;background:' . ( $snap['laptop_online'] ? '#42A6FF' : '#b32d2e' ) . ';padding:5px 10px;border-radius:999px">'
 			. ( $snap['laptop_online'] ? 'laptop online' : 'laptop offline' ) . '</span></h1>';
 		echo '<p style="color:#50575e;max-width:760px">Every AI system on the platform, monitored from one place. '
 			. 'The full controls (pause, park, requeue, moderation threshold) live in the SPA at <a href="' . esc_url( home_url( '/studio/' ) ) . '">Studio › ArtaAI</a>; this page is a quick operator read-out.</p>';
@@ -480,7 +480,7 @@ final class Artaai {
 			[ 'Arta tokens 24h', number_format_i18n( $snap['usage']['tokens_24h'] ) ],
 			[ 'ArtaMod queue', (string) $snap['moderation']['queue'] ],
 		] as $c ) {
-			echo '<div style="background:#fff;border:1px solid #dcdfe4;border-left:4px solid #2352E8;border-radius:8px;padding:12px 16px;min-width:130px">'
+			echo '<div style="background:#fff;border:1px solid #dcdfe4;border-left:4px solid #42A6FF;border-radius:8px;padding:12px 16px;min-width:130px">'
 				. '<div style="font:600 11px/1.4 -apple-system;text-transform:uppercase;letter-spacing:.5px;color:#6a7280">' . esc_html( $c[0] ) . '</div>'
 				. '<div style="font:700 24px/1.2 -apple-system;color:#0C1E32">' . esc_html( $c[1] ) . '</div></div>';
 		}
@@ -489,7 +489,7 @@ final class Artaai {
 		foreach ( $snap['surfaces'] as $s ) {
 			$status = $s['paused'] ? '<span style="color:#b32d2e;font-weight:600">paused</span>'
 				: ( $s['online'] === null ? '<span style="color:#6a7280">queue-driven</span>'
-				: ( $s['online'] ? '<span style="color:#2352E8;font-weight:600">online</span>' : '<span style="color:#b32d2e">offline</span>' ) );
+				: ( $s['online'] ? '<span style="color:#42A6FF;font-weight:600">online</span>' : '<span style="color:#b32d2e">offline</span>' ) );
 			$eng = $s['model'] ? esc_html( $s['model'] ) : '';
 			if ( $s['engine'] ) { $eng .= ( $eng ? ' · ' : '' ) . '<span style="color:#6a7280">' . esc_html( $s['engine'] ) . '</span>'; }
 			echo '<tr><td><strong>' . esc_html( $s['label'] ) . '</strong><br><span style="color:#6a7280;font-size:12px">' . esc_html( $s['blurb'] ) . '</span></td>'

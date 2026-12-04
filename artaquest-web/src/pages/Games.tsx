@@ -86,7 +86,7 @@ function Masthead({ compact, game }: { compact?: boolean; game?: GameDef }) {
   }, [roll]);
   return (
     <header className={cx("relative overflow-hidden rounded-card border border-line", compact ? "mb-4 px-4 py-3" : "mb-2 px-5 py-6 sm:py-8")}
-      style={{ background: "radial-gradient(60% 90% at 18% 30%, rgba(232,185,35,.10), transparent 65%), radial-gradient(60% 90% at 82% 70%, rgba(23,70,220,.14), transparent 65%)" }}>
+      style={{ background: "radial-gradient(60% 90% at 18% 30%, rgba(255,166,66,.10), transparent 65%), radial-gradient(60% 90% at 82% 70%, rgba(66,166,255,.14), transparent 65%)" }}>
       <div role="button" tabIndex={0} aria-label="Throw a new duel"
         onClick={rethrow} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); rethrow(); } }}
         className="mx-auto flex max-w-[620px] cursor-pointer select-none items-center justify-center gap-4 outline-none sm:gap-8">

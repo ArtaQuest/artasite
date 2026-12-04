@@ -23,7 +23,7 @@ export type Stroke = { pts: [number, number][]; color: string; w: number; by?: n
 export type Ping = { x: number; y: number; at: number; by?: number };
 
 /** Brand only — gold and blue — plus ink and the board's own background, which is the eraser. */
-const COLORS = ["#E8B923", "#1746DC", "#F5F7FA", "#0C1E32"];
+const COLORS = ["#FFA642", "#42A6FF", "#F5F7FA", "#0C1E32"];
 const TOOLS = [
   { k: "pen" as const, label: "Pen", hint: "Draw" },
   { k: "point" as const, label: "Point", hint: "Tap to show everyone where you mean" },
@@ -74,7 +74,7 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
       if (age < 0 || age > 1) continue;
       ctx.beginPath();
       ctx.arc(p.x * w, p.y * h, (10 + age * 26) * (w / 1000), 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(232,185,35,${(1 - age).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(255,166,66,${(1 - age).toFixed(2)})`;
       ctx.lineWidth = 3 * (w / 1000);
       ctx.stroke();
     }

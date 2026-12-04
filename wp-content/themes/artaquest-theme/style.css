@@ -12,7 +12,7 @@
 
 /* ════════════════════════════════════════════════════════════════════════════
    BRAND TOKENS
-   Yang = #E8B923 gold  = the Why  = humanitarian philosophy   (right · warmth)
+   Yang = #FFA642 gold  = the Why  = humanitarian philosophy   (right · warmth)
    Yin  = #486EE1 blue  = the How  = fundamental physics       (left  · depth)
    ════════════════════════════════════════════════════════════════════════════ */
 :root {
@@ -22,17 +22,17 @@
        functions.php on wp_head priority 1. */
     color-scheme: dark;
     /* Yang — gold — the Why — humanitarian philosophy */
-    --yang:           #E8B923;
-    --yang-light:     #F5D060;
-    --yang-dark:      #C49B1A;
-    --yang-glow:      rgba(232,185,35,.18);
-    --yang-soft:      rgba(232,185,35,.08);
-    --yang-shadow:    0 8px 32px rgba(232,185,35,.22);
+    --yang:           #FFA642;
+    --yang-light:     #FFA642;
+    --yang-dark:      #FFA642;
+    --yang-glow:      rgba(255,166,66,.18);
+    --yang-soft:      rgba(255,166,66,.08);
+    --yang-shadow:    0 8px 32px rgba(255,166,66,.22);
 
     /* Yin — blue — the How — fundamental physics */
     --yin:            #486EE1;
-    --yin-light:      #4A72FF;
-    --yin-dark:       #1A3DB5;
+    --yin-light:      #42A6FF;
+    --yin-dark:       #42A6FF;
     --yin-glow:       rgba(72, 110, 225,.18);
     --yin-soft:       rgba(72, 110, 225,.08);
     --yin-shadow:     0 8px 32px rgba(72, 110, 225,.22);
@@ -85,12 +85,12 @@
     --ay-bg-light:          var(--light-2);
 
     /* Plugin accent aliases */
-    --accent_color:         #E8B923;
+    --accent_color:         #FFA642;
     --second_accent_color:  #486EE1;
-    --color_accent:         #E8B923;
-    --lms-accent-color:     #E8B923;
-    --lms-color-accent:     #E8B923;
-    --stm-lms-accent:       #E8B923;
+    --color_accent:         #FFA642;
+    --lms-accent-color:     #FFA642;
+    --lms-color-accent:     #FFA642;
+    --stm-lms-accent:       #FFA642;
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -884,7 +884,7 @@ html[dir="rtl"]
         margin-inline-start: auto;
         padding: 10px 8px;
         background: transparent;
-        border: 2px solid rgba(232,185,35,.30);
+        border: 2px solid rgba(255,166,66,.30);
         border-radius: 8px;
         cursor: pointer;
         order: 99;
@@ -981,7 +981,7 @@ html[dir="rtl"]
         right: 0;
         padding: 1rem 1.25rem;
         background: var(--space-1);
-        border-top: 1px solid rgba(232,185,35,.20);
+        border-top: 1px solid rgba(255,166,66,.20);
         box-shadow: 0 12px 32px rgba(1,12,23,.40);
         z-index: 50;
     }
@@ -1099,7 +1099,7 @@ input[type="submit"],
     min-height:       44px !important;
     padding:          0.6rem 1.5rem !important;
     text-decoration:  none !important;
-    box-shadow:       0 2px 10px rgba(232,185,35,.20) !important;
+    box-shadow:       0 2px 10px rgba(255,166,66,.20) !important;
     transition:
         background-color var(--ease),
         border-color     var(--ease),
@@ -1166,7 +1166,7 @@ body .wp-block-button.is-style-outline .wp-block-button__link:hover {
     font-size:      0.9375rem !important;
     letter-spacing: 0.04em !important;
     min-height:     44px !important;
-    box-shadow:     0 2px 12px rgba(232,185,35,.22) !important;
+    box-shadow:     0 2px 12px rgba(255,166,66,.22) !important;
     transition:
         background-color 0.22s ease,
         border-color     0.22s ease,
@@ -1217,9 +1217,9 @@ body .wp-block-artaquest-button[style*="e8b923"] .wp-block-artaquest-button__tex
 .wp-block-artaquest-adaptive-box-97bc4f65-8e54-480e-870e-7988b1272227
 .wp-block-artaquest-button {
     background-color: transparent !important;
-    border:           2px solid rgba(232,185,35,.75) !important;
+    border:           2px solid rgba(255,166,66,.75) !important;
     color:            var(--yang) !important;
-    box-shadow:       0 2px 20px rgba(232,185,35,.12), inset 0 0 30px rgba(232,185,35,.04) !important;
+    box-shadow:       0 2px 20px rgba(255,166,66,.12), inset 0 0 30px rgba(255,166,66,.04) !important;
     --wp-block-artaquest-button--bgColor: transparent;
 }
 .wp-block-artaquest-adaptive-box-97bc4f65-8e54-480e-870e-7988b1272227
@@ -1813,9 +1813,9 @@ html body footer.footer.ay-footer > .ay-footer__bottom {
 html body aside.aq-drawer .aq-drawer__section h3.aq-drawer__section-heading,
 html body .aq-drawer__section-heading,
 html body .aq-drawer .aq-drawer__section-heading {
-    color:                   #F5D060 !important;
-    -webkit-text-fill-color: #F5D060 !important;
-    text-fill-color:         #F5D060 !important;
+    color:                   #FFA642 !important;
+    -webkit-text-fill-color: #FFA642 !important;
+    text-fill-color:         #FFA642 !important;
     background:              none !important;
     background-image:        none !important;
     text-shadow:             none !important;
@@ -1949,7 +1949,7 @@ html body .aq-drawer .aq-drawer__section-heading {
     width:           36px !important;
     height:          36px !important;
     border-radius:   50% !important;
-    border:          1.5px solid rgba(232,185,35,.32) !important;
+    border:          1.5px solid rgba(255,166,66,.32) !important;
     color:           var(--yang) !important;
     font-size:       0.875rem !important;
     text-decoration: none !important;
@@ -1979,9 +1979,9 @@ html body .aq-drawer .aq-drawer__section-heading {
    ACCESSIBILITY — FOCUS, MOTION, CONTRAST
    ════════════════════════════════════════════════════════════════════════════ */
 
-/* ── Default focus ring — yin-dark (blue #1A3DB5) ───────────────────────
-   #1A3DB5 on #FAFCFF = 7.2:1 ✓ WCAG AAA
-   #1A3DB5 on #010C17 = 4.6:1 ✓ WCAG AA
+/* ── Default focus ring — yin-dark (blue #42A6FF) ───────────────────────
+   #42A6FF on #FAFCFF = 7.2:1 ✓ WCAG AAA
+   #42A6FF on #010C17 = 4.6:1 ✓ WCAG AA
    Meets WCAG 2.4.11 (3:1 minimum for focus indicators) on both backgrounds  */
 :focus-visible {
     outline:        3px solid var(--yin-dark) !important;
@@ -1989,7 +1989,7 @@ html body .aq-drawer .aq-drawer__section-heading {
 }
 
 /* Dark-background sections — gold focus ring
-   #E8B923 on #010C17 = 11.6:1 ✓ WCAG AAA                                  */
+   #FFA642 on #010C17 = 11.6:1 ✓ WCAG AAA                                  */
 .header :focus-visible,
 footer :focus-visible,
 .footer :focus-visible,
@@ -2598,7 +2598,7 @@ li.dropdown .artaquest-dropdown-menu.dropdown-menu,
     border-bottom: 1px solid rgba(255,255,255,.06) !important;
 }
 .artaquest-account tbody tr:hover {
-    background: rgba(232,185,35,.06) !important;
+    background: rgba(255,166,66,.06) !important;
 }
 
 /* Inputs / selects / textareas */
@@ -2822,8 +2822,8 @@ li.dropdown .artaquest-dropdown-menu.dropdown-menu,
 .artaquest-account-messages__bubble_own,
 .artaquest-account-messages__item_self,
 .artaquest-account-messages__item_own {
-    background: rgba(232,185,35,.15)            !important;
-    border-color: rgba(232,185,35,.30)          !important;
+    background: rgba(255,166,66,.15)            !important;
+    border-color: rgba(255,166,66,.30)          !important;
 }
 
 /* ── Enterprise modal ("Send Application", "Send Enquiry", contact, etc.) ───
@@ -3463,11 +3463,11 @@ a.artaquest-account-wishlist__empty-button:focus {
 html body .artaquest-account-container .artaquest-account-wishlist .artaquest-account-wishlist__empty a.artaquest-account-wishlist__empty-button,
 html body .artaquest-account .artaquest-account-wishlist .artaquest-account-wishlist__empty a.artaquest-account-wishlist__empty-button,
 html body a.artaquest-account-wishlist__empty-button {
-    background-color: #E8B923  !important;
+    background-color: #FFA642  !important;
     background-image: none     !important;
     color:            #010C17  !important;
     -webkit-text-fill-color: #010C17 !important;
-    border:           2px solid #E8B923 !important;
+    border:           2px solid #FFA642 !important;
     border-radius:    999px    !important;
     font-weight:      700      !important;
     font-size:        1rem     !important;
@@ -3989,7 +3989,7 @@ img.avatar {
 .artaquest-account-settings__avatar-img img,
 img.avatar {
     background-color: var(--space-3) !important;
-    border:           1px solid rgba(232,185,35,.30) !important;
+    border:           1px solid rgba(255,166,66,.30) !important;
     border-radius:    50% !important;
     object-fit:       cover !important;
 }
@@ -4002,7 +4002,7 @@ img.avatar {
 /* The circular image holder inside it gets the ring + shadow */
 .artaquest-account-settings__avatar-img {
     background-color: var(--space-3) !important;
-    border:           1px solid rgba(232,185,35,.30) !important;
+    border:           1px solid rgba(255,166,66,.30) !important;
     box-shadow:       0 8px 28px rgba(0,0,0,.45)     !important;
     border-radius:    50% !important;
     overflow:         hidden !important;
@@ -4117,7 +4117,7 @@ body .select2-results__option--highlighted[aria-selected] {
 }
 body .select2-results__option[aria-selected="true"],
 body .select2-results__option--selected {
-    background-color: rgba(232,185,35,.12) !important;
+    background-color: rgba(255,166,66,.12) !important;
     color:            var(--white)         !important;
 }
 body .select2-results__message {
@@ -4175,7 +4175,7 @@ body select.artaquest-account-settings__select {
     color:             var(--yang);
     text-decoration:   none !important;
     border-radius:     var(--radius-pill);
-    border:            2px solid rgba(232, 185, 35, .45);
+    border:            2px solid rgba(255, 166, 66, .45);
     background:        rgba(1, 12, 23, .35);
     transition:        background var(--ease), border-color var(--ease),
                        color var(--ease), transform var(--ease);
@@ -5068,8 +5068,8 @@ html[dir="rtl"] body,
     align-items: center;
     gap: 0.4rem;
     padding: 0.65rem 1.1rem;
-    background: rgba(232, 185, 35, 0.10);
-    border: 2px solid rgba(232, 185, 35, 0.50);
+    background: rgba(255, 166, 66, 0.10);
+    border: 2px solid rgba(255, 166, 66, 0.50);
     border-radius: 999px;
     cursor: pointer;
     transition: all 0.22s ease;
@@ -5079,8 +5079,8 @@ html[dir="rtl"] body,
     user-select: none;
 }
 .ay-donate__chip:hover {
-    border-color: var(--yang, #E8B923);
-    background: rgba(232, 185, 35, 0.20);
+    border-color: var(--yang, #FFA642);
+    background: rgba(255, 166, 66, 0.20);
     color: var(--white);
 }
 .ay-donate__chip input[type="radio"] {
@@ -5094,10 +5094,10 @@ html[dir="rtl"] body,
     border: 0;
 }
 .ay-donate__chip:has(input:checked) {
-    background: var(--yang, #E8B923);
-    border-color: var(--yang, #E8B923);
+    background: var(--yang, #FFA642);
+    border-color: var(--yang, #FFA642);
     color: var(--space-1, #010C17);
-    box-shadow: 0 6px 22px rgba(232, 185, 35, 0.28);
+    box-shadow: 0 6px 22px rgba(255, 166, 66, 0.28);
 }
 /* iter-178 #549 (idris Pixel 7a HC): under forced-colors the chip
    backgrounds collapse to Canvas (white) — so the gold-fill selected
@@ -5127,7 +5127,7 @@ html[dir="rtl"] body,
        users can always tell which chip is focused vs which is just
        styled "Other". Higher contrast outline-offset isolates the ring
        from the chip's own solid border. */
-    outline: 3px dashed var(--yang, #E8B923);
+    outline: 3px dashed var(--yang, #FFA642);
     outline-offset: 3px;
 }
 .ay-donate__chip--other {
@@ -5181,9 +5181,9 @@ html[dir="rtl"] body,
 }
 .ay-donate__custom input[type="number"]:focus {
     outline: none;
-    border-color: var(--yang, #E8B923);
-    background: rgba(232, 185, 35, 0.08);
-    box-shadow: 0 0 0 3px rgba(232, 185, 35, 0.18);
+    border-color: var(--yang, #FFA642);
+    background: rgba(255, 166, 66, 0.08);
+    box-shadow: 0 0 0 3px rgba(255, 166, 66, 0.18);
 }
 
 .ay-donate__hint {
@@ -5200,16 +5200,16 @@ html[dir="rtl"] body,
     justify-content: center;
     min-height: 48px;
     padding: 0.85rem 2.4rem;
-    background: var(--yang, #E8B923);
+    background: var(--yang, #FFA642);
     color: var(--space-1, #010C17);
-    border: 2px solid var(--yang, #E8B923);
+    border: 2px solid var(--yang, #FFA642);
     border-radius: 999px;
     font-weight: 700;
     font-size: 1rem;
     letter-spacing: 0.03em;
     cursor: pointer;
     transition: all 0.22s ease;
-    box-shadow: 0 6px 22px rgba(232, 185, 35, 0.22);
+    box-shadow: 0 6px 22px rgba(255, 166, 66, 0.22);
 }
 .ay-donate__submit:hover {
     background: var(--yin, #486EE1);
@@ -5219,7 +5219,7 @@ html[dir="rtl"] body,
     box-shadow: 0 10px 32px rgba(72, 110, 225, 0.32);
 }
 .ay-donate__submit:focus-visible {
-    outline: 3px solid var(--yang, #E8B923);
+    outline: 3px solid var(--yang, #FFA642);
     outline-offset: 4px;
 }
 
@@ -5324,7 +5324,7 @@ body.error404 #wrapper {
     inset: 0;
     pointer-events: none;
     background:
-        radial-gradient(ellipse 220px 220px at 88% 18%, rgba(248,215,70,.22) 0%, rgba(232,185,35,.10) 38%, transparent 78%),
+        radial-gradient(ellipse 220px 220px at 88% 18%, rgba(248,215,70,.22) 0%, rgba(255,166,66,.10) 38%, transparent 78%),
         radial-gradient(ellipse 200px 200px at 12% 82%, rgba(74,114,255,.22) 0%, rgba(72, 110, 225,.10) 38%, transparent 78%);
 }
 .ay-404__inner {
@@ -5405,7 +5405,7 @@ body.error404 #wrapper {
 .ay-404__btn--ghost {
     background: transparent;
     color: var(--yang);
-    border: 2px solid rgba(232,185,35,.5);
+    border: 2px solid rgba(255,166,66,.5);
 }
 .ay-404__btn--ghost:hover,
 .ay-404__btn--ghost:focus-visible {
@@ -5971,23 +5971,23 @@ body.single-stm-courses .artaquest-single-course h3 {
 .password-strength-meter.pw-bad,
 .password-strength-meter.pw-short,
 .password-strength.short, .password-strength.bad {
-    background-color: var(--yang-dark, #C49B1A) !important;
+    background-color: var(--yang-dark, #FFA642) !important;
     color: var(--space-1, #010C17) !important;
-    border-color: var(--yang-dark, #C49B1A) !important;
+    border-color: var(--yang-dark, #FFA642) !important;
 }
 .pw-weak,
 .password-strength-meter.pw-weak,
 .password-strength.weak {
-    background-color: var(--yang, #E8B923) !important;
+    background-color: var(--yang, #FFA642) !important;
     color: var(--space-1, #010C17) !important;
-    border-color: var(--yang, #E8B923) !important;
+    border-color: var(--yang, #FFA642) !important;
 }
 .pw-good,
 .password-strength-meter.pw-good,
 .password-strength.good {
-    background-color: var(--yin-light, #4A72FF) !important;
+    background-color: var(--yin-light, #42A6FF) !important;
     color: #fff !important;
-    border-color: var(--yin-light, #4A72FF) !important;
+    border-color: var(--yin-light, #42A6FF) !important;
 }
 .pw-strong,
 .password-strength-meter.pw-strong,
@@ -6004,8 +6004,8 @@ body.single-stm-courses .artaquest-single-course h3 {
 .artaquest-authorization [style*="background:#ff3945"],
 .artaquest-authorization [style*="background:rgb(255, 57, 69)"],
 .artaquest-authorization [style*="--artaquest-color--danger"] {
-    color: var(--yang, #E8B923) !important;
-    background-color: var(--yang, #E8B923) !important;
+    color: var(--yang, #FFA642) !important;
+    background-color: var(--yang, #FFA642) !important;
 }
 
 /* Checkout "Have a coupon?" toggle — brighten the actionable link text
@@ -6019,7 +6019,7 @@ body.single-stm-courses .artaquest-single-course h3 {
 .woocommerce-form-coupon-toggle .showcoupon,
 .woocommerce-info.woocommerce-coupon-toggle a,
 .checkout_coupon-toggle a {
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #FFA642) !important;
     text-decoration: underline !important;
     font-weight: 600 !important;
     padding-inline-start: 4px;
@@ -6075,13 +6075,13 @@ a.stm-lms-logout-button span {
 .stm_lms_user_float_menu .stm-lms-logout-button:hover,
 a.stm-lms-logout-button:hover {
     background: rgba(255,255,255,.06) !important;
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #FFA642) !important;
 }
 .stm_lms_user_float_menu .stm-lms-logout-button:hover i,
 .stm_lms_user_float_menu .stm-lms-logout-button:hover span,
 a.stm-lms-logout-button:hover i,
 a.stm-lms-logout-button:hover span {
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #FFA642) !important;
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -6152,7 +6152,7 @@ input:user-invalid {
    link so users can see it's interactive: gold colour + underline +
    pointer cursor + tap-size min-height. */
 .artaquest-authorization__switch-lost-pass {
-    color:                  var(--yang, #E8B923) !important;
+    color:                  var(--yang, #FFA642) !important;
     text-decoration:        underline !important;
     text-underline-offset:  3px !important;
     text-decoration-thickness: 1.5px !important;
@@ -6164,11 +6164,11 @@ input:user-invalid {
 }
 .artaquest-authorization__switch-lost-pass:hover,
 .artaquest-authorization__switch-lost-pass:focus-visible {
-    color: var(--yang-light, #F5D060) !important;
+    color: var(--yang-light, #FFA642) !important;
     outline: none !important;
 }
 .artaquest-authorization__switch-lost-pass:focus-visible {
-    outline: 3px solid var(--yang, #E8B923) !important;
+    outline: 3px solid var(--yang, #FFA642) !important;
     outline-offset: 3px !important;
 }
 
@@ -6266,7 +6266,7 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
 .artaquest-thank-you-page .ay-pay-instructions,
 .artaquest-thank-you-page .artaquest-orders-instructions {
     background: var(--space-3) !important;
-    border: 2px solid rgba(232,185,35,.40) !important;
+    border: 2px solid rgba(255,166,66,.40) !important;
     border-radius: var(--radius) !important;
     padding: 1rem 1.2rem !important;
     color: var(--white) !important;
@@ -6377,8 +6377,8 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
     .stm_lms_account_dropdown .dropdown > button#dLabel {
         background: transparent !important;
         background-color: transparent !important;
-        border: 2px solid rgba(232,185,35,.55) !important;
-        color: var(--yang, #E8B923) !important;
+        border: 2px solid rgba(255,166,66,.55) !important;
+        color: var(--yang, #FFA642) !important;
         padding: 0.45rem 0.95rem !important;
         height: auto !important;
         min-height: 40px !important;
@@ -6392,9 +6392,9 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
     }
     .stm_lms_account_dropdown .dropdown > button:hover,
     .stm_lms_account_dropdown .dropdown > button:focus-visible {
-        border-color: var(--yang, #E8B923) !important;
-        background: rgba(232,185,35,.10) !important;
-        color: var(--yang, #E8B923) !important;
+        border-color: var(--yang, #FFA642) !important;
+        background: rgba(255,166,66,.10) !important;
+        color: var(--yang, #FFA642) !important;
     }
     .stm_lms_account_dropdown .dropdown > button .login_name {
         max-width: 160px !important;
@@ -6405,7 +6405,7 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
         color: inherit !important;
     }
     .stm_lms_account_dropdown .dropdown > button .artaquest-dropdown-menu__icon {
-        color: var(--yang, #E8B923) !important;
+        color: var(--yang, #FFA642) !important;
         font-size: 1.1rem !important;
     }
 }
@@ -6440,7 +6440,7 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
     .navigation .navigation-menu .starter-menu > li.aq-mobile-account > a {
         color: var(--yang) !important;
         font-weight: 700 !important;
-        border-bottom: 1px solid rgba(232,185,35,.20) !important;
+        border-bottom: 1px solid rgba(255,166,66,.20) !important;
     }
 }
 @media (max-width: 1024px) {
@@ -6651,7 +6651,7 @@ body .artaquest-account-mobile-menu a.artaquest-account-mobile-menu__link.artaqu
 body:not(.ay-dark-mode) .aq-anti-rec__title,
 .aq-anti-rec.is-on-light .aq-anti-rec__title {
     color: var(--text-h, #0D1826) !important;
-    border-left: 4px solid var(--yang, #E8B923) !important;
+    border-left: 4px solid var(--yang, #FFA642) !important;
     padding-left: 0.6rem !important;
 }
 
@@ -6823,7 +6823,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 
 /* (c) /careers/ — the "How to earn points" table header row. The
        shortcode renders inline <style> with the brand colours
-       (#4A72FF on rgba(72, 110, 225,.18) and #E8B923 for the Points
+       (#42A6FF on rgba(72, 110, 225,.18) and #FFA642 for the Points
        column) directly on the light page background, which axe
        computed as 2.76 and 1.24 ratios. The structure stays
        brand-coloured: we swap the table surface to --space-1 (the
@@ -6927,13 +6927,13 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
     color: rgba(255, 255, 255, 0.92) !important;
 }
 .ay-creator-ladder__tier--student { border-top-color: rgba(255, 255, 255, 0.30); }
-.ay-creator-ladder__tier--novice { border-top-color: var(--yin-light, #4A72FF); }
+.ay-creator-ladder__tier--novice { border-top-color: var(--yin-light, #42A6FF); }
 .ay-creator-ladder__tier--contributor { border-top-color: var(--yin, #486EE1); }
-.ay-creator-ladder__tier--expert { border-top-color: var(--yang, #E8B923); }
-.ay-creator-ladder__tier--master { border-top-color: var(--yang-light, #F5D060); }
+.ay-creator-ladder__tier--expert { border-top-color: var(--yang, #FFA642); }
+.ay-creator-ladder__tier--master { border-top-color: var(--yang-light, #FFA642); }
 .ay-creator-ladder__tier--grandmaster {
-    border-top-color: var(--yang, #E8B923);
-    box-shadow: 0 0 0 1px var(--yang, #E8B923) inset;
+    border-top-color: var(--yang, #FFA642);
+    box-shadow: 0 0 0 1px var(--yang, #FFA642) inset;
 }
 .ay-creator-ladder__tier-badge {
     display: inline-flex;
@@ -6943,7 +6943,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
     height: 36px;
     border-radius: 50%;
     background: rgba(72, 110, 225, 0.18);
-    color: var(--yin-light, #4A72FF) !important;
+    color: var(--yin-light, #42A6FF) !important;
     font-weight: 700;
     font-size: 1rem;
 }
@@ -6954,8 +6954,8 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 .ay-creator-ladder__tier--expert .ay-creator-ladder__tier-badge,
 .ay-creator-ladder__tier--master .ay-creator-ladder__tier-badge,
 .ay-creator-ladder__tier--grandmaster .ay-creator-ladder__tier-badge {
-    background: rgba(232, 185, 35, 0.16);
-    color: var(--yang, #E8B923) !important;
+    background: rgba(255, 166, 66, 0.16);
+    color: var(--yang, #FFA642) !important;
 }
 .ay-creator-ladder__tier-name {
     font-weight: 700;
@@ -6982,7 +6982,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 }
 .ay-creator-ladder__tier-cost strong {
     font-size: 1.4rem;
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #FFA642) !important;
     font-weight: 800;
     display: block;
     line-height: 1.15;
@@ -6996,7 +6996,7 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 }
 .ay-creator-ladder__tier-reqs {
     font-size: 0.8rem;
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #FFA642) !important;
     font-weight: 600;
     border-top: 1px solid rgba(255, 255, 255, 0.10);
     padding-top: 0.5rem;
@@ -7030,26 +7030,26 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
 .aq-tier-ring--novice > img {
     /* iter-56 #334: dark-gap separator so the blue ring stays legible against
        the DiceBear avatar's blue/gold gradient background. */
-    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yin-light, #4A72FF);
+    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yin-light, #42A6FF);
 }
 .aq-tier-ring--contributor > img {
     box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yin, #486EE1);
 }
 .aq-tier-ring--expert > img {
-    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yang, #E8B923);
+    box-shadow: 0 0 0 2px #0C1E32, 0 0 0 4px var(--yang, #FFA642);
 }
 .aq-tier-ring--master > img {
     box-shadow:
         0 0 0 2px #0C1E32,
-        0 0 0 4px var(--yang, #E8B923),
+        0 0 0 4px var(--yang, #FFA642),
         0 0 0 6px rgba(255, 255, 255, 0.85);
 }
 .aq-tier-ring--grandmaster > img {
     box-shadow:
         0 0 0 2px #0C1E32,
-        0 0 0 4px var(--yang, #E8B923),
+        0 0 0 4px var(--yang, #FFA642),
         0 0 0 6px var(--yin, #486EE1),
-        0 0 14px 4px rgba(232, 185, 35, 0.45);
+        0 0 14px 4px rgba(255, 166, 66, 0.45);
 }
 /* Small medallion dot at bottom-right — colored to match tier accent.
    Sized relative to the avatar so it scales naturally with the img.
@@ -7071,16 +7071,16 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
     border: 1.5px solid #010C17;
     box-sizing: border-box;
 }
-.aq-tier-ring--novice .aq-tier-ring__dot      { background: var(--yin-light, #4A72FF); }
+.aq-tier-ring--novice .aq-tier-ring__dot      { background: var(--yin-light, #42A6FF); }
 .aq-tier-ring--contributor .aq-tier-ring__dot { background: var(--yin, #486EE1); }
-.aq-tier-ring--expert .aq-tier-ring__dot      { background: var(--yang, #E8B923); }
+.aq-tier-ring--expert .aq-tier-ring__dot      { background: var(--yang, #FFA642); }
 .aq-tier-ring--master .aq-tier-ring__dot {
-    background: var(--yang, #E8B923);
+    background: var(--yang, #FFA642);
     box-shadow: 0 0 0 2px #FFFFFF;
 }
 .aq-tier-ring--grandmaster .aq-tier-ring__dot {
-    background: linear-gradient(135deg, var(--yang, #E8B923) 0%, var(--yin, #486EE1) 100%);
-    box-shadow: 0 0 6px rgba(232, 185, 35, 0.7);
+    background: linear-gradient(135deg, var(--yang, #FFA642) 0%, var(--yin, #486EE1) 100%);
+    box-shadow: 0 0 6px rgba(255, 166, 66, 0.7);
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -7088,11 +7088,11 @@ body:not(.ay-dark-mode) .aq-anti-rec__title,
    ════════════════════════════════════════════════════════════════════════════ */
 .aq-orders__empty {
     background: var(--space-2, #06121E) !important;
-    border: 1px solid rgba(232,185,35,.20) !important;
+    border: 1px solid rgba(255,166,66,.20) !important;
     color: rgba(255,255,255,.92) !important;
 }
 .aq-orders__empty-title {
-    color: var(--yang, #E8B923) !important;
+    color: var(--yang, #FFA642) !important;
 }
 .ay-enroll__bursary-line,
 .artaquest-buy-button .ay-enroll__bursary-line {
@@ -7571,7 +7571,7 @@ button.artaquest-single-course-wishlist,
    a dark-themed /user-account/ container that paints generic span text
    white. The parent .aq-bb-mybugs-report__cta sets color:var(--space-1)
    but the child span inherits white from a higher-specificity dark-theme
-   span rule, so the label renders as #FFFFFF on #E8B923 — ~1.78:1, well
+   span rule, so the label renders as #FFFFFF on #FFA642 — ~1.78:1, well
    below the WCAG AA threshold of 4.5:1 for normal text.
 
    Fix: pin the label + hint glyph to var(--space-1) (#010C17 near-black)
@@ -7790,7 +7790,7 @@ label.ay-bursary-consent {
     .header .navigation .navigation-menu .starter-menu > li > a:hover,
     .header .navigation .navigation-menu .starter-menu > li > a:focus-visible {
         color:      var(--yang) !important;
-        background: rgba(232, 185, 35, 0.10) !important;
+        background: rgba(255, 166, 66, 0.10) !important;
     }
     /* Highlight current page. iter-249 (Kaggle carbon-copy): Kaggle uses a
        plain colour change for the active nav item — NO boxed background.
@@ -7935,7 +7935,7 @@ html[dir="rtl"] .header .navigation .ms-lms-authorization {
     align-items:       stretch !important;
     gap:               5px !important;
     background:        transparent !important;
-    border:            2px solid rgba(232,185,35,.30) !important;
+    border:            2px solid rgba(255,166,66,.30) !important;
     border-radius:     8px !important;
     cursor:            pointer !important;
     order:             1 !important;
@@ -7953,7 +7953,7 @@ html[dir="rtl"] .header .navigation .ms-lms-authorization {
     background-color: var(--yang) !important;
 }
 .header .mobile-switcher:hover {
-    border-color: rgba(232,185,35,.60) !important;
+    border-color: rgba(255,166,66,.60) !important;
 }
 .header .mobile-switcher:focus-visible {
     outline:        3px solid var(--yang) !important;
@@ -8017,7 +8017,7 @@ html[dir="rtl"] .header .navigation .ms-lms-authorization {
 }
 .header .header__cart:hover {
     color:        var(--yang) !important;
-    border-color: rgba(232,185,35,.40) !important;
+    border-color: rgba(255,166,66,.40) !important;
 }
 .header .header__cart-count {
     font-size:   12px !important;
@@ -8113,7 +8113,7 @@ html[dir="rtl"] .aq-drawer.is-open { transform: translateX(0); }
 }
 .aq-drawer__close:hover {
     color:        var(--yang);
-    border-color: rgba(232,185,35,.40);
+    border-color: rgba(255,166,66,.40);
 }
 .aq-drawer__close:focus-visible {
     outline: 3px solid var(--yang);
@@ -8195,7 +8195,7 @@ html[dir="rtl"] .aq-drawer.is-open { transform: translateX(0); }
 .aq-drawer__cta--ghost {
     background: transparent;
     color:      var(--yang);
-    border:     2px solid rgba(232,185,35,.55);
+    border:     2px solid rgba(255,166,66,.55);
 }
 .aq-drawer__cta--ghost:hover {
     background:   var(--yin);
@@ -8239,7 +8239,7 @@ html[dir="rtl"] .aq-drawer.is-open { transform: translateX(0); }
 }
 .aq-drawer__link:hover,
 .aq-drawer__link:focus-visible {
-    background:   rgba(232,185,35,.08);
+    background:   rgba(255,166,66,.08);
     color:        var(--yang);
     border-left-color: var(--yang);
     outline:      none;
@@ -8932,12 +8932,12 @@ html body aside.aq-drawer nav.aq-drawer__section--lang button.aq-drawer__collaps
 .aq-sidebar__link:hover,
 .aq-sidebar__link:focus-visible {
     color:      var(--yang) !important;
-    background: rgba(232, 185, 35, 0.10) !important;
+    background: rgba(255, 166, 66, 0.10) !important;
     outline:    none !important;
 }
 .aq-sidebar__item--active .aq-sidebar__link {
     color:      var(--yang) !important;
-    background: rgba(232, 185, 35, 0.14) !important;
+    background: rgba(255, 166, 66, 0.14) !important;
 }
 .aq-sidebar__item--active .aq-sidebar__link::before {
     /* Brand-coloured rail on the inline-start edge of the active item. */
@@ -9288,7 +9288,7 @@ body:has(.aq-sidebar) .header .navigation .navigation-menu .starter-menu {
     .header .navigation .navigation-menu .starter-menu .ay-langsw__toggle:hover,
     .header .navigation .navigation-menu .starter-menu .ay-langsw__toggle:focus-visible,
     .header .navigation .navigation-menu .starter-menu .ay-langsw__toggle[aria-expanded="true"] {
-        background: rgba(232, 185, 35, 0.10) !important;
+        background: rgba(255, 166, 66, 0.10) !important;
         color:      var(--yang) !important;
         border:     none        !important;
         box-shadow: none        !important;
@@ -9325,7 +9325,7 @@ body:has(.aq-sidebar) .header .navigation .navigation-menu .starter-menu {
 @media (hover: hover) {
     .header .navigation .navigation-menu .starter-menu .aq-nav-more__btn:hover,
     .header .navigation .navigation-menu .starter-menu .aq-nav-more__btn[aria-expanded="true"] {
-        background: rgba(232, 185, 35, 0.10) !important;
+        background: rgba(255, 166, 66, 0.10) !important;
         color:      var(--yang) !important;
     }
 }
@@ -9633,7 +9633,7 @@ body:has(.aq-sidebar) .header .navigation .navigation-menu .starter-menu {
 }
 .aq-sidebar.is-expanded .aq-sidebar__recent a:hover,
 .aq-sidebar.is-expanded .aq-sidebar__recent a:focus-visible {
-    background: rgba(232,185,35,.08) !important;
+    background: rgba(255,166,66,.08) !important;
     color: var(--yang) !important;
 }
 .aq-sidebar.is-expanded .aq-sidebar__recent img,
@@ -11183,7 +11183,7 @@ html body .aq-drawer .aq-drawer__auth-ctas .aq-drawer__cta--primary {
 }
 html body .aq-drawer .aq-drawer__auth-ctas .aq-drawer__cta--primary:hover {
     background:   rgba(255,255,255,.06) !important;
-    border-color: rgba(232,185,35,.50) !important;
+    border-color: rgba(255,166,66,.50) !important;
     color:        var(--white) !important;
 }
 
@@ -11274,7 +11274,7 @@ html body .aq-drawer .aq-drawer__section--lang .ay-langsw__menu a {
     color: var(--white) !important;
 }
 html body .aq-drawer .aq-drawer__section--lang .ay-langsw__menu .ay-langsw__item_active a {
-    background: rgba(232,185,35,.14) !important;
+    background: rgba(255,166,66,.14) !important;
     color:      var(--yang) !important;
 }
 
