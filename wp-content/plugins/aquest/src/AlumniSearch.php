@@ -292,47 +292,327 @@ final class AlumniSearch {
 			$out['gpa_follow_score_inf'] = ( $gpa !== null && ! empty( $tally['follow_ratio_inf'] ) );
 			$out['view_platform'] = self::$view_pf;
 		}
-$attempts = self::$view_pf !== '' ? self::follow_attempts_for( (int) $r['id'], self::$view_pf ) : 0; $out['follow_attempts'] = $attempts; $out['pending_until'] = null; if ( self::$view_pf === 'instagram' ) { $ig = self::ig_follow_state( is_array( $p ) && isset( $p['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $p['instagram']['url'] ) ) : '', $out['followed_at'], $attempts ); $out['followed_at'] = $ig['followed_at']; $out['follow_status'] = $ig['status']; $out['pending_until'] = $ig['pending_until']; } else { $out['follow_status'] = $out['followed_at'] ? 'followed' : 'not_followed'; }
+		$attempts = self::$view_pf !== '' ? self::follow_attempts_for( (int) $r['id'], self::$view_pf ) : 0;
+		$out['follow_attempts'] = $attempts;
+		$out['pending_until']   = null;
+		if ( self::$view_pf === 'instagram' ) {
+			$ig = self::ig_follow_state(
+				is_array( $p ) && isset( $p['instagram']['url'] ) ? strtolower( self::handle_from( 'instagram', (string) $p['instagram']['url'] ) ) : '',
+				$out['followed_at'],
+				$attempts
+			);
+			$out['followed_at']   = $ig['followed_at'];
+			$out['follow_status'] = $ig['status'];
+			$out['pending_until'] = $ig['pending_until'];
+			if ( $ig['followed_at'] === null && is_array( $out['follows'] ) ) {
+				unset( $out['follows']['instagram'] );
+				if ( ! $out['follows'] ) { $out['follows'] = (object) []; }
+			}
+		} else {
+			$out['follow_status'] = $out['followed_at'] ? 'followed' : 'not_followed';
+		}
 		return $out;
 	}
 
 	/** The platform the current list/export is scoped to (empty = person-level totals, legacy). */
+	const IG_DRIVE_FOLDER = '1Qv6uafNluFlr4Tv0O36f_wYbhgXSXsdC';
 	private static $view_pf = '';
-private static $ig_followers = null;
-private static $ig_following = null;
-private static $ig_sync = null;
-private static function reset_ig_sync() { self::$ig_followers = null; self::$ig_following = null; self::$ig_sync = null; }
-private static function parse_ig_blob( $blob ) { if ( ! is_array( $blob ) || ! array_key_exists( 'data', $blob ) || ! is_array( $blob['data'] ) ) { return null; } $d = $blob['data']; $raw = isset( $d['handles'] ) && is_array( $d['handles'] ) ? $d['handles'] : ( ! isset( $d['handles'] ) && ! isset( $d['at'] ) && ! isset( $d['complete'] ) ? $d : [] ); $set = []; foreach ( $raw as $h ) { if ( is_string( $h ) && ( $h = strtolower( trim( ltrim( $h, '@' ) ) ) ) !== '' ) { $set[ $h ] = true; } } $ts = 0; foreach ( [ $d['at'] ?? null, $blob['updated'] ?? null ] as $cand ) { if ( $cand === null || $cand === '' ) { continue; } if ( is_numeric( $cand ) ) { $n = (float) $cand; if ( $n > 0 ) { $ts = $n > 1e12 ? (int) floor( $n / 1000 ) : (int) $n; break; } } elseif ( is_string( $cand ) ) { $p = strtotime( $cand ); if ( $p !== false && $p > 0 ) { $ts = (int) $p; break; } } } $at = $ts > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $ts ) : null; return [ 'set' => $set, 'at' => $at, 'updated' => $ts, 'count' => count( $set ) ]; }
-private static function load_ig_sync() { $uid = Rest::uid(); $f = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_followers.json' ) ) : null; $g = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_following.json' ) ) : null; self::$ig_followers = $f ? $f['set'] : null; self::$ig_followers_ts = $f ? (int) $f['updated'] : 0; self::$ig_following = $g ? $g['set'] : null; $now = time(); $stale = ! $f || ! $g || ( $now - $f['updated'] > DAY_IN_SECONDS ) || ( $now - $g['updated'] > DAY_IN_SECONDS ); self::$ig_sync = [ 'followers_at' => $f ? $f['at'] : null, 'following_at' => $g ? $g['at'] : null, 'followers_count' => $f ? $f['count'] : 0, 'following_count' => $g ? $g['count'] : 0, 'stale' => $stale ]; }
+	private static $ig_followers = null;
+	private static $ig_following = null;
+	private static $ig_pending = null;
+	private static $ig_sync = null;
+	private static function reset_ig_sync() { self::$ig_followers = null; self::$ig_following = null; self::$ig_pending = null; self::$ig_sync = null; }
+
+	private static function parse_ig_blob( $blob ) {
+		if ( ! is_array( $blob ) || ! array_key_exists( 'data', $blob ) || ! is_array( $blob['data'] ) ) { return null; }
+		$d   = $blob['data'];
+		$raw = isset( $d['handles'] ) && is_array( $d['handles'] )
+			? $d['handles']
+			: ( ! isset( $d['handles'] ) && ! isset( $d['at'] ) && ! isset( $d['complete'] ) ? $d : [] );
+		$set = [];
+		foreach ( $raw as $h ) {
+			if ( is_string( $h ) && ( $h = strtolower( trim( ltrim( $h, '@' ) ) ) ) !== '' ) { $set[ $h ] = true; }
+		}
+		$pset = [];
+		if ( isset( $d['pending'] ) && is_array( $d['pending'] ) ) {
+			foreach ( $d['pending'] as $h ) {
+				if ( is_string( $h ) && ( $h = strtolower( trim( ltrim( $h, '@' ) ) ) ) !== '' ) { $pset[ $h ] = true; }
+			}
+		}
+		$ts = 0;
+		foreach ( [ $d['at'] ?? null, $blob['updated'] ?? null ] as $cand ) {
+			if ( $cand === null || $cand === '' ) { continue; }
+			if ( is_numeric( $cand ) ) {
+				$n = (float) $cand;
+				if ( $n > 0 ) { $ts = $n > 1e12 ? (int) floor( $n / 1000 ) : (int) $n; break; }
+			} elseif ( is_string( $cand ) ) {
+				$p = strtotime( $cand );
+				if ( $p !== false && $p > 0 ) { $ts = (int) $p; break; }
+			}
+		}
+		$at = $ts > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $ts ) : null;
+		return [ 'set' => $set, 'pending_set' => $pset, 'at' => $at, 'updated' => $ts, 'count' => count( $set ), 'pending_count' => count( $pset ) ];
+	}
+
+	/** List items inside a link-shared Google Drive folder via embeddedfolderview. */
+	private static function drive_list_folder( string $folder_id ): array {
+		$r = wp_remote_get( 'https://drive.google.com/embeddedfolderview?id=' . rawurlencode( $folder_id ) . '#list', [ 'timeout' => 15 ] );
+		if ( is_wp_error( $r ) || wp_remote_retrieve_response_code( $r ) !== 200 ) { return []; }
+		$b = (string) wp_remote_retrieve_body( $r );
+		preg_match_all( '~id="entry-([A-Za-z0-9_-]{15,})".*?flip-entry-title">([^<]+)<~s', $b, $m, PREG_SET_ORDER );
+		$out = [];
+		foreach ( $m as $x ) {
+			$out[] = [ 'id' => $x[1], 'name' => html_entity_decode( trim( $x[2] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ];
+		}
+		return $out;
+	}
+
+	/** Parse Instagram export JSON entries ({string_list_data}, {label_values}, or {title}) -> [[handle, ts], ...]. */
+	private static function parse_ig_export_entries( string $json ): array {
+		$data = json_decode( $json, true );
+		if ( ! is_array( $data ) ) { return []; }
+		$arr = array_keys( $data ) === range( 0, count( $data ) - 1 ) ? $data : [];
+		if ( ! $arr ) {
+			foreach ( $data as $v ) {
+				if ( is_array( $v ) ) { $arr = $v; break; }
+			}
+		}
+		$from_href = static function ( string $href ): string {
+			$u = rtrim( (string) preg_replace( '/[?#].*$/', '', $href ), '/' );
+			$p = strrpos( $u, '/' );
+			return $p !== false ? substr( $u, $p + 1 ) : $u;
+		};
+		$out = [];
+		foreach ( $arr as $e ) {
+			if ( ! is_array( $e ) ) { continue; }
+			$h  = '';
+			$ts = isset( $e['timestamp'] ) && is_numeric( $e['timestamp'] ) ? (int) $e['timestamp'] : 0;
+			if ( isset( $e['string_list_data'][0] ) && is_array( $e['string_list_data'][0] ) ) {
+				$d  = $e['string_list_data'][0];
+				$h  = (string) ( $d['value'] ?? '' );
+				if ( $h === '' ) { $h = $from_href( (string) ( $d['href'] ?? '' ) ); }
+				if ( isset( $d['timestamp'] ) && is_numeric( $d['timestamp'] ) ) { $ts = (int) $d['timestamp']; }
+			}
+			if ( $h === '' && isset( $e['label_values'] ) && is_array( $e['label_values'] ) ) {
+				foreach ( $e['label_values'] as $lv ) {
+					if ( is_array( $lv ) && strtolower( (string) ( $lv['label'] ?? '' ) ) === 'username' && ! empty( $lv['value'] ) ) {
+						$h = (string) $lv['value'];
+						break;
+					}
+				}
+				if ( $h === '' ) {
+					foreach ( $e['label_values'] as $lv ) {
+						if ( is_array( $lv ) && strtolower( (string) ( $lv['label'] ?? '' ) ) === 'url' && ! empty( $lv['value'] ) ) {
+							$h = $from_href( (string) $lv['value'] );
+							break;
+						}
+					}
+				}
+			}
+			if ( $h === '' ) { $h = (string) ( $e['title'] ?? '' ); }
+			$h = strtolower( trim( ltrim( $h, '@' ) ) );
+			if ( preg_match( '/^[a-z0-9._]{1,30}$/', $h ) && ! in_array( $h, [ 'followers', 'following', 'follow', 'remove' ], true ) ) {
+				$out[] = [ $h, $ts ];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Incremental sync of Instagram daily exports from Google Drive into aq_task_sync.
+	 * Instagram's first Drive export is a full baseline; subsequent daily folders carry incremental
+	 * followers_N.json / pending_follow_requests.json / recently_unfollowed_profiles.json deltas and a
+	 * full current following.json. Each folder ID is imported once and cached in ig_drive_state.json.
+	 */
+	public static function sync_ig_drive( int $uid, bool $force = false ): bool {
+		if ( $uid <= 0 || ! TaskSync::available() ) { return false; }
+		$u = get_userdata( $uid );
+		if ( ! $u || strtolower( (string) $u->user_login ) !== self::FOLLOWS_ADMIN_SLUG ) { return false; }
+		$chk_key  = 'aq_ig_drive_chk_' . $uid;
+		$lock_key = 'aq_ig_drive_lck_' . $uid;
+		if ( ! $force && get_transient( $chk_key ) ) { return false; }
+		if ( get_transient( $lock_key ) ) { return false; }
+		set_transient( $lock_key, 1, 90 );
+		try {
+			$folders = self::drive_list_folder( self::IG_DRIVE_FOLDER );
+			set_transient( $chk_key, time(), 2 * HOUR_IN_SECONDS );
+			if ( ! $folders ) { return false; }
+			usort( $folders, static function ( $a, $b ) { return strcmp( $a['name'], $b['name'] ); } );
+			$st_blob       = TaskSync::read_blob( $uid, 'ig_drive_state.json' );
+			$st            = is_array( $st_blob['data'] ?? null ) ? $st_blob['data'] : [];
+			$imported      = is_array( $st['imported'] ?? null ) ? $st['imported'] : [];
+			$followers_map = [];
+			foreach ( (array) ( $st['followers'] ?? [] ) as $h ) {
+				if ( is_string( $h ) && $h !== '' ) { $followers_map[ $h ] = true; }
+			}
+			$following_list = is_array( $st['following'] ?? null ) ? array_values( $st['following'] ) : [];
+			$pending_at     = is_array( $st['pending_at'] ?? null ) ? $st['pending_at'] : [];
+			$unfollowed_at  = is_array( $st['unfollowed_at'] ?? null ) ? $st['unfollowed_at'] : [];
+			$latest_at_ms   = isset( $st['latest_at_ms'] ) ? (int) $st['latest_at_ms'] : 0;
+
+			$changed = false;
+			foreach ( $folders as $fld ) {
+				$fid = (string) $fld['id'];
+				if ( isset( $imported[ $fid ] ) ) { continue; }
+				$top  = self::drive_list_folder( $fid );
+				$conn = null;
+				foreach ( $top as $t ) {
+					if ( strtolower( $t['name'] ) === 'connections' ) { $conn = $t['id']; break; }
+				}
+				if ( ! $conn ) { continue; }
+				$sub    = self::drive_list_folder( $conn );
+				$ff_dir = null;
+				foreach ( $sub as $s ) {
+					if ( strtolower( $s['name'] ) === 'followers_and_following' ) { $ff_dir = $s['id']; break; }
+				}
+				if ( ! $ff_dir ) { continue; }
+				$files = self::drive_list_folder( $ff_dir );
+				if ( ! $files ) { continue; }
+				$max_ts = 0;
+				if ( preg_match( '/(20\d{2}-\d{2}-\d{2})/', $fld['name'], $dm ) ) {
+					$dts = strtotime( $dm[1] . ' 16:00:00 UTC' );
+					if ( $dts ) { $max_ts = (int) $dts; }
+				}
+				foreach ( $files as $file ) {
+					$fn     = strtolower( $file['name'] );
+					$is_fo  = (bool) preg_match( '/^followers(_\d+)?\.json$/', $fn );
+					$is_fg  = ( $fn === 'following.json' );
+					$is_pe  = ( $fn === 'pending_follow_requests.json' );
+					$is_un  = ( $fn === 'recently_unfollowed_profiles.json' );
+					if ( ! $is_fo && ! $is_fg && ! $is_pe && ! $is_un ) { continue; }
+					$dl = wp_remote_get( 'https://drive.usercontent.google.com/download?id=' . rawurlencode( $file['id'] ) . '&export=download', [ 'timeout' => 25 ] );
+					if ( is_wp_error( $dl ) || wp_remote_retrieve_response_code( $dl ) !== 200 ) { continue; }
+					$entries = self::parse_ig_export_entries( (string) wp_remote_retrieve_body( $dl ) );
+					if ( $is_fo ) {
+						foreach ( $entries as [ $h, $ts ] ) { $followers_map[ $h ] = true; if ( $ts > $max_ts ) { $max_ts = $ts; } }
+					} elseif ( $is_fg ) {
+						$fg_seen = [];
+						foreach ( $entries as [ $h, $ts ] ) { $fg_seen[ $h ] = true; if ( $ts > $max_ts ) { $max_ts = $ts; } }
+						if ( $fg_seen ) { $following_list = array_keys( $fg_seen ); }
+					} elseif ( $is_pe ) {
+						foreach ( $entries as [ $h, $ts ] ) {
+							if ( $ts >= (int) ( $pending_at[ $h ] ?? 0 ) ) { $pending_at[ $h ] = $ts; }
+							if ( $ts > $max_ts ) { $max_ts = $ts; }
+						}
+					} elseif ( $is_un ) {
+						foreach ( $entries as [ $h, $ts ] ) {
+							if ( $ts >= (int) ( $unfollowed_at[ $h ] ?? 0 ) ) { $unfollowed_at[ $h ] = $ts; }
+							if ( $ts > $max_ts ) { $max_ts = $ts; }
+						}
+					}
+				}
+				if ( $max_ts > 0 && $max_ts * 1000 > $latest_at_ms ) {
+					$latest_at_ms = $max_ts * 1000;
+				}
+				$imported[ $fid ] = $fld['name'];
+				$changed          = true;
+			}
+			if ( ! $changed && ! $force ) { return false; }
+			if ( ! $followers_map && ! $following_list ) { return false; }
+			if ( $latest_at_ms <= 0 ) { $latest_at_ms = time() * 1000; }
+			$fg_set         = array_flip( $following_list );
+			$active_pending = [];
+			foreach ( $pending_at as $h => $ts ) {
+				if ( ! isset( $fg_set[ $h ] ) && (int) $ts > (int) ( $unfollowed_at[ $h ] ?? 0 ) ) {
+					$active_pending[] = (string) $h;
+				}
+			}
+			$followers_list = array_keys( $followers_map );
+			TaskSync::write_blob( $uid, 'ig_drive_state.json', (string) wp_json_encode( [
+				'imported'      => $imported,
+				'followers'     => $followers_list,
+				'following'     => $following_list,
+				'pending_at'    => $pending_at,
+				'unfollowed_at' => $unfollowed_at,
+				'latest_at_ms'  => $latest_at_ms,
+			] ) );
+			TaskSync::write_blob( $uid, 'ig_followers.json', (string) wp_json_encode( [
+				'at'       => $latest_at_ms,
+				'header'   => count( $followers_list ),
+				'complete' => true,
+				'read'     => count( $followers_list ),
+				'handles'  => $followers_list,
+			] ) );
+			TaskSync::write_blob( $uid, 'ig_following.json', (string) wp_json_encode( [
+				'at'       => $latest_at_ms,
+				'header'   => -1,
+				'complete' => true,
+				'read'     => count( $following_list ),
+				'handles'  => $following_list,
+				'pending'  => $active_pending,
+			] ) );
+			return true;
+		} finally {
+			delete_transient( $lock_key );
+		}
+	}
+
+	/** POST outreach/alumni/ig-sync — force-pull new daily exports from Google Drive and return ig_sync. */
+	public static function ig_sync_rest( $req ) {
+		$uid = Rest::uid();
+		self::sync_ig_drive( $uid, true );
+		self::load_ig_sync( false );
+		return self::$ig_sync;
+	}
+
+	private static function load_ig_sync( bool $allow_auto = true ) {
+		$uid = Rest::uid();
+		if ( $uid && $allow_auto && ! get_transient( 'aq_ig_drive_chk_' . $uid ) ) {
+			self::sync_ig_drive( $uid, false );
+		}
+		$f = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_followers.json' ) ) : null;
+		$g = $uid ? self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_following.json' ) ) : null;
+		if ( $uid && $allow_auto && ( ! $f || ! $g ) ) {
+			if ( self::sync_ig_drive( $uid, true ) ) {
+				$f = self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_followers.json' ) );
+				$g = self::parse_ig_blob( TaskSync::read_blob( $uid, 'ig_following.json' ) );
+			}
+		}
+		self::$ig_followers    = $f ? $f['set'] : null;
+		self::$ig_followers_ts = $f ? (int) $f['updated'] : 0;
+		self::$ig_following    = $g ? $g['set'] : null;
+		self::$ig_pending      = $g ? $g['pending_set'] : null;
+		$now                   = time();
+		$stale                 = ! $f || ! $g || ( $now - $f['updated'] > 2 * DAY_IN_SECONDS ) || ( $now - $g['updated'] > 2 * DAY_IN_SECONDS );
+		self::$ig_sync         = [
+			'followers_at'    => $f ? $f['at'] : null,
+			'following_at'    => $g ? $g['at'] : null,
+			'followers_count' => $f ? $f['count'] : 0,
+			'following_count' => $g ? $g['count'] : 0,
+			'pending_count'   => $g ? (int) ( $g['pending_count'] ?? 0 ) : 0,
+			'stale'           => $stale,
+		];
+	}
+
 	private static function ig_follow_state( $handle, $followed_at, $attempts = 0 ) {
 		$in_f   = $handle !== '' && self::$ig_followers !== null && isset( self::$ig_followers[ $handle ] );
 		$in_g   = $handle !== '' && self::$ig_following !== null && isset( self::$ig_following[ $handle ] );
+		$in_p   = $handle !== '' && self::$ig_pending !== null && isset( self::$ig_pending[ $handle ] );
 		$has_fa = ! empty( $followed_at );
 		if ( $in_f ) {
 			return [
-				'status'        => ( $has_fa || $in_g ) ? 'mutual' : 'follows_you',
+				'status'        => ( $has_fa || $in_g || $in_p ) ? 'mutual' : 'follows_you',
 				'followed_at'   => $has_fa ? $followed_at : null,
 				'pending_until' => null,
 			];
 		}
-		if ( $has_fa ) {
-			$fa_ts = self::parse_utc_ts( (string) $followed_at );
-			$win   = self::pending_window( $attempts ?: 1 );
-			$p_ts  = $fa_ts > 0 ? ( $fa_ts + $win ) : 0;
-			if ( $p_ts > 0 && time() < $p_ts ) {
-				return [
-					'status'        => 'pending',
-					'followed_at'   => $followed_at,
-					'pending_until' => gmdate( 'Y-m-d\TH:i:s\Z', $p_ts ),
-				];
-			}
-			if ( $in_g ) {
-				return [ 'status' => 'following', 'followed_at' => $followed_at, 'pending_until' => null ];
-			}
-			return [ 'status' => 'not_followed', 'followed_at' => null, 'pending_until' => null ];
-		}
+		$fa_ts  = $has_fa ? self::parse_utc_ts( (string) $followed_at ) : 0;
+		$win    = self::pending_window( $attempts ?: 1 );
+		$p_ts   = $fa_ts > 0 ? ( $fa_ts + $win ) : 0;
+		$in_win = $p_ts > 0 && time() < $p_ts;
 		if ( $in_g ) {
-			return [ 'status' => 'following', 'followed_at' => null, 'pending_until' => null ];
+			return [
+				'status'        => $in_win ? 'pending' : 'following',
+				'followed_at'   => $has_fa ? $followed_at : null,
+				'pending_until' => $in_win ? gmdate( 'Y-m-d\TH:i:s\Z', $p_ts ) : null,
+			];
+		}
+		if ( $in_p || $in_win ) {
+			return [
+				'status'        => 'pending',
+				'followed_at'   => $has_fa ? $followed_at : null,
+				'pending_until' => $in_win ? gmdate( 'Y-m-d\TH:i:s\Z', $p_ts ) : null,
+			];
 		}
 		return [ 'status' => 'not_followed', 'followed_at' => null, 'pending_until' => null ];
 	}

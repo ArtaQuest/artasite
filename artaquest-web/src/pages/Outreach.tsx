@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
-  AlumniApi, canOutreach, type AlumniFacets, type AlumniFilter, type AlumniPlatform, type AlumniSort, type Alumnus,
+  AlumniApi, canOutreach, type AlumniFacets, type AlumniFilter, type AlumniPlatform, type AlumniSort, type Alumnus, type IgSyncInfo,
 } from "../lib/api";
 import { Button, Card, ErrorNote, PageHero, SkeletonGrid, cx } from "../components/ui";
 import { SocialIcon } from "../components/SocialLinks";
@@ -22,7 +22,6 @@ function download(filename: string, csv: string) {
   a.href = url; a.download = filename; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-type IgSyncInfo = { followers_at: string | null; following_at: string | null; followers_count: number; following_count: number; stale: boolean };
 // ── ArtaSearch — the alumni directory (src/AlumniSearch.php). Rows arrive from the scan box via the
 // key-protected ingest route; this tab only reads, filters, exports and copies a profile to the queue.
 const ALUMNI_PLATFORMS: AlumniPlatform[] = ["linkedin", "instagram", "facebook", "researchgate", "youtube", "github", "x", "strava", "bluesky", "spotify", "tiktok"];
@@ -96,16 +95,25 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
   const [open, setOpen] = useState(false);
   const pr = a.profiles[platform];
   const emails = alumniEmails(a);
-  const [followedAt, setFollowedAt] = useState<string | null>(a.followed_at ?? a.follows?.[platform] ?? null); const [followStatus, setFollowStatus] = useState<string | undefined>(a.follow_status); const [followAttempts, setFollowAttempts] = useState<number>(a.follow_attempts ?? 0); const [pendingUntil, setPendingUntil] = useState<string | null>(a.pending_until ?? null);
+  const isIg = platform === "instagram";
+  const isLi = platform === "linkedin";
+  const [followedAt, setFollowedAt] = useState<string | null>(
+    isIg ? (a.followed_at ?? null) : (a.followed_at ?? a.follows?.[platform] ?? null),
+  );
+  const [followStatus, setFollowStatus] = useState<string | undefined>(a.follow_status);
+  const [followAttempts, setFollowAttempts] = useState<number>(a.follow_attempts ?? 0);
+  const [pendingUntil, setPendingUntil] = useState<string | null>(a.pending_until ?? null);
   const [fBusy, setFBusy] = useState(false);
   const [fMsg, setFMsg] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
-    const url = (() => { const u = pr?.url; try { return u && /^https?:$/.test(new URL(u).protocol) ? u : undefined; } catch { return undefined; } })();
-  const isLi = platform === "linkedin";
+  const url = (() => { const u = pr?.url; try { return u && /^https?:$/.test(new URL(u).protocol) ? u : undefined; } catch { return undefined; } })();
+  const isFollowed = isIg
+    ? (followStatus === "pending" || followStatus === "following" || followStatus === "mutual")
+    : !!followedAt;
   const toggleFollow = (e: ReactMouseEvent<HTMLElement>) => {
     e.preventDefault();
     setNowMs(Date.now());
-    const follow = !followedAt;
+    const follow = !isFollowed;
     if (follow && url) {
       const x = window.scrollX, y = window.scrollY;
       window.open(url, "_blank", "noopener,noreferrer");
@@ -126,9 +134,9 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
     } catch { setMsg("Couldn't add to the queue."); }
     setBusy(false);
   };
-  const followTitle = followedAt
-    ? `Followed on ${platformLabel(platform)} ${istanbulTime(followedAt) || followedAt} — click to mark as not followed`
-    : `${url ? `Open the ${platformLabel(platform)} profile in a new tab` : `Mark as followed on ${platformLabel(platform)}`}${platform === "instagram" && followAttempts > 0 ? ` (retry #${followAttempts + 1} – ${2 ** followAttempts}w backoff window)` : ""}`;
+  const followTitle = isFollowed
+    ? `${followedAt ? `Followed on ${platformLabel(platform)} ${istanbulTime(followedAt) || followedAt}` : `Already following/requested on ${platformLabel(platform)}`} — click to mark as not followed`
+    : `${url ? `Open the ${platformLabel(platform)} profile in a new tab` : `Mark as followed on ${platformLabel(platform)}`}${isIg && followAttempts > 0 ? ` (retry #${followAttempts + 1} – ${2 ** followAttempts}w backoff window)` : ""}`;
   const gpa = gpaLabel(a.gpa);
   const headline = cleanHeadline(a.full_name, a.headline, a.employer);
   const location = (a.location || "").trim() || [a.city, a.country].filter(Boolean).join(", ");
@@ -197,11 +205,11 @@ export function AlumniRow({ a, platform }: { a: Alumnus; platform: string }) {
 
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line px-3 py-2.5 scroll-mb-[calc(var(--aq-bottom-bar)+4.75rem)] sm:px-4 md:scroll-mb-0">
         {url && (
-          <button type="button" onClick={toggleFollow} disabled={fBusy} aria-pressed={!!followedAt} title={followTitle}
-            aria-label={`${followedAt ? "Unfollow" : "Follow"} ${a.full_name} on ${platformLabel(platform)}`}
+          <button type="button" onClick={toggleFollow} disabled={fBusy} aria-pressed={isFollowed} title={followTitle}
+            aria-label={`${isFollowed ? "Unfollow" : "Follow"} ${a.full_name} on ${platformLabel(platform)}`}
             className={cx("inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold disabled:opacity-60 sm:h-8 sm:px-3 sm:text-[12px] whitespace-nowrap", FOCUS,
-              followedAt ? "border border-line bg-veil/5 text-ink-3 hover:text-ink" : "bg-yang text-on-accent hover:bg-yin hover:text-white")}>
-            <PlatformGlyph k={platform} url={url} size={12} />{followedAt ? "Unfollow" : "Follow"}
+              isFollowed ? "border border-line bg-veil/5 text-ink-3 hover:text-ink" : "bg-yang text-on-accent hover:bg-yin hover:text-white")}>
+            <PlatformGlyph k={platform} url={url} size={12} />{isFollowed ? "Unfollow" : (isIg && followStatus === "follows_you" ? "Follow back" : "Follow")}
           </button>
         )}
         {emails.length > 0 && (
@@ -332,7 +340,7 @@ function writeStoredPlatform(k: string) {
 function AlumniSearch() {
   const [facets, setFacets] = useState<AlumniFacets | null>(null);
   const [viewPf, setViewPf] = useState(readStoredPlatform);
-  const [f, setF] = useState<AlumniFilter>(() => { const p = readStoredPlatform(); return p ? { platform: p, followed: "0" } : { followed: "0" }; });
+  const [f, setF] = useState<AlumniFilter>(() => { const p = readStoredPlatform(); return p ? { platform: p, sort: "year_gpa_desc", followed: "0" } : { sort: "year_gpa_desc", followed: "0" }; });
   const [q, setQ] = useState("");
   const [loc, setLoc] = useState("");
   const [items, setItems] = useState<Alumnus[] | null>(null);
@@ -342,6 +350,7 @@ function AlumniSearch() {
   const [err, setErr] = useState("");
   const [panel, setPanel] = useState(false);
   const [igSync, setIgSync] = useState<IgSyncInfo | null>(null);
+  const [syncingIg, setSyncingIg] = useState(false);
   useEffect(() => { AlumniApi.facets().then(setFacets).catch(() => setErr("Couldn't load ArtaSearch.")); }, []);
   const platformKeys = (facets
     ? [...ALUMNI_PLATFORMS, ...Object.keys(facets.platforms).filter((k) => !ALUMNI_PLATFORMS.includes(k as AlumniPlatform))]
@@ -380,7 +389,7 @@ function AlumniSearch() {
     if (cursor) setMore(true);
     try {
       const r = await AlumniApi.list({ ...f, cursor });
-      setItems((old) => (cursor && old ? [...old, ...r.items] : r.items)); setNext(r.next); setTotal(r.total); setErr(""); setIgSync((r as { ig_sync?: IgSyncInfo | null }).ig_sync ?? null);
+      setItems((old) => (cursor && old ? [...old, ...r.items] : r.items)); setNext(r.next); setTotal(r.total); setErr(""); setIgSync(r.ig_sync ?? null);
     } catch { setErr("Couldn't load alumni. Check your connection and try again."); if (!cursor) setItems([]); }
     finally { setMore(false); }
   }, [f]);
@@ -389,7 +398,7 @@ function AlumniSearch() {
   const exportCsv = async () => { try { const r = await AlumniApi.exportCsv(f); download(r.filename, r.csv); } catch { setErr("Couldn't export CSV."); } };
   const opt = (all: string, list: { value: string | number; n: number }[] = []) =>
     [{ value: "", label: all }, ...list.map((x) => ({ value: String(x.value), label: `${x.value} (${x.n})` }))];
-  const active = !!(q || loc || f.year || f.department || f.country || (f.followed !== "0") || f.with_no_gpa);
+  const active = !!(q || loc || f.year || f.department || f.country || (f.followed !== "0") || (f.sort && f.sort !== "year_gpa_desc") || f.with_no_gpa);
   const reset = () => { setQ(""); setLoc(""); setF({ sort: "year_gpa_desc", platform: viewPf || f.platform, followed: "0" }); };
   const chips: { key: string; label: string; clear: () => void }[] = [
     ...(f.year ? [{ key: "year", label: `Class of ${f.year}`, clear: () => set("year")("") }] : []),
@@ -522,17 +531,33 @@ function AlumniSearch() {
         )}
       {viewPf === "instagram" && (() => {
         const lastAt = igSync?.following_at && igSync?.followers_at ? (igSync.following_at > igSync.followers_at ? igSync.following_at : igSync.followers_at) : (igSync?.following_at || igSync?.followers_at);
+        const runDriveSync = async () => {
+          setSyncingIg(true);
+          try {
+            const s = await AlumniApi.syncIgDrive();
+            setIgSync(s);
+            await load(0);
+          } catch {
+            setErr("Couldn't sync from Google Drive. Try again shortly.");
+          } finally {
+            setSyncingIg(false);
+          }
+        };
         return (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-line bg-space-2/60 px-3 py-1.5 text-[12px] text-ink-3">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-space-2/60 px-3 py-1.5 text-[12px] text-ink-3">
             {lastAt && igSync ? (
               <>
-                <span>IG daily export synced {relTime(lastAt)}</span>
-                <span>· {igSync.followers_count.toLocaleString()} followers · {igSync.following_count.toLocaleString()} following</span>
+                <span>IG Drive export {relTime(lastAt)}</span>
+                <span>· {igSync.followers_count.toLocaleString()} followers · {igSync.following_count.toLocaleString()} following{(igSync.pending_count ?? 0) > 0 ? ` · ${(igSync.pending_count ?? 0).toLocaleString()} requested` : ""}</span>
                 {igSync.stale && <span className="font-medium text-amber-400">· Stale</span>}
               </>
             ) : (
               <span>IG daily export: not synced yet</span>
             )}
+            <button type="button" onClick={runDriveSync} disabled={syncingIg}
+              className={cx("ml-auto inline-flex h-7 items-center rounded-full border border-line bg-space-1 px-2.5 text-[11px] font-semibold text-ink-2 hover:border-yang hover:text-ink disabled:opacity-50", FOCUS)}>
+              {syncingIg ? "Syncing…" : "Sync Drive"}
+            </button>
           </div>
         );
       })()}

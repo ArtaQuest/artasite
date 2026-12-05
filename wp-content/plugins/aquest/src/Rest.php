@@ -753,6 +753,7 @@ final class Rest {
 		[ 'GET',  'outreach/alumni/photo/(?P<id>[0-9]+)',     'AlumniSearch::photo',    'outreach' ], // 1.25.9: the stored picture (image/jpeg, no-store, noindex); <img> passes ?_wpnonce=
 		[ 'POST', 'outreach/alumni/to-queue',                 'AlumniSearch::to_queue', 'outreach' ], // {id, platforms[]} → aq_artaoutreach as pending
 		[ 'POST', 'outreach/alumni/follow',                   'AlumniSearch::follow',   'outreach' ], // 1.25.37 {id, follow, platform} → per-user, per-platform followed state (user meta)
+		[ 'POST', 'outreach/alumni/ig-sync',                  'AlumniSearch::ig_sync_rest', 'outreach' ], // pull incremental IG daily exports from Google Drive → aq_task_sync
 		[ 'GET',  'outreach/alumni/linkedin-quota',           'AlumniSearch::li_quota_rest', 'outreach' ], // 1.25.23 → {cap, used, remaining, resets_at} rolling 7 days, per user
 		[ 'POST', 'outreach/alumni/linkedin-quota',           'AlumniSearch::li_cap_rest',   'outreach' ], // 1.25.23 {cap 0..500} → sets the site-wide LinkedIn weekly cap
 		[ 'POST', 'outreach/alumni/ingest',                   'AlumniSearch::ingest',   'public' ], // the scan box; dedicated secret enforced in the handler

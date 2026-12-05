@@ -3340,8 +3340,10 @@ export type AlumniFacets = {
 };
 const alumniParams = (p: AlumniFilter & { cursor?: number }) =>
   Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== "")) as Record<string, string | number>;
+export type IgSyncInfo = { followers_at: string | null; following_at: string | null; followers_count: number; following_count: number; pending_count?: number; stale: boolean };
 export const AlumniApi = {
-  list: (p: AlumniFilter & { cursor?: number }) => get<{ items: Alumnus[]; next: number; total: number }>("/outreach/alumni", alumniParams(p)),
+  list: (p: AlumniFilter & { cursor?: number }) => get<{ items: Alumnus[]; next: number; total: number; ig_sync?: IgSyncInfo | null }>("/outreach/alumni", alumniParams(p)),
+  syncIgDrive: () => post<IgSyncInfo>("/outreach/alumni/ig-sync", {}),
   facets: () => get<AlumniFacets>("/outreach/alumni/facets"),
   photoUrl: (id: number) => `${BASE}/outreach/alumni/photo/${id}?_wpnonce=${encodeURIComponent(restNonce())}`,
   exportCsv: (p: AlumniFilter) => get<{ filename: string; rows: number; csv: string }>("/outreach/alumni/export", alumniParams(p)),

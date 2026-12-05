@@ -47,8 +47,9 @@ final class TaskSync {
 		'session_claim.json',
 		'prefs.json',
 		'ig_followers.json',
-	        'ig_following.json',
-	'requestStatus.json',
+		'ig_following.json',
+		'ig_drive_state.json',
+		'requestStatus.json',
 	];
 
 	const WRITE_LIMIT = 120; // puts + deletes per member per hour
@@ -138,6 +139,27 @@ final class TaskSync {
 		try { $data = json_decode( $plain, true, 512, JSON_THROW_ON_ERROR ); } catch ( \JsonException $e ) { return null; }
 		if ( ! is_array( $data ) ) { return null; }
 		return [ 'data' => $data, 'updated' => (int) $row['updated'] ];
+	}
+
+	/** Seal and store a user's JSON blob internally (same envelope and table as PUT /task-sync/{name}). */
+	public static function write_blob( int $uid, string $name, string $plain ): bool {
+		$name = self::canonical_name( $name );
+		if ( $uid <= 0 || $name === '' || ! self::available() ) { return false; }
+		$parsed = self::parse_blob( $plain );
+		if ( isset( $parsed['error'] ) ) { return false; }
+		$ct = self::seal( $parsed['body'] );
+		if ( $ct === '' ) { return false; }
+		$now   = Data::now();
+		$bytes = strlen( $parsed['body'] );
+		Data::upsert( 'aq_task_sync',
+			[ 'user_id' => $uid, 'blob_name' => $name ],
+			[ 'ciphertext' => $ct, 'bytes' => $bytes, 'updated' => $now ]
+		);
+		Data::update( 'aq_task_sync',
+			[ 'ciphertext' => $ct, 'bytes' => $bytes, 'updated' => $now ],
+			[ 'user_id' => $uid, 'blob_name' => $name ]
+		);
+		return true;
 	}
 	
 	/** GET /task-sync — names, sizes, timestamps. No payloads. */

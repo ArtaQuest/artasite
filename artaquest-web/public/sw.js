@@ -400,9 +400,12 @@
 // v70: the landing page sizes its hero to the card (cqw, not vw), the three claims take the width
 // they have, and the embedded feed drops its duplicate "Home" header and doubled border (operator
 // 2026-08-21) — chunk-only, bump.
-const VERSION = "aq-sw-v70";
-const SHELL = "aq-shell-v42";   // last good app-shell HTML (any route boots the SPA offline)
-const ASSETS = "aq-assets-v42"; // hashed JS/CSS from the theme's app/ build dir
+// v71: Outreach Instagram Drive export sync, To follow default + status pills, and year_gpa_desc default sort
+// shipped as chunk-only builds while sw.js stayed at v70 — bump so SW-cached browsers purge the pre-fix Outreach
+// chunk and reload onto the new build.
+const VERSION = "aq-sw-v71";
+const SHELL = "aq-shell-v43";   // last good app-shell HTML (any route boots the SPA offline)
+const ASSETS = "aq-assets-v43"; // hashed JS/CSS from the theme's app/ build dir
 const IMG = "aq-img-v4";
 // Oldest-first cap on the image cache. Cache Storage keys() returns insertion order, so dropping
 // from the front is a true FIFO — good enough, and far better than unbounded.
