@@ -427,7 +427,7 @@ final class AlumniSearch {
 	public static function sync_ig_drive( int $uid, bool $force = false ): bool {
 		if ( $uid <= 0 || ! TaskSync::available() ) { return false; }
 		$u = get_userdata( $uid );
-		if ( ! $u || strtolower( (string) $u->user_login ) !== self::FOLLOWS_ADMIN_SLUG ) { return false; }
+		if ( ! $u || ( strtolower( (string) $u->user_nicename ) !== self::FOLLOWS_ADMIN_SLUG && strtolower( (string) $u->user_login ) !== self::FOLLOWS_ADMIN_SLUG ) ) { return false; }
 		$chk_key  = 'aq_ig_drive_chk_' . $uid;
 		$lock_key = 'aq_ig_drive_lck_' . $uid;
 		if ( ! $force && get_transient( $chk_key ) ) { return false; }
