@@ -84,7 +84,7 @@ export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: numb
   ctx.font = `800 ${size}px ${DISPLAY}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  const w = pillWidth(ctx, t, size), h = size * 1.75, padX = size * 0.7;
+  const w = pillWidth(ctx, t, size), h = size * 1.85, padX = size * 0.78;
   ctx.fillStyle = "rgba(166,66,255,0.18)";
   roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
   ctx.strokeStyle = C.rare; ctx.lineWidth = 1;
@@ -96,21 +96,27 @@ export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: numb
   return w;
 }
 
-/** The honour on the thumbnail: a FILLED Yang badge with space-1 bold text — two words at most —
- *  that holds at 168×94, where the old outline pill was a grey blur. `y` is the badge's top;
- *  returns its width and height. */
+/** The honour on the thumbnail, the SAME semantics as the stream frames' pill: a space-3 badge with
+ *  a 2 px Rare-purple border, white Montserrat 800 text (+0.04 em) and a 20 px Rare star on the
+ *  left — two words at most. Purple stays the rare accent, and the Yang headline is the thumbnail's
+ *  one focal colour. `y` is the badge's top; returns its width and height. */
 export function honourBadge(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number): { w: number; h: number } {
   const t = label.trim().toUpperCase().split(/\s+/).slice(0, 2).join(" ");
   if (!t) return { w: 0, h: 0 };
   ctx.save();
   ctx.font = `800 ${size}px ${DISPLAY}`;
+  (ctx as unknown as { letterSpacing: string }).letterSpacing = `${(0.04 * size).toFixed(2)}px`;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
-  const w = ctx.measureText(t).width + size * 0.9 * 2, h = size * 1.5;
-  ctx.fillStyle = C.yang;
+  const STAR = 20, padL = 18, gap = 12, padR = 22;
+  const w = padL + STAR + gap + ctx.measureText(t).width + padR, h = Math.round(size * 1.7);
+  ctx.fillStyle = C.space3;
   roundRect(ctx, x, y, w, h, 10); ctx.fill();
-  ctx.fillStyle = C.space1;
-  ctx.fillText(t, x + size * 0.9, y + h / 2 + size * 0.36);
+  ctx.strokeStyle = C.rare; ctx.lineWidth = 2;
+  roundRect(ctx, x + 1, y + 1, w - 2, h - 2, 9); ctx.stroke();
+  star(ctx, x + padL + STAR / 2, y + h / 2, STAR / 2, C.rare);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillText(t, x + padL + STAR + gap, y + h / 2 + size * 0.35);
   ctx.restore();
   return { w, h };
 }
@@ -119,7 +125,7 @@ export function honourBadge(ctx: CanvasRenderingContext2D, label: string, x: num
 export function pillWidth(ctx: CanvasRenderingContext2D, label: string, size: number): number {
   ctx.save();
   ctx.font = `800 ${size}px ${DISPLAY}`;
-  const w = ctx.measureText(label.trim().toUpperCase()).width + size * 0.7 * 2 + size * 0.9;
+  const w = ctx.measureText(label.trim().toUpperCase()).width + size * 0.78 * 2 + size * 0.9;
   ctx.restore();
   return w;
 }
@@ -175,10 +181,15 @@ export function wrapN(ctx: CanvasRenderingContext2D, text: string, max: number, 
 
 // ── the orbit mark ──────────────────────────────────────────────────────────────────────────────
 
+/** The gap between the star and the ring's two caps, as a fraction of the radius R. */
+const STARPAD = 0.095;
+
 /** The orbit mark's geometry, as fractions of its radius R (half its overall width): a Yin ring
  *  broken by a gap at 45° (top-right), a solid Yang core, and the Rare star sitting in the gap.
- *  Heavy on purpose — the ring stroke is 0.27 R so the mark still reads as a ring at 36 px. */
-export const MARK = { ring: 0.68, stroke: 0.27, core: 0.34, star: 0.3, starAt: -Math.PI / 4, starPad: 0.1 } as const;
+ *  Heavy on purpose — the ring stroke is 0.27 R so the mark still reads as a ring at 36 px. The
+ *  star is 28% smaller than round 4's (0.3 → 0.217: the mark grew 16% and the star 15% smaller in
+ *  absolute size), its gap to the ring caps 8 px wider (round 6). */
+export const MARK = { ring: 0.68, stroke: 0.27, core: 0.34, star: 0.217, starAt: -Math.PI / 4, starPad: STARPAD } as const;
 
 /** Draw the orbit mark centred at (cx, cy), `d` px across (ring, core and star all fit in d×d).
  *  `starNudge` moves the star by that many px (the avatar's optical correction; default none). */
@@ -249,4 +260,13 @@ export class CuePulse {
     this.level += Math.max(-cap, Math.min(cap, env - this.level));
     return this.level;
   }
+}
+
+/** How far the mark's ink reaches from its centre, in px, for a mark `d` across: the ring's outer
+ *  edge or the star's far tip, whichever is greater. The avatar's circle crop must stay outside it. */
+export function markReach(d: number): number {
+  const R = d / 2, M = MARK, sr = M.star * R, sd = R - sr;
+  const cx = sd * Math.cos(M.starAt), cy = sd * Math.sin(M.starAt);
+  const tip = Math.max(Math.hypot(cx + sr, cy), Math.hypot(cx - sr, cy), Math.hypot(cx, cy + sr), Math.hypot(cx, cy - sr));
+  return Math.max((M.ring + M.stroke / 2) * R, tip);
 }

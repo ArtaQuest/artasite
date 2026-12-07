@@ -47,42 +47,49 @@ deliberate departure from artalife ARTA.md, by Arta's decision on 2026-12-07. It
 abstract orbit mark: a Yin #42A6FF ring with a gap, a solid Yang #FFA642 core, and the Rare #A642FF
 four-point star in the gap.
 
-- **Avatar / cover** — the orbit mark alone, 71% of the square (568/800) on flat space-2 #161619 with
-  an 8 px space-3 ring at r = 396 so the circle holds on YouTube's dark mode; no corner glows. Heavy
-  enough to read at 36 px.
-- **Banner** — one lockup centred in the 1546×423 safe area: a 260 px mark, a 48 px gap, the
-  "ArtaCast" wordmark (Montserrat 800, 132 px, −0.02 em, a–C kerned) over "Bilkent Honor & High Honor
-  Interviews" (Inter Medium 48, #E4E4EA, 18 px under the wordmark's baseline) — about 12 px on a 375 px
-  phone. **No URL** (YouTube's link row sits under the banner). Three thin space-3 orbit arcs with one
-  Yang and one Yin dot fill the desktop wings (x < 507, x > 2053) and never enter the mobile core. The
-  `-safe-area` check marks YouTube's real crops: desktop y = 508 / 932 across the width, tablet
-  x = 352 / 2208, mobile + all 507…2053.
+- **Avatar / cover** — the orbit mark alone: the ring's ink is 536/800 (67%), the Yang core at the exact
+  centre, the star 15% smaller than before with a wider gap to the ring's caps, on a radial fill
+  (#161619 centre → #0D0D0F edge). No outer ring and no corner glows; the circle crop clears all ink
+  by ≥ 88 px (ink reaches 312 of the 400 px radius). Heavy enough to read at 36 px.
+- **Banner** — one lockup centred in the 1546×423 safe area: a 260 px mark, a 46 px gap, the
+  "ArtaCast" wordmark (Montserrat 800, 152 px, −0.02 em, a–C kerned) over "Bilkent Honor & High
+  Honor" (Inter Medium 52, #E4E4E7, 24 px under the wordmark's baseline, tracked so its right edge
+  is flush with the wordmark's) — about 12.6 px on a 375 px phone. **No URL** (YouTube's own link row
+  sits under the banner). Three 2 px white arcs at 15% with a 12 px Yang and a 12 px Yin node (28 px
+  soft glow) pass through x 420–680 and 1880–2140 inside the desktop strip and fade out before the
+  lockup. The `-safe-area` check marks YouTube's real crops: desktop y = 508 / 932 across the width,
+  tablet x = 352 / 2208, mobile + all 507…2053.
 - **Frame (live + recording, 1920×1080@30)** — cosmos background; a slim header (y 36–84): the orbit
-  mark, the "ArtaCast" wordmark and the university, and `artaquest.com/artacast` in #9A9AA6 (7:1) top
-  right; two 928×522 windows at y = 176 (24 px outer margins, 16 px gutter). Each lower-third is ONE
-  rounded pill (r 10, near-black 84%, 1 px hairline, inset 20 px) with a 4 px bar — Yang for the guest,
-  Yin for the host — the name (Montserrat Bold 34) over the role (Inter Medium 22); the guest's honour
-  is a tinted purple pill (18% fill, 1 px #A642FF border, white text ≥ 7:1 — the old solid purple pill
-  was 4.35:1). One fixed 132 px card (space-2, 1 px space-3 border, y 770–902, always above y = 960
-  where YouTube's scrubber sits) under the windows, its eyebrow + copy centred vertically: today's
-  topic (Yang dot) or the question on air (Yin chat-bubble icon), with `asked by <name>` right-aligned
-  on the eyebrow line **only when the Q&A row carries a real display name** (`CastQuestion.name`; the
-  server's placeholder "Member" hides it — nothing is ever invented; the Q&A stores no handle). A 5 px
-  left accent bar — Yang for the topic, Yin for a question — widens by 6 px once when the segment
-  changes (up 0.4 s, down 1.2 s, never looping; none under reduced motion); there is no glow behind
-  the text. Plates slide and fade in (eased, ≤ 12 px per frame, opacity ≤ 4/s so nothing flashes
-  faster than 2 Hz). `scripts/check-artacast-frame.mjs` (in `npm run build`) enforces those limits,
-  that no figure is drawn, the layout, the asker rule and the encode/loudness numbers below.
+  mark, the "ArtaCast" wordmark, the university (#B4B4BC, 26 px) and `artaquest.com/artacast`
+  (#A1A1AA, 24 px) top right; two 900×506 windows at y = 156 on 48 px margins with a 24 px gutter.
+  Each lower-third is ONE frosted rounded pill (the picture behind it blurred 12 px, near-black 74%,
+  a 1 px 12% white hairline, padding 18/32/18/24, inset 20 px) with a 4 px bar — Yang for the guest,
+  Yin for the host — the name (Montserrat Bold 34) over the role (Inter Medium 26, #D4D4D8); the
+  guest's honour is a tinted purple pill (18 px text; 18% fill, 1 px #A642FF border, white text). One
+  fixed 176 px card (space-2, 1 px space-3 border, y 710–886 — 74 px above the bottom 120 px where
+  YouTube's player controls sit), its eyebrow + copy centred vertically. **Topic:** a Yang dot, the
+  24 px label, the headline at 52 px, and a right-hand tag ("BILKENT CS") built only from the guest's
+  real university and department — hidden without them; there is no episode number to show.
+  **Question:** a Yin chat-bubble icon and "AUDIENCE QUESTION ·  Asked by <name>" on the left, then
+  the question in Montserrat Bold 46 (line-height 1.22), wrapped to two lines within 1580 px. The
+  asker shows **only when the Q&A row carries a real display name** (`CastQuestion.name`; the server's
+  placeholder "Member" hides it — nothing is invented; the Q&A stores no handle). A 5 px left accent
+  bar — Yang for the topic, Yin for a question — widens by 6 px once when the segment changes (up
+  0.4 s, down 1.2 s, never looping; none under reduced motion); there is no glow behind the text.
+  Plates slide and fade in (eased, ≤ 12 px per frame, opacity ≤ 4/s so nothing flashes faster than
+  2 Hz). `scripts/check-artacast-frame.mjs` (in `npm run build`) enforces those limits, that no
+  figure is drawn, the layout, the asker rule and the encode/loudness numbers below.
 - **Thumbnail (1280×720)** — five to seven words, built for 168×94. A graded **colour** portrait (the
-  real guest photo, supplied per episode: contrast +15%, a warm Yang key light, a cool Yin rim), 560 px
-  wide (44%), ending at a crisp vertical 6 px Yang bar at x = 560 (a bar rather than a feathered fade:
-  it keeps the text margins parallel and stays clean at 168×94). In the text column from x = 610: a
-  filled Yang badge (space-1 bold 36 px, two words — "HIGH HONOR"); the topic as a 2–3 line
-  Montserrat 800 headline (120 → 80 px, −0.02 em, 1.02 line height) with the hook — the last clause — in Yang
-  ("4 finals. / 1 week. / **Zero burnout.**"); the guest as "Name · CS" in Inter SemiBold 48, #A0A0AC,
-  ending before x = 1020 (the department drops to its initials, then away, if it would not fit). No
-  corner icon, no URL; nothing in the bottom-right (x > 1040, y > 600), where YouTube draws the
-  duration. The template is the same drawing.
+  real guest photo, supplied per episode: contrast +15%, a warm Yang key light, a cool Yin rim) to
+  x = 575, feathered into the cosmos from x = 490 (no hard divider). In the text column from x = 616,
+  with ≥ 80 px to the right edge: the honour as the stream frames' badge (space-3, 2 px #A642FF border,
+  ✦, white Montserrat 800 32 px — purple stays the rare accent, the headline owns Yang); the topic as
+  a 2–3 line Montserrat 800 headline (up to 94 px, −0.02 em, 1.06 line height; the largest size that
+  keeps the margin) with the hook — the last clause — in Yang ("4 finals. / 1 week. / **Zero
+  burnout.**"); the guest as "Name · CS" in Inter Medium 40, #C8CAD0, ending before x = 1020 (the
+  department drops to its initials, then away, if it would not fit). A 40 px orbit mark top-right at
+  85% over a faint Yin glow; no URL; nothing in the bottom-right (x > 1040, y > 600), where YouTube
+  draws the duration. The template is the same drawing.
 - **Finishing** — loudness as before (−14 LUFS, −1 dBTP, LRA 11), then the true peak is re-measured
   on the *encoded* file (AAC/Opus overshoot) and, if over −1 dBTP, the gain is trimmed and the audio
   re-muxed once; the video is copied, never re-encoded. The report carries `lufs_final` / `tp_final`.

@@ -76,16 +76,21 @@ for (const [name, w, h, call] of jobs) {
   const pct = (purple * 100).toFixed(2);
   if (purple > 0.05 && !name.includes("check") && !name.includes("safe")) { console.error(`  ✗ ${name}: Rare purple covers ${pct}% (> 5%)`); process.exitCode = 1; }
   else console.log(`  ✓ ${name}  (purple ${pct}%)`);
+  if (metrics && "headSize" in metrics) {
+    const ok = metrics.headRight <= 1280 - 80;
+    console.log(`    ${ok ? "✓" : "✗"} thumbnail: headline ${metrics.headSize} px, right edge x=${metrics.headRight.toFixed(0)} (${(1280 - metrics.headRight).toFixed(0)} px margin, ≥ 80)`);
+    if (!ok) process.exitCode = 1;
+  }
   if (name.includes("thumbnail")) {
     const ok = zone <= 40;
     console.log(`    ${ok ? "✓" : "✗"} thumbnail: the duration-badge corner (x>1040, y>600) is bare ground (brightest channel ${zone} ≤ 40)`);
     if (!ok) process.exitCode = 1;
   }
   // The banner reports its own layout: the lockup centred in the safe area, the subtitle big
-  // enough to read on a 375 px phone, the arcs confined to the desktop wings.
+  // enough to read on a 375 px phone and flush with the wordmark, the arcs framing it.
   if (metrics && "markGap" in metrics) {
-    const m = metrics, ok = m.inSafe && m.arcsInWings && m.markGap === 48 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 11.5;
-    console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px in the safe area; on a 375 px phone the subtitle is ${m.subtitlePx.toFixed(1)} px; arcs in the wings: ${m.arcsInWings}`);
+    const m = metrics, ok = m.inSafe && m.arcsOk && m.arcClear >= 40 && m.markGap === 46 && Math.abs(m.subtitleFlush) <= 3 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 12;
+    console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px; subtitle "${m.subtitle}" at ${m.subtitleTracking.toFixed(3)} em tracking, right edge ${m.subtitleFlush.toFixed(1)} px from the wordmark's, ${m.subtitlePx.toFixed(1)} px on a 375 px phone; arcs ok: ${m.arcsOk}, ${m.arcClear.toFixed(0)} px clear of the lockup`);
     if (!ok) process.exitCode = 1;
   }
 }
