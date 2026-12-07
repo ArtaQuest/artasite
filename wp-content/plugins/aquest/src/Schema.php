@@ -15,7 +15,7 @@ final class Schema {
 
 	/** Bump this whenever migrate() gains new DDL so existing installs actually run it.
 	 *  1.25.33 added follower/following columns but left this at 1.90.0, so production never got them and every ingest upsert failed silently. */
-	const VERSION = '1.91.0';
+	const VERSION = '1.91.1';
 
 	/** Map of unprefixed table key → CREATE TABLE body (without prefix/charset). */
 	public static function tables() {
@@ -1723,6 +1723,12 @@ final class Schema {
 				AlumniSearch::migrate_pf_follows();
 			}
 			update_option( 'aq_alumni_pf_follows_migrated', '1.90.2', true );
+		}
+		// 1.91.1 — ArtaCast became the academic interview show; hosts' 'artacast' booking rules written
+		// by the couples-era defaults still carried that title and blurb onto /book. Only a value that
+		// is EXACTLY the old default is replaced, so a host's own edit is never touched. Idempotent.
+		if ( class_exists( __NAMESPACE__ . '\\Cast' ) && self::table_exists( "{$p}aq_meet_rules" ) ) {
+			Cast::migrate_rule_copy();
 		}
 		// 1.70.0 — a proposed new time for a meeting, and who proposed it. One pending proposal per
 		// meeting is deliberate: two people trading times is a conversation, and they have one.

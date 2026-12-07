@@ -283,6 +283,29 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-live.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-cast-live.php failed"; mark; fi
 else skip "test-cast-live.php missing"; fi
 
+# Schema 1.91.1: the couples-era 'artacast' booking-rule title/blurb become the academic ones —
+# exact matches only, a host's own wording untouched, idempotent. Real Cast.php over SQLite.
+step "ArtaCast — booking-rule copy migration"
+if [ -f wp-content/plugins/aquest/tools/test-cast-migrate.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-migrate.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-cast-migrate.php failed"; mark; fi
+else skip "test-cast-migrate.php missing"; fi
+
+# The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
+# and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
+# stream key never logged. Its one dependency (ws) is installed on first run.
+step "ArtaCast live relay — ticket, allow-list, end to end"
+RELAY=tools/artacast-live-relay
+if [ -f "$RELAY/test.mjs" ] && command -v node >/dev/null 2>&1; then
+  if [ -d "$RELAY/node_modules/ws" ] || (cd "$RELAY" && npm ci --no-audit --no-fund --silent >/dev/null 2>&1); then
+    out=$(cd "$RELAY" && node test.mjs 2>&1); rc=$?
+    if [ $rc -eq 0 ]; then ok "relay: $(printf '%s' "$out" | tail -1)"
+    else printf '%s\n' "$out" | grep -E '^FAIL|✗' | sed 's/^/    /'; fail "relay test failed"; mark; fi
+  else skip "relay: npm ci failed (offline?)"; fi
+else skip "relay test or node missing"; fi
+
 # Secret names were simplified (Vault::ALIASES): old names must keep resolving, the vault migration
 # must move ciphertext without touching a value, and the audit log must never see one.
 step "Secret names — aliases, migration, rotation tiers"

@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certi
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.mjs ticket.mjs ./
+COPY server.mjs ticket.mjs encode.mjs ./
 USER node
 ENV PORT=8790
 EXPOSE 8790

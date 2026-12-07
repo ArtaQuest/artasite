@@ -39,8 +39,10 @@ import { canStore, deleteRecording, listRecordings, openRecording, recordingFile
  */
 
 const FPS = 30;
-const VIDEO_BPS = 8_000_000;
-const AUDIO_BPS = 192_000;
+/** A local file, not a network stream: spend bits. 12 Mbit/s is above YouTube's 1080p30 upload
+ *  recommendation, so the finished episode is not a generation down from what YouTube re-encodes. */
+const VIDEO_BPS = 12_000_000;
+const AUDIO_BPS = 256_000;
 
 type Feed = { uid: number; stream: MediaStream | null };
 
@@ -256,7 +258,9 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
     const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
       || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return null;
-    const ctx = new AC();
+    // 48 kHz, the rate Opus, WebRTC and YouTube's AAC all use: no resampling anywhere in the chain.
+    let ctx: AudioContext;
+    try { ctx = new AC({ sampleRate: 48000 }); } catch { ctx = new AC(); }
     audioCtx.current = ctx;
     audioDest.current = ctx.createMediaStreamDestination();
     mixed.current = new Set();
@@ -407,7 +411,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
           )}
           <p className="text-[12px] leading-relaxed text-ink-3">
             {type
-              ? <>1920×1080 at 30 fps, {type.label}, 8 Mbit/s — upload it to YouTube as it is. {diskOk !== false
+              ? <>1920×1080 at 30 fps, {type.label}, 12 Mbit/s — upload it to YouTube as it is. {diskOk !== false
                   ? "It is written to this computer as you go, and saved to your Downloads when you press Stop."
                   : "This browser holds the recording in memory until Stop — keep it under an hour, or use Chrome, Edge or Safari on a laptop."}
                   {missing > 0 && <> · <span className="text-yang">{academic ? "The guest’s camera is not in yet." : missing === 2 ? "Neither guest’s camera is in yet." : "One guest’s camera is not in yet."}</span></>}</>

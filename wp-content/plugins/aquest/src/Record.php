@@ -148,6 +148,8 @@ class Record {
 		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		$mid = Rest::pint( $req, 'id', 0 );
 		if ( ! self::is_host( $mid, $uid ) ) { return Rest::err( 'forbidden', 'Only the host records.', 403 ); }
+		// The recorder notes each finished file once; a tight loop is a bug or abuse, not a host.
+		if ( Rest::throttle( 'aq_rec_recorded', 30, 600 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
 		$r = self::ensure( $mid, $uid );
 		if ( ! $r ) { return Rest::err( 'server_error', 'Could not note that.', 500 ); }
 		$secs  = max( 0, min( 86400, Rest::pint( $req, 'seconds', 0 ) ) );

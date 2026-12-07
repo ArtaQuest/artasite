@@ -59,7 +59,11 @@ export function setIceServers(list: unknown): void {
   if (!Array.isArray(list)) return;
   const ok = list.filter((x): x is RTCIceServer => !!x && typeof x === "object"
     && (typeof (x as RTCIceServer).urls === "string" || Array.isArray((x as RTCIceServer).urls)));
-  if (ok.length) ICE_SERVERS = ok;
+  // P2P (host / server-reflexive) always outranks a relay in ICE's own priorities; among relay
+  // transports UDP is listed first so it is tried first — TURN over TCP/TLS (443) is the last
+  // resort for a network that allows nothing else, and it adds head-of-line latency.
+  const rank = (u: string) => (/^turns:/i.test(u) ? 2 : /transport=tcp/i.test(u) ? 1 : 0);
+  if (ok.length) ICE_SERVERS = ok.map((x) => (Array.isArray(x.urls) ? { ...x, urls: [...x.urls].sort((a, b) => rank(a) - rank(b)) } : x));
 }
 /** True when a relay is among the servers — the UI words a failure differently with one. */
 export function hasRelay(): boolean {
@@ -187,10 +191,18 @@ const VIDEO_BUDGET: Record<"low" | "full", number> = { low: 240, full: 900 };
  * the local capture — which is what the recorder draws from — stays sharp regardless of the wire.
  */
 const STUDIO = {
-  capture: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode: { ideal: "user" } } as MediaTrackConstraints,
-  budget: 2500, rail: 2500,
+  // 1080p30 where the camera has it (ideal, so a 720p webcam still opens). The guest's window in
+  // the episode/live frame is drawn from the RECEIVED copy of their camera, so what crosses the
+  // wire is what the audience sees: 1:1, one peer, so the whole budget goes to that one copy.
+  capture: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 }, facingMode: { ideal: "user" } } as MediaTrackConstraints,
+  budget: 6000, rail: 6000,
+  /** Opus for the interview: 128 kbit/s full-band, no DTX (silence suppression is audible as
+   *  pumping in a recording), FEC on, 10 ms frames allowed. */
+  audioBps: 128000,
 };
 const PLAIN = { capture: null as MediaTrackConstraints | null, budget: 900, rail: 800 };
+/** True while an ArtaCast episode is the call (setStudio). Read by the Opus, frame-rate and codec choices. */
+let studioOn = false;
 /** A camera that opened BEFORE setStudio (the episode spec can arrive after the call surface has
  *  mounted) is asked again for the current "full" capture. Bypasses the shaped-once cache. */
 export async function reshapeCapture(track: MediaStreamTrack): Promise<void> {
@@ -198,6 +210,7 @@ export async function reshapeCapture(track: MediaStreamTrack): Promise<void> {
   await shapeCapture(track, "full");
 }
 export function setStudio(on: boolean): void {
+  studioOn = on;
   if (!PLAIN.capture) PLAIN.capture = CAPTURE.full;
   CAPTURE.full = on ? STUDIO.capture : PLAIN.capture;
   VIDEO_BUDGET.full = on ? STUDIO.budget : PLAIN.budget;
@@ -475,6 +488,15 @@ const OPUS_RE = /^a=rtpmap:(\d+)\s+opus\/48000/i;
  *  good link these cost nothing measurable — which is why they are on for every mode, not just the
  *  bad ones. */
 function opusParams(mode: SendMode): Record<string, string> {
+  if (studioOn && mode === "full") {
+    // THE INTERVIEW: fidelity over thrift. Mono stays — one voice into one microphone with echo
+    // cancellation is a mono signal, and Chrome downmixes an echo-cancelled capture anyway; the
+    // bits go to bandwidth (full-band 48 kHz) and bitrate instead.
+    return {
+      minptime: "10", useinbandfec: "1", usedtx: "0", stereo: "0", "sprop-stereo": "0",
+      maxplaybackrate: "48000", "sprop-maxcapturerate": "48000", maxaveragebitrate: String(STUDIO.audioBps),
+    };
+  }
   const p: Record<string, string> = {
     minptime: "10",
     useinbandfec: "1",
@@ -568,6 +590,33 @@ function tuneSdp(sdp: string | undefined, mode: SendMode, dir: "in" | "out", rai
   } catch {
     return sdp;   // an SDP we do not recognise is not ours to edit
   }
+}
+
+/**
+ * THE INTERVIEW'S VIDEO CODEC. H.264 first: it is hardware-encoded on nearly every laptop (Apple
+ * VideoToolbox, Intel/AMD/NVIDIA), so 1080p30 at several Mbit/s costs the host's CPU little while
+ * the same machine also composes and records the episode — and a hardware encoder adds the least
+ * latency. VP9 next (better per bit, but usually software at 1080p), then VP8 and the rest in the
+ * browser's own order. Studio calls only; ordinary meetings keep the browser default. A browser
+ * without setCodecPreferences simply negotiates as before.
+ */
+function preferStudioCodecs(pc: RTCPeerConnection): void {
+  if (!studioOn) return;
+  try {
+    const caps = (RTCRtpReceiver as unknown as { getCapabilities?: (k: string) => RTCRtpCapabilities | null }).getCapabilities?.("video");
+    if (!caps?.codecs?.length) return;
+    const score = (c: RTCRtpCodec) => {
+      const m = c.mimeType.toLowerCase();
+      if (m === "video/h264") return /profile-level-id=42e01f/i.test(c.sdpFmtpLine || "") && /packetization-mode=1/i.test(c.sdpFmtpLine || "") ? 0 : 1;
+      if (m === "video/vp9") return 2;
+      if (m === "video/vp8") return 3;
+      return 4; // rtx, red, ulpfec, AV1 … keep them, after
+    };
+    const ordered = [...caps.codecs].sort((a, b) => score(a) - score(b));
+    for (const t of pc.getTransceivers()) {
+      if (t.receiver?.track?.kind === "video" && typeof t.setCodecPreferences === "function") t.setCodecPreferences(ordered);
+    }
+  } catch { /* the browser's own order is a fine fallback */ }
 }
 
 /**
@@ -679,7 +728,8 @@ export class Call {
   }
 
   private setup() {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    // max-bundle + rtcp-mux: one transport for audio and video, so one ICE pair to find and keep.
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" });
     // ONE remote stream, filled as tracks arrive. Building it here rather than trusting
     // `event.streams[0]` means a peer that negotiates audio and video as separate streams still
     // renders as one <video>.
@@ -806,7 +856,7 @@ export class Call {
             e.active = true;
             e.networkPriority = "high";
             e.priority = "high";
-            e.maxBitrate = AUDIO_BPS[mode];
+            e.maxBitrate = studioOn && mode === "full" ? STUDIO.audioBps : AUDIO_BPS[mode];
           }
           await this.audioSender.setParameters(p);
         } else landed = false;
@@ -852,7 +902,7 @@ export class Call {
     const kbps = Math.max(VIDEO_FLOOR_KBPS, Math.round(VIDEO_BUDGET[mode] / peers));
     // 360p at 90 kbit/s is a smear of blocks. Halve the pixels and spend the bits on what is left.
     const scale = mode === "full" && kbps < 150 ? 2 : 1;
-    return { bps: kbps * 1000, fps: mode === "full" ? 24 : 12, scale };
+    return { bps: kbps * 1000, fps: mode === "full" ? (studioOn ? 30 : 24) : 12, scale };
   }
 
   /**
@@ -941,6 +991,7 @@ export class Call {
     const pc = this.setup();
     const s = shared ? this.adopt(shared) : await this.media(video);
     this.attach(pc, s);
+    preferStudioCodecs(pc);
     await this.setLocal(pc, await pc.createOffer());
     Call.rebalance();
     await this.gathered(pc);
@@ -955,6 +1006,7 @@ export class Call {
     await this.setRemote(pc, JSON.parse(offerSdp) as RTCSessionDescriptionInit);
     const s = shared ? this.adopt(shared) : await this.media(video);
     this.attach(pc, s);
+    preferStudioCodecs(pc);
     await this.setLocal(pc, await pc.createAnswer());
     Call.rebalance();
     await this.gathered(pc);
@@ -1081,7 +1133,12 @@ export class Call {
     // to stay voice-only forever, which is exactly the bug that makes automatic quality hated.
     // Loss and round trip stay meaningful with no video, so recovery is decided on those.
     const carrying = this.send !== "audio" && !!this.videoSender?.track;
-    const wantKbps = carrying && this.send !== "audio" ? Call.videoPlan(this.send).bps / 1000 : 0;
+    // In the studio the plan is a CEILING (6 Mbit/s) the encoder grows into as the bandwidth
+    // estimate ramps up; judging the link against it would call a healthy 3 Mbit/s uplink "short"
+    // and shed the guest's picture. Below ~600 kbit/s is where a studio picture stops being one, so
+    // it is judged against 1.2 Mbit/s; in between, the encoder itself trades resolution for frames.
+    const plan = carrying && this.send !== "audio" ? Call.videoPlan(this.send).bps / 1000 : 0;
+    const wantKbps = studioOn ? Math.min(plan, 1200) : plan;
     const level = classify(rtt, lossPct, carrying ? kbps : 0, wantKbps);
     this.bad = level >= 2 ? this.bad + 1 : 0;
     this.hurt = level >= 1 ? this.hurt + 1 : 0;

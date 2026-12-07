@@ -65,6 +65,21 @@ final class Cast {
 		'seats'      => 2,     // the host and the guest
 	];
 
+	/** What the couples-era RULE_DEFAULTS wrote. migrate_rule_copy() replaces exactly these. */
+	const OLD_RULE_TITLE = 'ArtaCast recording';
+	const OLD_RULE_BLURB = 'A recorded conversation with a couple about how they stayed together — an encrypted ArtaMeet call.';
+
+	/** Schema 1.91.1: the hosts' 'artacast' rules still showing the couples title/blurb get the
+	 *  academic ones. Exact-match only (a host's own wording stays); returns the rows changed. */
+	public static function migrate_rule_copy() {
+		global $wpdb;
+		$t = $wpdb->prefix . 'aq_meet_rules';
+		$n = 0;
+		$n += (int) $wpdb->query( $wpdb->prepare( "UPDATE $t SET blurb = %s, updated = %d WHERE slug = %s AND blurb = %s", self::RULE_DEFAULTS['blurb'], time(), self::RULE_SLUG, self::OLD_RULE_BLURB ) );
+		$n += (int) $wpdb->query( $wpdb->prepare( "UPDATE $t SET title = %s, updated = %d WHERE slug = %s AND title = %s", self::RULE_DEFAULTS['title'], time(), self::RULE_SLUG, self::OLD_RULE_TITLE ) );
+		return $n;
+	}
+
 	/** The current format. Rows with format '' are the earlier couples episodes. */
 	const FORMAT = 'academic';
 	/** Honour status as Bilkent states it on a transcript: Honor (GPA 3.00–3.49) and High Honor (3.50+). */
@@ -974,7 +989,8 @@ final class Cast {
 		$sub->set_param( 'type',  self::RULE_SLUG );
 		$sub->set_param( 'start', $start );
 		$sub->set_param( 'note',  mb_substr( (string) ( $r['story'] ?? '' ), 0, 500 ) );
-		$made = Booking::take( $sub );
+		Booking::$show_take = true;
+		try { $made = Booking::take( $sub ); } finally { Booking::$show_take = false; }
 		if ( $made instanceof \WP_REST_Response ) { return $made; }
 		$mid = (int) ( $made['meet_id'] ?? $made['id'] ?? 0 );
 		if ( ! $mid ) { return Rest::err( 'server_error', 'Could not book that time.', 500 ); }

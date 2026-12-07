@@ -49,10 +49,16 @@ live.artaquest.com {
 | `ALLOWED_ORIGINS` | `https://artaquest.com,https://www.artaquest.com` | Browser origins allowed to connect |
 | `ALLOWED_TARGET_HOSTS` | `youtube.com` | Ingest hosts the relay forwards to (subdomains included) |
 | `MAX_STREAMS` | `3` | Concurrent live streams |
-| `VIDEO_KBPS` | `4500` | Output video bitrate (YouTube recommends 4500–9000 for 1080p30) |
+| `VIDEO_KBPS` | `10000` | Output video bitrate, CBR (YouTube's recommendation for 1080p30 H.264) |
+| `AUDIO_KBPS` | `320` | AAC-LC bitrate, 48 kHz stereo |
+| `FPS` | `30` | Output frame rate (the cameras and the composite are 30 fps) |
+| `X264_PRESET` | `faster` | x264 speed/quality; `medium` if the host has 6–8 dedicated vCPUs |
 
-Sizing: one 1080p30 stream re-encoded with `veryfast` uses about 1.5–2 CPU cores. The host's
-uplink needs about 6 Mbit/s.
+Sizing: one 1080p30 stream at 10 Mbit/s with preset `faster` needs about 3 CPU cores sustained —
+use **4 dedicated vCPUs and 2 GB RAM per concurrent stream** (`MAX_STREAMS` accordingly). The host's
+browser uploads the composite at 8 Mbit/s to the relay, on top of the ~6 Mbit/s call to the guest,
+so the host needs **≥ 20 Mbit/s upload** (wired or strong Wi-Fi). Output is 1080p30, 10 Mbit/s CBR
+H.264 High@4.2, 2 s GOP, B-frames, plus AAC-LC 320 kbit/s 48 kHz stereo.
 
 ## Test
 
