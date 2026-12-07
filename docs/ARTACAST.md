@@ -196,6 +196,50 @@ going live and ending ~50–100; the default daily quota is 10,000.
 Chrome or Edge, and **≥ 20 Mbit/s upload** (≈6 Mbit/s for the call + 8 for the stream + margin) —
 wired or strong Wi-Fi. The relay needs **4 dedicated vCPUs per concurrent stream**.
 
+### The live picture, end to end (post-processing)
+
+```
+host's browser (EpisodeRecorder, 30 Hz)                      relay VM (tools/artacast-live-relay)
+ cameras ─┐                                                    WebSocket ─▶ ffmpeg
+ overlays ┼▶ ONE 1920×1080 canvas ─▶ MediaRecorder ─500 ms─▶   decode ─▶ colour → BT.709 limited (once)
+ (cosmos, │   (episode-frame.ts)     H.264|VP8 + Opus          ─▶ 30 fps CFR ─▶ x264 10 Mbit/s CBR
+ wordmark,│                          8 Mbit/s WebM             ─▶ AAC 320k (gaps filled) ─▶ FLV/RTMPS ─▶ YouTube
+ card…)  ─┘
+ voices ──▶ 48 kHz AudioContext mix ─┘
+```
+
+- **Every overlay is drawn in the browser**, on the same canvas as the cameras: the wordmark and
+  orbit mark, the lower-thirds, the topic/question card with its accent bar, and the one-time glow
+  when the segment changes (`CuePulse`: one rise and fall per new topic/question, never looping —
+  measured in a 150 s harness run: exactly one 1.5 s glow per switch). A topic/question switch
+  reaches the picture through the host's question poll (every 3 s) → `onOnAir` → the next frame.
+  The design on air is therefore whatever `episode-frame.ts` draws; **the relay holds no art and
+  never composites, overlays or scales** (the relay test asserts this).
+- The static background (`cosmos`: two full-frame radial gradients) is painted once per size and
+  copied each frame — identical pixels; on a software-rendered canvas a frame went from ~10.6 ms to
+  ~4.2 ms of the host's CPU (headless Chrome, 1080p).
+- **Colour.** Chrome's canvas capture is BT.709, but its range depends on the host's machine: a
+  GPU-composited canvas comes out *limited* (16–235), a software-rendered one *full* (0–255, sRGB
+  transfer). The relay reads the range from the WebM header (the first chunk) and converts to
+  BT.709 limited range once, tagging frames and the H.264 VUI as BT.709. Before 2026-12-07 a
+  software-rendered host's VP8 stream went out full-range-labelled-limited — `#161619` arrived as
+  rgb(7,7,9) and `#0D0D0F` as black — and H.264 carried an sRGB transfer tag. Now every brand colour
+  is within ≤ 3 levels on air for all four Chrome paths (GPU/software × H.264/VP8), checked by
+  `npm test` in the relay (pixel patches of the `cast-brand.ts` palette through the whole relay) and
+  by the pre-show self-test (the stream must arrive tagged BT.709 limited).
+- **A/V sync.** The relay keeps the browser's timestamps; measured with a flash+beep every second,
+  it moves audio against video by < 1 frame (+14 ms H.264, +19 ms VP8). `aresample=async=1` fills
+  gaps in the browser's audio timestamps, so a stall no longer pulls the sound ahead of the picture
+  (a 0.5 s gap: before, audio 480 ms early afterwards; now unchanged).
+- **Latency.** Chunk-leaves-browser → frame-reaches-YouTube's-ingest p50 ≈ 1.45 s on the VM, of
+  which up to 0.5 s is the 500 ms MediaRecorder chunking and the rest x264's lookahead, B-frames
+  and frame threads (kept: quality over latency; YouTube's normal-latency mode adds 15–20 s anyway).
+  The 1:1 interview call does not go through the relay.
+
+Measure it again after changing `encode.mjs`, the preset or the VM size: replay a real browser
+recording through the relay with `node bench.mjs <recording.webm> 150` (see the file's header) —
+speed, dropped frames, the encoder's CPU, latency and the stream's colour tags, as one JSON line.
+
 ## Where the relay runs (production)
 
 | | |

@@ -72,15 +72,40 @@ browser uploads the composite at 8 Mbit/s to the relay, on top of the ~6 Mbit/s 
 so the host needs **≥ 20 Mbit/s upload** (wired or strong Wi-Fi). Output is 1080p30, 10 Mbit/s CBR
 H.264 High@4.2, 2 s GOP, B-frames, plus AAC-LC 320 kbit/s 48 kHz stereo.
 
+## What the relay does to the picture
+
+Nothing creative: every overlay is already in the browser's canvas. ffmpeg decodes the WebM,
+normalises colour to **BT.709 limited range** (Chrome sends limited range from a GPU canvas but full
+range from a software-rendered one; the range is read from the WebM header in the first chunk, since
+a VP8 bitstream cannot say it), holds 30 fps constant, fills gaps in the audio timestamps
+(`aresample=async=1`) and encodes. One filter chain, one scale (a pass-through for a limited-range
+input), no overlay or resize.
+
+## Measure it (on the VM)
+
+```
+node bench.mjs <a recording of the host's browser, .webm> 150
+```
+
+Replays the recording in real time in 500 ms chunks through this relay to a local RTMP listener
+and prints speed, dropped frames, the encoder's CPU share, latency and the stream's colour tags.
+On the Standard_D4s_v4 with `X264_PRESET=veryfast` (2026-12-07, a 150 s Chrome recording of the
+episode frame with two moving cameras and three segment switches): 1.0× real time, no frames
+dropped, encoder 45% of the 4 vCPUs (p95 51%) for H.264 input and 49% (p95 55%) for full-range
+VP8, latency p50 1.44 s including the 500 ms chunking. `faster` needed 64% (p95 70%) — over the
+60% headroom target, so the VM stays on `veryfast`.
+
 ## Test
 
 ```
 npm test
 ```
 
-Checks the ticket format against `CastLive.php` (when PHP is installed), the target allow-list, and
-— when ffmpeg is installed — a full run: WebM chunks over the WebSocket → relay → ffmpeg → a local
-RTMP listener standing in for YouTube.
+Checks the ticket format against `CastLive.php` (when PHP is installed), the target allow-list, the
+encode arguments, and — when ffmpeg is installed — a full run: WebM chunks over the WebSocket →
+relay → ffmpeg → a local RTMP listener standing in for YouTube; the self-test; and the brand's
+colours pixel for pixel (VP8 full and limited range, H.264 full range → every `cast-brand.ts`
+palette colour within 4 levels, tagged BT.709 limited).
 
 ## Protocol
 
