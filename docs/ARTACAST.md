@@ -48,8 +48,9 @@ the thumbnail and the channel art (`artaquest-web/public/artacast/brand/`, regen
   university over the two 16:9 windows, `artaquest.com/artacast` top right; lower-thirds on space-2
   plates with the name, the department and the honour as a solid Rare-purple pill; one fixed 176 px
   card under the windows carrying today's topic or the question on air. Arta (from the vendored rig)
-  stands on that card's lid at its left end, facing right, and, when the host puts a question on air,
-  aims at it after a 0.3 s beat and fires one short arrow, holding 2.6 s. Plates slide
+  stands on a short ground stroke on that card's lid at its left end (drawn last, above the card),
+  facing right; when the topic card appears or the host puts a question on air it aims at it after a
+  0.3 s beat and fires one short arrow, holding 2.6 s — once per new cue, never on a loop. Plates slide
   and fade in (eased, ≤ 12 px per frame, opacity ≤ 4/s so nothing flashes faster than 2 Hz); Arta is
   held to the rig's motion ceiling per painted frame. `scripts/check-artacast-frame.mjs` (in `npm run
   build`) enforces those limits, Arta's footing and clearance, and the encode/loudness numbers below.

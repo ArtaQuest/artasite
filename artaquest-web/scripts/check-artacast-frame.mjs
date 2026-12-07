@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "aq-castframe-"));
 const entry = join(tmp, "entry.ts");
-writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
+writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, artaCue, artaGround, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
 execFileSync(join(web, "node_modules/.bin/rolldown"), [entry, "--format", "esm", "--file", join(tmp, "out.mjs")], { cwd: web, stdio: "pipe" });
 const M = await import(pathToFileURL(join(tmp, "out.mjs")).href);
 
@@ -53,6 +53,15 @@ for (const fps of [30, 60, 120]) {
   check(aimed && arrow && !after.aiming, "Arta aims at a new question, fires one arrow, and stops aiming after 2.6 s");
   check(d.pose.face === -1, "facing is exactly ±1 (intent is never an easing value)");
 }
+// the topic card is a cue too: Arta notices it once (aims at TODAY'S TOPIC), then rests — no loop
+{
+  const cue = M.artaCue("", "Four finals in one week");
+  check(cue !== "" && M.artaCue("", "") === "" && M.artaCue("Q?", "T") === "Q?", "artaCue: a question wins, else the topic, else nothing");
+  const d = new M.ArtaDirector(124, 74, false, 1);
+  let aims = 0, was = false;
+  for (let i = 0; i < 30 * 12; i++) { const r = d.step(1 / 30, cue); if (r.aiming && !was) aims++; was = r.aiming; }
+  check(aims === 1, `the topic frame: Arta points at TODAY'S TOPIC exactly once in 12 s (${aims})`);
+}
 // the arrow's ease-out flight stays inside the ceiling at the stream's 30 fps
 {
   const reach = M.ACADEMIC.arrowReach;
@@ -76,7 +85,7 @@ for (const fps of [30, 60, 120]) {
 // ── 3. feet on the lid, body in the clear ───────────────────────────────────────────────────────
 {
   const L = M.ACADEMIC, P = L.plate;
-  const ax = P.x + L.arta.x, ground = P.y - 1;
+  const ax = P.x + L.arta.x, ground = M.artaGround();
   check(L.arta.facing === 1, "Arta faces right on the frame, as on the banner and the cover");
   check(P.h <= 180 && L.win.w / L.win.h > 1.776 && L.win.w / L.win.h < 1.779, "card ≤ 180 px; windows exactly 16:9");
   check(L.win.xb + L.win.w <= M.FRAME_W - 32 && L.top + L.win.h < P.y, "windows inside the frame and above the card");
@@ -84,7 +93,9 @@ for (const fps of [30, 60, 120]) {
     const j = M.artaJoints(pose, ax, ground, L.arta.h);
     const ys = j.filter((_, i) => i % 2), xs = j.filter((_, i) => !(i % 2));
     const r = 20 * M.artaScale(L.arta.h) + L.arta.h * M.ARTA_WEIGHT;
-    check(Math.abs(Math.max(...ys) - ground) < 0.5, `${name}: soles on the card's lid (${Math.max(...ys).toFixed(2)} vs ${ground})`);
+    // joint centres sit half a stroke above the ground stroke, so the round caps rest exactly on it
+    const sole = Math.max(...ys) + (L.arta.h * M.ARTA_WEIGHT) / 2;
+    check(Math.abs(sole - (P.y - L.foot.width)) < 0.5, `${name}: soles rest on the ground stroke (${sole.toFixed(2)} vs ${P.y - L.foot.width})`);
     check(Math.min(...ys) - r > L.top + L.win.h + 4, `${name}: Arta clears the windows (and their lower-thirds)`);
     check(Math.min(...xs) - r > 8 && Math.max(...xs) + r < M.FRAME_W - 8, `${name}: Arta inside the frame`);
     if (name === "point") {
@@ -95,6 +106,15 @@ for (const fps of [30, 60, 120]) {
       check(hx + Math.cos(dir) * L.arrowReach < M.FRAME_W - 32, "the arrow stays inside the frame");
     }
   }
+  // vertical rhythm: header margin ≈ bottom margin; the middle gap is Arta's stage, not dead space
+  const topM = L.head - 38, botM = M.FRAME_H - P.y - P.h, mid = P.y - (L.top + L.win.h);
+  check(Math.abs(topM - botM) <= 6, `top margin ${topM} ≈ bottom margin ${botM} (±6)`);
+  check(mid >= L.arta.h + 12 && mid <= L.arta.h + 24, `middle gap ${mid} px = Arta (${L.arta.h}) + 12–24 px clearance`);
+  // z-order: Arta (and the ground stroke) are painted after the card, so nothing ever covers the feet
+  const src0 = readFileSync(join(web, "src/lib/episode-frame.ts"), "utf8");
+  const fr = src0.slice(src0.indexOf("function drawAcademicFrame("));
+  const card = fr.indexOf("roundRect(ctx, P.x, P.y, P.w, P.h"), lastPaint = fr.indexOf("drawArta(");
+  check(card > 0 && lastPaint > card && !/\bctx\.(fill|stroke|fillText|drawImage)\(/.test(fr.slice(lastPaint, fr.indexOf("\n}\n"))), "z-order: Arta is drawn after the card and nothing is drawn over Arta");
   // the thumbnail's bottom-right belongs to YouTube's duration badge; nothing of ours goes there
   const src = readFileSync(join(web, "src/lib/episode-frame.ts"), "utf8");
   const thumb = src.slice(src.indexOf("function drawAcademicThumbnail"), src.indexOf("export function drawThumbnail"));

@@ -1,6 +1,6 @@
 import type { CastRow, CastSide } from "./api";
 import { timelineRows } from "./cast-frame";
-import { C, arrowReachMax, cosmos, drawArta, fitLines, honourPill, ledge, pillWidth, wordmark, wrapN, type Arrow, type Pose } from "./cast-brand";
+import { ARTA_WEIGHT, C, arrowReachMax, cosmos, drawArta, fitLines, honourPill, ledge, pillWidth, wordmark, wrapN, type Arrow, type Pose } from "./cast-brand";
 
 /**
  * THE EPISODE FRAME, DRAWN ON A CANVAS — the YouTube kit's Main board (1920×1080) as pixels.
@@ -247,16 +247,33 @@ export function episodeRows(spec: EpisodeSpec): { a: CastRow[]; b: CastRow[]; to
 export const ACADEMIC = {
   /** header baseline, then the two windows — the kit's 912×513 (exactly 16:9, and as wide as two
    *  side-by-side windows can be in 1920 with 32 px margins and gutter) */
-  head: 110, top: 170, win: { w: 912, h: 513, xa: 32, xb: 976 },
+  head: 115, top: 175, win: { w: 912, h: 513, xa: 32, xb: 976 },
   /** the card under the windows: 176 tall, fixed, so the ledge Arta stands on never moves */
-  plate: { x: 32, y: 822, w: FRAME_W - 64, h: 176 },
+  plate: { x: 32, y: 829, w: FRAME_W - 64, h: 176 },
   text: 72,
   /** Arta at the card's LEFT end facing right (as on the banner and the cover), aiming down-right
    *  at the card's text when a question goes on air */
   arta: { x: 92, h: 124, aimDeg: 74, facing: 1 as const },
+  /** the short ground stroke under Arta's feet: the card's lid made visible where it is stood on */
+  foot: { half: 46, width: 3, color: "#5A5A66" },
   /** how far the arrow may fly at 30 fps inside the motion ceiling, kept above the card */
   arrowReach: Math.min(80, arrowReachMax(30)),
 } as const;
+
+/** Where Arta's sole POINTS go so the round caps of its strokes sit on the top of the ground stroke. */
+export function artaGround(): number {
+  const L = ACADEMIC;
+  return L.plate.y - L.foot.width - (L.arta.h * ARTA_WEIGHT) / 2;
+}
+
+/** What Arta reacts to on the card: the question on air, else today's topic. A change of either is
+ *  a thing the viewer just saw happen, so Arta notices it once (aims for 2.6 s) — it never loops. */
+export function artaCue(question: string, topic: string): string {
+  const q = (question || "").trim();
+  if (q) return q;
+  const t = (topic || "").trim();
+  return t ? `\u0000topic:${t}` : "";
+}
 
 /** The academic lower-third: the name on one plate, the department under it, the honour as a solid
  *  Rare-purple pill beside the department. `k` (0..1) slides it up 24 px and fades it in. */
@@ -399,8 +416,14 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
     f.lines.forEach((l, i) => ctx.fillText(l, L.text, P.y + 46 + 8 + f.size + i * f.lh));
     ctx.restore();
   }
+  // ARTA LAST — above the card, never behind it — its soles' round caps resting on the top of a
+  // short, brighter ground stroke laid on the lid
   const arta = input.arta;
-  if (arta) drawArta(ctx, arta.pose, P.x + L.arta.x, P.y - 1, L.arta.h, { arrow: arta.arrow ? { ...arta.arrow, reach: L.arrowReach } : null });
+  if (arta) {
+    const ax = P.x + L.arta.x;
+    ledge(ctx, ax - L.foot.half, ax + L.foot.half, P.y - L.foot.width / 2, L.foot.width, L.foot.color);
+    drawArta(ctx, arta.pose, ax, artaGround(), L.arta.h, { arrow: arta.arrow ? { ...arta.arrow, reach: L.arrowReach } : null });
+  }
 }
 
 /** Draw one whole frame. Call at the recording's frame rate. */
@@ -527,14 +550,14 @@ function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec,
   const w = fitLines(ctx, who, max, 2, [36, 32], (px) => `600 ${px}px ${BODY}`);
   // the stack, centred vertically — but never reaching down into the duration badge's rows
   const badgeH = badge ? 30 * 1.75 + 30 : 0;
-  const block = badgeH + f.lines.length * lh + 22 + w.lines.length * (w.size + 10);
+  const block = badgeH + f.lines.length * lh + 34 + w.lines.length * (w.size + 10);
   let y = Math.max(48, Math.min((THUMB_H - block) / 2, T.badgeZone.y - 20 - block));
   if (badge) { honourPill(ctx, badge, x, y, 30); y += badgeH; }
   ctx.fillStyle = "#FFFFFF";
   ctx.font = `800 ${f.size}px ${DISPLAY}`;
   y += f.size * 0.86;
   for (const l of f.lines) { ctx.fillText(l, x, y); y += lh; }
-  y += 22 - lh + w.size + 14;
+  y += 22 - lh + w.size + 26;
   ctx.fillStyle = C.yang;
   ctx.font = `600 ${w.size}px ${BODY}`;
   for (const l of w.lines) { ctx.fillText(l, x, y); y += w.size + 10; }

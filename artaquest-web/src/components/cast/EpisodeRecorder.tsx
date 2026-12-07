@@ -7,7 +7,7 @@ import { LivePanel } from "./LivePanel";
 import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, type SendState } from "../../lib/episode-upload";
 import { chapterSequence, cursorsAt, firstName } from "../../lib/cast-frame";
 import { ArtaDirector, revealStep } from "../../lib/cast-brand";
-import { ACADEMIC } from "../../lib/episode-frame";
+import { ACADEMIC, artaCue } from "../../lib/episode-frame";
 import { castRecorded } from "../../lib/api";
 import { canStore, deleteRecording, listRecordings, openRecording, recordingFile, type StoredRecording, type Writable } from "../../lib/episode-store";
 
@@ -233,7 +233,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
         if (q !== rev.lastQ && rev.q > 0 && rev.lastQ) { rev.q = revealStep(rev.q, 0, fdt); if (rev.q === 0) rev.lastQ = q; }
         else { rev.lastQ = q; rev.q = revealStep(rev.q, q ? 1 : 0, fdt); }
         rev.names = revealStep(rev.names, state.current.names ? 1 : 0, fdt);
-        const a = director.step(fdt, q);
+        const a = director.step(fdt, artaCue(q, spec.guest?.topic || ""));
         input.question = rev.lastQ;
         input.questionK = rev.q;
         input.namesK = rev.names;

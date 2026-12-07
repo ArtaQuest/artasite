@@ -58,20 +58,27 @@ const jobs = [
   ["artacast-avatar-3000-circle-check.png", 3000, 3000, "AC.avatar(ctx, 3000, true)"],
   ["artacast-thumbnail-template-1280x720.png", 1280, 720, "AC.thumbnail(ctx, AC.TEMPLATE, null)"],
   ["artacast-thumbnail-sample-1280x720.png", 1280, 720, "AC.thumbnail(ctx, AC.SAMPLE, window.G)"],
-  ["artacast-frame-sample-topic-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, '', 3)"],
-  ["artacast-frame-sample-question-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, 'What did you change in your first year that made the biggest difference to your GPA?', 0.95)"],
+  ["artacast-frame-sample-topic-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, '', 1.3)"],
+  ["artacast-frame-sample-question-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, 'What did you change in your first year that made the biggest difference to your GPA?', 1.3)"],
 ];
 const only = arg("--only", "");
 for (const [name, w, h, call] of jobs) {
   if (only && !name.includes(only)) continue;
-  const [b64, purple] = await evaluate(`(()=>{ const c = document.createElement("canvas"); c.width=${w}; c.height=${h}; const ctx = c.getContext("2d"); ${call};
+  const [b64, purple, metrics] = await evaluate(`(()=>{ const c = document.createElement("canvas"); c.width=${w}; c.height=${h}; const ctx = c.getContext("2d"); const metrics = (${call}) || null;
     // Rare purple's budget (Orbit v2: <= 5% of a surface): count pixels whose hue is the rare one
     const d = ctx.getImageData(0, 0, c.width, c.height).data; let p = 0;
     for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i+1], b = d[i+2]; if (b > 140 && r > 90 && g < r - 40 && g < b - 80 && r < b) p++; }
-    return [c.toDataURL("image/png").split(",")[1], p / (c.width * c.height)]; })()`);
+    return [c.toDataURL("image/png").split(",")[1], p / (c.width * c.height), metrics]; })()`);
   writeFileSync(join(out, name), Buffer.from(b64, "base64"));
   const pct = (purple * 100).toFixed(2);
   if (purple > 0.05 && !name.includes("check") && !name.includes("safe")) { console.error(`  ✗ ${name}: Rare purple covers ${pct}% (> 5%)`); process.exitCode = 1; }
   else console.log(`  ✓ ${name}  (purple ${pct}%)`);
+  // The banner reports its own layout: text ≥ 50 px clear of the orbit motif, equal margins inside
+  // the safe area, and everything that must read inside it.
+  if (metrics && "clearance" in metrics) {
+    const m = metrics, ok = m.clearance >= 50 && Math.abs(m.marginLeft - m.marginRight) <= 4 && m.inSafe;
+    console.log(`    ${ok ? "✓" : "✗"} banner: text→orbit ${m.clearance.toFixed(0)} px, margins ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, in safe area: ${m.inSafe}`);
+    if (!ok) process.exitCode = 1;
+  }
 }
 ws.close(); proc.kill();
