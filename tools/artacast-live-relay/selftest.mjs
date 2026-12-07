@@ -42,7 +42,7 @@ export function selfTest({ ffmpeg = "ffmpeg", seconds = SELFTEST_SECONDS, port =
       const frames = Number((sinkLog.match(/frame=\s*(\d+)/g) || []).pop()?.replace(/\D/g, "") || 0);
       const encodeS = encEnd ? (encEnd - t0) / 1000 : 0;
       const video = /Video: h264 \(High\)/.test(sinkLog) && /1920x1080/.test(sinkLog);
-      const bt709 = /yuv420p\(tv, bt709/.test(sinkLog);
+      const bt709 = /yuv420p\(tv, bt709[,)]/.test(sinkLog);
       const cpuPct = encCpu != null && encEnd > encStart ? Math.round((encCpu / ((encEnd - encStart) / 1000) / os.cpus().length) * 100) : null;
       const ok = !note && video && bt709 && frames >= Math.floor(expected * 0.97) && encodeS > 0 && encodeS <= seconds + 3 + 1.5;
       const cpuNote = cpuPct != null ? ` · encoder used ${cpuPct}% of ${os.cpus().length} CPUs` : "";

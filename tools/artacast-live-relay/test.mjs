@@ -226,7 +226,7 @@ async function colourCase(PORT, codec, range) {
     ws.on("close", resolve); ws.on("error", resolve);
   });
   await new Promise((r) => { const t = setTimeout(r, 15000); sink.on("exit", () => { clearTimeout(t); r(); }); });
-  ok(/Video: h264 \(High\), yuv420p\(tv, bt709/.test(log), `colour (${label}): YouTube gets H.264 tagged BT.709 limited range`);
+  ok(/Video: h264 \(High\), yuv420p\(tv, bt709[,)]/.test(log), `colour (${label}): YouTube gets H.264 tagged BT.709 limited range`);
   // decode as any player does with that tag: BT.709, limited range
   const dec = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-vf", "select=eq(n\\,45),scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "pipe:1"], { maxBuffer: 16 * 1024 * 1024 });
   try { rmSync(file, { force: true }); } catch { /* fine */ }
