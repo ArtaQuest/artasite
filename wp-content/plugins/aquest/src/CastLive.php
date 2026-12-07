@@ -472,6 +472,8 @@ final class CastLive {
 			'request_id' => (int) $r['id'],
 			'connected'  => self::connected(),
 			'relay_ready' => self::relay_ready(),
+			// The pre-show checks on the relay VM (AQ\CastRelay): the badge before Go live.
+			'relay_check' => class_exists( '\\AQ\\CastRelay' ) ? CastRelay::badge() : null,
 			'live'       => self::payload( $r, 'host' ),
 			'start_ts'   => $m ? (int) $m['start_ts'] : 0,
 			'end_ts'     => $m ? (int) $m['end_ts'] : 0,
@@ -705,6 +707,7 @@ final class CastLive {
 		echo '<tr><td>CAST_LIVE_RELAY_URL</td><td>' . $ok( '' !== self::relay_url() ) . ' <code>' . esc_html( self::relay_url() ) . '</code></td></tr>';
 		echo '<tr><td>CAST_LIVE_RELAY_SECRET (32+ characters)</td><td>' . $ok( strlen( self::relay_secret() ) >= 32 ) . '</td></tr>';
 		echo '</tbody></table><p>The relay turns the host\'s browser stream into RTMPS for YouTube — see <code>tools/artacast-live-relay/README.md</code>. Without one, an operator can stream from OBS with the address the meeting room shows them.</p>';
+		if ( class_exists( '\\AQ\\CastRelay' ) ) { CastRelay::render_admin(); }
 		echo '<h2>4. Settings</h2><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="aq_cast_yt_settings">' . wp_nonce_field( 'aq_cast_yt_settings', '_wpnonce', true, false );
 		echo '<p><label>New broadcasts are <select name="privacy">';
 		foreach ( self::PRIVACIES as $p ) { echo '<option value="' . esc_attr( $p ) . '"' . selected( self::privacy(), $p, false ) . '>' . esc_html( $p ) . '</option>'; }
