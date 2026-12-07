@@ -1,0 +1,241 @@
+<?php
+/**
+ * The ArtaCast relay VM schedule (plugin 1.25.51+): AQ\CastRelay, with a scripted Azure and relay.
+ *   · spans(): each episode needs [start − 35 min, end + 30 min]; spans closer than 30 min merge;
+ *   · plan(): every timing edge — T-35 exactly, already running, booting, checks, the one restart,
+ *     the one alert, live streams never stopped, reschedules, cancellations, back-to-back episodes,
+ *     the operator's start/stop, a VM somebody started by hand, the nightly safety stop;
+ *   · tick(): the same against a fake Azure — what is POSTed and when, the 45 s gap, the lock;
+ *   · run_checks(): health, TLS days, the secret proof and the encode self-test.
+ *
+ *   php wp-content/plugins/aquest/tools/test-cast-relay.php     (exit 0 pass, 1 fail, 2 skip)
+ */
+namespace {
+	if ( ! function_exists( 'openssl_encrypt' ) ) { echo "SKIP  openssl is not installed\n"; exit( 2 ); }
+	define( 'ABSPATH', __DIR__ . '/' );
+	$GLOBALS['T_OPT'] = [];
+	function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['T_OPT'] ) ? $GLOBALS['T_OPT'][ $k ] : $d; }
+	function update_option( $k, $v, $a = null ) { $GLOBALS['T_OPT'][ $k ] = $v; return true; }
+	function add_option( $k, $v, $d = '', $a = null ) { if ( array_key_exists( $k, $GLOBALS['T_OPT'] ) ) { return false; } $GLOBALS['T_OPT'][ $k ] = $v; return true; }
+	function delete_option( $k ) { unset( $GLOBALS['T_OPT'][ $k ] ); return true; }
+	function wp_parse_url( $u, $c = -1 ) { return parse_url( $u, $c ); }
+	function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f | JSON_UNESCAPED_SLASHES ); }
+	function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
+	function home_url( $p = '' ) { return 'https://artaquest.com' . $p; }
+	function wp_date( $f, $ts, $tz = null ) { $d = new DateTime( '@' . (int) $ts ); if ( $tz ) { $d->setTimezone( $tz ); } return $d->format( $f ); }
+}
+namespace AQ {
+	final class Secrets { public static function get( $k, $d = '' ) { return $GLOBALS['T_SECRETS'][ $k ] ?? $d; } }
+	final class Mailer { public static $sent = []; public static function send( $key, $to, $vars = [] ) { self::$sent[] = [ $key, $to, $vars ]; return true; } }
+	final class Cast {
+		const FORMAT = 'academic';
+		public static function row( $id ) { return [ 'id' => (int) $id ]; }
+		public static function host_of( $r ) { return (object) [ 'ID' => 5, 'user_email' => 'host@example.org' ]; }
+	}
+	require dirname( __DIR__ ) . '/src/CastLive.php';
+	require dirname( __DIR__ ) . '/src/CastRelay.php';
+}
+namespace {
+	use AQ\CastRelay as R;
+	$fails = 0; $passes = 0;
+	function t_ok( $c, $l ) { global $fails, $passes; if ( $c ) { $passes++; echo "PASS  $l\n"; } else { $fails++; echo "FAIL  $l\n"; } }
+
+	$H = 3600; $M = 60;
+	$T = 1797325200; // a booked start: 2026-12-15 09:00 UTC (12:00 in Istanbul)
+	$E = $T + 90 * $M; // its booked end
+	$ep = [ [ $T, $E, 11 ] ];
+
+	// ── spans ───────────────────────────────────────────────────────────────
+	$sp = R::spans( $ep );
+	t_ok( $sp === [ [ $T - 35 * $M, $E + 30 * $M ] ], 'one episode: on 35 min before the start, off 30 min after the end' );
+	t_ok( count( R::spans( [ [ $T, $E, 1 ], [ $E, $E + 90 * $M, 2 ] ] ) ) === 1, 'back-to-back episodes are one window' );
+	t_ok( count( R::spans( [ [ $T, $E, 1 ], [ $E + 2 * $H, $E + 3 * $H, 2 ] ] ) ) === 2, 'episodes 2 h apart: two windows (off for the 55 minutes between)' );
+	t_ok( count( R::spans( [ [ $T, $E, 1 ], [ $E + 90 * $M, $E + 3 * $H, 2 ] ] ) ) === 1, 'episodes 90 min apart: one window (a 25-minute gap is not worth a stop and a boot)' );
+	$far = R::spans( [ [ $E + 5 * $H, $E + 6 * $H, 2 ], [ $T, $E, 1 ] ] );
+	t_ok( count( $far ) === 2 && $far[0][0] === $T - 35 * $M, 'episodes 5 h apart: two windows, sorted whatever the input order' );
+	$g = ( $E + 30 * $M ) + 30 * $M + 35 * $M; // next start such that the gap between windows is exactly 30 min
+	t_ok( count( R::spans( [ [ $T, $E, 1 ], [ $g, $g + $H, 2 ] ] ) ) === 2, 'a gap of exactly 30 min between windows is not merged' );
+	t_ok( count( R::spans( [ [ $T, $E, 1 ], [ $g - 1, $g + $H, 2 ] ] ) ) === 1, 'a gap one second under 30 min is merged' );
+	t_ok( R::spans( [ [ $T, $T, 1 ], [ 0, 100, 2 ] ] ) === [ [ $T - 35 * $M, $T + 30 * $M ] ] && R::spans( [ [ 0, 100, 2 ] ] ) === [], 'a zero-length episode still gets its lead and tail; an unscheduled (start 0) row is ignored' );
+
+	// ── plan ────────────────────────────────────────────────────────────────
+	$off = [ 'power' => 'deallocated' ];
+	t_ok( R::plan( $T - 35 * $M - 1, $sp, $off, false )[0] === 'none', 'T-35 min minus one second: nothing yet' );
+	t_ok( R::plan( $T - 35 * $M, $sp, $off, false )[0] === 'start', 'T-35 min exactly: start' );
+	t_ok( R::plan( $T - 26 * $M, $sp, $off, false )[0] === 'start', 'a late tick (T-26) still starts it' );
+	t_ok( R::plan( $T + 10 * $M, $sp, [ 'power' => 'stopped' ], false )[0] === 'start', 'a STOPPED (not deallocated) VM inside the window is started too' );
+	t_ok( R::plan( $T - 30 * $M, $sp, [ 'power' => 'starting' ], false )[0] === 'wait', 'starting: wait' );
+	t_ok( R::plan( $T - 30 * $M, $sp, [ 'power' => 'deallocating' ], false )[0] === 'wait', 'still deallocating from before: wait, start once it is down' );
+	t_ok( R::plan( $T - 30 * $M, $sp, [ 'power' => 'unknown' ], false )[0] === 'wait', 'Azure unsure: wait, never start blind' );
+	$run = [ 'power' => 'running', 'boot_at' => $T - 34 * $M ];
+	t_ok( R::plan( $T - 34 * $M + 30, $sp, $run, false )[0] === 'wait', 'running for 30 s: let it boot' );
+	t_ok( R::plan( $T - 33 * $M, $sp, $run, false )[0] === 'test', 'running for 60 s: first check (no second start — "already running" is a no-op)' );
+	$already = [ 'power' => 'running', 'boot_at' => $T - 5 * $H ];
+	t_ok( R::plan( $T - 35 * $M, $sp, $already, false )[0] === 'test', 'already running when the window opens: no start, but it is checked' );
+	$pass = $run + [ 'test' => [ 'state' => 'pass', 'at' => $T - 32 * $M, 'checked_at' => $T - 32 * $M, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( R::plan( $T - 25 * $M, $sp, $pass, false )[0] === 'none', 'passed: ready, nothing to do' );
+	t_ok( R::plan( $T - 22 * $M, $sp, $pass, false )[0] === 'recheck', 'ten minutes after a pass: a quick /healthz recheck' );
+	$stale = $pass; $stale['test']['state'] = 'stale';
+	t_ok( R::plan( $T - 20 * $M, $sp, $stale, false )[0] === 'test', 'a failed recheck: the full check again' );
+	$warm = $run + [ 'test' => [ 'state' => 'warming', 'at' => $T - 33 * $M, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( R::plan( $T - 33 * $M + 30, $sp, $warm, false )[0] === 'wait' && R::plan( $T - 32 * $M, $sp, $warm, false )[0] === 'test', 'still booting: check again a minute later' );
+	$fail = $run + [ 'test' => [ 'state' => 'fail', 'at' => $T - 28 * $M, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( R::plan( $T - 28 * $M, $sp, $fail, false )[0] === 'restart', 'failed: one automatic restart' );
+	$fail2 = [ 'power' => 'running', 'boot_at' => $T - 27 * $M, 'restarts' => 1, 'test' => [ 'state' => 'fail', 'at' => $T - 22 * $M, 'boot_at' => $T - 27 * $M ] ];
+	t_ok( R::plan( $T - 22 * $M, $sp, $fail2, false )[0] === 'alert', 'failed again after the restart: alert' );
+	$fail3 = $fail2 + [ 'alerted_at' => $T - 22 * $M ];
+	t_ok( R::plan( $T - 20 * $M, $sp, $fail3, false )[0] === 'none', 'alerted once: no second mail' );
+	t_ok( R::plan( $T - 17 * $M, $sp, $fail3, false )[0] === 'test', 'and the checks keep running every 5 minutes' );
+	$livep = $pass + [ 'needed_at' => $T ];
+	t_ok( R::plan( $T + 10 * $M, $sp, $livep, true )[0] === 'none', 'live inside the window: no checks (the self-test would steal CPU)' );
+
+	// stopping
+	$done = $pass + [ 'needed_at' => $E + 29 * $M ];
+	t_ok( R::plan( $E + 30 * $M - 1, $sp, $done, false )[0] !== 'deallocate', 'end + 29:59: still on' );
+	t_ok( R::plan( $E + 30 * $M, $sp, $done, false ) [0] === 'deallocate', 'end + 30 min, nothing live: deallocate' );
+	t_ok( R::plan( $E + 2 * $H, $sp, $done, true )[0] === 'none', 'a stream still live after the window: NEVER stopped' );
+	t_ok( R::plan( $E + 2 * $H, $sp, [ 'power' => 'deallocated' ], false )[0] === 'none', 'already deallocated: nothing' );
+	$b2b = R::spans( [ [ $T, $E, 1 ], [ $E + 30 * $M, $E + 2 * $H, 2 ] ] );
+	t_ok( R::plan( $E + 35 * $M, $b2b, $done, false )[0] !== 'deallocate', 'back-to-back: not deallocated between the two episodes' );
+	t_ok( R::plan( $E + 2 * $H + 30 * $M, $b2b, array_merge( $done, [ 'needed_at' => $E + 2 * $H ] ), false )[0] === 'deallocate', 'back-to-back: deallocated 30 min after the second' );
+	// reschedules and cancellations: the plan reads the meeting times afresh every tick
+	$moved = R::spans( [ [ $T + 3 * $H, $E + 3 * $H, 11 ] ] );
+	t_ok( R::plan( $T - 35 * $M, $moved, $off, false )[0] === 'none', 'moved 3 h later: not started at the old time' );
+	t_ok( R::plan( $T + 3 * $H - 35 * $M, $moved, $off, false )[0] === 'start', 'moved 3 h later: started at the new T-35' );
+	t_ok( R::plan( $T - 10 * $M, $moved, $pass + [ 'needed_at' => $T - 11 * $M ], false )[0] === 'deallocate', 'moved after the VM started: deallocated (it comes back at the new T-35)' );
+	t_ok( R::plan( $T - 10 * $M, [], $pass + [ 'needed_at' => $T - 11 * $M ], false )[0] === 'deallocate', 'cancelled after the VM started: deallocated' );
+	t_ok( R::plan( $T - 35 * $M, [], $off, false )[0] === 'none', 'cancelled before: never started' );
+	// the operator
+	t_ok( R::plan( $T - 5 * $H, $sp, $off + [ 'hold_until' => $T - 3 * $H ], false ) === [ 'start', 'started by hand' ], '"Start relay now" with nothing booked: start' );
+	t_ok( R::plan( $T - 3 * $H, $sp, [ 'power' => 'running', 'boot_at' => $T - 5 * $H, 'hold_until' => $T - 3 * $H, 'needed_at' => $T - 3 * $H - 60 ], false )[0] === 'deallocate', '…and deallocated when its two hours are up' );
+	$quiet = $pass + [ 'needed_at' => $T, 'suppress_until' => $E + 30 * $M ];
+	t_ok( R::plan( $T + 5 * $M, $sp, $quiet, false )[0] === 'deallocate' && R::plan( $T + 5 * $M, $sp, [ 'power' => 'deallocated', 'suppress_until' => $E + 30 * $M ], false )[0] === 'none', '"Stop relay" inside a window: stays off for the rest of it' );
+	// a VM started outside the schedule (the Azure portal, az vm start)
+	$stray = [ 'power' => 'running', 'boot_at' => $T - 10 * $H ];
+	t_ok( R::plan( $T - 10 * $H, $sp, $stray, false )[0] === 'grace', 'running with nothing booked: an hour\'s grace' );
+	t_ok( R::plan( $T - 9 * $H - 30 * $M, $sp, $stray + [ 'grace_until' => $T - 9 * $H ], false )[0] === 'none', '…not stopped during it' );
+	t_ok( R::plan( $T - 9 * $H, $sp, $stray + [ 'grace_until' => $T - 9 * $H ], false )[0] === 'deallocate', '…deallocated after it' );
+	// the nightly safety stop (03:00 Istanbul = 00:00 UTC)
+	$night = 1797292800 + 10 * $M; // 2026-12-15 00:10 UTC = 03:10 Istanbul
+	$gr = [ 'power' => 'running', 'boot_at' => $night - $H, 'grace_until' => $night + $H ];
+	t_ok( R::plan( $night, [], $gr, false )[0] === 'deallocate', 'nightly: running with nothing in the next 2 h → deallocate (even inside a grace hour)' );
+	t_ok( R::plan( $night, R::spans( [ [ $night + 80 * $M, $night + 3 * $H, 1 ] ] ), $gr, false )[0] === 'none', 'nightly: an episode window opening within 2 h → left alone' );
+	t_ok( R::plan( $night, [], array_merge( $gr, [ 'night' => '2026-12-15' ] ), false )[0] === 'none', 'nightly: once a night' );
+	t_ok( R::plan( $night, [], $gr, true )[0] === 'none', 'nightly: never while live' );
+	t_ok( R::plan( $night + 2 * $H, [], array_merge( $gr, [ 'grace_until' => $night + 3 * $H ] ), false )[0] === 'none', 'outside 00:00–01:00 UTC the nightly pass does not run' );
+
+	// ── tick, against a scripted Azure and relay ────────────────────────────
+	$GLOBALS['T_SECRETS'] = [
+		'CAST_RELAY_AZ_TENANT' => 'tenant-1', 'CAST_RELAY_AZ_CLIENT_ID' => 'client-1', 'CAST_RELAY_AZ_CLIENT_SECRET' => 'sp-secret-value',
+		'CAST_RELAY_AZ_SUBSCRIPTION' => 'sub-1', 'CAST_LIVE_RELAY_URL' => 'wss://relay.test/ingest', 'CAST_LIVE_RELAY_SECRET' => str_repeat( 'relay-secret-', 4 ),
+	];
+	$az = [ 'power' => 'deallocated', 'calls' => [], 'streams' => 0, 'health' => true ];
+	R::$http = function ( $m, $u, $a ) use ( &$az ) {
+		if ( false !== strpos( $u, 'login.microsoftonline.com/tenant-1/' ) ) {
+			return ( ( $a['body']['client_secret'] ?? '' ) === 'sp-secret-value' ) ? [ 200, '{"access_token":"tok"}' ] : [ 401, '{"error":"invalid_client"}' ];
+		}
+		if ( 'https://relay.test/healthz' === $u ) { return $az['health'] ? [ 200, json_encode( [ 'ok' => true, 'streams' => $az['streams'], 'max' => 1 ] ) ] : [ 0, 'connection refused' ]; }
+		if ( false === strpos( $u, '/subscriptions/sub-1/resourceGroups/rg-artacast-relay/providers/Microsoft.Compute/virtualMachines/artacast-relay' ) || 'Bearer tok' !== ( $a['headers']['Authorization'] ?? '' ) ) { return [ 403, '{}' ]; }
+		if ( 'GET' === $m ) { return [ 200, json_encode( [ 'statuses' => [ [ 'code' => 'ProvisioningState/succeeded' ], [ 'code' => 'PowerState/' . $az['power'] ] ] ] ) ]; }
+		foreach ( [ 'start' => 'starting', 'restart' => 'running', 'deallocate' => 'deallocating' ] as $op => $to ) {
+			if ( preg_match( '#/' . $op . '\?#', $u ) ) { $az['calls'][] = $op; $az['power'] = $to; return [ 202, '' ]; }
+		}
+		return [ 404, '{}' ];
+	};
+	$relay = [ 'probe' => 'does not forward', 'selftest' => true, 'cert_days' => 80 ];
+	$seen = [];
+	R::$ws = function ( $url, $origin, $hello, $timeout ) use ( &$relay, &$seen, &$now ) {
+		$seen[] = $hello;
+		$tk = \AQ\CastLive::open( $hello['ticket'], str_repeat( 'relay-secret-', 4 ) );
+		$base = [ 'ok' => true, 'err' => '', 'cert_to' => $now + $relay['cert_days'] * 86400 ];
+		if ( 'selftest' === $hello['t'] ) {
+			return $base + [ 'msg' => ( $tk && 'selftest' === $tk['s'] ) ? [ 't' => 'selftest', 'ok' => $relay['selftest'], 'frames' => $relay['selftest'] ? 240 : 190, 'expected' => 240, 'seconds' => 8, 'encode_s' => $relay['selftest'] ? 8.6 : 14.2, 'note' => $relay['selftest'] ? 'kept up in real time' : 'the encode fell behind real time' ] : [ 't' => 'error', 'message' => 'This ticket is not valid' ] ];
+		}
+		return $base + [ 'msg' => [ 't' => 'error', 'message' => 'This ticket names an ingest the relay ' . $relay['probe'] . ' to.' ] ];
+	};
+	$now = 0;
+	$step = function ( $at ) use ( &$now ) { $now = $at; R::$now = $at; R::reset_token(); return R::tick(); };
+	R::$episodes = function ( $n ) use ( &$ep ) { return $ep; };
+	$live = false;
+	R::$live = function ( $n ) use ( &$live ) { return $live; };
+
+	t_ok( $step( $T - 40 * $M ) === 'none' && $az['calls'] === [], 'T-40: nothing is started' );
+	t_ok( $step( $T - 40 * $M + 20 ) === 'skip', 'a second tick 20 s later is dropped (the 45 s gap)' );
+	t_ok( $step( $T - 35 * $M ) === 'start' && $az['calls'] === [ 'start' ], 'T-35: Azure is asked to start the VM' );
+	$az['power'] = 'running';
+	t_ok( $step( $T - 34 * $M ) === 'wait', 'T-34: the VM is running — booting' );
+	t_ok( $step( $T - 33 * $M ) === 'test', 'T-33: the checks run' );
+	$st = R::state();
+	t_ok( 'pass' === $st['test']['state'] && 4 === count( $st['test']['checks'] ), 'all four checks pass: health, TLS, secret, encode' );
+	t_ok( 'hello' === $seen[0]['t'] && 'selftest' === $seen[1]['t'], 'the secret probe and the self-test went over the WebSocket' );
+	$probe_tk = \AQ\CastLive::open( $seen[0]['ticket'], str_repeat( 'relay-secret-', 4 ) );
+	t_ok( $probe_tk && 'rtmps://relay-check.invalid/live2/probe' === $probe_tk['u'] && $probe_tk['e'] > $now, 'the probe ticket names a .invalid ingest — nothing can be streamed with it' );
+	t_ok( 'ready' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay ready ✓' ), 'the host\'s badge: Relay ready ✓' );
+	t_ok( $step( $T - 22 * $M ) === 'recheck' && 'pass' === R::state()['test']['state'], 'T-22: the periodic recheck passes' );
+	t_ok( in_array( $step( $T + 30 * $M ), [ 'recheck', 'none' ], true ) && [ 'start' ] === $az['calls'], 'during the show: rechecks only, no Azure writes' );
+	$live = true;
+	t_ok( $step( $E + 31 * $M ) === 'none' && ! in_array( 'deallocate', $az['calls'], true ), 'end + 31 with the episode marked live: NOT deallocated' );
+	$live = false; $az['streams'] = 1;
+	t_ok( $step( $E + 40 * $M ) === 'none' && ! in_array( 'deallocate', $az['calls'], true ), 'end + 40 with the relay reporting a stream: NOT deallocated' );
+	t_ok( R::stop_now()[0] === false && ! in_array( 'deallocate', $az['calls'], true ), '"Stop relay" while a stream is on is refused' );
+	$az['streams'] = 0;
+	t_ok( $step( $E + 45 * $M ) === 'deallocate' && end( $az['calls'] ) === 'deallocate', 'the stream ended: deallocated' );
+	$az['power'] = 'deallocated';
+	t_ok( $step( $E + 50 * $M ) === 'none' && 'off' === R::badge()['state'], 'off, and the badge says so' );
+	$calls = count( $az['calls'] );
+	t_ok( $step( $E + 60 * $M ) === 'none' && count( $az['calls'] ) === $calls, 'idle: no Azure writes' );
+
+	// failure path: checks fail → one restart → fail again → one alert to the host and the operator
+	$GLOBALS['T_OPT'] = []; $az = [ 'power' => 'deallocated', 'calls' => [], 'streams' => 0, 'health' => true ]; \AQ\Mailer::$sent = [];
+	$relay['selftest'] = false;
+	$step( $T - 35 * $M ); $az['power'] = 'running';
+	$step( $T - 34 * $M );
+	t_ok( $step( $T - 33 * $M ) === 'test' && 'warming' === R::state()['test']['state'], 'a failure 1–5 min after boot counts as still starting' );
+	$step( $T - 32 * $M ); $step( $T - 31 * $M ); $step( $T - 30 * $M );
+	t_ok( $step( $T - 29 * $M ) === 'test' && 'fail' === R::state()['test']['state'], '5 min after boot: a real failure' );
+	t_ok( 'failed' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay not ready ✗' ) && false !== strpos( R::badge()['label'], 'fell behind' ), 'the host\'s badge: Relay not ready ✗, with the reason' );
+	t_ok( $step( $T - 28 * $M ) === 'restart' && end( $az['calls'] ) === 'restart', 'one automatic restart' );
+	t_ok( $step( $T - 27 * $M ) === 'test' && 'warming' === R::state()['test']['state'], 'after the restart: booting again, failures still count as starting' );
+	for ( $i = 26; $i >= 23; $i-- ) { $step( $T - $i * $M ); }
+	t_ok( 'fail' === R::state()['test']['state'] && 0 === count( \AQ\Mailer::$sent ), 'still failing 5 min after the restart (no mail yet)' );
+	t_ok( $step( $T - 22 * $M ) === 'alert', 'then the alert' );
+	$to = array_column( \AQ\Mailer::$sent, 1 );
+	t_ok( [ 'arash@artaquest.org', 'host@example.org' ] === $to && 'cast_relay_alert' === \AQ\Mailer::$sent[0][0], 'emailed the operator and the episode\'s host' );
+	t_ok( false !== strpos( \AQ\Mailer::$sent[0][2]['body'], 'fell behind real time' ) && false === strpos( json_encode( \AQ\Mailer::$sent ), 'relay-secret' ) && false === strpos( json_encode( \AQ\Mailer::$sent ), 'sp-secret' ), 'the mail says what failed and carries no secret' );
+	for ( $i = 19; $i >= 10; $i-- ) { $step( $T - $i * $M ); }
+	t_ok( 2 === count( \AQ\Mailer::$sent ) && 1 === count( array_keys( $az['calls'], 'restart', true ) ), 'no second restart, no second alert' );
+	$relay['selftest'] = true;
+	foreach ( [ 9, 8, 7 ] as $i ) { $step( $T - $i * $M ); }
+	t_ok( 'pass' === R::state()['test']['state'] && 'ready' === R::badge()['state'], 'it recovers at the next 5-minute check: the badge turns green' );
+
+	// the checks themselves
+	$relay['probe'] = 'xx'; $relay['cert_days'] = 3;
+	$r = R::run_checks();
+	t_ok( 'fail' === $r['state'] && ! $r['checks'][1][1] && false !== strpos( $r['checks'][1][2], '3 days' ), 'a certificate with 3 days left fails the TLS check' );
+	t_ok( ! $r['checks'][2][1], 'a relay that does not answer "does not forward" fails the secret check' );
+	R::$ws = function () use ( &$now ) { return [ 'ok' => true, 'err' => '', 'cert_to' => $now + 80 * 86400, 'msg' => [ 't' => 'error', 'message' => 'This ticket is not valid — press Go live again.' ] ]; };
+	$r = R::run_checks();
+	t_ok( false !== strpos( $r['checks'][2][2], 'differs' ), 'a relay with another secret: "CAST_LIVE_RELAY_SECRET differs"' );
+	$az['health'] = false;
+	$r = R::run_checks();
+	t_ok( 'fail' === $r['state'] && 1 === count( $r['checks'] ), 'no answer from /healthz: fail fast' );
+	$az['health'] = true; $az['streams'] = 1;
+	t_ok( ! R::run_checks()['checks'][0][1], '/healthz with a stream already on is not "ready for a new one"' );
+	$az['streams'] = 0;
+
+	// the lock, the 45 s gap, unmanaged
+	$GLOBALS['T_OPT'][ R::LOCK ] = $T;
+	R::$now = $T + 30; $GLOBALS['T_OPT'][ R::OPTION ]['tick_at'] = 0;
+	t_ok( R::tick() === 'busy', 'a tick in flight (the lock) makes a second one stand down' );
+	R::$now = $T + 200;
+	t_ok( R::tick() !== 'busy' && ! isset( $GLOBALS['T_OPT'][ R::LOCK ] ), 'a lock older than 2 minutes is a crashed tick: taken over, then released' );
+	$GLOBALS['T_SECRETS']['CAST_RELAY_AZ_CLIENT_SECRET'] = '';
+	$n = count( $az['calls'] );
+	t_ok( R::tick() === 'unmanaged' && 'unmanaged' === R::badge()['state'] && count( $az['calls'] ) === $n, 'no service principal: the schedule is off and nothing is called' );
+	$GLOBALS['T_SECRETS']['CAST_RELAY_AZ_CLIENT_SECRET'] = 'wrong';
+	R::$now = $T + 400; R::reset_token();
+	t_ok( R::tick() === 'azure_error' && false !== strpos( R::state()['azure_err'], 'service principal' ), 'a wrong client secret is reported, not acted on' );
+
+	echo "\n" . ( $fails ? "✗ $fails FAILED, $passes passed" : "✓ ALL PASS — $passes relay-schedule checks" ) . "\n";
+	exit( $fails ? 1 : 0 );
+}

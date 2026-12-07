@@ -4,6 +4,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import net from "node:net";
+import http from "node:http";
 import WebSocket from "ws";
 import { openTicket, sealTicket, targetAllowed } from "./ticket.mjs";
 import { ffmpegArgs } from "./encode.mjs";
@@ -69,7 +71,9 @@ function finish() {
 }
 
 async function e2e() {
-  const PORT = 18790, RTMP = 19350;
+  // Free ports from the OS, never fixed ones: another run of this test (another worker, a build)
+  // may be on the same machine at the same time.
+  const PORT = await freePort(), RTMP = await freePort(), SELFTEST_RTMP = await freePort();
   // 1. a WebM like MediaRecorder writes: VP8 + Opus, 3 seconds.
   const webm = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
     "-t", "4", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "8M", "-c:a", "libopus", "-ac", "2", "-b:a", "256k", "-f", "webm", "pipe:1"], { maxBuffer: 64 * 1024 * 1024 });
@@ -80,12 +84,15 @@ async function e2e() {
   sink.stderr.on("data", (d) => { sinkLog += String(d); });
   // 3. the relay, allowed to forward to 127.0.0.1 for the test.
   const relay = spawn(process.execPath, [path.join(here, "server.mjs")], {
-    env: { ...process.env, PORT: String(PORT), CAST_LIVE_RELAY_SECRET: SECRET, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PORT: String(PORT), SELFTEST_RTMP_PORT: String(SELFTEST_RTMP), CAST_LIVE_RELAY_SECRET: SECRET, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"],
   });
   let relayLog = "";
   relay.stdout.on("data", (d) => { relayLog += String(d); });
   relay.stderr.on("data", (d) => { relayLog += String(d); });
-  await new Promise((r) => setTimeout(r, 1200));
+  // Ready when /healthz answers — retried, not a fixed sleep (a busy machine starts node slowly).
+  const up = await waitHealthy(PORT, 20000);
+  ok(up, "the relay answers /healthz");
+  if (!up) { console.log(relayLog.slice(-800)); relay.kill("SIGKILL"); try { sink.kill("SIGKILL"); } catch { /* gone */ } return; }
 
   const send = (ticket) => new Promise((resolve) => {
     const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ingest`);
@@ -122,5 +129,46 @@ async function e2e() {
   const sp = (relayLog.match(/speed=\s*([\d.]+)x/g) || []).pop();
   if (sp) console.log(`INFO  relay encoder speed on this machine: ${sp}`);
   ok(!/secret-key/.test(relayLog), "the stream key never appears in the relay's log");
+
+  // The pre-episode self-test WordPress runs (AQ\CastRelay): a sealed {s:"selftest"} ticket runs a
+  // short synthetic 1080p30 encode on the relay and answers with the frame count.
+  const ask = (ticket) => new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ingest`, { origin: "https://artaquest.com" });
+    let got = null;
+    ws.on("open", () => ws.send(JSON.stringify({ t: "selftest", ticket })));
+    ws.on("message", (d) => { const m = JSON.parse(String(d)); if (m.t !== "stats") got = m; });
+    ws.on("close", () => resolve(got));
+    ws.on("error", () => resolve(got));
+  });
+  const stBad = await ask(sealTicket({ s: "selftest", e: Math.floor(Date.now() / 1000) + 60 }, SECRET + "x"));
+  ok(stBad?.t === "error" && /not valid/.test(stBad.message), "a self-test with the wrong secret is refused");
+  const stOld = await ask(sealTicket({ s: "selftest", e: 1000 }, SECRET));
+  ok(stOld?.t === "error" && /expired/.test(stOld.message), "an expired self-test ticket is refused");
+  const st = await ask(sealTicket({ s: "selftest", e: Math.floor(Date.now() / 1000) + 60 }, SECRET));
+  ok(st?.t === "selftest" && st.expected === 240 && st.frames > 0 && st.h264_1080p, `the self-test ran: ${st?.frames}/${st?.expected} frames, encode ${st?.encode_s}s (${st?.note})`);
+  if (st && !st.ok) console.log("INFO  this machine could not hold 1080p30 in real time — the CI runner is not the relay VM");
   relay.kill("SIGTERM"); try { sink.kill("SIGKILL"); } catch { /* gone */ }
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+  });
+}
+
+async function waitHealthy(port, ms) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    const okNow = await new Promise((resolve) => {
+      const req = http.get({ host: "127.0.0.1", port, path: "/healthz", timeout: 1000 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
+      req.on("error", () => resolve(false));
+      req.on("timeout", () => { req.destroy(); resolve(false); });
+    });
+    if (okNow) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return false;
 }

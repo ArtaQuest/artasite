@@ -4,11 +4,16 @@
 // {"t":"ready"}, then streams WebM chunks (MediaRecorder output). Each connection gets one ffmpeg
 // that re-encodes to H.264/AAC (constant keyframe interval, as YouTube requires) and pushes FLV
 // over RTMPS to the ingest address sealed inside the ticket. The stream key is never logged.
+//
+// {"t":"selftest","ticket":…} (ticket payload {s:"selftest",e}) instead runs selftest.mjs — a
+// short synthetic 1080p30 encode to a local RTMP listener — and answers {"t":"selftest",ok,…}.
+// WordPress asks for it before every episode. Refused while a real stream is on.
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { openTicket, targetAllowed } from "./ticket.mjs";
 import { ffmpegArgs } from "./encode.mjs";
+import { selfTest } from "./selftest.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const SECRET = process.env.CAST_LIVE_RELAY_SECRET || "";
@@ -17,6 +22,8 @@ const MAX_STREAMS = Number(process.env.MAX_STREAMS || 3);
 const ORIGINS = (process.env.ALLOWED_ORIGINS || "https://artaquest.com,https://www.artaquest.com").split(",").map((s) => s.trim()).filter(Boolean);
 const TARGETS = (process.env.ALLOWED_TARGET_HOSTS || "youtube.com").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const MAX_CHUNK = 8 * 1024 * 1024;
+// The self-test's local RTMP listener (127.0.0.1 only). Tests pass a free port so parallel runs never collide.
+const SELFTEST_PORT = Number(process.env.SELFTEST_RTMP_PORT || 19351);
 
 if (SECRET.length < 32) {
   console.error("CAST_LIVE_RELAY_SECRET must be set (32+ characters, the same value as in the WordPress vault).");
@@ -29,11 +36,12 @@ const redact = (url) => String(url).replace(/(rtmps?:\/\/[^/]+\/[^/]+\/).+$/i, "
 
 /** request id → the live session, so a reconnect for the same episode replaces the old one. */
 const sessions = new Map();
+let selftesting = false;
 
 const server = http.createServer((req, res) => {
   if (req.url === "/healthz") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ ok: true, streams: sessions.size, max: MAX_STREAMS }));
+    res.end(JSON.stringify({ ok: true, streams: sessions.size, max: MAX_STREAMS, selftest: selftesting }));
     return;
   }
   res.writeHead(404); res.end();
@@ -66,6 +74,23 @@ wss.on("connection", (ws, req) => {
       if (ff) return; // one hello per connection
       let m;
       try { m = JSON.parse(String(data)); } catch { bail("Bad hello."); return; }
+      if (m?.t === "selftest") {
+        const st = openTicket(m.ticket, SECRET);
+        if (!st || st.s !== "selftest") { bail("This ticket is not valid — press Go live again."); return; }
+        if (!(Number(st.e) > Date.now() / 1000)) { bail("This ticket has expired — press Go live again."); return; }
+        if (sessions.size > 0) { bail("A stream is live — the self-test does not run now."); return; }
+        if (selftesting) { bail("A self-test is already running."); return; }
+        clearTimeout(hello);
+        selftesting = true;
+        log(`self-test from ${ip}: start`);
+        selfTest({ ffmpeg: FFMPEG, port: SELFTEST_PORT }).then((r) => {
+          selftesting = false;
+          log(`self-test: ${r.ok ? "pass" : "FAIL"} — ${r.frames}/${r.expected} frames, encode ${r.encode_s}s for ${r.seconds}s (${r.note})`);
+          say({ t: "selftest", ...r });
+          try { ws.close(1000, "done"); } catch { /* closed */ }
+        });
+        return;
+      }
       if (m?.t !== "hello") { bail("Bad hello."); return; }
       const tk = openTicket(m.ticket, SECRET);
       if (!tk || typeof tk.u !== "string") { bail("This ticket is not valid — press Go live again."); return; }
@@ -105,7 +130,7 @@ wss.on("connection", (ws, req) => {
   ws.on("error", () => end());
 });
 
-server.listen(PORT, () => log(`ArtaCast live relay on :${PORT} (origins: ${ORIGINS.join(", ")}; targets: ${TARGETS.join(", ")})`));
+server.listen(PORT, () => log(`ArtaCast live relay on :${server.address().port} (origins: ${ORIGINS.join(", ")}; targets: ${TARGETS.join(", ")})`));
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {

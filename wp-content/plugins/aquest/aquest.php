@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.50
+ * Version:     1.25.52
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.50' );
+define( 'AQ_VERSION', '1.25.52' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -37,7 +37,7 @@ spl_autoload_register( function ( $class ) {
  * that worker, yielding "Class AQ\Db not found". Loading all classes up-front (each guarded
  * by class_exists) makes the backend deterministic regardless of autoload/opcache timing.
  */
-foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastLive', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'Chat', 'Rooms', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard' ] as $aq_cls ) {
+foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastLive', 'CastRelay', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'Chat', 'Rooms', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard' ] as $aq_cls ) {
 	$aq_file = AQ_DIR . '/src/' . $aq_cls . '.php';
 	if ( ! class_exists( 'AQ\\' . $aq_cls, false ) && is_readable( $aq_file ) ) { require_once $aq_file; }
 }
@@ -57,6 +57,12 @@ add_action( 'aq_meet_tick', [ 'AQ\\Cast', 'pipeline_tick' ] );
 /** Every five minutes: ArtaCast YouTube broadcasts — create the ones a booking could not, follow a
  *  moved time, delete a cancelled one, and complete one left live. Self-gated (AQ\CastLive::tick). */
 add_action( 'aq_meet_tick', [ 'AQ\\CastLive', 'tick' ] );
+/** ArtaCast relay VM: on 35 min before each booked episode, checked, off 30 min after (AQ\CastRelay).
+ *  WP-Cron fires on traffic on WordPress.com, so an Azure Logic App also POSTs
+ *  /aq/v1/artacast/relay/tick every 5 minutes; ticks closer than 45 s are dropped. */
+add_action( 'aq_cast_relay_tick', [ 'AQ\\CastRelay', 'cron' ] );
+add_action( 'admin_post_aq_cast_relay', [ 'AQ\\CastRelay', 'admin_http' ] );
+
 // Every meeting's recording follows the same road as an episode's.
 add_action( 'aq_meet_tick', [ 'AQ\\Record', 'pipeline_tick' ] );
 /** Daily: once a fiscal period has ended, post its accrual adjustment, freeze it so a late entry
@@ -275,6 +281,7 @@ aq_cron_on( 'aq_comp_settle', 'aq_comp_settle', [ 'AQ\\Competitions', 'settle_du
 add_filter( 'cron_schedules', function ( $s ) {
 	if ( ! isset( $s['aq_15min'] ) ) { $s['aq_15min'] = [ 'interval' => 900, 'display' => 'Every 15 minutes (ArtaQuest)' ]; }
 	if ( ! isset( $s['aq_5min'] ) )  { $s['aq_5min']  = [ 'interval' => 300, 'display' => 'Every 5 minutes (ArtaQuest)' ]; }
+	if ( ! isset( $s['aq_1min'] ) )  { $s['aq_1min']  = [ 'interval' => 60, 'display' => 'Every minute (ArtaQuest)' ]; }
 	if ( ! isset( $s['aq_6h'] ) )    { $s['aq_6h']    = [ 'interval' => 21600, 'display' => 'Every 6 hours (ArtaQuest)' ]; }
 	return $s;
 } );
@@ -304,6 +311,8 @@ add_action( 'plugins_loaded', function () {
 	// because a tick() nobody calls is a sweep that never sweeps — the room disposal shipped last
 	// week with no cron behind it, which is a promise kept only in the tests.
 	if ( ! wp_next_scheduled( 'aq_meet_tick' ) )     { wp_schedule_event( time() + 150, 'aq_5min', 'aq_meet_tick' ); }
+	// The ArtaCast relay VM's schedule (AQ\CastRelay) — every minute when WP-Cron gets to run.
+	if ( ! wp_next_scheduled( 'aq_cast_relay_tick' ) ) { wp_schedule_event( time() + 60, 'aq_1min', 'aq_cast_relay_tick' ); }
 	// Discussion seeder: give each video's board a starter referencing its top YouTube comment.
 	if ( ! wp_next_scheduled( 'aq_seed_boards' ) )   { wp_schedule_event( time() + 360, 'aq_15min', 'aq_seed_boards' ); }
 	if ( ! wp_next_scheduled( 'aq_purge_zero_rate' ) ) { wp_schedule_event( time() + 420, 'daily', 'aq_purge_zero_rate' ); }
