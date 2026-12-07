@@ -46,6 +46,14 @@ final class Booking {
 	/** How many availability types one member may publish. A runaway guard, not a policy. */
 	const MAX_RULES = 12;
 
+	/** Rules a SHOW books through, never a visitor: an 'artacast' hour is a student's confirmed
+	 *  interview (application → host's confirmation → Cast::schedule, which also makes the YouTube
+	 *  event). Offered on /book, anyone could take the host's hour and skip all of that. They stay
+	 *  out of the public page and take() refuses them unless the show itself is the caller. */
+	const SHOW_SLUGS = [ 'artacast' ];
+	/** Set only by Cast::schedule around its own take(); never from a request. */
+	public static $show_take = false;
+
 	/** Slot length bounds. These are ArtaMeet's own duration bounds deliberately: a slot we offer
 	 *  must be a meeting Meetings::create will accept, or the page advertises times that refuse. */
 	const SLOT_MIN_M = 15;
@@ -321,7 +329,11 @@ final class Booking {
 			[ (int) $u->ID, self::MAX_RULES ]
 		);
 		$types = [];
-		foreach ( $rows as $r ) { $types[] = self::rule_payload( $r ); }
+		$own = (int) $u->ID === (int) Rest::uid();
+		foreach ( $rows as $r ) {
+			if ( ! $own && in_array( (string) $r['slug'], self::SHOW_SLUGS, true ) ) { continue; } // booked through the show
+			$types[] = self::rule_payload( $r );
+		}
 
 		// The zone the owner keeps their day in, taken from the first thing they offer rather than
 		// invented: a visitor is agreeing to "two o'clock HIS time", and the page has to be able to
@@ -511,6 +523,9 @@ final class Booking {
 
 		$r = self::rule_row( $owner, sanitize_title( (string) Rest::p( $req, 'type', '' ) ) );
 		if ( ! $r ) { return Rest::err( 'not_offered', 'That is not on offer.', 404 ); }
+		if ( in_array( (string) $r['slug'], self::SHOW_SLUGS, true ) && ! self::$show_take ) {
+			return Rest::err( 'show_only', 'ArtaCast interviews are booked from the ArtaCast page, after the host confirms the application.', 403 );
+		}
 		if ( ! (int) $r['active'] ) { return Rest::err( 'not_offered', 'This member is no longer offering that.', 409 ); }
 
 		$now   = Data::now();
