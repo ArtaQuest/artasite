@@ -45,15 +45,18 @@ the thumbnail and the channel art (`artaquest-web/public/artacast/brand/`, regen
 `node scripts/artacast-brand/gen.mjs`) all draw with it.
 
 - **Frame (live + recording, 1920×1080@30)** — cosmos background; the "ArtaCast" wordmark and the
-  university over the two windows; lower-thirds with the name, the department and the honour as a
-  Rare-purple award pill; one fixed plate under the windows carrying today's topic or the question on
-  air. Arta (from the vendored rig) stands on that plate's lid at its right end and, when the host puts a
-  question on air, aims at it after a 0.3 s beat and fires one short arrow, holding 2.6 s. Plates slide
+  university over the two 16:9 windows, `artaquest.com/artacast` top right; lower-thirds on space-2
+  plates with the name, the department and the honour as a solid Rare-purple pill; one fixed 176 px
+  card under the windows carrying today's topic or the question on air. Arta (from the vendored rig)
+  stands on that card's lid at its left end, facing right, and, when the host puts a question on air,
+  aims at it after a 0.3 s beat and fires one short arrow, holding 2.6 s. Plates slide
   and fade in (eased, ≤ 12 px per frame, opacity ≤ 4/s so nothing flashes faster than 2 Hz); Arta is
   held to the rig's motion ceiling per painted frame. `scripts/check-artacast-frame.mjs` (in `npm run
   build`) enforces those limits, Arta's footing and clearance, and the encode/loudness numbers below.
-- **Thumbnail (1280×720)** — portrait left (desaturated, fading into the cosmos); wordmark, honour pill,
-  name, department, topic; Arta on a ledge aiming back at the name. The template is the same drawing.
+- **Thumbnail (1280×720)** — the topic is the hook: a white Montserrat 800 headline (84 px, stepping
+  down to stay ≤ 3 lines); above it a solid purple "HIGH HONOR · BILKENT" pill; under it the name and
+  department in yang. Portrait left, desaturated, with a soft orange rim light. Nothing in the
+  bottom-right, where YouTube draws the duration. The template is the same drawing.
 - **Finishing** — loudness as before (−14 LUFS, −1 dBTP, LRA 11), then the true peak is re-measured
   on the *encoded* file (AAC/Opus overshoot) and, if over −1 dBTP, the gain is trimmed and the audio
   re-muxed once; the video is copied, never re-encoded. The report carries `lufs_final` / `tp_final`.

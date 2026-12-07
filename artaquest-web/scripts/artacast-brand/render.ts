@@ -3,53 +3,56 @@
  * (src/lib/cast-brand.ts, src/lib/episode-frame.ts) and Arta from the vendored rig.
  * Bundled and run in headless Chrome by gen.mjs; nothing here ships in the app.
  */
-import { C, DISPLAY, BODY, cosmos, drawArta, ledge, point, stand, star, wordmark, ArtaDirector, artaJoints } from "../../src/lib/cast-brand";
+import { C, BODY, cosmos, drawArta, ledge, point, stand, star, wordmark, ArtaDirector, artaJoints } from "../../src/lib/cast-brand";
 import { ACADEMIC, THUMB_H, THUMB_W, FRAME_H, FRAME_W, drawEpisodeFrame, drawThumbnail, episodeRows, type EpisodeSpec } from "../../src/lib/episode-frame";
 
-/** The orbital motif: thin concentric rings with one gold and one blue arc, a rare star node. */
-function orbits(ctx: CanvasRenderingContext2D, cx: number, cy: number, r0: number, n: number, gap: number, scale: number) {
+/** The orbital motif, as on the ArtaQuest banner: faint concentric rings (space-2/space-3, out to
+ *  the edge of a TV canvas), one gold arc with its node, one blue arc with its node, and the mark's
+ *  purple star node — all centred on (cx, cy). Arcs/nodes stay within `rMax`. */
+function orbitSystem(ctx: CanvasRenderingContext2D, cx: number, cy: number, rMax: number, k: number, faintTo: number) {
   ctx.save();
-  ctx.lineWidth = 2 * scale;
-  for (let i = 0; i < n; i++) {
-    ctx.strokeStyle = `rgba(166,168,176,${0.10 - i * 0.015})`;
-    ctx.beginPath(); ctx.arc(cx, cy, r0 + i * gap, 0, Math.PI * 2); ctx.stroke();
+  // faint rings first, out to the whole canvas
+  for (let r = rMax * 0.42, i = 0; r < faintTo; r += rMax * 0.42, i++) {
+    ctx.strokeStyle = i < 3 ? C.space3 : C.space2;
+    ctx.lineWidth = 3 * k;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
   }
+  const rG = rMax * 0.62, rB = rMax * 0.94;
   ctx.lineCap = "round";
-  ctx.lineWidth = 4 * scale;
-  ctx.strokeStyle = "rgba(255,166,66,0.55)";
-  ctx.beginPath(); ctx.arc(cx, cy, r0 + gap, -Math.PI * 0.62, -Math.PI * 0.30); ctx.stroke();
-  ctx.strokeStyle = "rgba(66,166,255,0.55)";
-  ctx.beginPath(); ctx.arc(cx, cy, r0 + 2 * gap, Math.PI * 0.30, Math.PI * 0.62); ctx.stroke();
+  ctx.lineWidth = 10 * k;
+  ctx.strokeStyle = C.yang;
+  ctx.beginPath(); ctx.arc(cx, cy, rG, -Math.PI * 0.95, -Math.PI * 0.35); ctx.stroke();
+  ctx.strokeStyle = C.yin;
+  ctx.beginPath(); ctx.arc(cx, cy, rB, Math.PI * 0.05, Math.PI * 0.75); ctx.stroke();
   const node = (r: number, a: number, col: string, s: number) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx + r * Math.cos(a), cy + r * Math.sin(a), s, 0, Math.PI * 2); ctx.fill(); };
-  node(r0 + gap, -Math.PI * 0.30, C.yang, 9 * scale);
-  node(r0 + 2 * gap, Math.PI * 0.62, C.yin, 8 * scale);
-  star(ctx, cx + (r0 + 3 * gap) * Math.cos(-Math.PI * 0.18), cy + (r0 + 3 * gap) * Math.sin(-Math.PI * 0.18), 16 * scale, C.rare);
+  node(rG, -Math.PI * 0.35, C.yang, 18 * k);
+  node(rB, Math.PI * 0.75, C.yin, 16 * k);
   ctx.restore();
+  star(ctx, cx + rB * Math.cos(-Math.PI / 4), cy + rB * Math.sin(-Math.PI / 4), 34 * k, C.rare);
 }
 
-/** YouTube banner 2560×1440; everything that must read sits in the 1546×423 safe area. */
+/** YouTube banner 2560×1440. Everything that must read — Arta, the name, the lines AND the orbit
+ *  motif — sits inside the 1546×423 safe area, so a phone sees the whole idea; the faint rings run
+ *  on to the edges for TV. */
 export function banner(ctx: CanvasRenderingContext2D, showSafe = false) {
   const W = 2560, H = 1440, sx = (W - 1546) / 2, sy = (H - 423) / 2;
   cosmos(ctx, W, H);
-  orbits(ctx, W / 2, H / 2, 330, 6, 150, 1.6);
+  const ocx = sx + 1546 - 190, ocy = H / 2;
+  orbitSystem(ctx, ocx, ocy, 176, 1, 2200);
   // Arta on its ledge at the safe area's left, aiming up at the show's name
-  const ground = sy + 423 - 46, ax = sx + 150;
-  ledge(ctx, sx + 40, sx + 1546 - 40, ground, 4, "#3A3A44");
-  drawArta(ctx, point(104, 1), ax, ground, 300, { arrow: { age: 0.34, dir: -((104 - 90) * Math.PI) / 180, reach: 150 } });
-  const tx = sx + 380;
-  wordmark(ctx, tx, sy + 180, 160);
+  const ground = sy + 423 - 44, ax = sx + 120;
+  ledge(ctx, sx + 30, sx + 1546 - 420, ground, 4, "#3A3A44");
+  drawArta(ctx, point(104, 1), ax, ground, 300, { arrow: { age: 0.34, dir: -((104 - 90) * Math.PI) / 180, reach: 120 } });
+  const tx = sx + 300;
+  wordmark(ctx, tx, sy + 178, 150);
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = C.ink1;
-  ctx.font = `700 46px ${DISPLAY}`;
-  ctx.fillText("Interviews with Bilkent’s Honor & High Honor students", tx + 6, sy + 258);
-  ctx.fillStyle = C.ink2;
-  ctx.font = `500 36px ${BODY}`;
-  ctx.fillText("Live on YouTube  ·  the audience asks the questions", tx + 6, sy + 316);
-  ctx.fillStyle = C.yangInk;
-  ctx.font = `700 30px ${DISPLAY}`;
-  ctx.textAlign = "right";
-  ctx.fillText("artaquest.com/artacast", sx + 1546 - 40, ground + 40);
+  ctx.font = `600 50px ${BODY}`;
+  ctx.fillText("Bilkent Honor & High Honor Interviews", tx + 6, sy + 262);
+  ctx.fillStyle = C.yang;
+  ctx.font = `500 38px ${BODY}`;
+  ctx.fillText("Live on YouTube  •  artaquest.com/artacast", tx + 6, sy + 326);
   if (showSafe) {
     ctx.save(); ctx.setLineDash([16, 12]); ctx.strokeStyle = "#ff3b3b"; ctx.lineWidth = 4;
     ctx.strokeRect(sx, sy, 1546, 423);
@@ -58,24 +61,37 @@ export function banner(ctx: CanvasRenderingContext2D, showSafe = false) {
   }
 }
 
-/** Square avatar / podcast cover at `S` px; everything inside the inscribed circle. */
+/** Square avatar / podcast cover at `S` px (designed on 800). No text and no arrow — at 98 px and
+ *  36 px neither reads; the cover is Arta, the blue orbit and the purple star, all inside a 110/800
+ *  margin so the circle crop never clips. Arta aims at the star: the signature, pointing at what
+ *  matters. */
 export function avatar(ctx: CanvasRenderingContext2D, S: number, showSafe = false) {
-  const k = S / 3000;
+  const k = S / 800, cx = S / 2, cy = S / 2;
   cosmos(ctx, S, S);
+  const r = 290 * k;
   ctx.save();
-  // the mark's ring, in blue — the tool colour — around the figure
-  ctx.lineWidth = 120 * k;
+  ctx.lineCap = "round";
+  ctx.lineWidth = 44 * k;
   ctx.strokeStyle = C.yin;
-  ctx.beginPath(); ctx.arc(S / 2, S * 0.44, 1080 * k, Math.PI * 0.80, Math.PI * 2.20); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI * 0.76, Math.PI * 2.24); ctx.stroke();
   ctx.restore();
-  star(ctx, S / 2 + 1080 * k * Math.cos(-Math.PI * 0.25), S * 0.44 + 1080 * k * Math.sin(-Math.PI * 0.25), 150 * k, C.rare);
-  const ground = S * 0.70;
-  ledge(ctx, S * 0.26, S * 0.74, ground, 34 * k, "#4A4A55");
-  drawArta(ctx, point(108, 1), S * 0.46, ground, 1250 * k, { weight: 1.55, arrow: { age: 0.34, dir: -((108 - 90) * Math.PI) / 180, reach: 520 * k } });
-  wordmark(ctx, S / 2, S * 0.835, 360 * k, "center");
+  const starX = cx + r * Math.cos(-Math.PI / 4), starY = cy + r * Math.sin(-Math.PI / 4);
+  // a moat of cosmos around the star, as in the mark, so it sits ON the arc rather than in it
+  ctx.save(); ctx.fillStyle = C.space1; ctx.beginPath(); ctx.arc(starX, starY, 50 * k, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  star(ctx, starX, starY, 57 * k, C.rare);
+  const ground = 600 * k, h = 410 * k, hipX = 350 * k;
+  ledge(ctx, 286 * k, 514 * k, ground + 15 * k, 14 * k, "#4A4A55");
+  // aim the forearm from the shoulder at the star
+  const sh = artaJoints(point(120, 1), hipX, ground, h);
+  // toward the star, but no higher than 108°: at this weight a steeper arm crowds the head
+  // (ARTA.md §6, clearance) — the forearm still reads as aiming at it
+  const deg = Math.min(108, (Math.atan2(starX - sh[2], starY - sh[3]) * 180) / Math.PI);
+  drawArta(ctx, point(deg, 1), hipX, ground, h, { weight: 30 / (410 * (4.5 / 132)) });
   if (showSafe) {
-    ctx.save(); ctx.strokeStyle = "#ff3b3b"; ctx.lineWidth = 8 * k; ctx.setLineDash([30 * k, 20 * k]);
-    ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    ctx.save(); ctx.strokeStyle = "#ff3b3b"; ctx.lineWidth = 3 * k; ctx.setLineDash([12 * k, 8 * k]);
+    ctx.beginPath(); ctx.arc(cx, cy, S / 2, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#ffd23b"; ctx.beginPath(); ctx.arc(cx, cy, S / 2 - 110 * k, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
   }
 }
 
@@ -86,8 +102,8 @@ const sampleSpec = (name: string, dept: string, honor: string, topic: string): E
   guest: { university: "Bilkent University", department: dept, honor, level: "4th year", topic, line: "" },
 });
 
-export const TEMPLATE = sampleSpec("Guest Full Name", "Department of the Guest", "high_honor", "The interview’s topic, in the guest’s own words — up to three lines");
-export const SAMPLE = sampleSpec("Elif Demir", "Computer Engineering", "high_honor", "How I study for four finals in one week without burning out");
+export const TEMPLATE = sampleSpec("Guest Full Name", "Department", "high_honor", "The hook: the topic in up to three lines");
+export const SAMPLE = sampleSpec("Elif Demir", "Computer Engineering", "high_honor", "Four finals in one week, zero burnout");
 
 export function thumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, photo: CanvasImageSource | null) {
   drawThumbnail(ctx, spec, photo, null);

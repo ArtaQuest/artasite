@@ -1,6 +1,6 @@
 import type { CastRow, CastSide } from "./api";
 import { timelineRows } from "./cast-frame";
-import { C, aimDir, arrowReachMax, cosmos, drawArta, honourPill, ledge, point, wordmark, wrapN, type Arrow, type Pose } from "./cast-brand";
+import { C, arrowReachMax, cosmos, drawArta, fitLines, honourPill, ledge, pillWidth, wordmark, wrapN, type Arrow, type Pose } from "./cast-brand";
 
 /**
  * THE EPISODE FRAME, DRAWN ON A CANVAS — the YouTube kit's Main board (1920×1080) as pixels.
@@ -243,19 +243,23 @@ export function episodeRows(spec: EpisodeSpec): { a: CastRow[]; b: CastRow[]; to
 }
 
 /** The academic frame's geometry, exported so the test can check that Arta's feet are on the
- *  plate's lid and nothing it draws reaches a window or a line of text. */
+ *  card's lid and nothing it draws reaches a window, the card's text or the frame's edge. */
 export const ACADEMIC = {
-  top: 150, win: { w: 912, h: 513, xa: 32, xb: 976 },
-  plate: { x: 32, y: 800, w: FRAME_W - 64, h: 248 },
+  /** header baseline, then the two windows — the kit's 912×513 (exactly 16:9, and as wide as two
+   *  side-by-side windows can be in 1920 with 32 px margins and gutter) */
+  head: 110, top: 170, win: { w: 912, h: 513, xa: 32, xb: 976 },
+  /** the card under the windows: 176 tall, fixed, so the ledge Arta stands on never moves */
+  plate: { x: 32, y: 822, w: FRAME_W - 64, h: 176 },
   text: 72,
-  /** Arta at the plate's RIGHT end, facing back into the text it points at */
-  arta: { x: FRAME_W - 64 - 96, h: 124, aimDeg: 70, facing: -1 as const },
-  /** how far the arrow may fly at 30 fps inside the motion ceiling, kept short of the text */
+  /** Arta at the card's LEFT end facing right (as on the banner and the cover), aiming down-right
+   *  at the card's text when a question goes on air */
+  arta: { x: 92, h: 124, aimDeg: 74, facing: 1 as const },
+  /** how far the arrow may fly at 30 fps inside the motion ceiling, kept above the card */
   arrowReach: Math.min(80, arrowReachMax(30)),
 } as const;
 
-/** The academic lower-third: the name on one plate, the department under it, the honour as a
- *  Rare-purple award pill beside the department. `k` (0..1) slides it up 24 px and fades it in. */
+/** The academic lower-third: the name on one plate, the department under it, the honour as a solid
+ *  Rare-purple pill beside the department. `k` (0..1) slides it up 24 px and fades it in. */
 function academicLowerThird(ctx: CanvasRenderingContext2D, name: string, sub: string, honour: string, wx: number, wy: number, ww: number, wh: number, k: number) {
   name = (name || "").trim();
   if (!name || k <= 0) return;
@@ -269,10 +273,10 @@ function academicLowerThird(ctx: CanvasRenderingContext2D, name: string, sub: st
   if (ctx.measureText(name).width > MAX) { size = 44; lh = 50; ctx.font = `700 44px ${DISPLAY}`; lines = wrapN(ctx, name, MAX, 2); }
   const nameW = Math.max(...lines.map((l) => ctx.measureText(l).width));
   const nameH = 12 + lines.length * lh + 8;
-  ctx.font = `600 36px ${BODY}`;
   sub = (sub || "").trim();
-  const pillW = honour ? (() => { ctx.save(); ctx.font = `800 22px ${DISPLAY}`; const w = ctx.measureText(honour.toUpperCase()).width + 22 * 0.7 * 2 + 22 * 0.9; ctx.restore(); return w; })() : 0;
-  const subMax = Math.max(0, ww - 10 - 44 - (pillW ? pillW + 16 : 0));
+  const pillW = honour ? pillWidth(ctx, honour, 22) : 0;
+  ctx.font = `600 36px ${BODY}`;
+  const subMax = Math.max(0, ww - 10 - 44 - (pillW ? pillW + 28 : 0));
   const subW = sub ? Math.min(ctx.measureText(sub).width, subMax) : 0;
   const subH = sub || honour ? 56 : 0;
   const gap = subH ? 6 : 0;
@@ -289,29 +293,26 @@ function academicLowerThird(ctx: CanvasRenderingContext2D, name: string, sub: st
   lines.forEach((l, i) => ctx.fillText(l, left + 28, bottom - total + 12 + lh * i + lh * 0.78));
   if (subH) {
     const top = bottom - subH;
-    let x = left + 8;
+    // department and pill share ONE plate, so the pill never floats over the picture
+    const plateW = 20 + subW + (sub && honour ? 16 : 0) + pillW + 24;
+    ctx.fillStyle = C.plate;
+    ctx.fillRect(left + 8, top, plateW, subH);
+    let x = left + 28;
     if (sub) {
-      ctx.fillStyle = C.plate;
-      ctx.fillRect(x, top, 20 + subW + 24, subH);
       ctx.save();
-      ctx.beginPath(); ctx.rect(x, top, 20 + subW + 24, subH); ctx.clip();
+      ctx.beginPath(); ctx.rect(x, top, subW, subH); ctx.clip();
       ctx.fillStyle = C.ink1;
       ctx.font = `600 36px ${BODY}`;
-      ctx.fillText(sub, x + 20, top + 40);
+      ctx.fillText(sub, x, top + 40);
       ctx.restore();
-      x += 20 + subW + 24 + 12;
+      x += subW + 16;
     }
-    if (honour) {
-      ctx.fillStyle = C.plate;
-      roundRect(ctx, x - 4, top + 4, pillW + 8, subH - 8, (subH - 8) / 2); ctx.fill();
-      honourPill(ctx, honour, x, top + (subH - 22 * 1.75) / 2, 22);
-    }
+    if (honour) honourPill(ctx, honour, x, top + (subH - 22 * 1.75) / 2, 22);
   }
   ctx.restore();
 }
 
-/** The honour as it airs — Bilkent's own words, a proper noun ("High Honor"), from the server's
- *  `line` ("Department · High Honor") or the raw key. */
+/** The honour as it airs — Bilkent's own words, a proper noun ("High Honor"). */
 export function honourLabel(g: EpisodeSpec["guest"]): string {
   const h = (g?.honor || "").trim();
   if (h === "high_honor") return "High Honor";
@@ -319,13 +320,22 @@ export function honourLabel(g: EpisodeSpec["guest"]): string {
   return h;
 }
 
+/** The on-air question's type: two lines at 40 px, else three at 30 px, else ellipsised. */
+export function questionLines(ctx: CanvasRenderingContext2D, q: string, max: number): { size: number; lh: number; lines: string[] } {
+  const f = fitLines(ctx, q, max, 2, [40, 36], (px) => `600 ${px}px ${BODY}`);
+  if (f.lines.length <= 2 && !f.lines.join("").endsWith("…")) return { size: f.size, lh: f.size === 40 ? 50 : 46, lines: f.lines };
+  ctx.font = `600 30px ${BODY}`;
+  return { size: 30, lh: 36, lines: wrapN(ctx, q, max, 3) };
+}
+
 /**
- * THE ACADEMIC FRAME (Orbit v2) — the cosmos; the wordmark and the university over two windows of
- * the kit's size (guest left, host right); each lower-third a name plate, the department and — for
- * the guest — the honour as a purple award pill; under the windows ONE fixed plate that carries
- * today's topic, or the audience question the host puts on air. Arta stands on that plate's lid
- * (its feet on a visible border, body in the clear, blocking nothing) and aims at a question when
- * it goes on air. Soft corners (16), Montserrat for display, Inter for reading.
+ * THE ACADEMIC FRAME (Orbit v2) — the cosmos; the wordmark and the university over two 16:9
+ * windows (guest left, host right); each lower-third a name plate and a department plate, the
+ * guest's carrying the honour as a solid purple pill; under the windows ONE fixed 176 px card with
+ * today's topic, or the audience question the host puts on air. Arta stands on that card's lid at
+ * its left end (feet on a visible border, body in the clear, blocking nothing), facing right, and
+ * aims at a question when it goes on air. The site URL, not the channel handle, is the call to
+ * action — the viewer is already on the channel.
  */
 function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, input: FrameInput): void {
   const L = ACADEMIC, top = L.top, g = spec.guest;
@@ -338,58 +348,59 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
   if (spec.host_name) academicLowerThird(ctx, spec.host_name, "Host", "", L.win.xb, top, L.win.w, L.win.h, nk);
   // the show line above the windows
   ctx.textBaseline = "alphabetic";
-  const w = wordmark(ctx, 32, 98, 52);
+  const w = wordmark(ctx, 32, L.head, 52);
   const uni = (g?.university || "").trim();
   if (uni) {
     ctx.textAlign = "left";
     ctx.fillStyle = C.ink3;
-    ctx.fillRect(32 + w + 24, 66, 2, 36);
+    ctx.fillRect(32 + w + 24, L.head - 32, 2, 36);
     ctx.fillStyle = C.ink2;
     ctx.font = `600 32px ${BODY}`;
-    ctx.fillText(uni, 32 + w + 50, 96);
+    ctx.fillText(uni, 32 + w + 50, L.head - 2);
   }
   ctx.textAlign = "right";
   ctx.fillStyle = C.ink3;
-  ctx.font = `600 28px ${BODY}`;
-  ctx.fillText("youtube.com/@artafather", FRAME_W - 32, 96);
+  ctx.font = `500 24px ${BODY}`;
+  ctx.fillText("artaquest.com/artacast", FRAME_W - 32, L.head - 4);
   ctx.textAlign = "left";
-  // the plate: fixed in place, so the ledge Arta stands on never moves
   const P = L.plate;
   ctx.save();
   ctx.fillStyle = C.space2;
   roundRect(ctx, P.x, P.y, P.w, P.h, 16); ctx.fill();
-  ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = C.space3; ctx.lineWidth = 1; ctx.stroke();
   ctx.restore();
-  ledge(ctx, P.x + 16, P.x + P.w - 16, P.y, 3, "#3A3A44");
+  // the lid Arta stands on: a visible border, a shade brighter than the card's own edge
+  ledge(ctx, P.x + 16, P.x + P.w - 16, P.y, 2, C.line);
   const q = (input.question || "").trim();
   const qk = input.questionK ?? (q ? 1 : 0);
   const topic = (g?.topic || "").trim();
-  const label = (t: string, color: string) => {
-    ctx.font = `800 26px ${DISPLAY}`;
-    ctx.fillStyle = color;
-    ctx.fillText(t, L.text, P.y + 56);
+  const max = P.w - (L.text - P.x) - 48;
+  const label = (t: string) => {
+    ctx.font = `800 24px ${DISPLAY}`;
+    ctx.fillStyle = C.yangInk;
+    ctx.fillText(t, L.text, P.y + 46);
   };
   if (topic && qk < 1) {
     ctx.save();
     ctx.globalAlpha = 1 - qk;
-    label("TODAY’S TOPIC", C.yangInk);
+    label("TODAY’S TOPIC");
     ctx.fillStyle = C.ink1;
-    ctx.font = `700 48px ${DISPLAY}`;
-    wrapN(ctx, topic, P.w - (L.text - P.x) - 220, 2).forEach((l, i) => ctx.fillText(l, L.text, P.y + 122 + i * 60));
+    const f = fitLines(ctx, topic, max, 2, [44, 38], (px) => `700 ${px}px ${DISPLAY}`);
+    f.lines.forEach((l, i) => ctx.fillText(l, L.text, P.y + 46 + 10 + f.size + i * (f.size + 10)));
     ctx.restore();
   }
   if (q && qk > 0) {
     ctx.save();
     ctx.globalAlpha = qk;
-    label("AUDIENCE QUESTION", C.yangInk);
+    label("AUDIENCE QUESTION");
     ctx.fillStyle = C.ink1;
-    ctx.font = `600 42px ${BODY}`;
-    wrapN(ctx, q, P.w - (L.text - P.x) - 220, 3).forEach((l, i) => ctx.fillText(l, L.text, P.y + 114 + i * 54));
+    const f = questionLines(ctx, q, max);
+    ctx.font = `600 ${f.size}px ${BODY}`;
+    f.lines.forEach((l, i) => ctx.fillText(l, L.text, P.y + 46 + 8 + f.size + i * f.lh));
     ctx.restore();
   }
-  // Arta, on the lid, left of the text column
   const arta = input.arta;
-  if (arta) drawArta(ctx, arta.pose, P.x + L.arta.x, P.y, L.arta.h, { arrow: arta.arrow ? { ...arta.arrow, reach: L.arrowReach } : null });
+  if (arta) drawArta(ctx, arta.pose, P.x + L.arta.x, P.y - 1, L.arta.h, { arrow: arta.arrow ? { ...arta.arrow, reach: L.arrowReach } : null });
 }
 
 /** Draw one whole frame. Call at the recording's frame rate. */
@@ -474,15 +485,16 @@ function coverInto(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: num
   ctx.drawImage(img, x + (w - dw) * fx, y + (h - dh) * fy, dw, dh);
 }
 
-/** The academic thumbnail's geometry (exported for the test and the channel-art template). */
-export const THUMB_ACADEMIC = { photoW: 500, col: 556, right: THUMB_W - 44, ledgeY: 640, arta: { h: 184, aimDeg: 112 } } as const;
+/** The academic thumbnail's geometry (exported for the test and the channel-art template). The
+ *  bottom-right corner is kept EMPTY: YouTube's duration badge covers about x 1130–1265, y 655–705. */
+export const THUMB_ACADEMIC = { photoW: 470, col: 512, right: THUMB_W - 44, badgeZone: { x: 1110, y: 640 } } as const;
 
 /**
- * THE ACADEMIC THUMBNAIL (Orbit v2). The guest's portrait fills the left, desaturated, fading into
- * the cosmos; on the right the wordmark, the honour as a purple award pill, the guest's NAME (the
- * hook), the department in blue, the topic, and along the bottom a ledge with Arta standing at its
- * end, aiming back at the name with one arrow in flight. Every text slot wraps and ellipsises
- * rather than overflowing, so the same drawing is the template and the finished thumbnail.
+ * THE ACADEMIC THUMBNAIL (Orbit v2, round 1). The hook is primary: the topic as a white
+ * Montserrat 800 headline (84 px, stepping down to keep ≤ 3 lines), legible at 168×94. Above it the
+ * honour + university as a solid purple pill; under it the guest's name and department in yang.
+ * The portrait fills the left, desaturated, with a soft orange rim light where it meets the cosmos.
+ * No wordmark, no mascot and nothing in the bottom-right, where YouTube draws the duration.
  */
 function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, a: CanvasImageSource | null): void {
   const T = THUMB_ACADEMIC, g = spec.guest;
@@ -490,46 +502,42 @@ function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec,
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, T.photoW, THUMB_H); ctx.clip();
   ctx.fillStyle = WINDOW; ctx.fillRect(0, 0, T.photoW, THUMB_H);
-  if (a) { ctx.filter = "grayscale(1) contrast(1.05)"; coverInto(ctx, a, 0, 0, T.photoW, THUMB_H, 0.5, 0.3); ctx.filter = "none"; }
-  else { const bw = 760, bh = bw * 513 / 912; bust(ctx, (T.photoW - bw) / 2, THUMB_H - bh, bw, bh); }
-  const fade = ctx.createLinearGradient(T.photoW - 140, 0, T.photoW, 0);
+  if (a) { ctx.filter = "grayscale(1) contrast(1.06)"; coverInto(ctx, a, 0, 0, T.photoW, THUMB_H, 0.5, 0.3); ctx.filter = "none"; }
+  else { const bw = 720, bh = bw * 513 / 912; bust(ctx, (T.photoW - bw) / 2, THUMB_H - bh, bw, bh); }
+  // rim light: a warm band just inside the portrait's edge, added (screen) so it lights, not tints
+  ctx.globalCompositeOperation = "screen";
+  const rim = ctx.createLinearGradient(T.photoW - 170, 0, T.photoW - 50, 0);
+  rim.addColorStop(0, "rgba(255,166,66,0)"); rim.addColorStop(0.8, "rgba(255,166,66,0.20)"); rim.addColorStop(1, "rgba(255,166,66,0)");
+  ctx.fillStyle = rim; ctx.fillRect(T.photoW - 170, 0, 120, THUMB_H);
+  ctx.globalCompositeOperation = "source-over";
+  const fade = ctx.createLinearGradient(T.photoW - 90, 0, T.photoW, 0);
   fade.addColorStop(0, "rgba(13,13,15,0)"); fade.addColorStop(1, "rgba(13,13,15,1)");
-  ctx.fillStyle = fade; ctx.fillRect(T.photoW - 140, 0, 140, THUMB_H);
+  ctx.fillStyle = fade; ctx.fillRect(T.photoW - 90, 0, 90, THUMB_H);
   ctx.restore();
   const x = T.col, max = T.right - x;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  wordmark(ctx, x, 92, 46);
-  let y = 124;
   const hon = honourLabel(g);
-  let px = x;
-  if (hon) px += honourPill(ctx, hon, x, y, 24) + 16;
   const uni = (g?.university || "").replace(/ University$/i, "").trim();
-  if (uni) { ctx.fillStyle = C.ink2; ctx.font = `700 26px ${DISPLAY}`; ctx.textBaseline = "middle"; ctx.fillText(uni.toUpperCase(), px, y + 21 + 1); ctx.textBaseline = "alphabetic"; }
-  y += 42 + 78;
-  ctx.fillStyle = C.ink1;
-  ctx.font = `800 76px ${DISPLAY}`;
-  let nameLines = wrapN(ctx, (spec.a.name || "").trim() || "Guest", max, 2);
-  if (nameLines.length > 1 || ctx.measureText(nameLines[0]).width > max) { ctx.font = `800 64px ${DISPLAY}`; nameLines = wrapN(ctx, (spec.a.name || "").trim(), max, 2); }
-  const nlh = ctx.font.startsWith("800 64") ? 70 : 82;
-  for (const l of nameLines) { ctx.fillText(l, x, y); y += nlh; }
-  y += 6;
-  ctx.fillStyle = C.yinInk;
-  ctx.font = `700 36px ${DISPLAY}`;
-  for (const l of wrapN(ctx, g?.department || "", max, 1)) { ctx.fillText(l, x, y); y += 52; }
-  y += 6;
-  ctx.fillStyle = C.ink2;
-  ctx.font = `600 32px ${BODY}`;
-  const topic = (g?.topic || "").trim();
-  const room = 3;
-  for (const l of wrapN(ctx, topic ? `“${topic}”` : "", max - 120, room)) { ctx.fillText(l, x, y); y += 42; }
-  // the ledge, Arta at its end facing back into the column, and the channel under it
-  ledge(ctx, x, T.right, T.ledgeY, 3, "#3A3A44");
-  const pose = { ...point(T.arta.aimDeg, 1), face: -1 };
-  drawArta(ctx, pose, T.right - 40, T.ledgeY, T.arta.h, { arrow: { age: 0.32, dir: aimDir(T.arta.aimDeg, -1), reach: 90 } });
-  ctx.fillStyle = C.ink3;
-  ctx.font = `600 24px ${BODY}`;
-  ctx.fillText("LIVE ON YOUTUBE  ·  @artafather", x, T.ledgeY + 44);
+  const badge = [hon, uni].filter(Boolean).join(" · ");
+  const topic = (g?.topic || "").trim() || (spec.a.name || "").trim();
+  const f = fitLines(ctx, topic, max, 3, [84, 76, 68, 60], (px) => `800 ${px}px ${DISPLAY}`);
+  const lh = Math.round(f.size * 1.08);
+  const who = [(spec.a.name || "").trim(), (g?.department || "").trim()].filter(Boolean).join(" · ");
+  const w = fitLines(ctx, who, max, 2, [36, 32], (px) => `600 ${px}px ${BODY}`);
+  // the stack, centred vertically — but never reaching down into the duration badge's rows
+  const badgeH = badge ? 30 * 1.75 + 30 : 0;
+  const block = badgeH + f.lines.length * lh + 22 + w.lines.length * (w.size + 10);
+  let y = Math.max(48, Math.min((THUMB_H - block) / 2, T.badgeZone.y - 20 - block));
+  if (badge) { honourPill(ctx, badge, x, y, 30); y += badgeH; }
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = `800 ${f.size}px ${DISPLAY}`;
+  y += f.size * 0.86;
+  for (const l of f.lines) { ctx.fillText(l, x, y); y += lh; }
+  y += 22 - lh + w.size + 14;
+  ctx.fillStyle = C.yang;
+  ctx.font = `600 ${w.size}px ${BODY}`;
+  for (const l of w.lines) { ctx.fillText(l, x, y); y += w.size + 10; }
 }
 
 export function drawThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, a: CanvasImageSource | null, b: CanvasImageSource | null, now = new Date()): void {

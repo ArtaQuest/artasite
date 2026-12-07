@@ -64,8 +64,14 @@ const jobs = [
 const only = arg("--only", "");
 for (const [name, w, h, call] of jobs) {
   if (only && !name.includes(only)) continue;
-  const b64 = await evaluate(`(()=>{ const c = document.createElement("canvas"); c.width=${w}; c.height=${h}; const ctx = c.getContext("2d"); ${call}; return c.toDataURL("image/png").split(",")[1]; })()`);
+  const [b64, purple] = await evaluate(`(()=>{ const c = document.createElement("canvas"); c.width=${w}; c.height=${h}; const ctx = c.getContext("2d"); ${call};
+    // Rare purple's budget (Orbit v2: <= 5% of a surface): count pixels whose hue is the rare one
+    const d = ctx.getImageData(0, 0, c.width, c.height).data; let p = 0;
+    for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i+1], b = d[i+2]; if (b > 140 && r > 90 && g < r - 40 && g < b - 80 && r < b) p++; }
+    return [c.toDataURL("image/png").split(",")[1], p / (c.width * c.height)]; })()`);
   writeFileSync(join(out, name), Buffer.from(b64, "base64"));
-  console.log(`  ✓ ${name}`);
+  const pct = (purple * 100).toFixed(2);
+  if (purple > 0.05 && !name.includes("check") && !name.includes("safe")) { console.error(`  ✗ ${name}: Rare purple covers ${pct}% (> 5%)`); process.exitCode = 1; }
+  else console.log(`  ✓ ${name}  (purple ${pct}%)`);
 }
 ws.close(); proc.kill();

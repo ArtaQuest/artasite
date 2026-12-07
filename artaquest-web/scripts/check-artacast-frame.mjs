@@ -6,8 +6,9 @@
 //     per PAINTED frame — checked for Arta's director at 30 fps (the stream) and 120 Hz, through a
 //     storm of questions going on and off air, and for the arrow's flight.
 //   • ≤ 2 Hz: a plate toggled every frame still cannot complete on→off→on faster than 0.5 s.
-//   • Arta's feet on a visible border: the soles sit exactly on the plate's lid (and the
-//     thumbnail's ledge), and the figure never reaches into a window or the text column.
+//   • Arta's feet on a visible border: the soles sit exactly on the card's lid, the figure never
+//     reaches into a window, and its arrow lands above the card's text. Arta faces right.
+//   • The thumbnail keeps YouTube's duration-badge corner clear.
 //   • YouTube's loudness target in the finishing script (−14 LUFS, −1 dBTP), and the live encode
 //     numbers set in 1.25.48 (browser→relay 8 Mbit/s, relay→YouTube 10 Mbit/s CBR, 1080p30).
 // Pure node: the TS is bundled with the rolldown the build already installs.
@@ -75,20 +76,30 @@ for (const fps of [30, 60, 120]) {
 // ── 3. feet on the lid, body in the clear ───────────────────────────────────────────────────────
 {
   const L = M.ACADEMIC, P = L.plate;
-  const ax = P.x + L.arta.x;
-  const textRight = L.text + (P.w - (L.text - P.x) - 220);
-  for (const [name, pose] of [["stand", { ...M.stand(), face: -1 }], ["point", { ...M.point(L.arta.aimDeg, 1), face: -1 }]]) {
-    const j = M.artaJoints(pose, ax, P.y, L.arta.h);
+  const ax = P.x + L.arta.x, ground = P.y - 1;
+  check(L.arta.facing === 1, "Arta faces right on the frame, as on the banner and the cover");
+  check(P.h <= 180 && L.win.w / L.win.h > 1.776 && L.win.w / L.win.h < 1.779, "card ≤ 180 px; windows exactly 16:9");
+  check(L.win.xb + L.win.w <= M.FRAME_W - 32 && L.top + L.win.h < P.y, "windows inside the frame and above the card");
+  for (const [name, pose] of [["stand", M.stand()], ["point", M.point(L.arta.aimDeg, 1)]]) {
+    const j = M.artaJoints(pose, ax, ground, L.arta.h);
     const ys = j.filter((_, i) => i % 2), xs = j.filter((_, i) => !(i % 2));
     const r = 20 * M.artaScale(L.arta.h) + L.arta.h * M.ARTA_WEIGHT;
-    check(Math.abs(Math.max(...ys) - P.y) < 0.5, `${name}: soles on the plate's lid (${Math.max(...ys).toFixed(2)} vs ${P.y})`);
-    check(Math.min(...ys) - r > L.top + L.win.h + 4, `${name}: Arta clears the windows`);
-    check(Math.min(...xs) - r > textRight && Math.max(...xs) + r < M.FRAME_W - 8, `${name}: Arta clears the text column and the frame edge`);
+    check(Math.abs(Math.max(...ys) - ground) < 0.5, `${name}: soles on the card's lid (${Math.max(...ys).toFixed(2)} vs ${ground})`);
+    check(Math.min(...ys) - r > L.top + L.win.h + 4, `${name}: Arta clears the windows (and their lower-thirds)`);
+    check(Math.min(...xs) - r > 8 && Math.max(...xs) + r < M.FRAME_W - 8, `${name}: Arta inside the frame`);
+    if (name === "point") {
+      // the arrow flies from the hand (armR's end) and must land ABOVE the card, never in its text
+      const hx = j[14], hy = j[15], dir = M.aimDir(L.arta.aimDeg, 1);
+      const ey = hy + Math.sin(dir) * (L.arrowReach + 8);
+      check(ey < P.y - 4, `the arrow stays above the card (ends at y ${ey.toFixed(1)}, card at ${P.y})`);
+      check(hx + Math.cos(dir) * L.arrowReach < M.FRAME_W - 32, "the arrow stays inside the frame");
+    }
   }
-  const T = M.THUMB_ACADEMIC;
-  const tj = M.artaJoints({ ...M.point(T.arta.aimDeg, 1), face: -1 }, T.right - 40, T.ledgeY, T.arta.h);
-  const tys = tj.filter((_, i) => i % 2), txs = tj.filter((_, i) => !(i % 2));
-  check(Math.abs(Math.max(...tys) - T.ledgeY) < 0.5 && Math.max(...txs) < M.THUMB_W - 8 && Math.min(...tys) > 300, "thumbnail: Arta on its ledge, inside the frame, below the name");
+  // the thumbnail's bottom-right belongs to YouTube's duration badge; nothing of ours goes there
+  const src = readFileSync(join(web, "src/lib/episode-frame.ts"), "utf8");
+  const thumb = src.slice(src.indexOf("function drawAcademicThumbnail"), src.indexOf("export function drawThumbnail"));
+  check(!/drawArta|wordmark\(/.test(thumb) && /badgeZone\.y - 20 - block/.test(thumb), "thumbnail: no mascot or wordmark, and the stack ends above the duration badge");
+  check(/badgeZone: \{ x: 1110, y: 640 \}/.test(src), "thumbnail: the duration-badge zone is x ≥ 1110, y ≥ 640");
 }
 
 // ── 4. numbers other changes must not regress ───────────────────────────────────────────────────

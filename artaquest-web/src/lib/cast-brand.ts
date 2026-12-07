@@ -26,8 +26,8 @@ export const C = {
   yangInk: "#FFB866", yinInk: "#6EB9FF", rareInk: "#D19EFF", rareLight: "#C685FF",
   /** Arta's line and its tools (index.css --color-arta / --color-arta-tool). */
   arta: "#FFA642", artaTool: "#7AC2FF",
-  /** a plate laid over a picture: the cosmos, not pure black */
-  plate: "rgba(13,13,15,0.84)",
+  /** a plate laid over a picture: space-2 at 92% (round 1 — reads as the site's raised panel) */
+  plate: "rgba(22,22,25,0.92)",
 } as const;
 export const DISPLAY = 'Montserrat, "Helvetica Neue", Arial, sans-serif';
 export const BODY = 'Inter, "Helvetica Neue", Arial, sans-serif';
@@ -73,8 +73,10 @@ export function wordmark(ctx: CanvasRenderingContext2D, x: number, y: number, si
   return w;
 }
 
-/** The honour as an award: Rare purple, outlined, so the purple stays inside its 5% budget.
- *  Returns the pill's width. `y` is the pill's top. */
+/** The honour as an award: a SOLID Rare-purple pill with white bold text and the mark's star.
+ *  White on #A642FF is ~4.3:1 — above the 3:1 WCAG floor for large/bold text, and the pill is only
+ *  ever set bold at ≥ 22 px. Solid so it holds its contrast over a moving picture. Returns the width;
+ *  `y` is the pill's top. */
 export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number): number {
   const t = label.trim().toUpperCase();
   if (!t) return 0;
@@ -82,18 +84,35 @@ export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: numb
   ctx.font = `800 ${size}px ${DISPLAY}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  const padX = size * 0.7, h = size * 1.75;
-  const w = ctx.measureText(t).width + padX * 2 + size * 0.9;
-  ctx.fillStyle = "rgba(166,66,255,0.16)";
+  const w = pillWidth(ctx, t, size), h = size * 1.75, padX = size * 0.7;
+  ctx.fillStyle = C.rare;
   roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
-  ctx.lineWidth = Math.max(1.5, size * 0.08);
-  ctx.strokeStyle = C.rareLight; ctx.stroke();
-  // the star node from the mark: the award's one glyph
-  star(ctx, x + padX + size * 0.3, y + h / 2, size * 0.36, C.rareInk);
-  ctx.fillStyle = C.rareInk;
+  star(ctx, x + padX + size * 0.3, y + h / 2, size * 0.36, "#FFFFFF");
+  ctx.fillStyle = "#FFFFFF";
   ctx.fillText(t, x + padX + size * 0.9, y + h / 2 + size * 0.04);
   ctx.restore();
   return w;
+}
+
+/** The width honourPill() will draw for `label` at `size` (measured in Montserrat 800). */
+export function pillWidth(ctx: CanvasRenderingContext2D, label: string, size: number): number {
+  ctx.save();
+  ctx.font = `800 ${size}px ${DISPLAY}`;
+  const w = ctx.measureText(label.trim().toUpperCase()).width + size * 0.7 * 2 + size * 0.9;
+  ctx.restore();
+  return w;
+}
+
+/** Wrap at the largest size in `sizes` that fits in `n` lines; the last size ellipsises. */
+export function fitLines(ctx: CanvasRenderingContext2D, text: string, max: number, n: number, sizes: number[], font: (px: number) => string): { size: number; lines: string[] } {
+  for (const px of sizes) {
+    ctx.font = font(px);
+    const l = wrap(ctx, text, max);
+    if (l.length <= n && l.every((x) => ctx.measureText(x).width <= max)) return { size: px, lines: l };
+  }
+  const px = sizes[sizes.length - 1];
+  ctx.font = font(px);
+  return { size: px, lines: wrapN(ctx, text, max, n) };
 }
 
 /** The four-pointed orbital star of the ArtaQuest mark (brand-kit STAR_D), centred at cx,cy. */
