@@ -8,6 +8,7 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { openTicket, targetAllowed } from "./ticket.mjs";
+import { ffmpegArgs } from "./encode.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const SECRET = process.env.CAST_LIVE_RELAY_SECRET || "";
@@ -15,7 +16,6 @@ const FFMPEG = process.env.FFMPEG || "ffmpeg";
 const MAX_STREAMS = Number(process.env.MAX_STREAMS || 3);
 const ORIGINS = (process.env.ALLOWED_ORIGINS || "https://artaquest.com,https://www.artaquest.com").split(",").map((s) => s.trim()).filter(Boolean);
 const TARGETS = (process.env.ALLOWED_TARGET_HOSTS || "youtube.com").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-const VIDEO_KBPS = Number(process.env.VIDEO_KBPS || 4500);
 const MAX_CHUNK = 8 * 1024 * 1024;
 
 if (SECRET.length < 32) {
@@ -29,21 +29,6 @@ const redact = (url) => String(url).replace(/(rtmps?:\/\/[^/]+\/[^/]+\/).+$/i, "
 
 /** request id → the live session, so a reconnect for the same episode replaces the old one. */
 const sessions = new Map();
-
-export function ffmpegArgs(target) {
-  const kbps = VIDEO_KBPS;
-  return [
-    "-hide_banner", "-loglevel", "warning",
-    "-fflags", "+genpts", "-thread_queue_size", "1024",
-    "-i", "pipe:0",
-    "-map", "0:v:0", "-map", "0:a:0?",
-    "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "high",
-    "-pix_fmt", "yuv420p", "-r", "30", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
-    "-b:v", `${kbps}k`, "-maxrate", `${kbps}k`, "-bufsize", `${kbps * 2}k`,
-    "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-    "-f", "flv", "-flvflags", "no_duration_filesize", target,
-  ];
-}
 
 const server = http.createServer((req, res) => {
   if (req.url === "/healthz") {

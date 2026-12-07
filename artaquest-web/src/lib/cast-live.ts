@@ -24,15 +24,19 @@ export type LivePhase = "idle" | "connecting" | "streaming" | "stopping" | "erro
 export type LiveStatus = { phase: LivePhase; note: string; kbps: number; seconds: number; sentBytes: number };
 
 const CHUNK_MS = 500;
-const VIDEO_BPS = 5_000_000;
-const AUDIO_BPS = 160_000;
+/** Browser → relay. High enough that the relay's 10 Mbit/s 1080p30 H.264 for YouTube is not
+ *  re-encoding mush, low enough to sit beside the ~6 Mbit/s interview call on a home uplink. */
+const VIDEO_BPS = 8_000_000;
+const AUDIO_BPS = 256_000;
 /** If the socket's send buffer grows past this, the uplink is too slow for the picture: say so. */
 const BACKLOG_WARN = 8 * 1024 * 1024;
 
 export function pickLiveType(): string | null {
   const MR = (globalThis as unknown as { MediaRecorder?: { isTypeSupported?: (t: string) => boolean } }).MediaRecorder;
   if (!MR?.isTypeSupported) return null;
-  for (const t of ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus", "video/webm;codecs=h264,opus", "video/webm"]) {
+  // H.264 first: hardware-encoded on most laptops, which matters on a machine that is also running
+  // the call, the composite and the local recording. VP8 next, VP9 (heavy in software) after.
+  for (const t of ["video/webm;codecs=h264,opus", "video/x-matroska;codecs=avc1,opus", "video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus", "video/webm"]) {
     try { if (MR.isTypeSupported(t)) return t; } catch { /* next */ }
   }
   return null;

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import WebSocket from "ws";
 import { openTicket, sealTicket, targetAllowed } from "./ticket.mjs";
+import { ffmpegArgs } from "./encode.mjs";
 
 let fails = 0;
 const ok = (c, label) => { console.log(`${c ? "PASS" : "FAIL"}  ${label}`); if (!c) fails++; };
@@ -41,6 +42,17 @@ ok(!targetAllowed("rtmps://evil.example/live2/x", ["youtube.com"]), "another hos
 ok(!targetAllowed("rtmps://youtube.com.evil.example/live2/x", ["youtube.com"]), "a look-alike host is refused");
 ok(!targetAllowed("https://a.youtube.com/x", ["youtube.com"]), "a non-RTMP scheme is refused");
 
+// ── what goes to YouTube ───────────────────────────────────────────────────────────────────
+{
+  const a = ffmpegArgs("rtmps://a.rtmps.youtube.com/live2/k", {}).join(" ");
+  ok(/-c:v libx264 .*-profile:v high/.test(a) && / -r 30 /.test(a) && /-fps_mode cfr/.test(a), "video: H.264 High, constant 30 fps");
+  ok(/-g 60 -keyint_min 60 -sc_threshold 0/.test(a), "video: a keyframe every 2 s, never in between");
+  ok(/-b:v 10000k -minrate 10000k -maxrate 10000k -bufsize 20000k/.test(a) && /nal-hrd=cbr/.test(a), "video: 10 Mbit/s CBR (YouTube's 1080p30 recommendation)");
+  ok(!/zerolatency/.test(a) && /-bf 2/.test(a), "video: quality over latency (lookahead and B-frames kept)");
+  ok(/-c:a aac -b:a 320k -ar 48000 -ac 2/.test(a), "audio: AAC 320 kbit/s, 48 kHz stereo");
+  ok(/-f flv .* rtmps:\/\/a\.rtmps\.youtube\.com\/live2\/k$/.test(a), "FLV to the ticket's target, last");
+}
+
 // ── end to end, when ffmpeg exists ─────────────────────────────────────────────────────────
 const have = spawnSync("ffmpeg", ["-version"]).status === 0;
 if (!have) {
@@ -59,8 +71,8 @@ function finish() {
 async function e2e() {
   const PORT = 18790, RTMP = 19350;
   // 1. a WebM like MediaRecorder writes: VP8 + Opus, 3 seconds.
-  const webm = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30", "-f", "lavfi", "-i", "sine=frequency=440",
-    "-t", "3", "-c:v", "libvpx", "-b:v", "1M", "-c:a", "libopus", "-f", "webm", "pipe:1"], { maxBuffer: 64 * 1024 * 1024 });
+  const webm = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+    "-t", "4", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "8M", "-c:a", "libopus", "-ac", "2", "-b:a", "256k", "-f", "webm", "pipe:1"], { maxBuffer: 64 * 1024 * 1024 });
   ok(webm.status === 0 && webm.stdout.length > 10000, "test WebM generated");
   // 2. a local RTMP listener standing in for YouTube: counts the frames it receives.
   const sink = spawn("ffmpeg", ["-hide_banner", "-loglevel", "info", "-listen", "1", "-timeout", "20", "-i", `rtmp://127.0.0.1:${RTMP}/live2/secret-key`, "-f", "null", "-"], { stdio: ["ignore", "ignore", "pipe"] });
@@ -68,7 +80,7 @@ async function e2e() {
   sink.stderr.on("data", (d) => { sinkLog += String(d); });
   // 3. the relay, allowed to forward to 127.0.0.1 for the test.
   const relay = spawn(process.execPath, [path.join(here, "server.mjs")], {
-    env: { ...process.env, PORT: String(PORT), CAST_LIVE_RELAY_SECRET: SECRET, ALLOWED_TARGET_HOSTS: "127.0.0.1", VIDEO_KBPS: "800" }, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PORT: String(PORT), CAST_LIVE_RELAY_SECRET: SECRET, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"],
   });
   let relayLog = "";
   relay.stdout.on("data", (d) => { relayLog += String(d); });
@@ -105,7 +117,10 @@ async function e2e() {
   await new Promise((r) => { const t = setTimeout(r, 12000); sink.on("exit", () => { clearTimeout(t); r(); }); });
   const frames = Number((sinkLog.match(/frame=\s*(\d+)/g) || []).pop()?.replace(/\D/g, "") || 0);
   ok(frames >= 30, `the stand-in for YouTube received the stream (${frames} frames, H.264 over RTMP)`);
-  ok(/Video: h264/.test(sinkLog) && /Audio: aac/.test(sinkLog), "re-encoded to H.264 + AAC");
+  ok(/Video: h264 \(High\)/.test(sinkLog) && /1920x1080/.test(sinkLog) && /30 fps/.test(sinkLog), "re-encoded to H.264 High, 1920×1080, 30 fps");
+  ok(/Audio: aac.*48000 Hz, stereo/.test(sinkLog), "audio arrives as AAC 48 kHz stereo");
+  const sp = (relayLog.match(/speed=\s*([\d.]+)x/g) || []).pop();
+  if (sp) console.log(`INFO  relay encoder speed on this machine: ${sp}`);
   ok(!/secret-key/.test(relayLog), "the stream key never appears in the relay's log");
   relay.kill("SIGTERM"); try { sink.kill("SIGKILL"); } catch { /* gone */ }
 }

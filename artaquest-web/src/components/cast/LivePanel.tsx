@@ -107,7 +107,9 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir }:
     const AC = (window as unknown as { AudioContext?: typeof AudioContext }).AudioContext;
     if (AC) {
       void audioCtx.current?.close().catch(() => undefined);
-      const ctx = new AC();
+      // 48 kHz end to end (WebRTC Opus → this mix → the relay's AAC): nothing is resampled.
+      let ctx: AudioContext;
+      try { ctx = new AC({ sampleRate: 48000 }); } catch { ctx = new AC(); }
       audioCtx.current = ctx;
       // Created after an await in the click handler: make sure it is running, or the voices go out silent.
       if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);

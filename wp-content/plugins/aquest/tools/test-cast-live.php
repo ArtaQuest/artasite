@@ -130,6 +130,9 @@ namespace {
 	t_ok( $b['status']['privacyStatus'] === 'public' && $b['snippet']['scheduledStartTime'] === '2027-01-01T00:00:00Z', 'broadcast: unknown privacy falls back to public; ISO start time' );
 	t_ok( false === $b['contentDetails']['enableAutoStart'] && false === $b['contentDetails']['enableAutoStop'] && false === $b['contentDetails']['monitorStream']['enableMonitorStream'], 'broadcast: the host starts and stops it; no monitor stream' );
 	t_ok( CastLive::broadcast_body( $r, 0, 'unlisted' )['status']['privacyStatus'] === 'unlisted', 'broadcast: unlisted is honoured' );
+	t_ok( 'normal' === $b['contentDetails']['latencyPreference'] && true === $b['contentDetails']['enableEmbed'] && true === $b['contentDetails']['recordFromStart'], 'broadcast: normal latency (full quality), embeddable for the audience room, recorded' );
+	$sb = CastLive::stream_body( $r );
+	t_ok( 'variable' === $sb['cdn']['resolution'] && 'variable' === $sb['cdn']['frameRate'], 'stream: variable resolution/frame rate (YouTube takes the 1080p30 the relay sends)' );
 	t_ok( CastLive::stream_body( $r )['cdn']['ingestionType'] === 'rtmp', 'stream: RTMP ingestion' );
 
 	$secret = str_repeat( 's3cr3t-', 6 );

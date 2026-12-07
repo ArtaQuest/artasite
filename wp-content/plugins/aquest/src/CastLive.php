@@ -230,7 +230,13 @@ final class CastLive {
 				'enableAutoStop'    => false,
 				'enableDvr'         => true,
 				'recordFromStart'   => true,
-				'latencyPreference' => 'low',
+				// The audience room needs the player embedded on artaquest.com.
+				'enableEmbed'       => true,
+				// 'normal', not 'low' or 'ultraLow': normal is the only mode YouTube serves at full
+				// quality with its full buffer (and the only one allowing 1440p/4K, should the frame
+				// ever grow). It costs ~15–20 s of delay to viewers — harmless here, because questions
+				// arrive through the audience room, not the YouTube chat, and the host reads them live.
+				'latencyPreference' => 'normal',
 				'monitorStream'     => [ 'enableMonitorStream' => false ],
 			],
 		];

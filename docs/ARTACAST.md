@@ -16,7 +16,8 @@ asks the questions.
    (`Meetings::cancel_for`) and removes the YouTube event.
 3. **Book** — the guest picks a free slot from the host's `artacast` booking rule
    (`Cast::schedule` → `Booking::take`). That creates an ordinary ArtaMeet (`aq_meets`, two seats),
-   gives the episode its audience-room key, and **creates the YouTube live event**
+   gives the episode its audience-room key (the `artacast` rule is not listed on the host's public
+   /book page, and `book/take` refuses it unless the show itself books — no one skips the application), and **creates the YouTube live event**
    (`CastLive::on_scheduled`: `liveBroadcasts.insert` + `liveStreams.insert` + `liveBroadcasts.bind`).
    If YouTube fails, the booking still stands; the reason is stored (`yt_state`, `yt_note`), shown
    to the guest and host, and the five-minute tick retries (up to 5 times, then Go live retries).
@@ -84,3 +85,44 @@ Nothing is hardcoded; access tokens live only in memory for one request.
 
 Each booking costs about 150 YouTube API units (insert broadcast 50, insert stream 50, bind 50);
 going live and ending ~50–100; the default daily quota is 10,000.
+
+## Quality and latency — the settings, and why
+
+**The interview call (ArtaMeet, studio profile — `lib/webrtc.ts` `setStudio`, on only in an ArtaCast room)**
+
+- Direct peer-to-peer first; ICE ranks host/server-reflexive pairs above any relay, and among relay
+  addresses TURN/UDP is tried before TURN/TCP and TURNS/443. One bundled transport (`max-bundle`,
+  `rtcp-mux`).
+- Camera 1920×1080@30 where the camera has it (`ideal`, so a 720p webcam still opens). Video budget
+  and SDP rail 6 Mbit/s (one peer gets all of it), 30 fps, `degradationPreference:
+  maintain-framerate`, no simulcast (one encoding). The guest's window on the stream is drawn from
+  the received copy, so this is what the audience sees.
+- Codec order: H.264 (hardware on almost every laptop — the least CPU and latency on a machine that
+  also composes and records), then VP9, then VP8.
+- Opus: 128 kbit/s, full-band 48 kHz, in-band FEC on, DTX off (silence suppression pumps in a
+  recording), 10 ms frames allowed. Mono: echo-cancelled speech from one microphone is mono, and
+  Chrome downmixes an echo-cancelled capture anyway. Echo cancellation, noise suppression and
+  automatic gain stay on — the guest is usually on laptop speakers.
+- Jitter buffer: left to WebRTC's adaptive minimum. Forcing it lower buys a few ms and costs
+  audible glitches on Wi-Fi.
+- The link judge (getStats every 2 s) compares the estimate against 1.2 Mbit/s rather than the 6 Mbit/s
+  ceiling, so a healthy 3 Mbit/s uplink keeps its picture while the encoder ramps.
+
+**The live stream**
+
+- Composite: 1920×1080 canvas at 30 fps (the cameras are 30 fps; 60 fps or 1440p would only repeat
+  or upscale pixels that do not exist). Voices mixed in a 48 kHz AudioContext — Opus, the mix and
+  AAC are all 48 kHz, nothing is resampled.
+- Browser → relay: MediaRecorder H.264 (VP8 fallback) at 8 Mbit/s + Opus 256 kbit/s.
+- Relay → YouTube: x264 High@4.2, 1080p30 CFR, **10 Mbit/s CBR** (`nal-hrd=cbr`, 20 Mbit buffer),
+  2-second GOP, no scene-cut keyframes, 2 B-frames, preset `faster` (`X264_PRESET=medium` on 6–8
+  vCPUs); **AAC-LC 320 kbit/s, 48 kHz stereo**; FLV over RTMPS.
+- Broadcast: `latencyPreference: normal` — YouTube's full-quality mode (low/ultra-low cap quality
+  and drop DVR features); the ~15–20 s viewer delay does not hurt Q&A because questions come through
+  the audience room, which the host reads live. DVR on, record from start, embeddable.
+- Stream: `cdn.resolution`/`frameRate` `variable`, RTMP ingestion — YouTube adapts to what arrives.
+- The local episode recording: 12 Mbit/s video, 256 kbit/s audio.
+
+**What the host needs**: a laptop with hardware H.264 (any Mac since 2015, most Windows laptops),
+Chrome or Edge, and **≥ 20 Mbit/s upload** (≈6 Mbit/s for the call + 8 for the stream + margin) —
+wired or strong Wi-Fi. The relay needs **4 dedicated vCPUs per concurrent stream**.
