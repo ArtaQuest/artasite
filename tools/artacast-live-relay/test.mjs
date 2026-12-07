@@ -4,11 +4,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import os from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import net from "node:net";
 import http from "node:http";
 import WebSocket from "ws";
 import { openTicket, sealTicket, targetAllowed } from "./ticket.mjs";
-import { ffmpegArgs } from "./encode.mjs";
+import { ffmpegArgs, videoFilter, webmColour } from "./encode.mjs";
 
 let fails = 0;
 const ok = (c, label) => { console.log(`${c ? "PASS" : "FAIL"}  ${label}`); if (!c) fails++; };
@@ -53,6 +55,26 @@ ok(!targetAllowed("https://a.youtube.com/x", ["youtube.com"]), "a non-RTMP schem
   ok(!/zerolatency/.test(a) && /-bf 2/.test(a), "video: quality over latency (lookahead and B-frames kept)");
   ok(/-c:a aac -b:a 320k -ar 48000 -ac 2/.test(a), "audio: AAC 320 kbit/s, 48 kHz stereo");
   ok(/-f flv .* rtmps:\/\/a\.rtmps\.youtube\.com\/live2\/k$/.test(a), "FLV to the ticket's target, last");
+}
+
+// ── the picture's colour (see encode.mjs videoFilter / webmColour) ─────────────────────────────
+{
+  const a = ffmpegArgs("rtmps://a.rtmps.youtube.com/live2/k", {}, { range: "pc", matrix: "bt709" });
+  const vf = a[a.indexOf("-vf") + 1];
+  ok(a.filter((x) => x === "-vf").length === 1 && (vf.match(/scale=/g) || []).length === 1, "video: ONE filter chain, one scale (no double scaling)");
+  ok(!/overlay|drawtext|movie=|\d+x\d+/.test(vf), "video: the relay never composites or resizes — the browser's canvas is the picture");
+  ok(/scale=in_range=pc:out_range=tv:in_color_matrix=bt709:out_color_matrix=bt709/.test(vf), "video: a full-range picture is scaled to limited range once");
+  ok(/setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709/.test(vf), "video: frames tagged BT.709 limited");
+  ok(/-color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709/.test(a.join(" ")), "video: BT.709 limited range said in the H.264 VUI");
+  ok(/scale=in_range=auto:out_range=tv:in_color_matrix=bt709/.test(videoFilter({})), "video: a WebM that says nothing → the decoder's range, Chrome's BT.709 matrix");
+  ok(/-af aresample=async=1:first_pts=0 -c:a aac/.test(a.join(" ")), "audio: gaps in the browser's audio timestamps are filled, so it stays on the picture");
+  // Matroska Colour (0x55B0) children: MatrixCoefficients 0x55B1, Range 0x55B9 — as Chrome writes them
+  const hdr = (range, matrix) => Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0xe0, 0x55, 0xb0, 0x89, 0x55, 0xb1, 0x81, matrix, 0x55, 0xb9, 0x81, range, 0x55, 0xba, 0x81, 13]);
+  ok(JSON.stringify(webmColour(hdr(2, 1))) === JSON.stringify({ range: "pc", matrix: "bt709" }), "WebM colour: full range, BT.709 (Chrome, software canvas)");
+  ok(JSON.stringify(webmColour(hdr(1, 1))) === JSON.stringify({ range: "tv", matrix: "bt709" }), "WebM colour: limited range, BT.709 (Chrome, GPU canvas)");
+  ok(webmColour(hdr(1, 6)).matrix === "bt601", "WebM colour: a BT.601 matrix is recognised (and converted)");
+  ok(JSON.stringify(webmColour(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x55, 0xb9, 0x81, 2]))) === JSON.stringify({ range: "", matrix: "" }), "WebM colour: ids outside a Colour element are ignored");
+  ok(JSON.stringify(webmColour(Buffer.alloc(0))) === JSON.stringify({ range: "", matrix: "" }), "WebM colour: nothing said → nothing assumed");
 }
 
 // ── end to end, when ffmpeg exists ─────────────────────────────────────────────────────────
@@ -147,7 +169,77 @@ async function e2e() {
   const st = await ask(sealTicket({ s: "selftest", e: Math.floor(Date.now() / 1000) + 60 }, SECRET));
   ok(st?.t === "selftest" && st.expected === 240 && st.frames > 0 && st.h264_1080p, `the self-test ran: ${st?.frames}/${st?.expected} frames, encode ${st?.encode_s}s (${st?.note})`);
   if (st && !st.ok) console.log("INFO  this machine could not hold 1080p30 in real time — the CI runner is not the relay VM");
+  ok(st?.bt709 === true, "the self-test checks the stream is tagged BT.709 limited range");
+
+  // The brand's colours through the whole relay, pixel for pixel: a picture of patches in every
+  // palette colour (src/lib/cast-brand.ts C), sent the way each kind of host machine sends it, must
+  // reach the stand-in for YouTube as BT.709 limited range with every patch within 4 levels.
+  for (const [codec, range] of [["libvpx", "pc"], ["libvpx", "tv"], ["libx264", "pc"]]) await colourCase(PORT, codec, range);
   relay.kill("SIGTERM"); try { sink.kill("SIGKILL"); } catch { /* gone */ }
+}
+
+/** The palette the frame is drawn in — read from the app's brand module, so a palette change is
+ *  tested as shipped; the Orbit v2 values if the web app is not beside this folder. */
+function brandPalette() {
+  try {
+    const src = readFileSync(path.join(here, "../../artaquest-web/src/lib/cast-brand.ts"), "utf8");
+    const block = /export const C = \{([\s\S]*?)\} as const/.exec(src)?.[1] || "";
+    const hex = [...new Set([...block.matchAll(/"#([0-9A-Fa-f]{6})"/g)].map((m) => m[1].toUpperCase()))];
+    if (hex.length >= 6) return hex;
+  } catch { /* fall through */ }
+  return ["0D0D0F", "161619", "202024", "2A2A31", "F4F4F5", "A6A8B0", "8B8E98", "FFA642", "42A6FF", "A642FF"];
+}
+
+async function colourCase(PORT, codec, range) {
+  const pal = ["000000", "FFFFFF", ...brandPalette()];
+  const W = 1920, H = 1080, cols = 6, cell = 300, rows = Math.ceil(pal.length / cols);
+  const rgb = Buffer.alloc(W * H * 3, 0x0d);
+  const centre = (i) => [40 + (i % cols) * (cell + 10) + cell / 2, 40 + Math.floor(i / cols) * (cell + 10) + cell / 2];
+  pal.forEach((h, i) => {
+    const [cx, cy] = centre(i), v = [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16));
+    for (let y = cy - cell / 2; y < cy + cell / 2; y++) for (let x = cx - cell / 2; x < cx + cell / 2; x++) rgb.set(v, (y * W + x) * 3);
+  });
+  void rows;
+  const enc = codec === "libvpx" ? ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "8M"] : ["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "8M"];
+  // as Chrome writes it: BT.709 matrix, the range of the machine's canvas path, sRGB transfer when full
+  const tags = ["-color_range", range, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", range === "pc" ? "iec61966-2-1" : "bt709"];
+  const webm = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${W}x${H}`, "-framerate", "30", "-i", "pipe:0",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-vf", `loop=89:1:0,scale=out_range=${range}:out_color_matrix=bt709,format=yuv420p`, "-t", "3",
+    ...enc, ...tags, "-c:a", "libopus", "-ac", "2", "-f", codec === "libvpx" ? "webm" : "matroska", "pipe:1"], { input: rgb, maxBuffer: 64 * 1024 * 1024 });
+  const label = `${codec === "libvpx" ? "VP8" : "H.264"} ${range === "pc" ? "full" : "limited"} range`;
+  if (webm.status !== 0) { ok(false, `colour (${label}): test WebM generated — ${String(webm.stderr).slice(0, 200)}`); return; }
+  ok(webmColour(webm.stdout.subarray(0, 65536)).range === range, `colour (${label}): the relay reads the range from the WebM header`);
+  const RTMP = await freePort();
+  const file = path.join(os.tmpdir(), `relay-colour-${process.pid}-${RTMP}.flv`);
+  const sink = spawn("ffmpeg", ["-hide_banner", "-loglevel", "info", "-listen", "1", "-timeout", "20", "-i", `rtmp://127.0.0.1:${RTMP}/live2/c`, "-c", "copy", "-y", file], { stdio: ["ignore", "ignore", "pipe"] });
+  let log = ""; sink.stderr.on("data", (d) => { log += String(d); });
+  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ingest`);
+    ws.on("open", () => ws.send(JSON.stringify({ t: "hello", ticket: sealTicket({ u: `rtmp://127.0.0.1:${RTMP}/live2/c`, r: 50 + RTMP % 1000, e: Math.floor(Date.now() / 1000) + 600 }, SECRET), mime: "video/webm" })));
+    ws.on("message", (d) => {
+      if (JSON.parse(String(d)).t !== "ready") return;
+      const buf = webm.stdout; let i = 0;
+      const step = () => { if (i >= buf.length) { setTimeout(() => ws.close(1000, "end"), 500); return; } ws.send(buf.subarray(i, i + 65536)); i += 65536; setTimeout(step, 15); };
+      step();
+    });
+    ws.on("close", resolve); ws.on("error", resolve);
+  });
+  await new Promise((r) => { const t = setTimeout(r, 15000); sink.on("exit", () => { clearTimeout(t); r(); }); });
+  ok(/Video: h264 \(High\), yuv420p\(tv, bt709[,)]/.test(log), `colour (${label}): YouTube gets H.264 tagged BT.709 limited range`);
+  // decode as any player does with that tag: BT.709, limited range
+  const dec = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-vf", "select=eq(n\\,45),scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "pipe:1"], { maxBuffer: 16 * 1024 * 1024 });
+  try { rmSync(file, { force: true }); } catch { /* fine */ }
+  if (dec.stdout.length !== W * H * 3) { ok(false, `colour (${label}): a frame decoded`); return; }
+  let worst = 0, at = "";
+  pal.forEach((h, i) => {
+    const [cx, cy] = centre(i), want = [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16));
+    const sum = [0, 0, 0]; let n = 0;
+    for (let y = cy - 60; y < cy + 60; y += 4) for (let x = cx - 60; x < cx + 60; x += 4) { for (let k = 0; k < 3; k++) sum[k] += dec.stdout[(y * W + x) * 3 + k]; n++; }
+    const d = Math.max(...sum.map((v, k) => Math.abs(v / n - want[k])));
+    if (d > worst) { worst = d; at = `#${h} → rgb(${sum.map((v) => Math.round(v / n)).join(",")})`; }
+  });
+  ok(worst <= 4, `colour (${label}): every brand colour within 4 levels on air (worst ${worst.toFixed(1)}: ${at})`);
 }
 
 function freePort() {

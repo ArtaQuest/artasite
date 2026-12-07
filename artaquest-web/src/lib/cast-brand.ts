@@ -28,8 +28,38 @@ export const C = {
 export const DISPLAY = 'Montserrat, "Helvetica Neue", Arial, sans-serif';
 export const BODY = 'Inter, "Helvetica Neue", Arial, sans-serif';
 
-/** The site's canvas: the cosmos with the two faint brand glows index.css paints behind <body>. */
+/** The site's canvas: the cosmos with the two faint brand glows index.css paints behind <body>.
+ *  With the glows it is painted ONCE per size and then copied: the two full-frame radial gradients
+ *  were the single most expensive thing in a live frame (≈ 6 of 10.6 ms per 1080p frame on a
+ *  software-rendered canvas, measured in Chrome), and the background never changes. Same pixels. */
 export function cosmos(ctx: CanvasRenderingContext2D, w: number, h: number, glows = true): void {
+  const bg = glows ? cosmosLayer(w, h) : null;
+  if (bg) { ctx.drawImage(bg, 0, 0, w, h); return; }
+  paintCosmos(ctx, w, h, glows);
+}
+
+const cosmosCache = new Map<string, HTMLCanvasElement | OffscreenCanvas>();
+
+/** The painted cosmos (with glows) at w×h, cached (a few sizes at most: the frame, the thumbnail,
+ *  the banner). Null where no canvas can be made (then the caller paints directly). */
+export function cosmosLayer(w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null {
+  const key = `${w}x${h}`;
+  const hit = cosmosCache.get(key);
+  if (hit) return hit;
+  let c: HTMLCanvasElement | OffscreenCanvas | null = null;
+  try {
+    if (typeof OffscreenCanvas === "function") c = new OffscreenCanvas(w, h);
+    else if (typeof document !== "undefined") { const e = document.createElement("canvas"); e.width = w; e.height = h; c = e; }
+  } catch { c = null; }
+  const cx = c?.getContext("2d") as CanvasRenderingContext2D | null | undefined;
+  if (!c || !cx) return null;
+  paintCosmos(cx, w, h, true);
+  if (cosmosCache.size >= 4) cosmosCache.delete(cosmosCache.keys().next().value as string);
+  cosmosCache.set(key, c);
+  return c;
+}
+
+function paintCosmos(ctx: CanvasRenderingContext2D, w: number, h: number, glows: boolean): void {
   ctx.fillStyle = C.space1;
   ctx.fillRect(0, 0, w, h);
   if (!glows) return;

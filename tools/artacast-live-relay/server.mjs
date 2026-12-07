@@ -12,7 +12,7 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { openTicket, targetAllowed } from "./ticket.mjs";
-import { ffmpegArgs } from "./encode.mjs";
+import { ffmpegArgs, webmColour } from "./encode.mjs";
 import { selfTest } from "./selftest.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
@@ -56,6 +56,7 @@ wss.on("connection", (ws, req) => {
   const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
   let ff = null;
   let rid = 0;
+  let target = ""; // the ingest, once the ticket is accepted
   let bytes = 0, lastBytes = 0, lastAt = Date.now();
   let statsTimer = null;
   const say = (o) => { try { ws.send(JSON.stringify(o)); } catch { /* closed */ } };
@@ -71,7 +72,7 @@ wss.on("connection", (ws, req) => {
 
   ws.on("message", (data, isBinary) => {
     if (!isBinary) {
-      if (ff) return; // one hello per connection
+      if (ff || target) return; // one hello per connection
       let m;
       try { m = JSON.parse(String(data)); } catch { bail("Bad hello."); return; }
       if (m?.t === "selftest") {
@@ -102,14 +103,11 @@ wss.on("connection", (ws, req) => {
       if (!prev && sessions.size >= MAX_STREAMS) { bail("The relay is at capacity — try again in a minute."); return; }
       clearTimeout(hello);
       log(`request ${rid}: start from ${ip} → ${redact(tk.u)} (${String(m.mime || "").slice(0, 40)})`);
-      ff = spawn(FFMPEG, ffmpegArgs(tk.u), { stdio: ["pipe", "ignore", "pipe"] });
-      sessions.set(rid, { ws, ff, at: Date.now() });
-      ff.stderr.on("data", (d) => { const s = String(d).trim(); if (s) log(`request ${rid}: ffmpeg: ${redact(s).slice(0, 300)}`); });
-      ff.stdin.on("error", () => { /* ffmpeg went away; its exit says why */ });
-      ff.on("exit", (code, sig) => {
-        log(`request ${rid}: ffmpeg exited (${code ?? sig})`);
-        if (ws.readyState === ws.OPEN) bail(code === 0 ? "The stream ended." : "The relay lost the connection to YouTube.");
-      });
+      // ffmpeg starts on the FIRST chunk, not now: that chunk carries the WebM header, whose Colour
+      // element says the picture's range (encode.mjs webmColour) — the one thing ffmpeg's VP8
+      // decoder cannot tell. MediaRecorder sends it within 500 ms of "ready".
+      target = tk.u;
+      sessions.set(rid, { ws, ff: null, at: Date.now() });
       statsTimer = setInterval(() => {
         const now = Date.now();
         say({ t: "stats", kbps: ((bytes - lastBytes) * 8) / Math.max(1, now - lastAt), s: Math.round((now - (sessions.get(rid)?.at || now)) / 1000) });
@@ -118,7 +116,20 @@ wss.on("connection", (ws, req) => {
       say({ t: "ready" });
       return;
     }
-    if (!ff) { bail("Send the ticket first."); return; }
+    if (!target) { bail("Send the ticket first."); return; }
+    if (!ff) {
+      const colour = webmColour(data);
+      log(`request ${rid}: picture ${colour.range || "range unsaid"}${colour.matrix ? `, ${colour.matrix}` : ""} → BT.709 limited`);
+      ff = spawn(FFMPEG, ffmpegArgs(target, process.env, colour), { stdio: ["pipe", "ignore", "pipe"] });
+      const s = sessions.get(rid); if (s?.ws === ws) s.ff = ff;
+      const mine = ff;
+      ff.stderr.on("data", (d) => { const t = String(d).trim(); if (t) log(`request ${rid}: ffmpeg: ${redact(t).slice(0, 300)}`); });
+      ff.stdin.on("error", () => { /* ffmpeg went away; its exit says why */ });
+      ff.on("exit", (code, sig) => {
+        log(`request ${rid}: ffmpeg exited (${code ?? sig})`);
+        if (ff === mine && ws.readyState === ws.OPEN) bail(code === 0 ? "The stream ended." : "The relay lost the connection to YouTube.");
+      });
+    }
     bytes += data.length;
     if (!ff.stdin.write(data)) {
       // ffmpeg is behind; let the socket's own buffering absorb a moment of it.
