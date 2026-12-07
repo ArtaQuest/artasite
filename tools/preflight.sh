@@ -272,6 +272,17 @@ if [ -f wp-content/plugins/aquest/tools/test-arta.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-arta.php failed"; mark; fi
 else skip "test-arta.php missing"; fi
 
+# ArtaCast Live: the YouTube broadcast lifecycle (against a scripted YouTube), the relay ticket,
+# and the audience room's one-vote-per-member, ranking and moderation — real CastLive/CastQA/Data
+# over SQLite. Exit 2 = the runner lacks pdo_sqlite/mbstring/openssl: a skip, never a pass.
+step "ArtaCast Live — YouTube broadcast, relay ticket, audience Q&A"
+if [ -f wp-content/plugins/aquest/tools/test-cast-live.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-live.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-cast-live.php failed"; mark; fi
+else skip "test-cast-live.php missing"; fi
+
 # Secret names were simplified (Vault::ALIASES): old names must keep resolving, the vault migration
 # must move ciphertext without touching a value, and the audit log must never see one.
 step "Secret names — aliases, migration, rotation tiers"
