@@ -126,3 +126,70 @@ going live and ending ~50–100; the default daily quota is 10,000.
 **What the host needs**: a laptop with hardware H.264 (any Mac since 2015, most Windows laptops),
 Chrome or Edge, and **≥ 20 Mbit/s upload** (≈6 Mbit/s for the call + 8 for the stream + margin) —
 wired or strong Wi-Fi. The relay needs **4 dedicated vCPUs per concurrent stream**.
+
+## Where the relay runs (production)
+
+| | |
+|---|---|
+| Host | Azure VM `artacast-relay`, resource group `rg-artacast-relay`, **Spain Central** (subscription "Azure for Students") |
+| Size | `Standard_D4s_v4` — 4 vCPU (2 cores, Xeon Platinum 8272CL), 16 GB, Ubuntu 24.04 LTS, 30 GB Standard SSD |
+| Address | static IP with DNS label: **`artacast-live.spaincentral.cloudapp.azure.com`** (no WordPress.com DNS change) |
+| Vault | `CAST_LIVE_RELAY_URL` = `wss://artacast-live.spaincentral.cloudapp.azure.com/ingest` |
+| On the VM | `/opt/artacast-relay`: Docker Compose — the relay (this repo's `tools/artacast-live-relay`) + Caddy (Let's Encrypt TLS), both `restart: always`; `relay.env` (mode 600) holds the secret, `X264_PRESET=veryfast`, `MAX_STREAMS=1` |
+| Firewall | NSG `artacast-relay-nsg`: 80/443 from anywhere; 22 from one admin IP only. Management goes through `az vm run-command`, no SSH needed |
+
+Why these: the student subscription allows only germanywestcentral, francecentral, swedencentral,
+switzerlandnorth and spaincentral, with 6 regional vCPUs; of the non-burstable 4-vCPU sizes, only
+the D/E v4 family in Spain Central is offered to it (no F-series, no v5). Burstable B-series would
+run out of CPU credits in a long encode.
+
+Measured on this VM (1080p30 camera-like test video, the production encode settings):
+
+| Input from the browser | `veryfast` | `faster` | `medium` |
+|---|---|---|---|
+| H.264 (what Chrome/Edge send first) | 0.53× real time | 0.74× | — |
+| VP8 (fallback) | 0.81× | 1.12× ✗ | 1.74× ✗ |
+
+So the relay runs **`veryfast`**: it keeps up whichever codec the browser picks. The output is
+still 10 Mbit/s CBR 1080p30 — at that bitrate a talking-heads picture loses little to the faster
+preset. A 20-second end-to-end run on the VM (H.264 in, paced in real time) delivered 600/600
+frames to a stand-in RTMP server at 1.0×, with the stream key absent from the log.
+
+### Cost (Azure retail prices API, Spain Central, USD)
+
+| Item | Price | Billed |
+|---|---|---|
+| VM `Standard_D4s_v4` (Linux) | **$0.214 / hour** | only while running — **≈ $156 / month if left on** |
+| Standard static public IP | $0.005 / hour (≈ $3.65 / month) | always, even when the VM is deallocated |
+| OS disk, Standard SSD E4 (32 GB) | $2.40 / month | always |
+| Outbound data (to YouTube) | first 100 GB / month free, then $0.087 / GB | ≈ 4.6 GB per streamed hour |
+
+One episode (VM on ~2 hours: warm-up, a 90-minute interview, wrap-up) ≈ **$0.45**. Stopped
+(deallocated) between episodes it costs ≈ **$6 / month**. Left running, it would use up a $100
+student credit in about 19 days, so **deallocate it after every episode**.
+
+### Start and stop
+
+```bash
+# ~5 minutes before the interview (Docker brings the relay and Caddy back by itself):
+az vm start -g rg-artacast-relay -n artacast-relay
+curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz   # {"ok":true,...}
+
+# after the episode (deallocate — "stop" alone keeps billing the VM):
+az vm deallocate -g rg-artacast-relay -n artacast-relay
+
+# state:
+az vm get-instance-view -g rg-artacast-relay -n artacast-relay --query "instanceView.statuses[1].displayStatus" -o tsv
+```
+
+There is deliberately no scheduled auto-shutdown: it could end a live interview mid-sentence. If
+the relay is off when the host presses **Go live**, the room says the relay did not answer; start
+it and press again.
+
+### Updating the relay
+
+```bash
+git archive main tools/artacast-live-relay | gzip | base64 -w0 > /tmp/r.b64   # then, on the VM:
+az vm run-command invoke -g rg-artacast-relay -n artacast-relay --command-id RunShellScript --scripts \
+  "cd /opt/artacast-relay && echo '$(cat /tmp/r.b64)' | base64 -d | tar -xz && rm -rf relay && mv tools/artacast-live-relay relay && rm -rf tools && docker compose up -d --build"
+```
