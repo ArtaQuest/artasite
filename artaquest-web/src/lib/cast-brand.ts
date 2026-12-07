@@ -29,9 +29,10 @@ export const DISPLAY = 'Montserrat, "Helvetica Neue", Arial, sans-serif';
 export const BODY = 'Inter, "Helvetica Neue", Arial, sans-serif';
 
 /** The site's canvas: the cosmos with the two faint brand glows index.css paints behind <body>. */
-export function cosmos(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+export function cosmos(ctx: CanvasRenderingContext2D, w: number, h: number, glows = true): void {
   ctx.fillStyle = C.space1;
   ctx.fillRect(0, 0, w, h);
+  if (!glows) return;
   const glow = (cx: number, cy: number, r: number, rgb: string, a: number) => {
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
     g.addColorStop(0, `rgba(${rgb},${a})`);
@@ -54,27 +55,29 @@ export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w
 }
 
 /** "ArtaCast" the way the lockup sets "ArtaQuest": Arta in yang, the rest in yin, Montserrat 800.
- *  Returns the width drawn. `align` is where `x` sits. */
-export function wordmark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, align: "left" | "center" | "right" = "left"): number {
+ *  Returns the width drawn. `align` is where `x` sits. `tracking` is letter-spacing in em (the
+ *  banner sets -0.02), `kern` pulls "Cast" towards "Arta" by that many em (the banner: 0.015, the
+ *  a–C pair). Both default to 0, so the live frame's wordmark is unchanged. */
+export function wordmark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, align: "left" | "center" | "right" = "left", tracking = 0, kern = 0): number {
   ctx.save();
   ctx.font = `800 ${size}px ${DISPLAY}`;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
+  (ctx as unknown as { letterSpacing: string }).letterSpacing = `${(tracking * size).toFixed(2)}px`;
   const wa = ctx.measureText("Arta").width, wc = ctx.measureText("Cast").width;
-  const w = wa + wc;
+  const w = wa + wc - kern * size;
   const x0 = align === "left" ? x : align === "center" ? x - w / 2 : x - w;
   ctx.fillStyle = C.yang; ctx.fillText("Arta", x0, y);
-  ctx.fillStyle = C.yin; ctx.fillText("Cast", x0 + wa, y);
+  ctx.fillStyle = C.yin; ctx.fillText("Cast", x0 + wa - kern * size, y);
   ctx.restore();
   return w;
 }
 
-/** The honour as an award. "solid" (the live lower-third): a Rare-purple pill, white bold text and
- *  a white star — white on #A642FF is ~4.3:1, above the 3:1 floor for bold text ≥ 22 px, and solid
- *  so it holds over a moving picture. "outline" (the thumbnail): a space-3 pill with a 2 px Yang
- *  border, white text, and purple only on the star — purple stays the rare accent. Returns the
- *  width; `y` is the pill's top. */
-export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number, style: "solid" | "outline" = "solid"): number {
+/** The honour as an award, on the live lower-third: a tinted pill — Rare purple at 18% over the
+ *  plate with a 1 px Rare border, white bold text, and purple ONLY on the star. The text sits on
+ *  a near-black tint, so it reads at 11:1+ (a solid #A642FF pill with white text was 4.35:1, under
+ *  AA, and pulled the eye off the guest's face). Returns the width; `y` is the pill's top. */
+export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number): number {
   const t = label.trim().toUpperCase();
   if (!t) return 0;
   ctx.save();
@@ -82,19 +85,34 @@ export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: numb
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const w = pillWidth(ctx, t, size), h = size * 1.75, padX = size * 0.7;
-  if (style === "outline") {
-    ctx.fillStyle = C.space3;
-    roundRect(ctx, x + 1, y + 1, w - 2, h - 2, h / 2 - 1); ctx.fill();
-    ctx.strokeStyle = C.yang; ctx.lineWidth = 2; ctx.stroke();
-  } else {
-    ctx.fillStyle = C.rare;
-    roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
-  }
-  star(ctx, x + padX + size * 0.3, y + h / 2, size * (style === "outline" ? 0.42 : 0.36), style === "outline" ? C.rare : "#FFFFFF");
+  ctx.fillStyle = "rgba(166,66,255,0.18)";
+  roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
+  ctx.strokeStyle = C.rare; ctx.lineWidth = 1;
+  roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, h / 2 - 0.5); ctx.stroke();
+  star(ctx, x + padX + size * 0.3, y + h / 2, size * 0.36, C.rare);
   ctx.fillStyle = "#FFFFFF";
   ctx.fillText(t, x + padX + size * 0.9, y + h / 2 + size * 0.04);
   ctx.restore();
   return w;
+}
+
+/** The honour on the thumbnail: a FILLED Yang badge with space-1 bold text — two words at most —
+ *  that holds at 168×94, where the old outline pill was a grey blur. `y` is the badge's top;
+ *  returns its width and height. */
+export function honourBadge(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number): { w: number; h: number } {
+  const t = label.trim().toUpperCase().split(/\s+/).slice(0, 2).join(" ");
+  if (!t) return { w: 0, h: 0 };
+  ctx.save();
+  ctx.font = `800 ${size}px ${DISPLAY}`;
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  const w = ctx.measureText(t).width + size * 0.9 * 2, h = size * 1.5;
+  ctx.fillStyle = C.yang;
+  roundRect(ctx, x, y, w, h, 10); ctx.fill();
+  ctx.fillStyle = C.space1;
+  ctx.fillText(t, x + size * 0.9, y + h / 2 + size * 0.36);
+  ctx.restore();
+  return { w, h };
 }
 
 /** The width honourPill() will draw for `label` at `size` (measured in Montserrat 800). */
@@ -162,8 +180,9 @@ export function wrapN(ctx: CanvasRenderingContext2D, text: string, max: number, 
  *  Heavy on purpose — the ring stroke is 0.27 R so the mark still reads as a ring at 36 px. */
 export const MARK = { ring: 0.68, stroke: 0.27, core: 0.34, star: 0.3, starAt: -Math.PI / 4, starPad: 0.1 } as const;
 
-/** Draw the orbit mark centred at (cx, cy), `d` px across (ring, core and star all fit in d×d). */
-export function orbitMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, d: number): void {
+/** Draw the orbit mark centred at (cx, cy), `d` px across (ring, core and star all fit in d×d).
+ *  `starNudge` moves the star by that many px (the avatar's optical correction; default none). */
+export function orbitMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, d: number, starNudge: readonly [number, number] = [0, 0]): void {
   const R = d / 2, M = MARK;
   const r = M.ring * R, sw = M.stroke * R, sr = M.star * R;
   // the star centre is pushed out along the gap so its tips reach the mark's edge, not past it
@@ -177,7 +196,7 @@ export function orbitMark(ctx: CanvasRenderingContext2D, cx: number, cy: number,
   ctx.fillStyle = C.yang;
   ctx.beginPath(); ctx.arc(cx, cy, M.core * R, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  star(ctx, cx + sd * Math.cos(M.starAt), cy + sd * Math.sin(M.starAt), sr, C.rare);
+  star(ctx, cx + sd * Math.cos(M.starAt) + starNudge[0], cy + sd * Math.sin(M.starAt) + starNudge[1], sr, C.rare);
 }
 
 // ── motion, held to the ceiling ─────────────────────────────────────────────────────────────────

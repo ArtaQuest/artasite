@@ -110,7 +110,8 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
   const academic = isAcademicSpec(spec);
   /** The audience question on air now — read by the draw loop each frame. */
   const onAir = useRef("");
-  const setOnAir = useCallback((t: string) => { onAir.current = t; }, []);
+  const onAirBy = useRef("");
+  const setOnAir = useCallback((t: string, by = "") => { onAir.current = t; onAirBy.current = by; }, []);
   const rows = useMemo(() => episodeRows(spec), [spec]);
   const type = useMemo(() => pickRecordingType(), []);
 
@@ -207,7 +208,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
     // the motion ceiling (cast-brand motionBudget) is spent per frame, never per sub-step.
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const cue = academic ? new CuePulse(reduced) : null;
-    const rev = { names: state.current.names ? 1 : 0, q: 0, lastQ: "", at: 0 };
+    const rev = { names: state.current.names ? 1 : 0, q: 0, lastQ: "", lastBy: "", at: 0 };
     const tick = () => {
       if (stop) return;
       // Ease each rail towards its chapter: about 400 ms from press to rest, frame-rate independent.
@@ -230,11 +231,12 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
         rev.at = now2;
         const q = onAir.current.trim();
         // a new question replaces the old one under the plate: out, then in
-        if (q !== rev.lastQ && rev.q > 0 && rev.lastQ) { rev.q = revealStep(rev.q, 0, fdt); if (rev.q === 0) rev.lastQ = q; }
-        else { rev.lastQ = q; rev.q = revealStep(rev.q, q ? 1 : 0, fdt); }
+        if (q !== rev.lastQ && rev.q > 0 && rev.lastQ) { rev.q = revealStep(rev.q, 0, fdt); if (rev.q === 0) { rev.lastQ = q; rev.lastBy = onAirBy.current; } }
+        else { rev.lastQ = q; rev.lastBy = onAirBy.current; rev.q = revealStep(rev.q, q ? 1 : 0, fdt); }
         rev.names = revealStep(rev.names, state.current.names ? 1 : 0, fdt);
         const pulse = cue.step(fdt, segmentCue(rev.lastQ, spec.guest?.topic || ""));
         input.question = rev.lastQ;
+        input.askedBy = rev.lastBy;
         input.questionK = rev.q;
         input.namesK = rev.names;
         input.pulse = pulse;

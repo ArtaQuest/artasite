@@ -59,25 +59,33 @@ const jobs = [
   ["artacast-thumbnail-template-1280x720.png", 1280, 720, "AC.thumbnail(ctx, AC.TEMPLATE, null)"],
   ["artacast-thumbnail-sample-1280x720.png", 1280, 720, "AC.thumbnail(ctx, AC.SAMPLE, window.G)"],
   ["artacast-frame-sample-topic-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, '', 1.3)"],
-  ["artacast-frame-sample-question-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, 'What did you change in your first year that made the biggest difference to your GPA?', 1.3)"],
+  ["artacast-frame-sample-question-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, 'What did you change in your first year that made the biggest difference to your GPA?', 1.3, 'Mehmet Yılmaz')"],
 ];
 const only = arg("--only", "");
 for (const [name, w, h, call] of jobs) {
   if (only && !name.includes(only)) continue;
-  const [b64, purple, metrics] = await evaluate(`(()=>{ const c = document.createElement("canvas"); c.width=${w}; c.height=${h}; const ctx = c.getContext("2d"); const metrics = (${call}) || null;
+  const [b64, purple, metrics, zone] = await evaluate(`(()=>{ const c = document.createElement("canvas"); c.width=${w}; c.height=${h}; const ctx = c.getContext("2d"); const metrics = (${call}) || null;
     // Rare purple's budget (Orbit v2: <= 5% of a surface): count pixels whose hue is the rare one
     const d = ctx.getImageData(0, 0, c.width, c.height).data; let p = 0;
     for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i+1], b = d[i+2]; if (b > 140 && r > 90 && g < r - 40 && g < b - 80 && r < b) p++; }
-    return [c.toDataURL("image/png").split(",")[1], p / (c.width * c.height), metrics]; })()`);
+    // YouTube's duration badge covers the thumbnail's bottom-right: that zone (x > 1040, y > 600) must be bare ground
+    let zone = 0;
+    if (${JSON.stringify(name.includes("thumbnail"))}) { const z = ctx.getImageData(1040, 600, 240, 120).data; for (let i = 0; i < z.length; i += 4) zone = Math.max(zone, z[i], z[i+1], z[i+2]); }
+    return [c.toDataURL("image/png").split(",")[1], p / (c.width * c.height), metrics, zone]; })()`);
   writeFileSync(join(out, name), Buffer.from(b64, "base64"));
   const pct = (purple * 100).toFixed(2);
   if (purple > 0.05 && !name.includes("check") && !name.includes("safe")) { console.error(`  ✗ ${name}: Rare purple covers ${pct}% (> 5%)`); process.exitCode = 1; }
   else console.log(`  ✓ ${name}  (purple ${pct}%)`);
-  // The banner reports its own layout: the lockup centred in the safe area, and its two lines
-  // big enough to read on a 375 px phone.
+  if (name.includes("thumbnail")) {
+    const ok = zone <= 40;
+    console.log(`    ${ok ? "✓" : "✗"} thumbnail: the duration-badge corner (x>1040, y>600) is bare ground (brightest channel ${zone} ≤ 40)`);
+    if (!ok) process.exitCode = 1;
+  }
+  // The banner reports its own layout: the lockup centred in the safe area, the subtitle big
+  // enough to read on a 375 px phone, the arcs confined to the desktop wings.
   if (metrics && "markGap" in metrics) {
-    const m = metrics, ok = m.inSafe && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.urlPx >= 9.5 && m.taglinePx >= 12.5;
-    console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px in the safe area; on a 375 px phone the tagline is ${m.taglinePx.toFixed(1)} px, the address ${m.urlPx.toFixed(1)} px`);
+    const m = metrics, ok = m.inSafe && m.arcsInWings && m.markGap === 48 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 11.5;
+    console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px in the safe area; on a 375 px phone the subtitle is ${m.subtitlePx.toFixed(1)} px; arcs in the wings: ${m.arcsInWings}`);
     if (!ok) process.exitCode = 1;
   }
 }

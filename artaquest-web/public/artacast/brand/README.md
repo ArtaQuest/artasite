@@ -12,10 +12,10 @@ Everything is drawn by `scripts/artacast-brand/render.ts` with the SAME code the
 
 | File | Use |
 |---|---|
-| `artacast-banner-2560x1440.png` | YouTube channel banner. The whole lockup (mark, wordmark, two lines) sits inside the 1546×423 safe area |
-| `artacast-banner-2560x1440-safe-area.png` | The same with the safe area (red) and the tablet area (yellow) marked — a check, not for upload |
-| `artacast-avatar-3000.png` / `-800.png` | Square podcast cover; YouTube profile picture — the orbit mark, inside the inscribed circle |
-| `artacast-thumbnail-template-1280x720.png` | The episode thumbnail with its four slots: guest name, department, honour, topic |
+| `artacast-banner-2560x1440.png` | YouTube channel banner. The whole lockup (260 px mark, wordmark, subtitle; no URL) sits inside the 1546×423 safe area; orbit arcs fill the desktop wings |
+| `artacast-banner-2560x1440-safe-area.png` | The same with YouTube's crops marked: desktop y = 508 / 932 (yellow), tablet x = 352 / 2208 (cyan), mobile + all 1546×423 (red) — a check, not for upload |
+| `artacast-avatar-3000.png` / `-800.png` | Square podcast cover; YouTube profile picture — the orbit mark at 71% on space-2, inside the inscribed circle |
+| `artacast-thumbnail-template-1280x720.png` | The episode thumbnail with its slots: honour badge, topic (the last clause in Yang), guest name · department; the portrait is a colour photo per episode |
 | `artacast-thumbnail-sample-1280x720.png`, `artacast-frame-sample-*.png` | Placeholder renders of the thumbnail and the live 1920×1080 frame |
 
 The thumbnail the host's browser makes at Stop is the same drawing (`drawThumbnail`), filled in.
