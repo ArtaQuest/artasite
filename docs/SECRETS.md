@@ -54,8 +54,13 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `CALLS_TURN_URLS` | Calls | none | — | optional | `AQ_TURN_URLS` |
 | `CALLS_TURN_USER` | Calls | none | — | optional | `AQ_TURN_USER` |
 | `CALLS_TURN_PASSWORD` | Calls | standard | annual | optional | `AQ_TURN_PASS` |
+| `CAST_LIVE_RELAY_URL` | Calls | none | — | optional | — |
+| `CAST_LIVE_RELAY_SECRET` | Calls | standard | annual | optional | — |
 | `GOOGLE_SIGNIN_CLIENT_ID` | Google | none | — | required | `GOOGLE_OAUTH_CLIENT_ID` |
 | `YOUTUBE_SERVICE_ACCOUNT_JSON` | Google | standard | annual | or `YOUTUBE_API_KEY` | `YOUTUBE_SA_JSON` |
+| `YOUTUBE_LIVE_CLIENT_ID` | Google | none | — | optional | — |
+| `YOUTUBE_LIVE_CLIENT_SECRET` | Google | standard | annual | optional | — |
+| `YOUTUBE_LIVE_REFRESH_TOKEN` | Google | standard | annual | optional | — |
 | `YOUTUBE_API_KEY` | Google | low | annual | or `YOUTUBE_SERVICE_ACCOUNT_JSON` | — |
 | `KAGGLE_TOKEN` | Integrations | low | annual | optional | — |
 | `KAGGLE_API_KEY` | Integrations | standard | annual | optional | `KAGGLE_KEY` |
@@ -320,6 +325,24 @@ Relay for room video calls when a direct connection fails. A Cloudflare TURN key
 - **If missing:** As above.
 - **Old name (still works):** `AQ_TURN_PASS`
 
+### `CAST_LIVE_RELAY_URL`
+
+- **Purpose:** ArtaCast live relay address (wss://…) — the host's browser streams the composed interview here and the relay forwards it to YouTube.
+- **Used by:** CastLive.php · POST /aq/v1/artacast/live/start
+- **Get / rotate:** Where tools/artacast-live-relay is deployed (see its README), behind TLS.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** "Go live" falls back to OBS (operators only); the YouTube broadcast is still created.
+
+### `CAST_LIVE_RELAY_SECRET`
+
+- **Purpose:** Shared secret (32+ characters) sealing the one-time stream tickets the relay accepts — the same value is set on the relay.
+- **Used by:** CastLive.php · POST /aq/v1/artacast/live/start
+- **Get / rotate:** Generate: openssl rand -base64 48. Set it here and as CAST_LIVE_RELAY_SECRET on the relay.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** As CAST_LIVE_RELAY_URL.
+
 ## Google
 
 Google sign-in and YouTube.
@@ -343,6 +366,33 @@ Google sign-in and YouTube.
 - **Need:** this or `YOUTUBE_API_KEY`
 - **If missing:** Falls back to YOUTUBE_API_KEY; with neither, YouTube features answer "no_key".
 - **Old name (still works):** `YOUTUBE_SA_JSON`
+
+### `YOUTUBE_LIVE_CLIENT_ID`
+
+- **Purpose:** OAuth client ID (Web) for ArtaCast Live — the app that acts on the ArtaFather YouTube channel.
+- **Used by:** CastLive.php · wp-admin → AQ Security → ArtaCast Live
+- **Get / rotate:** console.cloud.google.com → APIs & Services → Credentials → OAuth 2.0 Client IDs (Web), with YouTube Data API v3 enabled; redirect URI as shown on the ArtaCast Live page.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** ArtaCast bookings create no YouTube broadcast; "Connect YouTube" is disabled.
+
+### `YOUTUBE_LIVE_CLIENT_SECRET`
+
+- **Purpose:** OAuth client secret for YOUTUBE_LIVE_CLIENT_ID.
+- **Used by:** CastLive.php
+- **Get / rotate:** Same OAuth client (see YOUTUBE_LIVE_CLIENT_ID) → Client secrets → Add secret; then delete the old one.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** As YOUTUBE_LIVE_CLIENT_ID.
+
+### `YOUTUBE_LIVE_REFRESH_TOKEN`
+
+- **Purpose:** Refresh token for the ArtaFather channel (scope youtube) — written by "Connect YouTube", never typed by hand.
+- **Used by:** CastLive.php · booking, Go live / End live, the 5-minute tick
+- **Get / rotate:** wp-admin → AQ Security → ArtaCast Live → Connect YouTube, signed in as the channel owner. Revoke at myaccount.google.com → Security → Third-party access.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** New ArtaCast bookings get no broadcast; the host sees "YouTube is not connected".
 
 ### `YOUTUBE_API_KEY`
 
