@@ -248,30 +248,42 @@ export function episodeRows(spec: EpisodeSpec): { a: CastRow[]; b: CastRow[]; to
 
 
 /** The academic frame's geometry, exported for the test and the channel-art renderer (Orbit v2,
- *  round 6). Header band y 36–84; two 16:9 windows 900×506 with 48 px outer margins and a 24 px
- *  gutter at y 156–662; ONE 176 px card at y 710–886 — 74 px above y=960, so YouTube's player
- *  controls (the bottom 120 px) never cover it. */
+ *  final pass). A 96 px header (content centred on y=48); two 904×580 camera windows on 44 px
+ *  outer margins with a 24 px gutter at y 112–692 (a 16:9 feed is cover-cropped about 12% off its
+ *  sides — faces are central); ONE 200 px card at y 716–916, 44 px above y=960 where YouTube's
+ *  player controls (the bottom 120 px) begin. */
 export const ACADEMIC = {
   /** header band, its baseline, then the two windows */
-  band: { y0: 36, y1: 84 }, head: 78, top: 156, win: { w: 900, h: 506, xa: 48, xb: 972 },
-  /** the card under the windows: 176 tall, fixed, space-2 with a 1 px space-3 border */
-  plate: { x: 48, y: 710, w: FRAME_W - 96, h: 176 },
-  /** the card's text column: 5 px bar + 32 px padding */
-  text: 48 + 5 + 32, pad: 32, limit: 960,
-  /** the card's left accent bar: Yang for today's topic, Yin for an audience question. The segment
-   *  cue widens it by `pulse` px at its peak, once (CuePulse) — never a glow behind the text. */
-  accent: { w: 5, pulse: 6, topic: C.yang, question: C.yin },
+  band: { y0: 0, y1: 96 }, head: 66, top: 112, win: { w: 904, h: 580, xa: 44, xb: 972 },
+  /** the card under the windows: 200 tall, fixed, space-2 with a 1 px space-3 border */
+  plate: { x: 44, y: 716, w: FRAME_W - 88, h: 200 },
+  /** the card's text column: the accent bar sits 12 px in, 4 px wide; the text starts 48 px in */
+  text: 44 + 48, pad: 32, limit: 960,
+  /** the card's accent bar: an inset rounded pill (4 px wide, radius 999, 12 px from the left and
+   *  16 px from the top and bottom, so the card's corner radius never pinches it) — Yang for
+   *  today's topic, Yin for an audience question. The segment cue widens it by `pulse` px at its
+   *  peak, once (CuePulse) — never a glow behind the text. */
+  accent: { w: 4, pulse: 6, inX: 12, inY: 16, topic: C.yang, question: C.yin },
   /** the card's type: the label, the topic headline, the question (Montserrat Bold 46, ≤ 2 lines
    *  within 1580 px), and the asker */
-  type: { label: 24, topic: [52, 48], topic2: [44, 40, 36], question: 46, questionMax: 1580, asker: 22, askerInk: "#A1A1AA" },
+  type: { label: 24, topic: [52, 48], topic2: [44, 40, 36], question: 46, questionMax: 1580, asker: 22, askerInk: "#B8B8C2", icon: 28 },
   /** the orbit mark beside the wordmark in the top bar */
   mark: { d: 48 },
-  /** the lower-third pill, inside its window: padding top/right/bottom/left 18/32/18/24, a 12 px
-   *  backdrop blur, a 12% white hairline */
-  pill: { r: 10, inset: 20, padT: 18, padR: 32, padB: 18, padL: 24, bar: 4, name: 34, role: 26, honour: 18, blur: 12, fill: "rgba(13,13,15,0.74)", edge: "rgba(255,255,255,0.12)", roleInk: "#D4D4D8", guest: C.yang, host: C.yin },
-  /** the header: the URL (24 px Inter Medium) and the university (26 px Inter Regular) */
-  urlInk: "#A1A1AA", uniInk: "#B4B4BC",
+  /** the lower-third pill, inside its window: it hugs its content (24 px right padding), is about
+   *  88 px tall, and sits 16 px from the window's bottom-left. Its accent bar is an inset rounded
+   *  pill like the card's. A 12 px backdrop blur and a 12% white hairline. */
+  pill: { r: 10, inset: 16, padT: 10, padR: 24, padB: 10, padL: 28, bar: { w: 4, inX: 12, inY: 16 }, name: 32, role: 24, honour: 18, blur: 12, fill: "rgba(13,13,15,0.74)", edge: "rgba(255,255,255,0.12)", roleInk: "#D4D4D8", guest: C.yang, host: C.yin },
+  /** the header: the URL and the show's line, both #B8B8C2 */
+  urlInk: "#B8B8C2", uniInk: "#B8B8C2",
 } as const;
+
+/** The header's show line. The university is the guest's own, and ArtaCast is not Bilkent's: the
+ *  line names the pool the guests come from — "Bilkent Honor & High Honor" — and never "Bilkent
+ *  University" alone, which would read as an official affiliation. '' with no university. */
+export function showLine(g: EpisodeSpec["guest"]): string {
+  const uni = (g?.university || "").replace(/ University$/i, "").trim();
+  return uni ? `${uni} Honor & High Honor` : "";
+}
 
 /** The card's segment key: the question on air, else today's topic. A change of it is a new
  *  segment, so the accent bar pulses once (CuePulse) — it never loops. */
@@ -299,11 +311,12 @@ function blurBehind(ctx: CanvasRenderingContext2D, src: CanvasImageSource | null
   ctx.restore();
 }
 
-/** The academic lower-third: ONE rounded pill per speaker (r 10, near-black 74% over a 12 px blur
- *  of the picture, a 1 px 12% white hairline) inset 20 px from its window's bottom-left, a 4 px
- *  bar down its left edge — Yang for the guest, Yin for the host — the name in Montserrat Bold 34
- *  over the role in Inter Medium 26, which carries the honour as a tinted pill (18 px text)
- *  beside the department. Padding 18/32/18/24. `k` (0..1) slides it up 24 px and fades it in. */
+/** The academic lower-third: ONE rounded pill per speaker that hugs its content (r 10, near-black 74%
+ *  over a 12 px blur of the picture, a 1 px 12% white hairline, 24 px right padding, about 88 px
+ *  tall) 16 px from its window's bottom-left, with an inset rounded accent bar — Yang for the guest,
+ *  Yin for the host — the name in Montserrat Bold 32 over the role in Inter Medium 24, which
+ *  carries the honour as a tinted pill (18 px text) beside the department. `k` (0..1) slides it up
+ *  24 px and fades it in. */
 function academicLowerThird(ctx: CanvasRenderingContext2D, src: CanvasImageSource | null, name: string, sub: string, honour: string, bar: string, wx: number, wy: number, ww: number, wh: number, k: number) {
   name = (name || "").trim();
   if (!name || k <= 0) return;
@@ -311,40 +324,39 @@ function academicLowerThird(ctx: CanvasRenderingContext2D, src: CanvasImageSourc
   ctx.save();
   ctx.globalAlpha = k;
   const dy = (1 - k) * 24;
-  const MAX = ww - 2 * P.inset - P.bar - P.padL - P.padR;
+  const MAX = ww - 2 * P.inset - P.padL - P.padR;
   ctx.font = `700 ${P.name}px ${DISPLAY}`;
-  let size: number = P.name, lh = 40;
+  let size: number = P.name, lh = 36;
   let lines = [name];
-  if (ctx.measureText(name).width > MAX) { size = 30; lh = 36; ctx.font = `700 30px ${DISPLAY}`; lines = wrapN(ctx, name, MAX, 2); }
+  if (ctx.measureText(name).width > MAX) { size = 28; lh = 32; ctx.font = `700 28px ${DISPLAY}`; lines = wrapN(ctx, name, MAX, 2); }
   const nameW = Math.max(...lines.map((l) => ctx.measureText(l).width));
   sub = (sub || "").trim();
-  const PILL = P.honour, pillH = PILL * 1.85;
+  const PILL = P.honour, pillH = PILL * 1.6;
   const pillW = honour ? pillWidth(ctx, honour, PILL) : 0;
   ctx.font = `500 ${P.role}px ${BODY}`;
   const subMax = Math.max(0, MAX - (pillW ? pillW + 16 : 0));
   const subW = sub ? Math.min(ctx.measureText(sub).width, subMax) : 0;
-  const roleH = sub || honour ? 34 : 0;
-  const contentH = lines.length * lh + (roleH ? 4 + roleH : 0);
+  const roleH = sub || honour ? 30 : 0;
+  const contentH = lines.length * lh + (roleH ? 2 + roleH : 0);
   const contentW = Math.max(nameW, subW + (sub && honour ? 16 : 0) + pillW);
-  const boxH = P.padT + contentH + P.padB, boxW = P.bar + P.padL + contentW + P.padR;
+  const boxH = P.padT + contentH + P.padB, boxW = P.padL + contentW + P.padR;
   const x = wx + P.inset, y = wy + wh - P.inset - boxH + dy;
   blurBehind(ctx, src, wx, wy, ww, wh, x, y, boxW, boxH, P.r);
   ctx.fillStyle = P.fill;
   roundRect(ctx, x, y, boxW, boxH, P.r); ctx.fill();
-  ctx.save();
-  roundRect(ctx, x, y, boxW, boxH, P.r); ctx.clip();
-  ctx.fillStyle = bar; ctx.fillRect(x, y, P.bar, boxH);
-  ctx.restore();
   ctx.strokeStyle = P.edge; ctx.lineWidth = 1;
   roundRect(ctx, x + 0.5, y + 0.5, boxW - 1, boxH - 1, P.r - 0.5); ctx.stroke();
-  const tx = x + P.bar + P.padL;
+  // the accent bar: an inset rounded pill, so the corner radius never clips it to a point
+  ctx.fillStyle = bar;
+  roundRect(ctx, x + P.bar.inX, y + P.bar.inY, P.bar.w, boxH - 2 * P.bar.inY, P.bar.w / 2); ctx.fill();
+  const tx = x + P.padL;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   ctx.fillStyle = C.ink1;
   ctx.font = `700 ${size}px ${DISPLAY}`;
   lines.forEach((l, i) => ctx.fillText(l, tx, y + P.padT + lh * i + lh / 2 + size * 0.35));
   if (roleH) {
-    const top = y + P.padT + lines.length * lh + 4;
+    const top = y + P.padT + lines.length * lh + 2;
     let px = tx;
     if (sub) {
       ctx.save();
@@ -395,19 +407,6 @@ export function askerOf(name: string | undefined | null): string {
   return !n || /^member$/i.test(n) ? "" : n;
 }
 
-/** A department's initials ("Computer Science" → "CS"; "and"/"of" skipped), '' if none. */
-export function initialsOf(dept: string): string {
-  return (dept || "").trim().split(/\s+/).filter((w) => /^[A-ZÇĞİÖŞÜ]/.test(w)).map((w) => w[0]).join("");
-}
-
-/** The topic card's right-hand tag from REAL episode data only: "BILKENT CS" from the guest's
- *  university and department. Nothing to show without both — never an invented episode number. */
-export function episodeTag(g: EpisodeSpec["guest"]): string {
-  const uni = (g?.university || "").replace(/ University$/i, "").trim().toUpperCase();
-  const ini = initialsOf(g?.department || "");
-  return uni && ini ? `${uni} ${ini}` : "";
-}
-
 /**
  * THE ACADEMIC FRAME (Orbit v2, round 6) — the cosmos; the wordmark and the university in a slim
  * header over two 16:9 windows (guest left, host right) on 48 px margins; each lower-third ONE
@@ -433,13 +432,13 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
   orbitMark(ctx, M0 + L.mark.d / 2, (L.band.y0 + L.band.y1) / 2, L.mark.d);
   const wx = M0 + L.mark.d + 14;
   const w = wordmark(ctx, wx, L.head, 52) + wx - M0;
-  const uni = (g?.university || "").trim();
+  const uni = showLine(g);
   if (uni) {
     ctx.textAlign = "left";
     ctx.fillStyle = C.ink3;
     ctx.fillRect(M0 + w + 24, L.head - 34, 2, 36);
     ctx.fillStyle = L.uniInk;
-    ctx.font = `400 26px ${BODY}`;
+    ctx.font = `500 26px ${BODY}`;
     ctx.fillText(uni, M0 + w + 50, L.head - 5);
   }
   ctx.textAlign = "right";
@@ -460,19 +459,19 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
   const qk = input.questionK ?? (q ? 1 : 0);
   const topic = (g?.topic || "").trim();
   const asker = askerOf(input.askedBy);
-  const tag = episodeTag(g);
   const max = P.w - (L.text - P.x) - L.pad;
   // the accent bar marks the segment: Yang while today's topic shows, Yin under a question,
   // cross-faded with the card's text; a one-time widening (input.pulse) is the segment-change cue
   if (topic || q) {
     ctx.save();
-    roundRect(ctx, P.x, P.y, P.w, P.h, 16); ctx.clip();
     const glow = Math.max(0, Math.min(1, input.pulse ?? 0));
     const bar = (col: string, a: number) => {
       if (a <= 0) return;
       ctx.globalAlpha = a;
       ctx.fillStyle = col;
-      ctx.fillRect(P.x, P.y, L.accent.w + L.accent.pulse * glow, P.h);
+      // an inset rounded pill: 12 px from the left, 16 px from the top and bottom, radius 999
+      const bw = L.accent.w + L.accent.pulse * glow;
+      roundRect(ctx, P.x + L.accent.inX, P.y + L.accent.inY, bw, P.h - 2 * L.accent.inY, bw / 2); ctx.fill();
     };
     bar(L.accent.topic, topic ? 1 - qk : 0);
     bar(L.accent.question, q ? qk : 0);
@@ -489,19 +488,21 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
     const ic = eb - CAP / 2;
     if (icon === "topic") {
       ctx.fillStyle = L.accent.topic;
-      ctx.beginPath(); ctx.arc(L.text + 10, ic, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(L.text + 11, ic, 10, 0, Math.PI * 2); ctx.fill();
     } else {
+      // the question bubble, 28 px wide with a bold "?" cut in
+      const I = T.icon, bx = L.text, by = ic - 12;
       ctx.fillStyle = L.accent.question;
-      roundRect(ctx, L.text, ic - 11, 26, 20, 5); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(L.text + 5, ic + 8); ctx.lineTo(L.text + 5, ic + 15); ctx.lineTo(L.text + 12, ic + 8); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = C.space1; ctx.font = `800 15px ${DISPLAY}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText("?", L.text + 13, ic - 0.5);
+      roundRect(ctx, bx, by, I, 22, 7); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bx + 6, by + 20); ctx.lineTo(bx + 6, by + 29); ctx.lineTo(bx + 15, by + 20); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = C.space1; ctx.font = `800 18px ${DISPLAY}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("?", bx + I / 2, by + 11.5);
       ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
     }
     ctx.font = `700 ${T.label}px ${DISPLAY}`;
     ctx.fillStyle = ink;
     spacing(1.6);
-    const ex = L.text + 40;
+    const ex = L.text + T.icon + 14;
     ctx.fillText(eyebrow, ex, eb);
     const ew = ctx.measureText(eyebrow).width;
     spacing(0);
@@ -522,17 +523,8 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
   if (topic && qk < 1) {
     ctx.save();
     ctx.globalAlpha = 1 - qk;
-    const f = cardCopy(ctx, topic, max - (tag ? 260 : 0), (px) => `700 ${px}px ${DISPLAY}`, T.topic, T.topic2);
+    const f = cardCopy(ctx, topic, max, (px) => `700 ${px}px ${DISPLAY}`, T.topic, T.topic2);
     card("TODAY’S TOPIC", C.yangInk, f, `700 ${f.size}px ${DISPLAY}`, "topic", "");
-    if (tag) {
-      // the right-hand tag, from real data (university + department initials); nothing without it
-      ctx.font = `500 20px ${BODY}`;
-      const tw = ctx.measureText(tag).width + 36, th = 36, tx = P.x + P.w - L.pad - tw;
-      ctx.fillStyle = C.space3;
-      roundRect(ctx, tx, P.y + (P.h - th) / 2, tw, th, th / 2); ctx.fill();
-      ctx.fillStyle = T.askerInk; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-      ctx.fillText(tag, tx + 18, P.y + P.h / 2 + 7);
-    }
     ctx.restore();
   }
   if (q && qk > 0) {
@@ -627,12 +619,11 @@ function coverInto(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: num
 }
 
 /** The academic thumbnail's geometry (exported for the test and the channel-art template). The
- *  portrait runs to x=575 and FEATHERS into the cosmos from x=490 (round 5 replaced round 4's
- *  hard 6 px bar, a slide-deck trope that chopped the shoulder). The text column starts at 616 and
- *  keeps ≥ 80 px to the right edge. YouTube's duration badge covers about x 1060–1260, y 615–700:
- *  the guest line ends before x=1020 and nothing is set below y=600 in x>1040. The orbit mark sits
- *  top-right (40 px, 85%), the corner the badge never touches. */
-export const THUMB_ACADEMIC = { photoW: 575, feather: { from: 490, to: 575 }, col: 616, right: THUMB_W - 80, guestMax: 1020, badgeZone: { x: 1040, y: 600 }, mark: { x: 1196, y: 44, d: 40, alpha: 0.85 }, glow: { r: 500, a: 0.06 } } as const;
+ *  portrait runs to x=610 and FEATHERS into the cosmos from x=440 (a 170 px mask: the earlier 85 px
+ *  one cut through the shoulder). The text column starts at 610 and keeps ≥ 80 px to the right
+ *  edge. YouTube's duration badge covers about x 1060–1260, y 615–700: nothing is set below y=600
+ *  in x>1040. There is no corner icon and no byline — the guest's name goes in the YouTube title. */
+export const THUMB_ACADEMIC = { photoW: 610, feather: { from: 440, to: 610 }, col: 610, right: THUMB_W - 80, badgeZone: { x: 1040, y: 600 }, glow: { r: 500, a: 0.06 }, backlight: { a: 0.22, r: 250 }, rim: { a: 0.07 } } as const;
 
 /** The portrait in colour, graded: contrast +15%, a warm Yang key light on the face and a cool
  *  Yin rim along the bar. The real guest photo is supplied per episode. */
@@ -649,6 +640,19 @@ function gradedPortrait(ctx: CanvasRenderingContext2D, img: CanvasImageSource, w
   rim.addColorStop(0, "rgba(66,166,255,0.7)"); rim.addColorStop(1, "rgba(66,166,255,0)");
   ctx.fillStyle = rim; ctx.fillRect(0, 0, w, h);
   ctx.restore();
+  // subject separation (no mask is available for a supplied photo, so it is a grade, not a cut-out):
+  // a cool Yin backlight lifting the ground behind the head, and a thin warm Yang rim pass along the
+  // side that meets the dark panel — the dark hair and sweater no longer melt into the fade
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  const T = THUMB_ACADEMIC;
+  const bl = ctx.createRadialGradient(w * 0.5, h * 0.3, 0, w * 0.5, h * 0.3, T.backlight.r);
+  bl.addColorStop(0, `rgba(66,166,255,${T.backlight.a})`); bl.addColorStop(1, "rgba(66,166,255,0)");
+  ctx.fillStyle = bl; ctx.fillRect(0, 0, w, h);
+  const rl = ctx.createLinearGradient(T.feather.from - 140, 0, T.feather.from + 120, 0);
+  rl.addColorStop(0, "rgba(255,166,66,0)"); rl.addColorStop(0.55, `rgba(255,166,66,${T.rim.a})`); rl.addColorStop(1, "rgba(255,166,66,0)");
+  ctx.fillStyle = rl; ctx.fillRect(0, 0, w, h);
+  ctx.restore();
 }
 
 /** Split a topic into the setup and the hook: the last clause (after , ; : . ! ? — –) is the hook,
@@ -662,26 +666,14 @@ export function splitHook(topic: string): { clauses: string[]; hookFrom: number 
   return { clauses, hookFrom: n >= 3 ? n - 2 : n >= 2 ? n - 1 : 0 };
 }
 
-/** The guest line for the thumbnail: "Name · Dept", the department shortened to its initials if the
- *  full line would pass `max` px, dropped if even that does not fit. (Set the font first.) */
-export function guestLine(ctx: CanvasRenderingContext2D, name: string, dept: string, max: number): string {
-  name = (name || "").trim(); dept = (dept || "").trim();
-  const initials = initialsOf(dept);
-  for (const d of [dept, initials]) {
-    const t = [name, d].filter(Boolean).join(" · ");
-    if (ctx.measureText(t).width <= max) return t;
-  }
-  return name;
-}
-
 /**
- * THE ACADEMIC THUMBNAIL (Orbit v2, round 6): five to seven words, built for 168×94. A graded
- * colour portrait (to x=575) feathers into the cosmos. In the text column from x=616: the honour
- * as the stream frames' badge (space-3, 2 px purple border, ✦, white text — purple is the rare
- * accent and the headline owns Yang), the topic as a 2–3 line Montserrat 800 headline tracked
- * −0.02 em with the hook in Yang, and the guest in a light grey. The orbit mark top-right and a
- * faint Yin glow behind it. No URL, no wordmark, no mascot, nothing in the bottom-right where
- * YouTube draws the duration.
+ * THE ACADEMIC THUMBNAIL (Orbit v2, final pass): five to seven words, built for 168×94. A graded
+ * colour portrait (to x=610) feathers into the cosmos from x=440. In the text column from x=610:
+ * the honour as a FILLED badge (#3B1A5E, 2.5 px #A642FF stroke, ✦, white Montserrat 800 34 px —
+ * purple is the rare accent, the headline owns Yang) and the topic as a 2–3 line Montserrat 800
+ * headline tracked −0.02 em with the hook in Yang, as large as the column allows. No corner icon,
+ * no byline (the guest's name is in the YouTube title), no URL, no wordmark, no mascot, and nothing
+ * in the bottom-right where YouTube draws the duration.
  */
 function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, a: CanvasImageSource | null): ThumbInfo {
   const T = THUMB_ACADEMIC, g = spec.guest;
@@ -694,15 +686,11 @@ function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec,
   ctx.beginPath(); ctx.rect(0, 0, T.photoW, THUMB_H); ctx.clip();
   ctx.fillStyle = WINDOW; ctx.fillRect(0, 0, T.photoW, THUMB_H);
   if (a) gradedPortrait(ctx, a, T.photoW, THUMB_H);
-  else { const bw = 700, bh = bw * 513 / 912; bust(ctx, (T.photoW - bw) / 2 - 20, THUMB_H - bh, bw, bh); }
-  // the feather: clear at x=490, the cosmos's own #0D0D0F by x=575
+  else { const bw = 700, bh = bw * 513 / 912; bust(ctx, (T.photoW - bw) / 2 - 40, THUMB_H - bh, bw, bh); }
+  // the feather: clear at x=440, the cosmos's own #0D0D0F by x=610
   const fe = ctx.createLinearGradient(T.feather.from, 0, T.feather.to, 0);
   fe.addColorStop(0, "rgba(13,13,15,0)"); fe.addColorStop(1, "rgba(13,13,15,1)");
   ctx.fillStyle = fe; ctx.fillRect(T.feather.from, 0, T.feather.to - T.feather.from + 1, THUMB_H);
-  ctx.restore();
-  ctx.save();
-  ctx.globalAlpha = T.mark.alpha;
-  orbitMark(ctx, T.mark.x + T.mark.d / 2, T.mark.y + T.mark.d / 2, T.mark.d);
   ctx.restore();
   const x = T.col, max = T.right - x;
   ctx.textAlign = "left";
@@ -710,8 +698,8 @@ function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec,
   const hon = honourLabel(g);
   const topic = (g?.topic || "").trim() || (spec.a.name || "").trim();
   // the headline: each clause on its own line when 2–3 clauses fit at ≥ 72 px, else a plain wrap;
-  // sizes step down 2 px from 94 — the largest that keeps the 80 px right margin wins
-  const SIZES: number[] = []; for (let px = 94; px >= 62; px -= 2) SIZES.push(px);
+  // sizes step down 2 px from 120 — the largest that keeps the 80 px right margin wins
+  const SIZES: number[] = []; for (let px = 120; px >= 62; px -= 2) SIZES.push(px);
   // tracked −0.02 em like the wordmark
   const setSpacing = (px: number) => { (ctx as unknown as { letterSpacing: string }).letterSpacing = `${(-0.02 * px).toFixed(2)}px`; };
   const headFont = (px: number) => { setSpacing(px); return `800 ${px}px ${DISPLAY}`; };
@@ -725,16 +713,14 @@ function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec,
     }
   }
   if (!f) f = fitLines(ctx, topic, max, 3, SIZES, headFont);
-  const lh = Math.round(f.size * 1.06);
+  const lh = Math.round(f.size * 1.04);
   (ctx as unknown as { letterSpacing: string }).letterSpacing = "0px";
-  ctx.font = `500 40px ${BODY}`;
-  const who = guestLine(ctx, spec.a.name, g?.department || "", T.guestMax - x);
-  const BADGE = 32, badgeH = hon ? Math.round(BADGE * 1.7) : 0;
+  const BADGE = 34, badgeH = hon ? 54 : 0;
   const headH = f.size * 0.72 + (f.lines.length - 1) * lh;
-  const block = (badgeH ? badgeH + 34 : 0) + headH + 36 + 40 * 0.72;
+  const block = (badgeH ? badgeH + 36 : 0) + headH;
   // centred vertically, but the headline's last baseline stays above y=600 (the badge zone)
-  let y = Math.max(40, Math.min((THUMB_H - block) / 2, T.badgeZone.y - (block - 40 * 0.72 - 36)));
-  if (hon) { honourBadge(ctx, hon, x, y, BADGE); y += badgeH + 34; }
+  let y = Math.max(40, Math.min((THUMB_H - block) / 2, T.badgeZone.y - block));
+  if (hon) { honourBadge(ctx, hon, x, y, BADGE); y += badgeH + 36; }
   let base = y + f.size * 0.72, wi = 0;
   ctx.font = headFont(f.size);
   for (const l of f.lines) {
@@ -747,11 +733,7 @@ function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec,
     }
     base += lh;
   }
-  base += 36 - lh + 40 * 0.72;
   (ctx as unknown as { letterSpacing: string }).letterSpacing = "0px";
-  ctx.fillStyle = "#C8CAD0";
-  ctx.font = `500 40px ${BODY}`;
-  ctx.fillText(who, x, base);
   return { headSize: f.size, headRight: Math.max(...f.lines.map((l) => { ctx.font = headFont(f.size); const w = ctx.measureText(l).width; (ctx as unknown as { letterSpacing: string }).letterSpacing = "0px"; return x + w; })) };
 }
 

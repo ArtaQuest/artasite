@@ -8,20 +8,23 @@
 //   • The motion ceiling (ARTA.md §3, still the site's rule for anything that moves): reveals move
 //     ≤ min(640 px/s·dt, 12 px) per painted frame; nothing flashes faster than 2 Hz — including the
 //     card's accent-bar pulse, which glows ONCE per new segment and never loops.
-//   • The frame (round 6): 48 px margins, two 900×506 windows (exactly 16:9) with a 24 px gutter,
-//     ONE 176 px card (space-2, space-3 border, 5 px accent bar — Yang topic, Yin question, widening
-//     once on a segment change, no glow behind text) ending well above y=960, YouTube's controls.
-//   • Lower-thirds: one frosted rounded pill per speaker (padding 18/32/18/24, 12% hairline, 12 px
-//     blur), Yang bar for the guest, Yin for the host; the honour is a tinted purple pill, 18 px.
-//   • The question card: 46 px Montserrat Bold within 1580 px, ≤ 2 lines; "AUDIENCE QUESTION ·
-//     Asked by <name>" ONLY when the Q&A has a real display name; the topic card's tag only from
-//     real guest data.
-//   • The thumbnail: portrait feathered 490→575, a purple-outline honour badge (≤ 2 words), the
-//     hook in Yang with ≥ 80 px to the right edge, a light guest line ending before x=1020, the
-//     orbit mark top-right, nothing in YouTube's duration-badge corner.
-//   • The banner: 260 px mark, 46 px gap, 152 px wordmark, 52 px subtitle flush with it, no URL,
-//     visible orbit arcs; the avatar: ring ink 536/800 on a radial fill, no outer ring.
-//   • YouTube's loudness target in the finishing script (−14 LUFS, −1 dBTP), and the live encode
+//   • The frame (final pass): 96 px header, two 904×580 windows on 44 px margins with a 24 px gutter,
+//     ONE 200 px card (space-2, space-3 border, an INSET rounded 4 px accent bar — 12 px from the left,
+//     16 px from the top and bottom — Yang topic, Yin question, widening once on a segment change, no
+//     glow behind text) ending 44 px above y=960, YouTube's controls.
+//   • Lower-thirds: one frosted pill per speaker that hugs its content (24 px right padding, ≈ 88 px
+//     tall, 12% hairline, 12 px blur) with an inset rounded bar, Yang guest / Yin host; the honour is a
+//     tinted purple pill, 18 px. The header names the pool ("Bilkent Honor & High Honor"), not
+//     "Bilkent University": ArtaCast is not an official Bilkent show.
+//   • The question card: 46 px Montserrat Bold within 1580 px, ≤ 2 lines, a 28 px icon; "AUDIENCE
+//     QUESTION · Asked by <name>" ONLY when the Q&A has a real display name.
+//   • The thumbnail: portrait feathered 440→610, a FILLED #3B1A5E honour badge with a 2.5 px purple
+//     stroke, the hook in Yang with ≥ 80 px to the right edge; no corner icon, no byline (the guest's
+//     name goes in the YouTube title); nothing in YouTube's duration-badge corner.
+//   • The banner: 260 px mark, 40 px gap, 152 px wordmark, 48 px SemiBold subtitle flush with it, no
+//     URL, orbit arcs and dots INSIDE the mobile safe area; the avatar: ring ink 536/800 on a radial
+//     fill, optically centred (+14, −10), no outer ring.
+//   • YouTube's loudness//   • YouTube's loudness target in the finishing script (−14 LUFS, −1 dBTP), and the live encode
 //     numbers set in 1.25.48 (browser→relay 8 Mbit/s, relay→YouTube 10 Mbit/s CBR, 1080p30).
 // Pure node: the TS is bundled with the rolldown the build already installs.
 import { execFileSync } from "node:child_process";
@@ -33,7 +36,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "aq-castframe-"));
 const entry = join(tmp, "entry.ts");
-writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, segmentCue, askerOf, questionLines, initialsOf, episodeTag, splitHook, cardCopy, drawEpisodeFrame, drawThumbnail, episodeRows, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { BANNER_TYPE, BANNER_BANDS, AVATAR_MARK, BANNER_ARCS, BANNER_SUBTITLES } from ${JSON.stringify(join(web, "scripts/artacast-brand/render.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
+writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, segmentCue, askerOf, questionLines, showLine, splitHook, cardCopy, drawEpisodeFrame, drawThumbnail, episodeRows, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { BANNER_TYPE, BANNER_BANDS, AVATAR_MARK, BANNER_ARCS, BANNER_SUBTITLES, AVATAR_NUDGE } from ${JSON.stringify(join(web, "scripts/artacast-brand/render.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
 execFileSync(join(web, "node_modules/.bin/rolldown"), [entry, "--format", "esm", "--file", join(tmp, "out.mjs")], { cwd: web, stdio: "pipe" });
 const M = await import(pathToFileURL(join(tmp, "out.mjs")).href);
 
@@ -109,20 +112,20 @@ const recorder = (cw = 10) => {
 };
 {
   const L = M.ACADEMIC, P = L.plate, W = L.win, PL = L.pill, TY = L.type;
-  check(L.band.y0 === 36 && L.band.y1 === 84, "header band is y 36–84");
-  check(W.w === 900 && W.h === 506 && Math.abs(W.w / W.h - 16 / 9) < 0.002, "windows 900×506: 16:9 (±0.002)");
-  check(W.xa === 48 && W.xb === W.xa + W.w + 24 && W.xb + W.w === M.FRAME_W - 48, "48 px outer margins, 24 px centre gutter");
-  check(W.xa === P.x && P.x + P.w === M.FRAME_W - 48, "the card shares the windows' 48 px margins");
-  check(L.top === 156 && L.top + W.h === 662 && L.top >= L.band.y1 + 24, "windows at y 156–662, clear of the header");
-  check(P.h === 176 && P.y === 710 && P.y + P.h === 886, `the card is 176 px tall at y ${P.y}–${P.y + P.h}`);
-  check(P.y + P.h <= L.limit - 60 && L.limit === 960, `the card ends at y=${P.y + P.h}, ≥ 60 px above 960 (YouTube's player controls)`);
+  check(L.band.y0 === 0 && L.band.y1 === 96, "header band is y 0–96");
+  check(W.w === 904 && W.h === 580, "windows 904×580");
+  check(W.xa === 44 && W.xb === W.xa + W.w + 24 && W.xb + W.w === M.FRAME_W - 44, "44 px outer margins, 24 px centre gutter");
+  check(W.xa === P.x && P.x + P.w === M.FRAME_W - 44, "the card shares the windows' 44 px margins");
+  check(L.top === 112 && L.top + W.h === 692 && L.top >= L.band.y1 + 16, "windows at y 112–692, clear of the header");
+  check(P.h === 200 && P.y === 716 && P.y + P.h === 916, `the card is 200 px tall at y ${P.y}–${P.y + P.h}`);
+  check(P.y + P.h <= L.limit - 40 && L.limit === 960, `the card ends at y=${P.y + P.h}, ≥ 40 px above 960 (YouTube's player controls)`);
   const mid = P.y - (L.top + W.h);
-  check(mid >= 40 && mid <= 80, `windows → card gap ${mid} px (40–80)`);
-  check(L.accent.w === 5 && L.accent.topic === M.C.yang && L.accent.question === M.C.yin, "accent bar: 5 px, Yang for the topic, Yin for a question");
-  check(PL.r === 10 && PL.bar === 4 && PL.inset === 20 && PL.name === 34 && PL.role === 26 && PL.honour === 18 && PL.blur === 12 && PL.edge === "rgba(255,255,255,0.12)" && PL.padT === 18 && PL.padR === 32 && PL.padB === 18 && PL.padL === 24 && PL.roleInk === "#D4D4D8", "lower-third pill: r10, 12% hairline, 12 px blur, 4 px bar, 34/26 type, 18 px honour, padding 18/32/18/24");
+  check(mid >= 16 && mid <= 40, `windows → card gap ${mid} px (16–40)`);
+  check(L.accent.w === 4 && L.accent.inX === 12 && L.accent.inY === 16 && L.accent.topic === M.C.yang && L.accent.question === M.C.yin, "card accent bar: 4 px, inset 12 / 16, Yang for the topic, Yin for a question");
+  check(PL.r === 10 && PL.bar.w === 4 && PL.bar.inX === 12 && PL.bar.inY === 16 && PL.inset === 16 && PL.name === 32 && PL.role === 24 && PL.honour === 18 && PL.blur === 12 && PL.edge === "rgba(255,255,255,0.12)" && PL.padR === 24 && PL.roleInk === "#D4D4D8", "lower-third pill: r10, 12% hairline, 12 px blur, inset 4 px bar (12 / 16), 32/24 type, 18 px honour, 24 px right padding");
   check(PL.guest === M.C.yang && PL.host === M.C.yin && PL.guest !== PL.host, "lower-third bar: Yang for the guest, Yin for the host");
-  check(TY.label === 24 && TY.topic[0] === 52 && TY.question === 46 && TY.questionMax === 1580 && TY.asker === 22 && TY.askerInk === "#A1A1AA", "card type: label 24, topic 52, question 46 within 1580, asker 22 #A1A1AA");
-  check(L.urlInk === "#A1A1AA" && L.uniInk === "#B4B4BC" && ratio(L.urlInk, "#0D0D0F") >= 7 && ratio(L.uniInk, "#0D0D0F") >= 7, `header: URL ${ratio(L.urlInk, "#0D0D0F").toFixed(1)}:1, university ${ratio(L.uniInk, "#0D0D0F").toFixed(1)}:1 on the cosmos (≥ 7)`);
+  check(TY.label === 24 && TY.topic[0] === 52 && TY.question === 46 && TY.questionMax === 1580 && TY.asker === 22 && TY.askerInk === "#B8B8C2" && TY.icon === 28, "card type: label 24, topic 52, question 46 within 1580, asker 22 #B8B8C2, 28 px icon");
+  check(L.urlInk === "#B8B8C2" && L.uniInk === "#B8B8C2" && ratio(L.urlInk, "#0D0D0F") >= 7 && ratio(L.uniInk, "#0D0D0F") >= 7, `header: URL ${ratio(L.urlInk, "#0D0D0F").toFixed(1)}:1, university ${ratio(L.uniInk, "#0D0D0F").toFixed(1)}:1 on the cosmos (≥ 7)`);
   // secondary lower-third text, worst case: the translucent pill over a WHITE picture (blur keeps it near the mean)
   {
     const m = /rgba\(13,13,15,([\d.]+)\)/.exec(PL.fill), al = Number(m[1]);
@@ -133,7 +136,7 @@ const recorder = (cw = 10) => {
   const fr = src.slice(src.indexOf("function drawAcademicFrame("), src.indexOf("export function drawEpisodeFrame"));
   check(/fillStyle = C\.space2;\s*roundRect\(ctx, P\.x, P\.y, P\.w, P\.h/.test(fr) && /strokeStyle = C\.space3; ctx\.lineWidth = 1/.test(fr), "card: space-2 fill with a 1 px space-3 border");
   check(!/createRadialGradient|createLinearGradient/.test(fr), "card: no glow gradient anywhere behind the text");
-  check(/L\.accent\.w \+ L\.accent\.pulse \* glow/.test(fr) && L.accent.pulse <= 12, "segment cue: the accent bar widens once (≤ 12 px), not a glow");
+  check(/L\.accent\.w \+ L\.accent\.pulse \* glow/.test(fr) && /roundRect\(ctx, P\.x \+ L\.accent\.inX, P\.y \+ L\.accent\.inY/.test(fr) && L.accent.pulse <= 12, "segment cue: the inset accent bar widens once (≤ 12 px), not a glow");
   check(/ctx\.filter = `blur\(\$\{ACADEMIC\.pill\.blur\}px\)`/.test(src) && /blurBehind\(ctx, src,/.test(src), "lower-third: the picture behind it is blurred 12 px (sampled to the pill only)");
   // the honour pill: tinted purple, white text on a near-black tint ≥ 7:1 (WCAG AA needs 4.5)
   const brand = readFileSync(join(web, "src/lib/cast-brand.ts"), "utf8");
@@ -160,9 +163,9 @@ const recorder = (cw = 10) => {
     const lab = r.texts.find((t) => t.text === "AUDIENCE QUESTION"), by = r.texts.find((t) => /Asked by/.test(t.text));
     check(by && lab && by.align !== "right" && by.x > lab.x && by.x - lab.x < 400 && by.y === lab.y, `asker sits ${by ? (by.x - lab.x).toFixed(0) : "?"} px right of the label on its baseline`);
   }
-  // the topic card's tag: only from real guest data
-  check(M.episodeTag(spec.guest) === "BILKENT CS" && M.episodeTag({ ...spec.guest, department: "" }) === "" && M.episodeTag({ ...spec.guest, university: "" }) === "" && M.episodeTag(undefined) === "", "episode tag: \"BILKENT CS\" from the guest's university and department; none without both");
-  check(draw({}).includes("BILKENT CS") && !draw({}, { ...spec, guest: { ...spec.guest, department: "" } }).includes("BILKENT CS"), "topic card: the tag shows with real data and hides without it");
+  // the header's show line: the pool the guests come from, never "Bilkent University" alone
+  check(M.showLine(spec.guest) === "Bilkent Honor & High Honor" && M.showLine({ ...spec.guest, university: "" }) === "" && M.showLine(undefined) === "", "header line: \"Bilkent Honor & High Honor\" from the guest's university; none without one");
+  check(draw({}).includes("Bilkent Honor & High Honor") && !draw({}).some((t) => /BILKENT CS|Bilkent University/.test(t)), "header: \"Bilkent Honor & High Honor\" (not an official-affiliation claim); no BILKENT CS tag");
   // the card's copy: one line when it fits, else two (never three); the question is 46 px, 2 lines
   const ctx = recorder().ctx;
   const one = M.cardCopy(ctx, "Short topic", 1000, (px) => `700 ${px}px x`, [52, 48], [44, 40, 36]);
@@ -171,9 +174,9 @@ const recorder = (cw = 10) => {
   const qctx = recorder(20).ctx; // 20 px a character: an 88-character question is 1760 px — it must wrap, at 46
   const q = M.questionLines(qctx, "What did you change in your first year that made the biggest difference to your GPA?", 1707);
   check(q.size === 46 && q.lines.length === 2 && q.lh === Math.round(46 * 1.22) && q.lines.every((l) => l.length * 20 <= TY.questionMax), "question: 46 px, line-height 1.22, wrapped to 2 lines within 1580 px");
-  // a card with two lines of the question still fits the 176 px card with room to spare
+  // a card with two lines of the question still fits the 200 px card with room to spare
   const need = TY.label * 0.7 + 18 + 46 * 0.72 + Math.round(46 * 1.22) + 46 * 0.18;
-  check(need <= P.h - 2 * 20, `two-line question needs ${need.toFixed(0)} px of the card's ${P.h} (≥ 20 px clear above and below)`);
+  check(need <= P.h - 2 * 30, `two-line question needs ${need.toFixed(0)} px of the card's ${P.h} (≥ 30 px clear above and below)`);
 }
 
 // ── 3b. the thumbnail ───────────────────────────────────────────────────────────────────────────
@@ -181,22 +184,22 @@ const recorder = (cw = 10) => {
   const T = M.THUMB_ACADEMIC;
   const src = readFileSync(join(web, "src/lib/episode-frame.ts"), "utf8");
   const thumb = src.slice(src.indexOf("function drawAcademicThumbnail"), src.indexOf("/** What the academic thumbnail reports"));
-  check(T.photoW === 575 && T.feather.from === 490 && T.feather.to === 575 && /createLinearGradient\(T\.feather\.from, 0, T\.feather\.to, 0\)/.test(thumb) && /rgba\(13,13,15,0\)/.test(thumb) && /rgba\(13,13,15,1\)/.test(thumb), "thumbnail: the portrait feathers into #0D0D0F from x=490 to x=575");
+  check(T.photoW === 610 && T.feather.from === 440 && T.feather.to === 610 && /createLinearGradient\(T\.feather\.from, 0, T\.feather\.to, 0\)/.test(thumb) && /rgba\(13,13,15,0\)/.test(thumb) && /rgba\(13,13,15,1\)/.test(thumb), "thumbnail: the portrait feathers into #0D0D0F from x=440 to x=610");
   check(!/T\.bar|6 px Yang bar/.test(thumb.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")), "thumbnail: no orange divider bar");
-  check(T.col === 616 && T.right === M.THUMB_W - 80 && T.guestMax <= 1020 && T.badgeZone.x >= 1040 && T.badgeZone.y >= 600, "thumbnail: text from x=616 with ≥ 80 px right margin, guest line ends before x=1020, badge zone x>1040, y>600");
-  check(T.mark.d === 40 && T.mark.x === 1196 && T.mark.y === 44 && T.mark.alpha === 0.85 && T.mark.x + T.mark.d <= M.THUMB_W - 24 && /orbitMark\(/.test(thumb) && T.glow.r === 500 && T.glow.a === 0.06, "thumbnail: 40 px orbit mark at (1196, 44), 85%; a 6% Yin glow, 500 px");
-  check(/honourBadge\(/.test(thumb) && !/honourPill\(|wordmark\(/.test(thumb) && /BADGE = 32/.test(thumb), "thumbnail: the honour badge (32 px); no pill, no wordmark");
-  check(/px = 94; px >= 62/.test(thumb) && /f\.size \* 1\.06/.test(thumb) && /-0\.02 \* px/.test(thumb) && /500 40px/.test(thumb) && /#C8CAD0/.test(thumb), "thumbnail: headline ≤ 94 px at 1.06, tracked −0.02 em; guest line Inter Medium 40 #C8CAD0");
-  check(ratio("#C8CAD0", "#0D0D0F") >= 10, `guest line ${ratio("#C8CAD0", "#0D0D0F").toFixed(1)}:1 on the cosmos (was ≈ 5.7 in #888C94)`);
-  check(/gradedPortrait/.test(thumb) && !/grayscale/.test(src.slice(src.indexOf("function gradedPortrait"), src.indexOf("export function splitHook"))) && /contrast\(1\.15\)/.test(src) && /rgba\(255,166,66/.test(src) && /rgba\(66,166,255/.test(src), "thumbnail: colour portrait, contrast +15%, warm Yang key and cool Yin rim");
+  check(T.col === 610 && T.right === M.THUMB_W - 80 && T.badgeZone.x >= 1040 && T.badgeZone.y >= 600, "thumbnail: text from x=610 with ≥ 80 px right margin, badge zone x>1040, y>600");
+  check(!/orbitMark\(|guestLine|initialsOf|Elif/.test(thumb) && !/guestLine|initialsOf|episodeTag/.test(src) && !("mark" in T), "thumbnail: no corner icon and no byline (the guest's name goes in the YouTube title)");
+  check(/honourBadge\(/.test(thumb) && !/honourPill\(|wordmark\(/.test(thumb) && /BADGE = 34/.test(thumb), "thumbnail: the honour badge (34 px text); no pill, no wordmark");
+  check(/px = 120; px >= 62/.test(thumb) && /f\.size \* 1\.04/.test(thumb) && /-0\.02 \* px/.test(thumb), "thumbnail: headline as large as the column allows (≤ 120 px), tracked −0.02 em");
+  check(/gradedPortrait/.test(thumb) && !/grayscale/.test(src.slice(src.indexOf("function gradedPortrait"), src.indexOf("export function splitHook"))) && /contrast\(1\.15\)/.test(src) && /rgba\(255,166,66/.test(src) && /rgba\(66,166,255/.test(src) && /globalCompositeOperation = "screen"/.test(src) && T.backlight.r === 250 && T.backlight.a === 0.22, "thumbnail: colour portrait, contrast +15%, warm Yang key, a Yin backlight (500 px, 22%) and a faint warm rim — separation from the dark panel");
   const brand = readFileSync(join(web, "src/lib/cast-brand.ts"), "utf8");
   const badge = brand.slice(brand.indexOf("export function honourBadge"), brand.indexOf("export function pillWidth"));
-  check(/fillStyle = C\.space3;/.test(badge) && /strokeStyle = C\.rare; ctx\.lineWidth = 2/.test(badge) && /STAR = 20/.test(badge) && /0\.04 \* size/.test(badge) && /fillStyle = "#FFFFFF"/.test(badge) && /slice\(0, 2\)/.test(badge) && !/fillStyle = C\.yang/.test(badge), "badge: space-3, 2 px #A642FF border, 20 px star, white text +0.04 em, two words at most — no orange");
+  check(/fillStyle = "#3B1A5E"/.test(badge) && /strokeStyle = C\.rare; ctx\.lineWidth = 2\.5/.test(badge) && /STAR = 24/.test(badge) && /fillStyle = "#FFFFFF"/.test(badge) && /slice\(0, 2\)/.test(badge) && !/fillStyle = C\.yang/.test(badge), "badge: filled #3B1A5E, 2.5 px #A642FF stroke, white text, two words at most — no orange");
+  check(ratio("#FFFFFF", "#3B1A5E") >= 10, `badge text ${ratio("#FFFFFF", "#3B1A5E").toFixed(1)}:1 on #3B1A5E (≥ 10)`);
   const r = recorder(20); // 20 px a character: the long department line must be shortened
   const spec = { meet_id: 1, host_id: 2, married_y: 0, title: "", kind: "academic", a: { uid: 3, name: "Elif Demir", subtitle: "", born: "", place: "", photo: "", rows: [] }, b: { uid: 0, name: "", subtitle: "", born: "", place: "", photo: "", rows: [] }, guest: { university: "Bilkent University", department: "Computer Science", honor: "high_honor", level: "", topic: "4 finals. 1 week. Zero burnout.", line: "" } };
   const info = M.drawThumbnail(r.ctx, spec, null, null);
   const t = r.texts.map((x) => x.text);
-  check(t.includes("HIGH HONOR") && t.includes("Elif Demir · CS") && t.includes("Zero") && !t.some((x) => /BILKENT|artaquest/i.test(x)), "thumbnail copy: badge, headline words, \"Elif Demir · CS\"; no URL, no university pill");
+  check(t.includes("HIGH HONOR") && t.includes("Zero") && !t.some((x) => /BILKENT|artaquest|Elif|·/i.test(x)), "thumbnail copy: badge and headline words only — no byline, no URL, no university pill");
   check(info && info.headRight <= M.THUMB_W - 80, `thumbnail: the headline's right edge x=${info && info.headRight.toFixed(0)} leaves ≥ 80 px`);
   const hook = r.texts.filter((x) => x.fill === M.C.yang).map((x) => x.text).join(" ");
   check(/Zero burnout\./.test(hook) && !/finals|week|HONOR/.test(hook), "thumbnail: only the hook (\"Zero burnout.\") is Yang");
@@ -206,20 +209,23 @@ const recorder = (cw = 10) => {
 // ── 3c. the channel art's numbers ───────────────────────────────────────────────────────────────
 {
   const B = M.BANNER_TYPE, bands = M.BANNER_BANDS, A = M.BANNER_ARCS;
-  check(B.mark === 260 && B.gap === 46 && B.wordmark === 152 && B.subtitle === 52 && B.subGap === 24 && B.tracking === -0.02, "banner: 260 px mark, 46 px gap, 152 px wordmark at −0.02 em, 52 px subtitle 24 px below");
+  check(B.mark === 260 && B.gap === 40 && B.wordmark === 152 && B.subtitle === 48 && B.subWeight === 600 && B.subGap === 20 && B.tracking === -0.02 && B.kern === 0, "banner: 260 px mark, 40 px gap, 152 px wordmark at −0.02 em (natural a–C kerning), 48 px SemiBold subtitle 20 px below");
   check(bands.mobile.w === 1546 && bands.mobile.h === 423 && bands.tablet.w === 1855 && bands.desktop.w === 2560, "banner: YouTube's crop bands are 1546 / 1855 / 2560 × 423");
   check(M.BANNER_SUBTITLES[1] === "Bilkent Honor & High Honor", "banner: the short subtitle \"Bilkent Honor & High Honor\" is the fallback");
   const rs = readFileSync(join(web, "scripts/artacast-brand/render.ts"), "utf8");
   const ban = rs.slice(rs.indexOf("export function banner("), rs.indexOf("/** Square avatar"));
-  check(!/artaquest\.com/.test(ban.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")) && /#E4E4E7/.test(ban), "banner: no URL; subtitle #E4E4E7");
+  check(!/artaquest\.com/.test(ban.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")) && /subInk/.test(ban) && B.subInk === "#E6E6EC", "banner: no URL; subtitle #E6E6EC");
   check(/Math\.floor\(sy\), Math\.ceil\(sy \+ SH\)/.test(ban) && /Math\.floor\(\(W - BANNER_BANDS\.tablet\.w\) \/ 2\)/.test(ban), "safe-area guides: desktop y=508 / 932, tablet x=352 / 2208");
-  check(A.rings.length === 3 && A.stroke === 2 && A.alpha === 0.15 && A.node === 12 && A.glow === 28 && A.glowAlpha === 0.35, "banner arcs: three 2 px arcs at 15%, 12 px nodes with a 28 px glow at 35%");
-  const tips = A.rings.map((r) => 1280 - r[0]).concat(A.rings.map((r) => 1280 + r[0]));
-  check(tips.every((x) => (x >= 420 && x <= 680) || (x >= 1880 && x <= 2140)) && A.rings.every((r) => r[1] <= 211), "banner arcs: their tips pass through x 420–680 / 1880–2140, inside the y 508–932 strip");
+  const I = A.inner, WG = A.wings;
+  check(I.rings.length === 3 && I.stroke === 2 && I.alpha >= 0.2 && I.alpha <= 0.25 && I.node === 12 && I.glow === 28 && I.glowAlpha === 0.35, "banner arcs: three 2 px arcs at 22%, 12 px nodes with a 28 px glow at 35%");
+  const tips = I.rings.map((r) => 1280 - r[0]).concat(I.rings.map((r) => 1280 + r[0]));
+  check(tips.every((x) => x >= 507 + 40 && x <= 2053 - 40) && I.rings.every((r) => r[1] <= 212 - 24), "banner arcs: every inner ring tip is ≥ 40 px inside the 1546×423 mobile area (x 507–2053), ≤ 188 px tall of its 212");
+  check(WG.stroke === 1 && WG.limits[0] <= 507 && WG.limits[1] >= 2053 && /^#2[0-8]/.test(WG.color), "banner wings: 1 px #26262C arcs only outside the mobile area (x < 500, x > 2060) — very faint");
   // the avatar: ring ink 536/800 (67%, up from 58%), the circle crop clears all ink, no outer ring
   const ink = (M.MARK.ring + M.MARK.stroke / 2) * M.AVATAR_MARK;
   check(Math.abs(ink - 536) <= 2 && M.AVATAR_MARK >= 568, `avatar: the ring's ink is ${ink.toFixed(0)}/800 (${(ink / 8).toFixed(0)}%, was 58%); nominal mark ${M.AVATAR_MARK} ≥ 568 (71%)`);
-  check(M.markReach(M.AVATAR_MARK) <= 400 * 0.8, `avatar: all ink within ${M.markReach(M.AVATAR_MARK).toFixed(0)} px of centre (circle radius 400; ≥ 80 px clear)`);
+  check(M.markReach(M.AVATAR_MARK) + Math.hypot(...M.AVATAR_NUDGE) <= 400 - 60, `avatar: all ink within ${(M.markReach(M.AVATAR_MARK) + Math.hypot(...M.AVATAR_NUDGE)).toFixed(0)} px of the canvas centre, nudge included (circle radius 400; ≥ 60 px clear)`);
+  check(M.AVATAR_NUDGE[0] === 14 && M.AVATAR_NUDGE[1] === -10 && /AVATAR_NUDGE\[0\] \* k/.test(rs), "avatar: optically centred — the mark moves +14 right, −10 up (the ink's mass was measured at −13.6, +12.5 off centre)");
   const sr = M.MARK.star * (M.AVATAR_MARK / 2);
   check(sr * 2 <= 168 * 0.86 && M.MARK.star === 0.217, `avatar: the star is ${(sr * 2).toFixed(0)} px across (was 168; −15%)`);
   const av = rs.slice(rs.indexOf("export function avatar("), rs.indexOf("export const AVATAR_MARK"));

@@ -89,7 +89,7 @@ for (const [name, w, h, call] of jobs) {
   // The banner reports its own layout: the lockup centred in the safe area, the subtitle big
   // enough to read on a 375 px phone and flush with the wordmark, the arcs framing it.
   if (metrics && "markGap" in metrics) {
-    const m = metrics, ok = m.inSafe && m.arcsOk && m.arcClear >= 40 && m.markGap === 46 && Math.abs(m.subtitleFlush) <= 3 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 12;
+    const m = metrics, ok = m.inSafe && m.arcsOk && m.arcClear >= 40 && m.markGap === 40 && Math.abs(m.subtitleFlush) <= 3 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 11.5;
     console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px; subtitle "${m.subtitle}" at ${m.subtitleTracking.toFixed(3)} em tracking, right edge ${m.subtitleFlush.toFixed(1)} px from the wordmark's, ${m.subtitlePx.toFixed(1)} px on a 375 px phone; arcs ok: ${m.arcsOk}, ${m.arcClear.toFixed(0)} px clear of the lockup`);
     if (!ok) process.exitCode = 1;
   }

@@ -84,7 +84,7 @@ export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: numb
   ctx.font = `800 ${size}px ${DISPLAY}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  const w = pillWidth(ctx, t, size), h = size * 1.85, padX = size * 0.78;
+  const w = pillWidth(ctx, t, size), h = size * 1.6, padX = size * 0.78;
   ctx.fillStyle = "rgba(166,66,255,0.18)";
   roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
   ctx.strokeStyle = C.rare; ctx.lineWidth = 1;
@@ -96,24 +96,25 @@ export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: numb
   return w;
 }
 
-/** The honour on the thumbnail, the SAME semantics as the stream frames' pill: a space-3 badge with
- *  a 2 px Rare-purple border, white Montserrat 800 text (+0.04 em) and a 20 px Rare star on the
- *  left — two words at most. Purple stays the rare accent, and the Yang headline is the thumbnail's
- *  one focal colour. `y` is the badge's top; returns its width and height. */
+/** The honour on the thumbnail, the SAME semantics as the stream frames' pill but built to survive
+ *  168×94: a FILLED #3B1A5E badge with a 2.5 px Rare-purple border, white Montserrat 800 text
+ *  (+0.06 em) and a 24 px Rare star, two words at most; padding 10/22, radius 10. Purple stays the
+ *  rare accent and the Yang headline stays the thumbnail's one focal colour. `y` is the badge's
+ *  top; returns its width and height. */
 export function honourBadge(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number): { w: number; h: number } {
   const t = label.trim().toUpperCase().split(/\s+/).slice(0, 2).join(" ");
   if (!t) return { w: 0, h: 0 };
   ctx.save();
   ctx.font = `800 ${size}px ${DISPLAY}`;
-  (ctx as unknown as { letterSpacing: string }).letterSpacing = `${(0.04 * size).toFixed(2)}px`;
+  (ctx as unknown as { letterSpacing: string }).letterSpacing = `${(0.06 * size).toFixed(2)}px`;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
-  const STAR = 20, padL = 18, gap = 12, padR = 22;
-  const w = padL + STAR + gap + ctx.measureText(t).width + padR, h = Math.round(size * 1.7);
-  ctx.fillStyle = C.space3;
+  const STAR = 24, padL = 22, gap = 14, padR = 22;
+  const w = padL + STAR + gap + ctx.measureText(t).width + padR, h = 54;
+  ctx.fillStyle = "#3B1A5E";
   roundRect(ctx, x, y, w, h, 10); ctx.fill();
-  ctx.strokeStyle = C.rare; ctx.lineWidth = 2;
-  roundRect(ctx, x + 1, y + 1, w - 2, h - 2, 9); ctx.stroke();
+  ctx.strokeStyle = C.rare; ctx.lineWidth = 2.5;
+  roundRect(ctx, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 9); ctx.stroke();
   star(ctx, x + padL + STAR / 2, y + h / 2, STAR / 2, C.rare);
   ctx.fillStyle = "#FFFFFF";
   ctx.fillText(t, x + padL + STAR + gap, y + h / 2 + size * 0.35);

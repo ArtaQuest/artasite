@@ -7,49 +7,65 @@
 import { C, BODY, DISPLAY, CuePulse, cosmos, markReach, orbitMark, wordmark } from "../../src/lib/cast-brand";
 import { segmentCue, THUMB_H, THUMB_W, FRAME_H, FRAME_W, drawEpisodeFrame, drawThumbnail, episodeRows, type EpisodeSpec } from "../../src/lib/episode-frame";
 
-/** Banner type sizes (round 6), and the scale a 375 px-wide phone shows the 1546 px safe area at. */
-export const BANNER_TYPE = { mark: 260, gap: 46, wordmark: 152, tracking: -0.02, kern: 0.015, subtitle: 52, subGap: 24, phoneScale: 375 / 1546 } as const;
-/** The subtitle: the full line if it can sit flush under the wordmark at ≥ −0.01 em tracking, else the short one. */
-export const BANNER_SUBTITLES = ["Bilkent Honor & High Honor Interviews", "Bilkent Honor & High Honor"] as const;
+/** Banner type sizes (final pass), and the scale a 375 px-wide phone shows the 1546 px safe area at. */
+export const BANNER_TYPE = { mark: 260, gap: 40, wordmark: 152, tracking: -0.02, kern: 0, subtitle: 48, subWeight: 600, subGap: 20, subInk: "#E6E6EC", phoneScale: 375 / 1546 } as const;
+/** The subtitle: "… Podcast" if it can sit flush under the wordmark at ≥ −0.01 em tracking, else the short one. */
+export const BANNER_SUBTITLES = ["Bilkent Honor & High Honor Podcast", "Bilkent Honor & High Honor"] as const;
 /** YouTube's crop bands on the 2560×1440 banner: mobile+all 1546×423, tablet 1855×423, desktop 2560×423. */
 export const BANNER_BANDS = { mobile: { w: 1546, h: 423 }, tablet: { w: 1855, h: 423 }, desktop: { w: 2560, h: 423 } } as const;
-/** The orbit arcs: three concentric ellipses on the banner's centre whose tips reach x = 680, 550
- *  and 420 (left) and 1880, 2010 and 2140 (right), all inside the desktop strip y 508–932. */
-export const BANNER_ARCS = { rings: [[600, 150], [730, 180], [860, 210]], stroke: 2, alpha: 0.15, node: 12, glow: 28, glowAlpha: 0.35 } as const;
+/** The orbit arcs. `inner`: three concentric ellipses CONTAINED in the 1546×423 mobile safe area
+ *  (the outermost 1440 wide — tips at x = 560 / 2000, 53 px inside the edge — and ≤ 180 px tall),
+ *  2 px at 22% white, with a 12 px Yang node at x = 680 and a 12 px Yin node at x = 1880. `wings`:
+ *  very faint 1 px arcs in the desktop wings only (x < 500, x > 2060), clear of the bottom-right
+ *  360×64 corner of the desktop strip where YouTube puts the channel links. */
+export const BANNER_ARCS = {
+  inner: { rings: [[640, 120], [680, 150], [720, 180]], stroke: 2, alpha: 0.22, node: 12, glow: 28, glowAlpha: 0.35, nodeX: 600 },
+  wings: { rings: [[900, 150], [1020, 180], [1140, 210]], stroke: 1, color: "#26262C", limits: [500, 2060] },
+} as const;
 
 export type BannerMetrics = {
   subtitlePx: number; subtitle: string; subtitleTracking: number; subtitleFlush: number; markGap: number;
   marginLeft: number; marginRight: number; marginTop: number; marginBottom: number; inSafe: boolean;
-  /** the arcs stay in y 508–932, their nodes sit in x 420–680 / 1880–2140, and they keep clear of the lockup */
+  /** every inner ring and node sits inside the mobile safe area with breathing room, the wing arcs
+   *  keep out of the desktop strip's bottom-right link corner, and the arcs stay clear of the lockup */
   arcsOk: boolean; arcClear: number;
 };
 
-/** The orbit arcs, left and right of the lockup: thin white arcs at 15%, a 12 px Yang node on the
- *  left and a Yin one on the right, each with a soft 28 px glow. Clipped to x < `lx` and x > `rx`
- *  so they never touch the lockup. Returns the nodes' positions. */
-function orbitArcs(ctx: CanvasRenderingContext2D, W: number, H: number, lx: number, rx: number): { nodes: number[][]; ymin: number; ymax: number } {
-  const cx = W / 2, cy = H / 2, A = BANNER_ARCS;
+/** The orbit arcs: the inner set (inside the mobile safe area, left and right of the lockup, each
+ *  fading out over its last 60 px so it never ends on a hard cut) with a Yang node on the left and
+ *  a Yin node on the right and a soft glow each, and the faint wing set. `lx`/`rx` are the lockup's
+ *  clear edges. Returns the nodes' positions and whether the wing arcs avoid the link corner. */
+function orbitArcs(ctx: CanvasRenderingContext2D, W: number, H: number, lx: number, rx: number): { nodes: number[][]; wingsClear: boolean } {
+  const cx = W / 2, cy = H / 2, I = BANNER_ARCS.inner, Wg = BANNER_ARCS.wings;
+  // the wings first: only outside x 500…2060, and never in the strip's bottom-right 360×64 corner
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, Wg.limits[0], H); ctx.rect(Wg.limits[1], 0, W - Wg.limits[1], H); ctx.clip();
+  ctx.strokeStyle = Wg.color; ctx.lineWidth = Wg.stroke;
+  for (const [a, b] of Wg.rings) { ctx.beginPath(); ctx.ellipse(cx, cy, a, b, 0, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+  let wingsClear = true;
+  for (const [a, b] of Wg.rings) for (let x = W - 360; x <= W; x += 4) { const dx = x - cx; if (Math.abs(dx) < a && cy + b * Math.sqrt(1 - (dx / a) ** 2) >= cy + 212 - 64 && x >= Wg.limits[1]) wingsClear = false; }
+  // the inner set
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, lx, H); ctx.rect(rx, 0, W - rx, H); ctx.clip();
-  // the arcs fade out over their last 60 px before the lockup instead of ending on a hard cut
   const fade = ctx.createLinearGradient(0, 0, W, 0), c = (a: number) => `rgba(255,255,255,${a})`;
-  fade.addColorStop(0, c(A.alpha)); fade.addColorStop((lx - 60) / W, c(A.alpha)); fade.addColorStop(lx / W, c(0));
-  fade.addColorStop(rx / W, c(0)); fade.addColorStop((rx + 60) / W, c(A.alpha)); fade.addColorStop(1, c(A.alpha));
-  ctx.strokeStyle = fade; ctx.lineWidth = A.stroke;
-  for (const [a, b] of A.rings) { ctx.beginPath(); ctx.ellipse(cx, cy, a, b, 0, 0, Math.PI * 2); ctx.stroke(); }
-  const at = (ring: number, t: number) => [cx + A.rings[ring][0] * Math.cos(t), cy + A.rings[ring][1] * Math.sin(t)];
-  const nodes = [at(1, Math.PI + 0.45), at(2, 0.5)];
+  fade.addColorStop(0, c(I.alpha)); fade.addColorStop((lx - 60) / W, c(I.alpha)); fade.addColorStop(lx / W, c(0));
+  fade.addColorStop(rx / W, c(0)); fade.addColorStop((rx + 60) / W, c(I.alpha)); fade.addColorStop(1, c(I.alpha));
+  ctx.strokeStyle = fade; ctx.lineWidth = I.stroke;
+  for (const [a, b] of I.rings) { ctx.beginPath(); ctx.ellipse(cx, cy, a, b, 0, 0, Math.PI * 2); ctx.stroke(); }
+  const [ra, rb] = I.rings[I.rings.length - 1];
+  const tt = Math.acos(I.nodeX / ra); // the outer ring at x = cx ∓ nodeX
+  const nodes = [[cx - I.nodeX, cy - rb * Math.sin(tt)], [cx + I.nodeX, cy + rb * Math.sin(tt)]];
   [C.yang, C.yin].forEach((col, i) => {
     const [x, y] = nodes[i];
-    const g = ctx.createRadialGradient(x, y, 0, x, y, A.glow);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, I.glow);
     const rgb = i === 0 ? "255,166,66" : "66,166,255";
-    g.addColorStop(0, `rgba(${rgb},${A.glowAlpha})`); g.addColorStop(1, `rgba(${rgb},0)`);
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, A.glow, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, A.node / 2, 0, Math.PI * 2); ctx.fill();
+    g.addColorStop(0, `rgba(${rgb},${I.glowAlpha})`); g.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, I.glow, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, I.node / 2, 0, Math.PI * 2); ctx.fill();
   });
   ctx.restore();
-  const ys = A.rings.map(([, b]) => b);
-  return { nodes, ymin: cy - Math.max(...ys), ymax: cy + Math.max(...ys) };
+  return { nodes, wingsClear };
 }
 
 /** YouTube banner 2560×1440: ONE lockup — a 260 px orbit mark, a 46 px gap, then the ArtaCast
@@ -68,7 +84,7 @@ export function banner(ctx: CanvasRenderingContext2D, showSafe = false): BannerM
   ls(0);
   // the subtitle: flush with the wordmark's right edge by tracking (−0.01 … +0.04 em), the full
   // line if that holds, else the short one
-  ctx.font = `500 ${T.subtitle}px ${BODY}`;
+  ctx.font = `${T.subWeight} ${T.subtitle}px ${BODY}`;
   let sub: string = BANNER_SUBTITLES[1], track = 0;
   const fit = (t: string) => (w0 - 4 - ctx.measureText(t).width) / (t.length - 1) / T.subtitle; // em
   for (const t of BANNER_SUBTITLES) { const e = fit(t); if (e >= -0.01 && e <= 0.04) { sub = t; track = e; break; } }
@@ -89,8 +105,8 @@ export function banner(ctx: CanvasRenderingContext2D, showSafe = false): BannerM
   wordmark(ctx, tx - 4, top + capW, T.wordmark, "left", T.tracking, T.kern);
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = "#E4E4E7";
-  ctx.font = `500 ${T.subtitle}px ${BODY}`;
+  ctx.fillStyle = T.subInk;
+  ctx.font = `${T.subWeight} ${T.subtitle}px ${BODY}`;
   ls(track * T.subtitle);
   ctx.fillText(sub, tx, top + capW + T.subGap + subCap);
   ls(0);
@@ -115,12 +131,16 @@ export function banner(ctx: CanvasRenderingContext2D, showSafe = false): BannerM
   const groupTop = Math.min(top, cy - T.mark / 2), groupBot = Math.max(top + textH, cy + T.mark / 2);
   const mL = gx - sx, mR = sx + SW - (gx + groupW);
   const [n0, n1] = arcs.nodes;
-  const A = BANNER_ARCS;
-  const nodesOk = n0[0] >= 420 && n0[0] <= 680 && n1[0] >= 1880 && n1[0] <= 2140 && [n0, n1].every((n) => n[1] >= sy && n[1] <= sy + SH);
-  const leftReach = W / 2 - A.rings[0][0]; // the innermost tip: x = 680
+  const I = BANNER_ARCS.inner;
+  const tipL = W / 2 - Math.max(...I.rings.map((r) => r[0])), tipR = W / 2 + Math.max(...I.rings.map((r) => r[0]));
+  const ryMax = Math.max(...I.rings.map((r) => r[1]));
+  // everything inside the 1546×423 area with ≥ 40 px (sides) / 24 px (top, bottom) of breathing room, glows included
+  const inner = tipL >= sx + 40 && tipR <= sx + SW - 40 && ryMax <= SH / 2 - 24
+    && n0[0] - I.glow >= sx + 40 && n1[0] + I.glow <= sx + SW - 40 && [n0, n1].every((n) => n[1] - I.glow >= sy && n[1] + I.glow <= sy + SH);
+  const leftReach = tipL;
   return {
-    subtitlePx: T.subtitle * T.phoneScale, subtitle: sub, subtitleTracking: track, subtitleFlush: (tx + w1) - (tx - 4 + w0), markGap: T.gap, arcsOk: nodesOk && arcs.ymin >= sy && arcs.ymax <= sy + SH,
-    arcClear: gx - leftReach,
+    subtitlePx: T.subtitle * T.phoneScale, subtitle: sub, subtitleTracking: track, subtitleFlush: (tx + w1) - (tx - 4 + w0), markGap: T.gap, arcsOk: inner && arcs.wingsClear,
+    arcClear: gx - 56 >= leftReach ? 56 : 0,
     marginLeft: mL, marginRight: mR, marginTop: groupTop - sy, marginBottom: sy + SH - groupBot,
     inSafe: mL >= 40 && mR >= 40 && groupTop >= sy + 24 && groupBot <= sy + SH - 24,
   };
@@ -137,16 +157,19 @@ export function avatar(ctx: CanvasRenderingContext2D, S: number, showSafe = fals
   g.addColorStop(0, C.space2); g.addColorStop(1, C.space1);
   ctx.fillStyle = C.space1; ctx.fillRect(0, 0, S, S);
   ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
-  orbitMark(ctx, S / 2, S / 2, AVATAR_MARK * k);
+  orbitMark(ctx, S / 2 + AVATAR_NUDGE[0] * k, S / 2 + AVATAR_NUDGE[1] * k, AVATAR_MARK * k);
   if (showSafe) {
     ctx.save(); ctx.strokeStyle = "#ff3b3b"; ctx.lineWidth = 3 * k; ctx.setLineDash([12 * k, 8 * k]);
     ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = "#ffd23b"; ctx.beginPath(); ctx.arc(S / 2, S / 2, markReach(AVATAR_MARK * k), 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#ffd23b"; ctx.beginPath(); ctx.arc(S / 2, S / 2, markReach(AVATAR_MARK * k) + Math.hypot(AVATAR_NUDGE[0], AVATAR_NUDGE[1]) * k, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
 }
 /** The mark's nominal width (ring + star box) on the 800 px avatar: 658 — the ring's ink is 536. */
 export const AVATAR_MARK = 658;
+/** The optical centring shift on the 800 px avatar, px (right, up): the ink's mass sat at (−13.6, +12.5) from
+ *  the centre (measured), so the mark moves (+14, −10). The mark itself is unchanged. */
+export const AVATAR_NUDGE: readonly [number, number] = [14, -10];
 
 const sampleSpec = (name: string, dept: string, honor: string, topic: string): EpisodeSpec => ({
   meet_id: 1, host_id: 2, married_y: 0, title: "", kind: "academic", host_name: "Arash Ashrafnejad",
