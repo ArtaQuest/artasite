@@ -132,6 +132,14 @@ final class Booking {
 		);
 	}
 
+	/** A show's own read of its host's rule (Cast::rule). The public page() hides SHOW_SLUGS from
+	 *  visitors, so the show cannot read it through there. Active rows only; the API shape. */
+	public static function show_rule( $uid, $slug ) {
+		if ( ! in_array( (string) $slug, self::SHOW_SLUGS, true ) ) { return null; }
+		$r = self::rule_row( (int) $uid, (string) $slug );
+		return $r && (int) $r['active'] ? self::rule_payload( $r ) : null;
+	}
+
 	/**
 	 * One rule as the API shape. Column names, deliberately — the table, the payload and the SPA's
 	 * type all spell the same field the same way.
