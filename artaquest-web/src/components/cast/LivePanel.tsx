@@ -180,6 +180,12 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir }:
           <button type="button" className={cx(btn, "border border-line text-ink")} disabled={busy === "stop"} onClick={() => void endLive()}>{busy === "stop" ? "Ending…" : "End live"}</button>
         )}
       </div>
+      {host?.relay_check && host.relay_check.state !== "unmanaged" && !isLive && st !== "complete" && (
+        <p role="status" data-ay-skip="1" className={cx("inline-flex w-fit items-center rounded-pill px-2.5 py-1 text-[12px] font-semibold",
+          host.relay_check.state === "ready" ? "bg-emerald-600/10 text-emerald-700" : host.relay_check.state === "failed" ? "bg-red-600/10 text-red-700" : "bg-line/60 text-ink-2")}>
+          {host.relay_check.label}
+        </p>
+      )}
       {host?.live.note && <p className="text-[12.5px] text-ink-2" data-ay-skip="1">{host.live.note}</p>}
       {send.phase !== "idle" && (
         <p className={cx("text-[12.5px]", send.phase === "error" ? "text-yang" : "text-ink-2")} role="status">

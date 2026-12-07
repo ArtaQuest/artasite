@@ -56,6 +56,8 @@ asks the questions.
 | `YOUTUBE_LIVE_REFRESH_TOKEN` | written by **Connect YouTube**; never typed |
 | `CAST_LIVE_RELAY_URL` | `wss://…/ingest` where the relay runs |
 | `CAST_LIVE_RELAY_SECRET` | 32+ chars, same value on the relay |
+| `CAST_RELAY_AZ_TENANT` · `CAST_RELAY_AZ_CLIENT_ID` · `CAST_RELAY_AZ_CLIENT_SECRET` · `CAST_RELAY_AZ_SUBSCRIPTION` | the relay VM's power schedule (below): service principal `artacast-relay-scheduler`, custom role "ArtaCast Relay Power" on `rg-artacast-relay` only |
+| `CAST_RELAY_AZ_RG` · `CAST_RELAY_AZ_VM` | optional; default `rg-artacast-relay` / `artacast-relay` |
 
 Nothing is hardcoded; access tokens live only in memory for one request.
 
@@ -164,11 +166,47 @@ frames to a stand-in RTMP server at 1.0×, with the stream key absent from the l
 | OS disk, Standard SSD E4 (32 GB) | $2.40 / month | always |
 | Outbound data (to YouTube) | first 100 GB / month free, then $0.087 / GB | ≈ 4.6 GB per streamed hour |
 
-One episode (VM on ~2 hours: warm-up, a 90-minute interview, wrap-up) ≈ **$0.45**. Stopped
-(deallocated) between episodes it costs ≈ **$6 / month**. Left running, it would use up a $100
-student credit in about 19 days, so **deallocate it after every episode**.
+One episode (VM on ~2 h 35 min: 35 min before, a 90-minute interview, 30 min after) ≈ **$0.56**.
+Deallocated between episodes it costs ≈ **$6 / month**. Left running, it would use up a $100
+student credit in about 19 days — which is why the schedule below deallocates it by itself.
 
-### Start and stop
+### The automatic schedule (plugin 1.25.51, `AQ\CastRelay`)
+
+| When | What |
+|---|---|
+| booked start **− 35 min** | `start` (Azure REST, service principal). Already running = nothing. Times come from the meeting row, so a moved episode moves its start and a cancelled one never starts the VM. |
+| VM up + 1 min (≈ T-33) | **checks**: `/healthz` 200 with `streams 0, max 1` · TLS verifies, > 7 days left · a wss handshake with a ticket sealed by our secret answered "does not forward" (only the same secret can open it) · the relay's **self-test**: 8 s of synthetic 1080p30 (H.264 + Opus, as Chrome sends) through the production encode to an RTMP listener on the VM; pass = ≥ 97 % of frames and finished within ~4 s of real time |
+| failures in the first 5 min after boot | "still starting" — checked again every minute (a cold VM's first encode runs ~2× slower) |
+| still failing | **one** automatic VM restart, then the same again; still failing → **email** to the episode's host and arash@artaquest.org (once); checks continue every 5 min and the badge turns green if it recovers |
+| passed | quick `/healthz` every 10 min until Go live |
+| booked end **+ 30 min**, nothing live | `deallocate`. **Never while live**: the relay's own `/healthz` stream count and any episode marked starting/live in the DB both block it |
+| episodes < 30 min apart (windows) | one window: the VM stays on between them |
+| 03:00 Istanbul | nightly safety pass: anything running with nothing booked in the next 2 h is deallocated |
+| VM found running that nothing scheduled (portal, `az vm start`) | kept for 1 hour, then deallocated |
+
+The host sees **Relay ready ✓ / Relay not ready ✗ (why) / Relay starting / Relay off** above Go live
+in the meeting room. wp-admin → AQ Security → ArtaCast Live shows the VM state, the last decision,
+the coming windows, every check and the event log, with **Start relay now** (up for 2 h, checked as
+usual), **Run checks now**, **Stop relay** (refused while live; inside a window it stays off for the
+rest of it) and **Evaluate schedule**.
+
+**Who ticks it.** WP-Cron every minute — but on WordPress.com WP-Cron only runs when a request
+arrives (visitors, and the Business plan's 5-minute uptime monitor), so it cannot be the only
+clock. The reliable one is an **Azure Logic App** (`artacast-relay-ticker`, same resource group)
+that POSTs `https://artaquest.com/wp-json/aq/v1/artacast/relay/tick` every 5 minutes: Azure runs it
+on time regardless of site traffic, it lives in the same subscription as the VM (if that is down,
+so is the relay), and it costs ≈ $0.33/month. The route is public deliberately — it takes no
+input, only does what the schedule already says, and ticks under 45 s apart are dropped; a lock
+keeps WP-Cron and the Logic App from running one at the same time. (GitHub Actions' `schedule` was
+the other candidate: free for this public repo, but its runs are routinely delayed 10–30 minutes
+and sometimes dropped, and a 35-minute lead cannot absorb that.)
+
+**The service principal** can do exactly four things to VMs in `rg-artacast-relay`: read, start,
+restart, deallocate (custom role "ArtaCast Relay Power"). It cannot create, delete, resize, run
+commands on, or touch the network or disks. Its client secret expires 2028-12-07 — rotate it
+before then (`az ad app credential reset --id <client id> --years 2`) and update the vault.
+
+### Start and stop by hand
 
 ```bash
 # ~5 minutes before the interview (Docker brings the relay and Caddy back by itself):
@@ -182,9 +220,10 @@ az vm deallocate -g rg-artacast-relay -n artacast-relay
 az vm get-instance-view -g rg-artacast-relay -n artacast-relay --query "instanceView.statuses[1].displayStatus" -o tsv
 ```
 
-There is deliberately no scheduled auto-shutdown: it could end a live interview mid-sentence. If
-the relay is off when the host presses **Go live**, the room says the relay did not answer; start
-it and press again.
+There is deliberately no fixed-time auto-shutdown (Azure's own would end a live interview
+mid-sentence); the schedule above never stops a live stream. If the relay is off when the host
+presses **Go live**, the room says the relay did not answer; press **Start relay now** on the admin
+page (or `az vm start`), wait for the green badge and press Go live again.
 
 ### Updating the relay
 

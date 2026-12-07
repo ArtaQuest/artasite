@@ -203,6 +203,17 @@ class Mailer {
 			'vars'     => [ 'metric', 'percent', 'body' ],
 			'sample'   => [ 'metric' => 'Storage', 'percent' => '91.4', 'body' => 'Storage on the media CDN has reached 91.4% of the free tier.' ],
 		],
+		// ArtaCast: the live relay failed its pre-show checks twice (before and after an automatic
+		// restart). To the episode's host and the operator. Every value is code-built (CastRelay::alert).
+		'cast_relay_alert' => [
+			'label'    => 'ArtaCast — the live relay is not ready before an episode',
+			'audience' => 'operator',
+			'subject'  => '⚠️ [ArtaCast] {{head}}',
+			'body'     => "{{body}}\n\n— ArtaCast relay scheduler on {{site_url}}",
+			'cta'      => [ 'Open ArtaCast Live', '/wp-admin/admin.php?page=aq-cast-live#relay' ],
+			'vars'     => [ 'head', 'body' ],
+			'sample'   => [ 'head' => 'The ArtaCast live relay is not ready', 'body' => "The ArtaCast live relay did not pass its pre-show checks, even after an automatic restart.\n\nWhat failed:\nEncode self-test (1080p30 → local RTMP): 201/240 frames · the encode fell behind real time" ],
+		],
 		'security_alert' => [
 			'label'    => 'Security watchdog alarm',
 			'audience' => 'operator',

@@ -303,6 +303,16 @@ if [ -f wp-content/plugins/aquest/tools/test-booking-show.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-booking-show.php failed"; mark; fi
 else skip "test-booking-show.php missing"; fi
 
+# The relay VM's schedule (1.25.51): on at T-35, checked, one restart, one alert, off at end+30, never
+# while live — every timing edge, against a scripted Azure and relay. Real CastRelay/CastLive.
+step "ArtaCast relay VM — schedule, checks, restart, alert, stop"
+if [ -f wp-content/plugins/aquest/tools/test-cast-relay.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-relay.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-relay.php failed"; mark; fi
+else skip "test-cast-relay.php missing"; fi
+
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
 # stream key never logged. Its one dependency (ws) is installed on first run.

@@ -586,6 +586,7 @@ final class Rest {
 		[ 'GET',  'artacast/live/state',           'CastLive::state',     'user'   ], // ?id=<request> → broadcast state; advances starting → live
 		[ 'POST', 'artacast/live/start',           'CastLive::start',     'user'   ], // {id} Go live: the relay ticket (or OBS ingest for operators)
 		[ 'POST', 'artacast/live/stop',            'CastLive::stop',      'user'   ], // {id} End live
+		[ 'POST', 'artacast/relay/tick',           'CastRelay::rest_tick', 'public' ], // the outside ticker (Azure Logic App, 5 min): run the relay VM schedule; no input, ticks < 45 s apart dropped
 		// The audience room: chat, questions, votes (src/CastQA.php) — read by anyone, written by members
 		[ 'GET',  'artacast/live/room',            'CastQA::room_info',   'public' ], // ?key= → the episode, the stream, may I write
 		[ 'GET',  'artacast/live/feed',            'CastQA::feed',        'public' ], // ?key=&after= (or ?id=&mod=1 for the host) → chat + ranked questions, no-store
