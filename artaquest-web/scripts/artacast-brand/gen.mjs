@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// Render the ArtaCast channel art and sample frames.
+//
+//   node scripts/artacast-brand/gen.mjs [--out <dir>] [--guest <img>] [--host <img>]
+//
+// Bundles render.ts (which imports the app's own src/lib/cast-brand.ts and episode-frame.ts, and
+// Arta's vendored rig) with rolldown, draws every asset on a canvas in headless Chrome over the
+// DevTools protocol (Node's built-in WebSocket — no puppeteer), and writes PNGs. Fonts: Montserrat
+// and Inter must be installed locally (the site loads the same families from Google Fonts).
+// Not part of the build: the PNGs it writes to public/artacast/brand/ are committed.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, mkdtempSync } from "node:fs";
+import { dirname, join, resolve, extname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const web = resolve(here, "../..");
+const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const out = resolve(arg("--out", join(web, "public/artacast/brand")));
+const guest = arg("--guest", ""), host = arg("--host", "");
+mkdirSync(out, { recursive: true });
+
+const tmp = mkdtempSync(join(tmpdir(), "artacast-brand-"));
+execFileSync(join(web, "node_modules/.bin/rolldown"), [join(here, "render.ts"), "--format", "iife", "--name", "AC", "--file", join(tmp, "render.js")], { cwd: web, stdio: "inherit" });
+const js = readFileSync(join(tmp, "render.js"), "utf8");
+const dataUrl = (p) => p && existsSync(p) ? `data:image/${extname(p) === ".png" ? "png" : "jpeg"};base64,${readFileSync(p).toString("base64")}` : "";
+writeFileSync(join(tmp, "index.html"), `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000"><script>${js}</script>`);
+
+const chrome = process.env.CHROME || ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(existsSync);
+if (!chrome) { console.error("no Chrome found (set CHROME)"); process.exit(1); }
+const port = 9300 + Math.floor(Math.random() * 500);
+const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${join(tmp, "prof")}`, "--force-device-scale-factor=1", `file://${join(tmp, "index.html")}`], { stdio: "ignore" });
+let page;
+for (let i = 0; i < 60 && !page; i++) {
+  await new Promise((r) => setTimeout(r, 250));
+  try { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch { /* not yet */ }
+}
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+let id = 0; const pending = new Map();
+ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
+const send = (method, params) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const evaluate = async (expr) => {
+  const m = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+  if (m.result?.exceptionDetails) throw new Error(JSON.stringify(m.result.exceptionDetails).slice(0, 800));
+  return m.result.result.value;
+};
+await evaluate(`(async()=>{ for (const f of ["800 100px Montserrat","700 100px Montserrat","600 100px Inter","500 100px Inter"]) await document.fonts.load(f); return document.fonts.check("800 100px Montserrat"); })()`);
+await evaluate(`window.img = (u) => new Promise((r) => { if (!u) return r(null); const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = u; })`);
+await evaluate(`(async()=>{ window.G = await img(${JSON.stringify(dataUrl(guest))}); window.H = await img(${JSON.stringify(dataUrl(host))}); })()`);
+
+const jobs = [
+  ["artacast-banner-2560x1440.png", 2560, 1440, "AC.banner(ctx)"],
+  ["artacast-banner-2560x1440-safe-area.png", 2560, 1440, "AC.banner(ctx, true)"],
+  ["artacast-avatar-3000.png", 3000, 3000, "AC.avatar(ctx, 3000)"],
+  ["artacast-avatar-800.png", 800, 800, "AC.avatar(ctx, 800)"],
+  ["artacast-avatar-3000-circle-check.png", 3000, 3000, "AC.avatar(ctx, 3000, true)"],
+  ["artacast-thumbnail-template-1280x720.png", 1280, 720, "AC.thumbnail(ctx, AC.TEMPLATE, null)"],
+  ["artacast-thumbnail-sample-1280x720.png", 1280, 720, "AC.thumbnail(ctx, AC.SAMPLE, window.G)"],
+  ["artacast-frame-sample-topic-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, '', 3)"],
+  ["artacast-frame-sample-question-1920x1080.png", 1920, 1080, "AC.frame(ctx, window.G, window.H, 'What did you change in your first year that made the biggest difference to your GPA?', 0.95)"],
+];
+const only = arg("--only", "");
+for (const [name, w, h, call] of jobs) {
+  if (only && !name.includes(only)) continue;
+  const b64 = await evaluate(`(()=>{ const c = document.createElement("canvas"); c.width=${w}; c.height=${h}; const ctx = c.getContext("2d"); ${call}; return c.toDataURL("image/png").split(",")[1]; })()`);
+  writeFileSync(join(out, name), Buffer.from(b64, "base64"));
+  console.log(`  ✓ ${name}`);
+}
+ws.close(); proc.kill();

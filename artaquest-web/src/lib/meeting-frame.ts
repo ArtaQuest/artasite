@@ -14,7 +14,8 @@ export const FRAME_W = 1920;
 export const FRAME_H = 1080;
 
 const INK1 = "#F4F4F5", INK2 = "#A6A8B0";
-const SPACE = "#010C17", WINDOW = "#0C1E32", GOLD = "#FFA642";
+// Orbit v2: the neutral cosmos (index.css space-1 / space-3), as on the ArtaCast frame.
+const SPACE = "#0D0D0F", WINDOW = "#202024", GOLD = "#FFA642";
 const DISPLAY = 'Montserrat, "Helvetica Neue", Arial, sans-serif';
 const BODY = 'Inter, "Helvetica Neue", Arial, sans-serif';
 

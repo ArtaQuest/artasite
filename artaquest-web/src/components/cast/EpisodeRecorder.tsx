@@ -6,6 +6,8 @@ import {
 import { LivePanel } from "./LivePanel";
 import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, type SendState } from "../../lib/episode-upload";
 import { chapterSequence, cursorsAt, firstName } from "../../lib/cast-frame";
+import { ArtaDirector, revealStep } from "../../lib/cast-brand";
+import { ACADEMIC } from "../../lib/episode-frame";
 import { castRecorded } from "../../lib/api";
 import { canStore, deleteRecording, listRecordings, openRecording, recordingFile, type StoredRecording, type Writable } from "../../lib/episode-store";
 
@@ -201,6 +203,11 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
     if (!ctx) return;
     let stop = false;
     void warmFonts();
+    // Arta on the academic frame, and the plates' reveals: stepped ONCE per painted frame so the
+    // motion ceiling (cast-brand motionBudget) is spent per frame, never per sub-step.
+    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const director = academic ? new ArtaDirector(ACADEMIC.arta.h, ACADEMIC.arta.aimDeg, reduced, ACADEMIC.arta.facing) : null;
+    const rev = { names: state.current.names ? 1 : 0, q: 0, lastQ: "", at: 0 };
     const tick = () => {
       if (stop) return;
       // Ease each rail towards its chapter: about 400 ms from press to rest, frame-rate independent.
@@ -217,6 +224,21 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
         cursorA: slide.current.a, cursorB: slide.current.b, active: state.current.active, names: state.current.names,
         question: onAir.current,
       };
+      if (director) {
+        const now2 = performance.now();
+        const fdt = rev.at ? Math.min(0.25, (now2 - rev.at) / 1000) : 1 / FPS;
+        rev.at = now2;
+        const q = onAir.current.trim();
+        // a new question replaces the old one under the plate: out, then in
+        if (q !== rev.lastQ && rev.q > 0 && rev.lastQ) { rev.q = revealStep(rev.q, 0, fdt); if (rev.q === 0) rev.lastQ = q; }
+        else { rev.lastQ = q; rev.q = revealStep(rev.q, q ? 1 : 0, fdt); }
+        rev.names = revealStep(rev.names, state.current.names ? 1 : 0, fdt);
+        const a = director.step(fdt, q);
+        input.question = rev.lastQ;
+        input.questionK = rev.q;
+        input.namesK = rev.names;
+        input.arta = { pose: a.pose, arrow: a.arrow };
+      }
       drawEpisodeFrame(ctx, spec, rows, input);
     };
     const t = window.setInterval(tick, 1000 / FPS);
