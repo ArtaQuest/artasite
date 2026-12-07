@@ -199,6 +199,12 @@ YouTube**, choose the @artafather brand account.
 | **Gemini review process = a NEW, independent Gemini *Task* on the *Neon* model each round** | Arta's rule. Each round is iid: same neutral prompt (`/workspace/artacast-brand/review-prompt.txt`) and the same six downscaled review JPEGs, **no history, no earlier critique, no designer rebuttals**. It must be **Task** mode (New chat → the Chat/Task pills under the prompt box), **not** a chat, on "Deeper analysis – Neon", and Arta gets each Task's link. Only the "Arash Ashrafnejad" Chrome window is signed in to Gemini. Upload via + → Upload files, select, then **click Open**; never type paths or long text by hand (a stuck key typed "hhhh") — paste the prompt with `xclip -selection clipboard -i <file>` (DISPLAY :15) and copy the result with Gemini's copy button. |
 | Reviews are advisory: apply only what is consistently flagged across rounds or objectively wrong (measured) | Gemini contradicted itself between rounds; chasing every note never converges. The final art pass followed this rule. |
 
+The independent Gemini **Task** links (Neon, one new Task per round, no history):
+
+- Round 4: https://gemini.google.com/app/62a96534f4c008c5
+- Round 5: https://gemini.google.com/app/e4e0f5f79b9cc9f8
+- Round 6: https://gemini.google.com/app/f2e3e56a45ac43a3
+
 ## 8. PR history
 
 | PR | What | Merge commit | Plugin | Merged (UTC) |
@@ -206,11 +212,33 @@ YouTube**, choose the @artafather brand account.
 | [#130](https://github.com/ArtaQuest/artasite/pull/130) | ArtaCast: the academic interview podcast with YouTube Live and audience Q&A (OAuth client, vault entries, booking → broadcast, audience room, relay, quality/latency settings) | `b5a49ea` | — | 2026-12-07 10:08 |
 | [#135](https://github.com/ArtaQuest/artasite/pull/135) | Relay VM starts 35 min before each episode, checked, deallocated after (`CastRelay`, Logic App ticker, admin panel, host badge) | `2955c50` | 1.25.51 | 2026-12-07 12:26 |
 | [#133](https://github.com/ArtaQuest/artasite/pull/133) | Orbit v2 channel art + live frame; orbit mark instead of a mascot (independent Gemini review rounds) | `cf9ba40` | 1.25.52 | 2026-12-07 14:12 |
-| [#136](https://github.com/ArtaQuest/artasite/pull/136) | Relay post-processing: BT.709 limited colour, audio gap fill, background painted once, `bench.mjs`, pixel tests; relay deployed to the VM (previous version in `relay.prev`) | `0947fa1` | 1.25.53 | 2026-12-07 14:19 |
-| _PLACEHOLDER — fill in_ | _any follow-up relay post-processing details Arta asked for_ | | | |
-| _this PR_ | `docs/HANDOFF-ARTACAST.md` | | | |
+| [#136](https://github.com/ArtaQuest/artasite/pull/136) | Relay post-processing (detail below) | `0947fa1` | 1.25.53 | 2026-12-07 14:19 |
+| [#137](https://github.com/ArtaQuest/artasite/pull/137) | This document (`docs/HANDOFF-ARTACAST.md`) and the `veryfast` production-preset correction in `docs/ARTACAST.md` | _fill on merge_ | (docs only; stays 1.25.53) | |
 
 Also open on GitHub, unrelated: #46 `fix/availability-bounds`. WIP branches (not PRs): §9.
+
+### #136 — what changed, and the measured numbers
+
+Arta asked that the server do the post-processing correctly and efficiently. The pipeline itself is unchanged: the browser draws every overlay (wordmark, lower-thirds, topic/question card, one-time segment cue) on the same 1920×1080 canvas as the cameras; the relay never composites, overlays or scales. See `docs/ARTACAST.md` → "The live picture, end to end".
+
+1. **Colour.** Chrome's canvas capture is BT.709, but the range depends on the machine: a GPU-composited canvas is limited (16–235), a software-rendered one is full (0–255, sRGB transfer). ffmpeg's VP8 decoder always reported limited BT.601, so the relay sent YouTube full-range pixels labelled limited. On the production VM (ffmpeg 5.1), `#161619` arrived as rgb(7,7,9), `#0D0D0F` as black, and H.264 carried `bt709/bt709/iec61966-2-1`. Now the relay reads the range from the WebM header in the first chunk, converts to BT.709 limited range once (a pass-through when the input is already limited) and tags the frames and the H.264 VUI as BT.709. Every palette colour is within ≤ 3 levels on air for all four Chrome paths (GPU/software × H.264/VP8).
+2. **A/V sync.** The relay keeps the browser's timestamps (flash+beep: audio moves against video by under one frame, +14 ms H.264, +19 ms VP8). New: `aresample=async=1` fills gaps in the browser's audio timestamps. A 0.5 s audio gap used to leave the sound 480 ms ahead of the picture for the rest of the stream; now it stays on the picture.
+3. **Host-side efficiency.** The frame's static background (`cosmos`, two full-frame radial gradients) is painted once per size and copied (0 pixels differing). On a software-rendered canvas this saves about 5 ms of host CPU per frame: old frame ~10.6 ms (cosmos alone ~5.4 ms), new ~4.2 ms; the round-6 frame with the frosted pills is ~6.8 ms instead of ~11.8 ms.
+4. **Self-test and checks.** The pre-show self-test now fails if the stream isn't tagged BT.709 limited, and its note shows the encoder's share of the CPUs (shown on the host badge). `npm test` in the relay adds 16 checks: one filter chain, one scale, no compositing, the VUI tags, WebM Colour parsing, and an end-to-end pixel test (every `cast-brand.ts` palette colour through the whole relay as VP8 full, VP8 limited and H.264 full must arrive within 4 levels, tagged BT.709 — the old code fails `#161619 → rgb(7,7,9)`). New `bench.mjs` replays a real browser recording through the relay in real time and reports speed, dropped frames, encoder CPU, latency and colour tags.
+
+Measured on the relay VM (Standard_D4s_v4, ffmpeg 5.1, `veryfast`). Input: 150 s / 120 s Chrome recordings of the episode frame with two moving cameras and three segment switches, replayed in real time in 500 ms chunks.
+
+| | speed | dropped | encoder CPU (of 4 vCPU), mean / p95 | latency p50 / p95 | output tags |
+|---|---|---|---|---|---|
+| H.264 input, before | 1.00× | 0 | 46 % / 51 % | 1.45 / 1.58 s | tv, bt709/bt709/**iec61966-2-1** |
+| H.264 input, after | 1.00× | 0 | 45 % / 51 % | 1.44 / 1.58 s | tv, bt709 |
+| VP8 full range, before | 1.00× | 0 | 44 % / 50 % | 1.42 / 1.54 s | tv, **bt470bg**/bt709/iec61966-2-1 (crushed) |
+| VP8 full range, after | 1.00× | 0 | 49 % / 55 % | 1.44 / 1.55 s | tv, bt709 |
+| H.264, `faster` preset | 1.00× | 0 | 64 % / 70 % | 1.80 / 1.98 s | — |
+
+The VM stays on `veryfast`: `faster` goes over the 60 % headroom target. Quality settings are unchanged (1080p30, 10 Mbit/s CBR, AAC 320k). Latency is from a chunk leaving the "browser" to the frame reaching ingest and includes the 500 ms chunking; the 1:1 call does not go through the relay.
+
+The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Istanbul time with `run-command`. The previous version is in `/opt/artacast-relay/relay.prev`. All four scheduler checks passed (healthz 200, streams 0 / max 1; TLS verified, 89 days left; secret proof "does not forward"; self-test 240/240 frames in 9.1 s, BT.709, encoder 36 % of 4 CPUs). The VM was then deallocated.
 
 ## 9. Open items and next steps (in priority order)
 
@@ -238,11 +266,14 @@ Also open on GitHub, unrelated: #46 `fix/availability-bounds`. WIP branches (not
    `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
    relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute
    floor on `Cast::schedule` would guarantee ≥ 25 min of slack. Not implemented.
-5. **YouTube Studio branding upload — a manual step for Arta in YouTube Studio; I have no record that it has been done.** Check with him, then:
-   Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`
-   (from the live-site brand folder in §5 or the repo). Per episode: thumbnail under the video's
-   Details; the title is already `ArtaCast · <guest> — <topic>`.
-6. **Confirm 1.25.53 is live** (`/version`); #136 merged at ≈ 17:19 Istanbul and the deploy takes a few minutes.
+5. **YouTube Studio branding upload — pending on Arta.** The files are in
+   `artaquest-web/public/artacast/brand/` (and on the live site, §5). In YouTube Studio:
+   Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.
+   Per episode: thumbnail under the video's Details; the title is already
+   `ArtaCast · <guest> — <topic>`.
+6. **1.25.53 is live** (`https://artaquest.com/wp-json/aq/v1/version` reported
+   `{"plugin":"1.25.53","theme":"1.8.244"}` on 2026-12-07, evening Istanbul time, after #136).
+   This PR is docs-only and must not change the plugin version.
 7. **Titan mail WIP (ArtaMail, not ArtaCast)** — two stale local working copies were committed to WIP
    branches so nothing is lost; see the box below. The feature already shipped on `main`
    (commit `b6ea0a8`, `GET /aq/v1/secret/titan`), so these are most likely **safe to delete** after
@@ -257,9 +288,10 @@ either (the test uses a dummy fixture password).
 
 ## 10. Gotchas
 
-- **`docs/ARTACAST.md` says preset `faster` in "Quality and latency"** — that is the code default
-  (`X264_PRESET` in `encode.mjs`). **Production overrides it to `veryfast`** in `relay.env`. Trust the
-  "Where the relay runs" table.
+- **Production encoder preset is `veryfast`.** `encode.mjs` defaults to `faster` when `X264_PRESET`
+  is unset; the VM's `relay.env` sets `X264_PRESET=veryfast`. The "Quality and latency" section of
+  `docs/ARTACAST.md` now says so. Do not "fix" production back to `faster` — it overshoots the
+  60 % CPU headroom on this 4-vCPU VM (see the #136 numbers in §8).
 - `az vm run-command` is slow (tens of seconds) and returns output only when the command ends;
   SSH to the VM **times out** from the bot box.
 - A **deallocated VM keeps its static IP and disk** ($6/month), fine; a **stopped-not-deallocated** VM
