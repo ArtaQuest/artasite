@@ -261,20 +261,14 @@ final class Cast {
 		];
 	}
 
-	/** The show's rule as the public booking page describes it — read through Booking::page so the
-	 *  shape is the one the SPA already holds for a booking type, and so nothing here has to know
-	 *  how a rule is stored. Null when the host has not opened hours (or has paused them). */
+	/** The show's rule in the same shape the public booking page gives a booking type (so the SPA
+	 *  holds one type for both). Null when the host has not opened hours (or has paused them). */
 	private static function rule( $h = null ) {
 		$h = $h ?: self::host();
 		if ( ! $h ) { return null; }
-		$req = new \WP_REST_Request();
-		$req->set_param( 'user', (string) $h->ID );
-		$page = Booking::page( $req );
-		if ( ! is_array( $page ) ) { return null; }
-		foreach ( (array) ( $page['types'] ?? [] ) as $t ) {
-			if ( self::RULE_SLUG === (string) ( $t['slug'] ?? '' ) && ! empty( $t['active'] ) ) { return $t; }
-		}
-		return null;
+		// Not through Booking::page: that is the visitors' view, and since 1.25.47 it hides the show's
+		// rule (the ArtaCast page then said "calendar not open" and schedule() refused every time).
+		return Booking::show_rule( (int) $h->ID, self::RULE_SLUG );
 	}
 
 	// ── Rows ───────────────────────────────────────────────────────────────

@@ -293,6 +293,16 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-migrate.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-cast-migrate.php failed"; mark; fi
 else skip "test-cast-migrate.php missing"; fi
 
+# The ArtaCast booking guard: the host's 'artacast' hours are hidden from visitors' /book and
+# refused by book/take unless the show books — while the show itself still reads them.
+step "ArtaCast — interview hours booked only through the show"
+if [ -f wp-content/plugins/aquest/tools/test-booking-show.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-booking-show.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-booking-show.php failed"; mark; fi
+else skip "test-booking-show.php missing"; fi
+
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
 # stream key never logged. Its one dependency (ws) is installed on first run.
