@@ -135,7 +135,7 @@ YouTube**, choose the @artafather brand account.
   (the built SPA copies `public/` there).
 - **Bot box working copies (not in the repo):** `/workspace/artacast-brand/` — `STYLE_NOTES.md` (the
   per-round design decisions, rounds 1–5+), `final/` (the five upload PNGs), review JPEGs per round
-  (`review-r4` … `review-r7`) and `review-prompt.txt`. These may vanish when the box is replaced;
+  (`review-r4` and later) and `review-prompt.txt`. These may vanish when the box is replaced;
   the shipped PNGs and the description above are the durable record.
 - **The guard — `artaquest-web/scripts/check-artacast-frame.mjs`** runs inside `npm run build` (so in
   CI and preflight; 75 checks at the time of writing). It enforces:
@@ -197,7 +197,7 @@ YouTube**, choose the @artafather brand account.
 | YouTube `latencyPreference: normal` | Full-quality mode; the 15–20 s delay doesn't matter because Q&A goes through the audience room. |
 | No fixed-time Azure auto-shutdown | It would end a live interview mid-sentence; the schedule never stops a live stream. |
 | **Gemini review process = a NEW, independent Gemini *Task* on the *Neon* model each round** | Arta's rule. Each round is iid: same neutral prompt (`/workspace/artacast-brand/review-prompt.txt`) and the same six downscaled review JPEGs, **no history, no earlier critique, no designer rebuttals**. It must be **Task** mode (New chat → the Chat/Task pills under the prompt box), **not** a chat, on "Deeper analysis – Neon", and Arta gets each Task's link. Only the "Arash Ashrafnejad" Chrome window is signed in to Gemini. Upload via + → Upload files, select, then **click Open**; never type paths or long text by hand (a stuck key typed "hhhh") — paste the prompt with `xclip -selection clipboard -i <file>` (DISPLAY :15) and copy the result with Gemini's copy button. |
-| Reviews are advisory: I stopped after round 7 and applied only what was consistently flagged or objectively wrong | Gemini contradicted itself between rounds; chasing every note never converges. |
+| Reviews are advisory: apply only what is consistently flagged across rounds or objectively wrong (measured) | Gemini contradicted itself between rounds; chasing every note never converges. The final art pass followed this rule. |
 
 ## 8. PR history
 
@@ -205,7 +205,7 @@ YouTube**, choose the @artafather brand account.
 |---|---|---|---|---|
 | [#130](https://github.com/ArtaQuest/artasite/pull/130) | ArtaCast: the academic interview podcast with YouTube Live and audience Q&A (OAuth client, vault entries, booking → broadcast, audience room, relay, quality/latency settings) | `b5a49ea` | — | 2026-12-07 10:08 |
 | [#135](https://github.com/ArtaQuest/artasite/pull/135) | Relay VM starts 35 min before each episode, checked, deallocated after (`CastRelay`, Logic App ticker, admin panel, host badge) | `2955c50` | 1.25.51 | 2026-12-07 12:26 |
-| [#133](https://github.com/ArtaQuest/artasite/pull/133) | Orbit v2 channel art + live frame; orbit mark instead of a mascot (Gemini rounds 4–7) | `cf9ba40` | 1.25.52 | 2026-12-07 14:12 |
+| [#133](https://github.com/ArtaQuest/artasite/pull/133) | Orbit v2 channel art + live frame; orbit mark instead of a mascot (independent Gemini review rounds) | `cf9ba40` | 1.25.52 | 2026-12-07 14:12 |
 | [#136](https://github.com/ArtaQuest/artasite/pull/136) | Relay post-processing: BT.709 limited colour, audio gap fill, background painted once, `bench.mjs`, pixel tests; relay deployed to the VM (previous version in `relay.prev`) | `0947fa1` | 1.25.53 | 2026-12-07 14:19 |
 | _PLACEHOLDER — fill in_ | _any follow-up relay post-processing details Arta asked for_ | | | |
 | _this PR_ | `docs/HANDOFF-ARTACAST.md` | | | |
@@ -238,7 +238,7 @@ Also open on GitHub, unrelated: #46 `fix/availability-bounds`. WIP branches (not
    `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
    relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute
    floor on `Cast::schedule` would guarantee ≥ 25 min of slack. Not implemented.
-5. **YouTube Studio branding upload — done by hand by Arta, not by me.** If it isn't done:
+5. **YouTube Studio branding upload — a manual step for Arta in YouTube Studio; I have no record that it has been done.** Check with him, then:
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`
    (from the live-site brand folder in §5 or the repo). Per episode: thumbnail under the video's
    Details; the title is already `ArtaCast · <guest> — <topic>`.
