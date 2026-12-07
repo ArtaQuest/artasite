@@ -11,7 +11,7 @@ export type { PreviewData };
  * rendered at their real size and scaled to whatever width the page gives them, so every pixel
  * measurement in the kit holds and the editor's export is what the couple saw. Everything is inline
  * style on purpose: this is a picture of a video frame, not a page, so it keeps the kit's own
- * colours (space #010C17, gold #FFA642, blue #42A6FF, the three inks) and never the theme's tokens —
+ * colours (space #0D0D0F, gold #FFA642, blue #42A6FF, the three inks) and never the theme's tokens —
  * a light theme must not turn the episode frame white.
  *
  * ⚠️ `data-ay-skip="1"` on every member-authored word: names, subtitles, places, milestone labels.
@@ -19,7 +19,7 @@ export type { PreviewData };
  */
 
 const INK1 = "#F4F4F5", INK2 = "#A6A8B0", INK3 = "#8B8E98";
-const SPACE = "#010C17", WINDOW = "#0C1E32", GOLD = "#FFA642", BLUE = "#42A6FF";
+const SPACE = "#0D0D0F", WINDOW = "#202024", GOLD = "#FFA642", BLUE = "#42A6FF";
 const DISPLAY = 'Montserrat, var(--font-display), "Helvetica Neue", Arial, sans-serif';
 const BODY = 'Inter, var(--font-sans), "Helvetica Neue", Arial, sans-serif';
 

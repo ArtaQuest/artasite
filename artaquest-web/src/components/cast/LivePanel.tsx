@@ -38,8 +38,8 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir }:
   canvas: RefObject<HTMLCanvasElement | null>;
   local: MediaStream | null;
   peers: Feed[];
-  /** The question on air now ('' for none) — drawn on the stream by the recorder. */
-  onOnAir: (text: string) => void;
+  /** The question on air now ('' for none) and who asked it (the Q&A's display name) — drawn on the stream by the recorder. */
+  onOnAir: (text: string, askedBy?: string) => void;
 }) {
   const [host, setHost] = useState<CastLiveHost | null>(null);
   const [err, setErr] = useState("");
@@ -74,7 +74,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir }:
     try {
       const f = await castFeed({ id: requestId, mod: true });
       setQs(f.questions);
-      onOnAir(f.onair ? f.onair.body : "");
+      onOnAir(f.onair ? f.onair.body : "", f.onair ? f.onair.name : "");
     } catch { /* next tick */ }
   }, [requestId, onOnAir]);
   useEffect(() => {

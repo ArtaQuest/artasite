@@ -6,7 +6,8 @@
 # there is always an output, and the report says which model actually ran.
 #
 #   raw video ──► audio 48 kHz ──► enhance (MossFormer2_SE_48K → noisereduce → afftdn)
-#             ──► loudnorm two-pass (−14 LUFS, −1 dBTP, LRA 11) ──► mux (video copied) ──► outputs
+#             ──► loudnorm two-pass (−14 LUFS, −1 dBTP, LRA 11) ──► mux (video copied)
+#             ──► true peak re-measured on the ENCODED file, gain trimmed + re-muxed if over ──► outputs
 import os, sys, json, subprocess, time, shutil, glob, re, math
 
 RAW_URL    = "{{RAW_URL}}"
@@ -114,10 +115,17 @@ IN_WAV = os.path.join(TMP, "in.wav")
 sh([FF, "-y", "-i", raw, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", IN_WAV])
 step("extract", True, seconds=round(probe(IN_WAV)["duration"], 1))
 
+def loudness(path):
+    """(integrated LUFS, true peak dBTP) of a file's audio — ebur128's own summary, so the report is
+    a measurement of what ships, not of an intermediate."""
+    r = sh([FF, "-i", path, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"], check=False)
+    i = re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr)
+    tp = re.findall(r"True peak:\s+Peak:\s+(-?[\d.]+|-inf) dBFS", r.stderr)
+    tpv = float(tp[-1]) if tp and tp[-1] != "-inf" else None
+    return (float(i[-1]) if i else None), tpv
+
 def lufs(path):
-    r = sh([FF, "-i", path, "-af", "ebur128=peak=true", "-f", "null", "-"], check=False)
-    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr)
-    return float(m[-1]) if m else None
+    return loudness(path)[0]
 report["lufs_before"] = lufs(IN_WAV)
 step("measure", True, lufs=report["lufs_before"])
 
@@ -305,6 +313,26 @@ try:
     ok = os.path.getsize(out_path) > 0 and (not has_video or o["video"]) and o["audio"] and abs(o["duration"] - duration) < max(2.0, 0.02 * duration)
     step("mux", bool(ok), out=os.path.basename(out_path), bytes=os.path.getsize(out_path), duration=round(o["duration"], 1))
     if not ok: raise RuntimeError("the muxed file does not check out")
+    # THE CEILING IS CHECKED ON WHAT SHIPS. loudnorm hits −1 dBTP on the PCM, but the lossy encode
+    # (AAC/Opus) reconstructs peaks a little higher — inter-sample overs YouTube's own transcode then
+    # clips. Measure the muxed file; if it is over, pull the gain down by the overshoot (+0.2 dB
+    # margin) and mux once more. The video stream is copied both times, never re-encoded.
+    fi, ftp = loudness(out_path)
+    if ftp is not None and ftp > -1.0:
+        cut = round(ftp + 1.2, 2)
+        fixed = os.path.join(TMP, "norm-tp.wav")
+        sh([FF, "-y", "-i", NORM_WAV, "-af", f"volume=-{cut}dB", "-ar", "48000", "-c:a", "pcm_s16le", fixed])
+        shutil.move(fixed, NORM_WAV)
+        tmp_out = out_path + ".tp" + os.path.splitext(out_path)[1]
+        cmd = [FF, "-y"] + (["-i", raw] if has_video else []) + ["-i", NORM_WAV]
+        cmd += (["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"] if has_video else [])
+        cmd += (["-c:a", "libopus", "-b:a", "192k"] if out_path.endswith(".webm") else ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart"])
+        sh(cmd + ["-shortest", tmp_out])
+        shutil.move(tmp_out, out_path)
+        step("true-peak", True, over=ftp, cut_db=cut)
+        fi, ftp = loudness(out_path)
+    report["lufs_final"], report["tp_final"] = fi, ftp
+    step("final-loudness", ftp is None or ftp <= -0.9, lufs=fi, true_peak=ftp)
 except Exception as e:
     step("mux", False, error=str(e)[-500:])
     # The one thing that must never happen is an empty result: ship the raw with normalised audio
@@ -345,4 +373,4 @@ report["outputs"] = sorted(os.path.basename(p) for p in glob.glob(os.path.join(W
 report["seconds"] = round(time.time() - T0, 1)
 json.dump(report, open(os.path.join(WORK, OUT_BASE + "-report.json"), "w"), indent=1)
 shutil.rmtree(TMP, ignore_errors=True)
-print("ARTACAST_DONE " + json.dumps({"model": model, "lufs_before": report["lufs_before"], "lufs_after": report["lufs_after"], "outputs": report["outputs"]}), flush=True)
+print("ARTACAST_DONE " + json.dumps({"model": model, "lufs_before": report["lufs_before"], "lufs_after": report["lufs_after"], "lufs_final": report.get("lufs_final"), "tp_final": report.get("tp_final"), "outputs": report["outputs"]}), flush=True)
