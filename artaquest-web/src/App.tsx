@@ -7,7 +7,7 @@ import { I18nGate } from "./components/I18nGate";
 import { IdentityGate } from "./components/IdentityGate";
 import { isLoggedIn, localePath } from "./lib/wp";
 import { dismissBootScreen } from "./lib/boot";
-import { canOutreach, isOperator } from "./lib/api";
+import { canOutreach } from "./lib/api";
 // Pages are lazy-loaded so the initial bundle ships only the shell + router + the current route's
 // chunk, not all 17 pages up-front (the heavy ones — Lesson's YT player, Donate, Wallet — defer
 // until visited). The persistent AppShell stays eager, so only the content area suspends on nav.
@@ -39,7 +39,8 @@ const Messages = lazy(() => import("./pages/Messages")); // ArtaChat — end-to-
 const Meet = lazy(() => import("./pages/Meet")); // ArtaMeet — scheduled meetings on ArtaChat rooms
 const Calendar = lazy(() => import("./pages/Calendar")); // ArtaCalendar — everything dated, in one place
 const Book = lazy(() => import("./pages/Book")); // a member's booking page — take a slot from their week
-const ArtaCast = lazy(() => import("./pages/ArtaCast")); // ArtaCast — ADMIN ONLY since 2026-10-15 (<AdminOnly>)
+const ArtaCast = lazy(() => import("./pages/ArtaCast")); // ArtaCast — the academic interview show; open to members again since 2026-12
+const ArtaCastLive = lazy(() => import("./pages/ArtaCastLive")); // one episode's audience room: chat, questions, votes
 const Outreach = lazy(() => import("./pages/Outreach")); // Outreach — ArtaTask review queue + dashboard, ADMIN ONLY
 const NotFound = lazy(() => import("./pages/NotFound"));
 const ArtaRead = lazy(() => import("./pages/ArtaRead")); // read/translate/listen to ANY PDF, on-device
@@ -78,10 +79,6 @@ const Library = lazy(() => import("./pages/Library")); // every published file, 
  *  are 'admin' in Rest::ROUTES, so forcing the page open yields 403s and no data. */
 function OutreachOnly({ children }: { children: ReactNode }) {
   return canOutreach() ? <>{children}</> : <NotFound />;
-}
-
-function AdminOnly({ children }: { children: ReactNode }) {
-  return isOperator() ? <>{children}</> : <NotFound />;
 }
 
 function HomeOrLanding() {
@@ -206,6 +203,7 @@ function isReactRoute(pathname: string): boolean {
   // (/nb/12/book AND /nb/12/some-slug/book — the slug form was missing, so "Read the notebook as
   // a book" full-reloaded the whole SPA on every click).
   if (/^\/meet\/\d+$/.test(p)) return true;                 // one ArtaMeet meeting
+  if (/^\/artacast\/live\/[A-Za-z0-9]+$/.test(p)) return true; // one ArtaCast audience room
   if (/^\/nb\/\d+(\/[^/]+)?(\/book)?$/.test(p)) return true;
   if (/^\/studio\/nb\/\d+(\/edit)?$/.test(p)) return true;       // the Studio editor for one notebook
   return false;
@@ -447,8 +445,9 @@ export default function App() {
           <Route path="/book" element={<Navigate to="/calendar/?tab=free" replace />} />
           <Route path="/book/" element={<Navigate to="/calendar/?tab=free" replace />} />
           <Route path="/book/:handle" element={<Book />} />
-          <Route path="/artacast" element={<AdminOnly><ArtaCast /></AdminOnly>} />
-          <Route path="/artacast/" element={<AdminOnly><ArtaCast /></AdminOnly>} />
+          <Route path="/artacast" element={<ArtaCast />} />
+          <Route path="/artacast/" element={<ArtaCast />} />
+          <Route path="/artacast/live/:key" element={<ArtaCastLive />} />
           <Route path="/artaoutreach" element={<OutreachOnly><Outreach /></OutreachOnly>} />
           <Route path="/artaoutreach/" element={<OutreachOnly><Outreach /></OutreachOnly>} />
           <Route path="/calendar" element={<Calendar />} />

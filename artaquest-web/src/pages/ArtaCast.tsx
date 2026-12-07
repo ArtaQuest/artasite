@@ -4,12 +4,12 @@ import { RailPortal } from "../components/RightRail";
 import {
   ApiError, bookSlots, castAccept, castConfirm, castFinal, castFinish, castHostOpen, castInbox, castInvite, castPage, castPhoto, castSave,
   castSchedule, castVolunteer, castWithdraw,
-  type BookRule, type CastPage, type CastRequest, type CastSide, type CastRow,
+  type BookRule, type CastLive, type CastPage, type CastRequest, type CastSide, type CastRow,
 } from "../lib/api";
 import { isLoggedIn, localePath } from "../lib/wp";
 import {
   Avatar, Button, ConfirmDialog, EmptyState, ErrorNote, Field, IconButton, Input, LinkButton, PageHero,
-  Segmented, Textarea, cx,
+  Segmented, Select, Textarea, cx,
 } from "../components/ui";
 import { CastFrame, CastThumb, type PreviewData } from "../components/cast/CastPreview";
 import { sendForFinishing, sendIso, sendState, storedEpisodes, subscribeSend, type SendState, type Sidecar } from "../lib/episode-upload";
@@ -21,6 +21,13 @@ import {
 
 /**
  * ArtaCast — "come on the show".
+ *
+ * SINCE 2026-12 THE SHOW IS ACADEMIC: the host interviews successful people in academia — first,
+ * Bilkent University's Honor and High Honor students. A student applies (photo, name, university,
+ * department, honour standing, topic, short bio), the host confirms, the student books a time, and
+ * the booking schedules a live stream on the ArtaFather YouTube channel with an audience room
+ * (/artacast/live/<key>) where viewers ask and vote on questions. That path is AcademicApplication
+ * below. The couples format that follows is kept for the rows created before the change.
  *
  * The host talks with couples about how they stayed together. This page is the whole of a couple's
  * side of that: ONE of them asks, enters the few facts the episode frame airs for BOTH of them,
@@ -169,8 +176,8 @@ function SideForm({ who, side, photoBusy, onChange, onFile, sideKey }: {
 
 /* ───────────────────────── the calendar ───────────────────────── */
 
-function TimePicker({ hostSlug, hostName, rule, onBook }: {
-  hostSlug: string; hostName: string; rule: BookRule; onBook: (start: number) => Promise<void>;
+function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
+  hostSlug: string; hostName: string; rule: BookRule; onBook: (start: number) => Promise<void>; guests?: "both" | "you";
 }) {
   const [starts, setStarts] = useState<number[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -332,9 +339,13 @@ function TimePicker({ hostSlug, hostName, rule, onBook }: {
           {hostTz && hostTz !== tz && (
             <p className="mt-1 text-[12.5px] text-ink-2">which is <span data-ay-skip="1">{clockOnly(picked, hostTz)}</span> for <span data-ay-skip="1">{hostName}</span> in <span data-ay-skip="1">{hostTz}</span></p>
           )}
-          <p className="mt-1 text-[12.5px] text-ink-2">The recording runs about <span data-ay-skip="1">{rule.minutes}</span> minutes, as an encrypted ArtaMeet call with the host and both of you.</p>
+          <p className="mt-1 text-[12.5px] text-ink-2">
+            {guests === "you"
+              ? <>The interview runs about <span data-ay-skip="1">{rule.minutes}</span> minutes, as an encrypted ArtaMeet call with the host, streamed live to YouTube when the host starts it.</>
+              : <>The recording runs about <span data-ay-skip="1">{rule.minutes}</span> minutes, as an encrypted ArtaMeet call with the host and both of you.</>}
+          </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button onClick={() => void book()} disabled={busy}>{busy ? "Booking…" : "Book this recording"}</Button>
+            <Button onClick={() => void book()} disabled={busy}>{busy ? "Booking…" : guests === "you" ? "Book this interview" : "Book this recording"}</Button>
             <LinkButton className={LINK_HIT} onClick={() => { setPicked(0); setErr(""); }}>Choose another time</LinkButton>
           </div>
         </section>
@@ -439,7 +450,8 @@ function StoredEpisodes({ iso = false }: { iso?: boolean }) {
 
 /** Minutes from midnight → the clock face the reader's locale writes, on a fixed UTC day. */
 function minuteClock(min: number): string {
-  const m = Math.max(0, Math.min(1439, Math.round(min)));
+  // 1440 is a rule's "until midnight" — wrap it to 12:00 AM rather than clamping to 11:59 PM.
+  const m = Math.max(0, Math.round(min)) % 1440;
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 1, 0, m)));
 }
 function DaysWords({ days }: { days: string }) {
@@ -473,7 +485,7 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
       }
     }).catch((e) => { if (!stop) setErr(errText(e, "Couldn’t load the requests.")); });
     return () => { stop = true; };
-  }, []);
+  }, [page.hosting]);
 
   async function open() {
     setOpening(true); setErr("");
@@ -482,7 +494,7 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
     finally { setOpening(false); }
   }
 
-  const label = (r: CastRequest) => [r.a.name, r.b.name].filter(Boolean).join(" & ") || `Request #${r.id}`;
+  const label = (r: CastRequest) => (isAcademic(r) ? r.a.name : [r.a.name, r.b.name].filter(Boolean).join(" & ")) || `Request #${r.id}`;
   const [busyId, setBusyId] = useState(0);
   async function decide(r: CastRequest, ok: boolean) {
     setBusyId(r.id); setErr("");
@@ -512,14 +524,14 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
         <h2 className="text-[16px] font-bold text-ink">Recording hours</h2>
         {rule ? (
           <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
-            {opened ? "Your calendar is now open to couples: " : "Your calendar is open to couples: "}
+            {opened ? "Your calendar is now open to guests: " : "Your calendar is open to guests: "}
             any free <span data-ay-skip="1">{rule.minutes}</span>-minute slot, <DaysWords days={rule.days} /> <span data-ay-skip="1">{minuteClock(rule.from_min)}–{minuteClock(rule.to_min)}</span> in <span data-ay-skip="1">{rule.tz}</span>, up to <span data-ay-skip="1">{rule.horizon_d}</span> days ahead.
             Every meeting already in your calendar blocks its time automatically — there are no show hours to keep. <a className="font-semibold underline" href={localePath("/book/")}>Adjust</a>
           </p>
         ) : (
           <>
             <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
-              No couple can book a recording until you open hours. This writes an ordinary booking rule called “ArtaCast recording” — any free 90-minute slot, any day 9 AM to 9 PM in your own zone, three seats, up to 60 days ahead — which you can then shape at /book like any other. Every meeting already in your calendar blocks its time on its own.
+              No guest can book an interview until you open hours. This writes an ordinary booking rule called “ArtaCast interview” — any free slot, any day 9 AM to 9 PM in your own zone, up to 60 days ahead — which you can then shape at /book like any other. Every meeting already in your calendar blocks its time on its own.
             </p>
             <div className="mt-3"><Button onClick={() => void open()} disabled={opening}>{opening ? "Opening…" : "Open recording hours"}</Button></div>
           </>
@@ -532,23 +544,26 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
       <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="Requests">
         <h2 className="text-[16px] font-bold text-ink">Requests</h2>
         {items === null ? <p className="mt-2 text-[13px] text-ink-2">Loading…</p>
-          : items.length === 0 ? <p className="mt-2 text-[13px] text-ink-2">Nobody has asked yet. Share <span data-ay-skip="1">artaquest.com/artacast</span>.</p>
+          : items.length === 0 ? <p className="mt-2 text-[13px] text-ink-2">No applications yet. Share <span data-ay-skip="1">artaquest.com/artacast</span> with Bilkent’s honour students.</p>
           : (
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {items.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center gap-3 py-3">
                   <div className="flex -space-x-2">
                     {r.a.photo ? <img src={r.a.photo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-space-2" /> : <Avatar name={r.a.name || "?"} className="h-10 w-10 text-[14px] ring-2 ring-space-2" />}
-                    {r.b.photo ? <img src={r.b.photo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-space-2" /> : <Avatar name={r.b.name || "?"} className="h-10 w-10 text-[14px] ring-2 ring-space-2" />}
+                    {!isAcademic(r) && (r.b.photo ? <img src={r.b.photo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-space-2" /> : <Avatar name={r.b.name || "?"} className="h-10 w-10 text-[14px] ring-2 ring-space-2" />)}
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-[14px] font-semibold text-ink" data-ay-skip="1">{label(r)}</p>
                     <p className="text-[12.5px] text-ink-2">
-                      {r.meet ? <>Recording <span data-ay-skip="1">{longInstant(r.meet.start_ts, VIEWER_TZ)}</span></>
-                        : r.complete.a && r.complete.b ? "Details complete — no time yet" : "Still filling in details"}
-                      {r.partner ? " · partner joined" : r.invite.pending ? " · partner invited" : " · partner not invited yet"}
+                      {r.meet ? <>{isAcademic(r) ? "Interview" : "Recording"} <span data-ay-skip="1">{longInstant(r.meet.start_ts, VIEWER_TZ)}</span></>
+                        : r.complete.a && r.complete.b ? (r.confirmed ? "Confirmed — no time booked yet" : "Application complete — waiting for your word") : "Still filling in details"}
+                      {isAcademic(r)
+                        ? <span data-ay-skip="1">{[r.guest?.department, r.guest?.honor === "high_honor" ? "High Honor" : r.guest?.honor === "honor" ? "Honor" : "", r.guest?.topic].filter(Boolean).map((x) => ` · ${x}`).join("")}</span>
+                        : r.partner ? " · partner joined" : r.invite.pending ? " · partner invited" : " · partner not invited yet"}
                       {(r.recorded?.at || 0) > 0 && <> · <span className="text-yang">recorded</span> <span data-ay-skip="1">{r.recorded?.note}</span></>}
                     </p>
+                    {isAcademic(r) && r.meet && <LiveLine live={r.live} compact />}
                     <PipelineLine r={r} />
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -563,13 +578,262 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
                       <span className="inline-flex h-8 items-center rounded-pill bg-yang/15 px-2.5 text-[12px] font-semibold text-yang">Confirmed</span>
                     )}
                     {r.meet && <Button size="sm" variant="outline" href={r.meet.url}>Open the meeting</Button>}
-                    <Button size="sm" variant={previewing === r.id ? "primary" : "outline"} onClick={() => onPreview(previewing === r.id ? null : r)}>{previewing === r.id ? "Hide frame" : "Frame"}</Button>
+                    <Button size="sm" variant={previewing === r.id ? "primary" : "outline"} onClick={() => onPreview(previewing === r.id ? null : r)}>{previewing === r.id ? (isAcademic(r) ? "Hide application" : "Hide frame") : (isAcademic(r) ? "Application" : "Frame")}</Button>
                   </div>
                 </li>
               ))}
             </ul>
           )}
       </section>
+    </>
+  );
+}
+
+/* ───────────────────────── the academic show ───────────────────────── */
+
+type AForm = { name: string; university: string; department: string; honor: string; level: string; topic: string; bio: string };
+const aformOf = (r: CastRequest, uni: string): AForm => ({
+  name: r.a.name || "", university: r.guest?.university || uni, department: r.guest?.department || "",
+  honor: r.guest?.honor || "", level: r.guest?.level || "", topic: r.guest?.topic || "", bio: r.story || "",
+});
+const HONOR_HINT: Record<string, string> = { honor: "GPA 3.00–3.49", high_honor: "GPA 3.50 and above" };
+const isAcademic = (r: CastRequest | null | undefined) => !!r && r.format === "academic";
+
+/** The card the audience and the host read about a guest — the academic show's "frame" preview. */
+function GuestCard({ name, photo, university, department, honor, level, topic, bio, demo = false }: {
+  name: string; photo: string; university: string; department: string; honor: string; level: string; topic: string; bio?: string; demo?: boolean;
+}) {
+  const honorLabel = honor === "high_honor" ? "High Honor" : honor === "honor" ? "Honor" : honor;
+  return (
+    <div className="overflow-hidden rounded-card border border-line bg-space">
+      <div className="flex items-center gap-4 p-4">
+        {photo
+          ? <img src={photo} alt="" className="h-20 w-20 shrink-0 rounded-full object-cover ring-2 ring-yang/60" />
+          : <span aria-hidden className="grid h-20 w-20 shrink-0 place-items-center rounded-full border border-dashed border-line text-[12px] text-ink-3">Photo</span>}
+        <div className="min-w-0">
+          <p className="text-[18px] font-bold leading-tight text-ink" data-ay-skip={demo ? undefined : "1"}>{name || "Your name"}</p>
+          <p className="mt-0.5 text-[13px] text-ink-2" data-ay-skip={demo ? undefined : "1"}>{[department, level].filter(Boolean).join(" · ") || "Department"}</p>
+          <p className="text-[13px] text-ink-2" data-ay-skip={demo ? undefined : "1"}>{university}</p>
+          {honorLabel && <span className="mt-1 inline-flex h-6 items-center rounded-pill bg-yang/15 px-2 text-[11.5px] font-bold uppercase tracking-wide text-yang">{honorLabel}</span>}
+        </div>
+      </div>
+      {(topic || bio) && (
+        <div className="border-t border-line px-4 py-3">
+          {topic && <p className="text-[14px] font-semibold text-ink" data-ay-skip={demo ? undefined : "1"}>“{topic}”</p>}
+          {bio && <p className="mt-1 line-clamp-4 whitespace-pre-line text-[12.5px] leading-relaxed text-ink-2" data-ay-skip={demo ? undefined : "1"}>{bio}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Where the episode's YouTube broadcast stands, in words — for the guest and the host. */
+function LiveLine({ live, compact = false }: { live?: CastLive | null; compact?: boolean }) {
+  if (!live) return null;
+  const st = live.state;
+  const watch = live.watch_url;
+  const room = live.audience ? localePath(live.audience) : "";
+  const tone = st === "live" ? "text-yang" : st === "failed" || st === "off" ? "text-ink-2" : "text-ink-2";
+  const words: Record<string, string> = {
+    "": "", off: "YouTube live event not created yet", pending: "Creating the YouTube live event…", ready: "Scheduled live on YouTube",
+    failed: "YouTube live event could not be created yet", starting: "Going live…", live: "LIVE on YouTube now", complete: "Aired on YouTube", deleted: "YouTube event removed",
+  };
+  if (!st && !room) return null;
+  return (
+    <p className={cx("text-[12.5px]", compact ? "" : "mt-1", tone)}>
+      {words[st] && <span className="font-semibold">{words[st]}</span>}
+      {live.note && (st === "off" || st === "failed" || !compact) && <> — <span data-ay-skip="1">{live.note}</span></>}
+      {watch && st !== "deleted" && <> · <a className="underline" href={watch} target="_blank" rel="noreferrer">YouTube</a></>}
+      {room && st !== "deleted" && <> · <a className="underline" href={room}>Audience room</a></>}
+    </p>
+  );
+}
+
+function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
+  page: CastPage; request: CastRequest; setRequest: (r: CastRequest) => void; onWithdrawn: (note: string) => void;
+}) {
+  const uni = page.university || "Bilkent University";
+  const [form, setForm] = useState<AForm>(() => aformOf(request, uni));
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveErr, setSaveErr] = useState("");
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoErr, setPhotoErr] = useState("");
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const saveTimer = useRef(0);
+  const first = useRef(true);
+  const doneHead = useRef<HTMLHeadingElement | null>(null);
+  const reqRef = useRef(request);
+  reqRef.current = request;
+
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    window.clearTimeout(saveTimer.current);
+    setSaveState("saving");
+    saveTimer.current = window.setTimeout(async () => {
+      try {
+        const r = await castSave({
+          a: { name: form.name },
+          guest: { university: form.university, department: form.department, honor: form.honor, level: form.level, topic: form.topic },
+          bio: form.bio,
+        });
+        const photo = reqRef.current.a.photo;
+        setRequest({ ...r.request, a: { ...r.request.a, photo: photo || r.request.a.photo } });
+        setSaveState("saved"); setSaveErr("");
+      } catch (e) {
+        setSaveState("error"); setSaveErr(errText(e, "Couldn’t save — check the connection."));
+      }
+    }, AUTOSAVE_MS);
+    return () => window.clearTimeout(saveTimer.current);
+  }, [form, setRequest]);
+
+  async function onFile(f: File) {
+    setPhotoErr(""); setPhotoBusy(true);
+    try {
+      const data = await fileToDataUrl(f);
+      const r = await castPhoto("a", data);
+      setRequest(r.request);
+    } catch (e) {
+      setPhotoErr(errText(e, "That picture couldn’t be used — try a JPG or PNG."));
+    } finally { setPhotoBusy(false); }
+  }
+
+  async function chooseHost(id: number) {
+    try { const r = await castSave({ host: id }); setRequest(r.request); }
+    catch (e) { setSaveErr(errText(e, "Couldn’t choose that host.")); }
+  }
+
+  async function book(start: number) {
+    const r = await castSchedule(start);
+    setRequest(r.request);
+    window.requestAnimationFrame(() => doneHead.current?.focus());
+  }
+
+  async function withdraw() {
+    setWithdrawing(true);
+    try {
+      const r = await castWithdraw();
+      setWithdrawOpen(false);
+      onWithdrawn(r.note ? `Your application is withdrawn. ${r.note}` : "Your application is withdrawn. You can apply again whenever you like.");
+    } catch (e) {
+      setSaveErr(errText(e, "Couldn’t withdraw."));
+    } finally { setWithdrawing(false); }
+  }
+
+  const host = request.host || page.host || null;
+  const hostName = host?.name || "the host";
+  const hosts = page.hosts || [];
+  const confirmed = (request.confirmed || 0) > 0;
+  const complete = request.complete.a;
+  const booked = request.meet && request.meet.status !== "cancelled" ? request.meet : null;
+  const canBook = confirmed && complete && page.open && !!host && !!page.rule;
+  const honors = page.honors || { honor: "Honor", high_honor: "High Honor" };
+
+  return (
+    <>
+      {booked ? (
+        <section className="rounded-card border border-yang/40 bg-yang/[0.06] p-4 md:p-5" aria-label="Your interview">
+          <h2 ref={doneHead} tabIndex={-1} className="text-[16px] font-bold text-ink outline-none">Your interview is booked</h2>
+          <p className="mt-1 text-[15px] font-semibold text-ink" data-ay-skip="1">{longInstant(booked.start_ts, VIEWER_TZ)}</p>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
+            An encrypted ArtaMeet video call with <span data-ay-skip="1">{hostName}</span>. The room opens fifteen minutes before; join from the meeting page.
+            The interview streams live on the ArtaFather YouTube channel when the host presses Go live, and viewers send their questions in the audience room — the most-voted ones reach the host.
+          </p>
+          <LiveLine live={request.live} />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button href={booked.url}>Open the meeting</Button>
+            {request.live?.audience && <Button variant="outline" href={localePath(request.live.audience)}>Audience room</Button>}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="Your application">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[16px] font-bold text-ink">Your application</h2>
+          <span className="text-[12px] text-ink-3" role="status">
+            {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : saveState === "error" ? "Not saved" : ""}
+          </span>
+        </div>
+        {saveErr && <div className="mt-2"><ErrorNote>{saveErr}</ErrorNote></div>}
+        <div className="mt-4 flex flex-col gap-4">
+          <Field label="Photo" required hint={request.a.photo ? "Your profile picture, unless you choose another." : "A clear picture of your face — it is shown with the live stream."}>
+            <PhotoField side="a" value={request.a.photo} busy={photoBusy} onFile={(f) => void onFile(f)} />
+          </Field>
+          {photoErr && <ErrorNote>{photoErr}</ErrorNote>}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Full name" required>
+              <Input value={form.name} maxLength={60} placeholder="Your full name" onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </Field>
+            <Field label="University" required>
+              <Input value={form.university} maxLength={80} placeholder="Bilkent University" onChange={(e) => setForm({ ...form, university: e.target.value })} />
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Department" required>
+              <Input value={form.department} maxLength={80} placeholder="Computer Engineering" onChange={(e) => setForm({ ...form, department: e.target.value })} />
+            </Field>
+            <Field label="Year or degree" optional hint="“3rd year”, “MSc”, “Graduated 2025”.">
+              <Input value={form.level} maxLength={40} placeholder="3rd year" onChange={(e) => setForm({ ...form, level: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Honour standing" required hint={form.honor ? HONOR_HINT[form.honor] : "Bilkent: Honor is a GPA of 3.00–3.49, High Honor 3.50 and above."}>
+            <Select value={form.honor} onChange={(v) => setForm({ ...form, honor: v })} label="Honour standing"
+              options={[{ value: "", label: "Choose…" }, ...Object.entries(honors).map(([value, label]) => ({ value, label }))]} />
+          </Field>
+          <Field label="Topic" required hint="What the conversation is about, in a line — it titles the live stream.">
+            <Input value={form.topic} maxLength={120} placeholder="How I learned to study smart, not long" onChange={(e) => setForm({ ...form, topic: e.target.value })} />
+          </Field>
+          <Field label="Short bio" required hint="A few sentences: your path, what you are proud of, what you would tell a first-year. It appears in the YouTube description.">
+            <Textarea rows={5} maxLength={600} value={form.bio} placeholder="I came to Bilkent from…" onChange={(e) => setForm({ ...form, bio: e.target.value })} />
+          </Field>
+          {hosts.length > 1 && !booked && (
+            <Field label="Host">
+              <div className="flex flex-col gap-1.5">
+                {hosts.filter((h) => h.id !== page.me).map((h) => {
+                  const on = host?.id === h.id;
+                  return (
+                    <button key={h.id} type="button" aria-pressed={on} onClick={() => void chooseHost(h.id)}
+                      className={cx("flex items-center gap-3 rounded-field border px-3 py-2 text-start", on ? "border-yang bg-yang/10" : "border-line hover:border-yin-ink")}>
+                      <Avatar src={h.avatar} name={h.name} className="h-9 w-9 text-[13px]" />
+                      <span className="min-w-0 flex-1 text-[14px] font-semibold text-ink" data-ay-skip="1">{h.name}</span>
+                      <span className="shrink-0 text-[12px] text-ink-2">{h.open ? "calendar open" : "not open yet"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
+        </div>
+      </section>
+
+      <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="How you will appear">
+        <h2 className="text-[16px] font-bold text-ink">How you will appear</h2>
+        <div className="mt-3">
+          <GuestCard name={form.name} photo={request.a.photo} university={form.university} department={form.department} honor={form.honor} level={form.level} topic={form.topic} bio={form.bio} />
+        </div>
+      </section>
+
+      {!booked && (
+        <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="Pick an interview time">
+          <h2 className="text-[16px] font-bold text-ink">Pick an interview time</h2>
+          {!complete ? (
+            <p className="mt-2 text-[13.5px] text-ink-2">Once your photo, name, department, honour standing, topic and bio are in, <span data-ay-skip="1">{hostName}</span> reads your application.</p>
+          ) : !confirmed ? (
+            <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2" role="status">Everything is in. <span data-ay-skip="1">{hostName}</span> reads your application and confirms the interview — you get an email the moment they do, and the times open here then.</p>
+          ) : !page.open ? (
+            <p className="mt-2 text-[13.5px] text-ink-2"><span data-ay-skip="1">{hostName}</span>’s calendar isn’t open yet. Your application is confirmed — the times appear here the moment it opens.</p>
+          ) : canBook && host && page.rule ? (
+            <div className="mt-3"><TimePicker hostSlug={host.slug} hostName={host.name} rule={page.rule} onBook={book} guests="you" /></div>
+          ) : null}
+        </section>
+      )}
+
+      <div className="flex items-center justify-end">
+        <LinkButton className={cx(LINK_HIT, "text-[12.5px]")} onClick={() => setWithdrawOpen(true)}>Withdraw this application</LinkButton>
+        <ConfirmDialog open={withdrawOpen} title="Withdraw your application?" confirmLabel="Withdraw" busy={withdrawing}
+          body={booked ? "The interview is cancelled, its YouTube live event is removed, and your photograph is deleted. You can apply again later." : "Your details and photograph are deleted. You can apply again later."}
+          onConfirm={() => void withdraw()} onCancel={() => setWithdrawOpen(false)} />
+      </div>
     </>
   );
 }
@@ -813,7 +1077,11 @@ export default function ArtaCast() {
     </section>
   );
 
-  const hero = <PageHero eyebrow="ArtaCast" title="Come on the show"
+  const academicShow = page?.format === "academic" || isAcademic(request);
+  const hero = academicShow
+    ? <PageHero eyebrow="ArtaCast" title="Conversations with academia’s best"
+        lede={<>The ArtaQuest podcast where <span data-ay-skip="1">{hostName}</span> interviews successful people in academia — starting with Bilkent University’s Honor and High Honor students. Every interview streams live on <a className="underline" href={page?.channel?.url || "https://www.youtube.com/@artafather"} target="_blank" rel="noreferrer" data-ay-skip="1">YouTube @artafather</a>, and the audience sends the questions.</>} />
+    : <PageHero eyebrow="ArtaCast" title="Come on the show"
     lede={<>The ArtaQuest show where <span data-ay-skip="1">{hostName}</span> talks with couples about how they stayed together. Tell us who you are, invite your other half, see your episode take shape, and pick a time.</>} />;
 
   if (pageErr) {
@@ -829,12 +1097,23 @@ export default function ArtaCast() {
   //    exactly as for any member. ──
   const hostHero = page.is_host ? (
     <PageHero eyebrow="ArtaCast" title={page.hosting ? "Your show" : "The show"}
-        lede={page.hosting ? "Couples book any free slot in your calendar. Here is who has asked to come on, and where each episode stands." : "Here is who has asked to come on, and where each episode stands."} />
+        lede={page.hosting ? "Guests book any free slot in your calendar once you confirm them. Here is who has applied, and where each interview — and its YouTube live stream — stands." : "Here is who has applied, and where each interview stands."} />
   ) : null;
   const hostBlock = page.is_host ? (
     <>
         <HostPanel page={page} onPreview={setHostPreview} previewing={hostPreview?.id || 0} />
-        {hostPreview && (
+        {hostPreview && isAcademic(hostPreview) && (
+          <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="The application">
+            <h2 className="text-[16px] font-bold text-ink">The application</h2>
+            <div className="mt-3">
+              <GuestCard name={hostPreview.a.name} photo={hostPreview.a.photo} university={hostPreview.guest?.university || ""} department={hostPreview.guest?.department || ""}
+                honor={hostPreview.guest?.honor || ""} level={hostPreview.guest?.level || ""} topic={hostPreview.guest?.topic || ""} />
+            </div>
+            {hostPreview.story && <p className="mt-3 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{hostPreview.story}</p>}
+            <LiveLine live={hostPreview.live} />
+          </section>
+        )}
+        {hostPreview && !isAcademic(hostPreview) && (
           <>
             {previewCard}
             <section className="rounded-card border border-line bg-space-2 p-4 md:p-5">
@@ -867,23 +1146,43 @@ export default function ArtaCast() {
         {inviteFail && <ErrorNote>{inviteFail}</ErrorNote>}
         <section className="rounded-card border border-line bg-space-2 p-4 md:p-5">
           <h2 className="text-[16px] font-bold text-ink">{page.is_host ? "Appear on an episode yourself" : "How it works"}</h2>
-          {page.is_host && <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">Nobody hosts their own episode: your request goes to another host{host ? <> — <span data-ay-skip="1">{host.name}</span></> : null}. Everything else is the same as for any couple.</p>}
+          {page.is_host && <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">Nobody hosts their own episode: your application goes to another host{host ? <> — <span data-ay-skip="1">{host.name}</span></> : null}.</p>}
+          {academicShow ? (
+            <ol className="mt-3 flex flex-col gap-2 text-[14px] leading-relaxed text-ink-2">
+              <li><b className="text-ink">1 · Apply.</b> A photo, your department, your honour standing (Honor or High Honor), a topic and a short bio.</li>
+              <li><b className="text-ink">2 · The host confirms,</b> and you pick a time in their calendar.</li>
+              <li><b className="text-ink">3 · A live stream is scheduled</b> on the ArtaFather YouTube channel, with an audience room where viewers ask questions and vote for the best ones.</li>
+              <li><b className="text-ink">4 · The interview</b> is a video call; the host goes live with one click and asks the audience’s most popular questions.</li>
+            </ol>
+          ) : (
           <ol className="mt-3 flex flex-col gap-2 text-[14px] leading-relaxed text-ink-2">
             <li><b className="text-ink">1 · The two of you.</b> A photo, a name, a line, a birth date and three milestones each.</li>
             <li><b className="text-ink">2 · Your partner joins</b> from a link you send them.</li>
             <li><b className="text-ink">3 · The host confirms,</b> and you pick a time in their calendar.</li>
             <li><b className="text-ink">4 · The recording</b> is a video call; the episode is finished for YouTube on its own.</li>
           </ol>
+          )}
           <div className="mt-4">
-            {signedIn
-              ? <Button onClick={() => void start()} disabled={starting}>{starting ? "One moment…" : "Ask to appear"}</Button>
-              : <Button onClick={() => signInTo(back)}>{entry.invite ? "Sign in to join your partner" : "Sign in to ask"}</Button>}
+            {page.taking === false && !page.operator
+              ? <p className="text-[13.5px] text-ink-2">Applications are closed for now — follow <a className="underline" href={page.channel?.url || "https://www.youtube.com/@artafather"} target="_blank" rel="noreferrer">the channel</a> to hear when they reopen.</p>
+              : signedIn
+              ? <Button onClick={() => void start()} disabled={starting}>{starting ? "One moment…" : academicShow ? "Apply to be a guest" : "Ask to appear"}</Button>
+              : <Button onClick={() => signInTo(back)}>{entry.invite ? "Sign in to join your partner" : academicShow ? "Sign in to apply" : "Sign in to ask"}</Button>}
             {!signedIn && <p className="mt-2 text-[12.5px] text-ink-2">Signing in creates a free account in one step — an email code, nothing else.</p>}
             {!page.open && <p className="mt-2 text-[12.5px] text-ink-2">The host’s calendar isn’t open yet. You can still fill everything in; it appears the moment it is.</p>}
           </div>
         </section>
-        {previewCard}
-        {signedIn && !page.is_host && (
+        {academicShow ? (
+          <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="What a guest looks like">
+            <h2 className="text-[16px] font-bold text-ink">What a guest looks like</h2>
+            <div className="mt-3">
+              <GuestCard demo name="Ayşe Yılmaz" photo="" university="Bilkent University" department="Mathematics" honor="high_honor" level="4th year"
+                topic="Why proofs made me a better student" bio="Came to Bilkent on a scholarship, found topology in the second year, and has kept a 3.9 since." />
+            </div>
+            <p className="mt-2 text-[12.5px] leading-snug text-ink-3">A fictional example. Your card is shown with the live stream and in the audience room.</p>
+          </section>
+        ) : previewCard}
+        {signedIn && !page.is_host && !academicShow && (
           <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="Host the show">
             <h2 className="text-[16px] font-bold text-ink">Would you host?</h2>
             <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">Anyone can volunteer to host episodes. Couples then choose between hosts, book any free slot in your calendar, and the episode is recorded on your computer and finished automatically.</p>
@@ -892,6 +1191,32 @@ export default function ArtaCast() {
         )}
       </>,
       hostCard,
+    );
+  }
+
+  // ── the academic guest ──
+  if (isAcademic(request)) {
+    const confirmedA = (request.confirmed || 0) > 0;
+    const bookedA = !!(request.meet && request.meet.status !== "cancelled");
+    return frame(
+      hostHero || hero,
+      <>
+        {hostBlock}
+        <AcademicApplication page={page} request={request} setRequest={setRequest}
+          onWithdrawn={(note) => { setRequest(null); setForm(null); formLoaded.current = false; setWithdrawNote(note); }} />
+      </>,
+      <>
+        <section className="rounded-card border border-line bg-space-2 p-4" aria-label="Where you are">
+          <h2 className="text-[14px] font-semibold text-ink">Where you are</h2>
+          <ul className="mt-3 flex flex-col gap-2">
+            <StepRow done={request.complete.a}>Your application</StepRow>
+            <StepRow done={confirmedA}><span data-ay-skip="1">{hostName}</span> confirms</StepRow>
+            <StepRow done={bookedA}>A time is booked</StepRow>
+            <StepRow done={["ready", "starting", "live", "complete"].includes(request.live?.state || "")}>Live stream scheduled on YouTube</StepRow>
+          </ul>
+        </section>
+        {hostCard}
+      </>,
     );
   }
 
