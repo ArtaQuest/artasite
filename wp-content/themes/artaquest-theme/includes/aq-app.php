@@ -581,7 +581,7 @@ add_action( 'template_redirect', 'aq_redirect_legacy_account_tabs', 5 );
  *  they are noindex because an HMAC-bearing URL has no business in an index, not because they are
  *  dead. Never mirror this array into the parse_request redirect map above. */
 function aq_app_noindex_page_slugs() {
-	return array( 'user-account', 'login', 'wallet', 'enroll', 'bursary-application', 'certificate', 'verify', 'studio', 'artacast' ); // artacast: ADMIN ONLY since 2026-10-15 — no index, no sitemap, no SEO body
+	return array( 'user-account', 'login', 'wallet', 'enroll', 'bursary-application', 'certificate', 'verify', 'studio', 'artacast' ); // artacast: open to members since 2026-12 (the academic show), still noindex — an application form
 }
 
 /** Member-only feed surfaces served as SOFT paths (no WP page): the operator console and the
@@ -604,7 +604,10 @@ function aq_app_is_private_soft_path() {
 		|| 'book' === $path || 0 === strpos( $path, 'book/' )
 		// Outreach — the ArtaTask review queue + dashboard (pages/Outreach.tsx). ADMIN ONLY; the page
 		// renders nothing for anyone else and every outreach/* route is 'admin' server-side.
-		|| 'artaoutreach' === $path; // NOT /outreach: that slug is the legacy 301 anchor to /sponsors
+		|| 'artaoutreach' === $path // NOT /outreach: that slug is the legacy 301 anchor to /sponsors
+		// ArtaCast Live — one episode's audience room (pages/ArtaCastLive.tsx), linked from the YouTube
+		// description. Readable by anyone, but a live chat is no page for an index.
+		|| 0 === strpos( $path, 'artacast/live/' );
 }
 
 function aq_app_is_dashboard() {

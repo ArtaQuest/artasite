@@ -1132,13 +1132,18 @@ final class Extra {
 	 *  so /data and the nightly export do not publish who has a blob or the ciphertext itself.
 	 *  See docs/artatask-sync.md.
 	 *
-	 *  aq_cast_requests: ArtaCast became ADMIN ONLY (operator 2026-10-15) — every artacast/* route is
-	 *  'admin', so the couples' requests are no longer published here either.
+	 *  aq_cast_requests: a guest's application (bio, department, honour status, photo, the YouTube
+	 *  broadcast ids). ArtaCast was admin-only from 2026-10-15 and reopened to members on 2026-12-07
+	 *  as the academic interview show; the applications stay withheld either way — they are what a
+	 *  student typed to the host, not a public record.
+	 *
+	 *  aq_cast_chat, aq_cast_questions, aq_cast_votes: the ArtaCast Live audience room (CastQA.php).
+	 *  Withheld so that the host's "hide" really hides, and so who voted for what is nobody's record.
 	 *
 	 *  aq_artaoutreach: Outreach's queue (Outreach.php) of accounts the platforms suggested to
 	 *  Arash (names, bios, photos, counts of people who never joined ArtaQuest). Admin-only; never
 	 *  public. */
-	const PRIVATE_TABLES = [ 'aq_doc_sources', 'aq_order_ship', 'aq_chats', 'aq_chat_msgs', 'aq_task_sync', 'aq_artaoutreach', 'aq_cast_requests', 'aq_alumni' ];
+	const PRIVATE_TABLES = [ 'aq_doc_sources', 'aq_order_ship', 'aq_chats', 'aq_chat_msgs', 'aq_task_sync', 'aq_artaoutreach', 'aq_cast_requests', 'aq_alumni', 'aq_cast_chat', 'aq_cast_questions', 'aq_cast_votes' ];
 
 	public static function all_table_names() {
 		global $wpdb;

@@ -6,30 +6,37 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 /**
  * ArtaCast — "come on the show".
  *
- * The host talks with couples about how they stayed together. This class is the desk a couple
- * walks up to: one of them asks to appear, both of them enter the few facts the episode frame
- * airs (a name, one line in their own words, a date and place of birth, a photograph, the year
- * they married, a handful of milestones), the other half is invited by a single-use link, they
- * see the thumbnail and the episode frame drawn from those facts as they type, and they take a
+ * THE SHOW (since 2026-12-07): the host interviews successful people in academia, starting with
+ * Bilkent University's honour and high-honour students — how they study, what they work on, what
+ * they would tell the first-year they were. This class is the desk a guest walks up to: they apply
+ * with the few facts the episode airs (name, photograph, university, department, honour status, a
+ * short bio, the topic they want to talk about), the host looks and confirms, and the guest takes a
  * recording slot out of the host's published hours. That slot IS an ArtaMeet — an ordinary,
- * end-to-end encrypted meeting with the host and both of them on the guest list.
+ * end-to-end encrypted meeting with the host and the guest on the guest list — and, when the
+ * channel is connected, a YouTube live broadcast on @artafather scheduled for the same instant
+ * (CastLive.php). An audience room for questions runs beside it (CastQA.php).
+ *
+ * THE EARLIER FORMAT. Until 2026-12 the show talked with couples (two sides `a_`/`b_`, a partner
+ * invited by single-use link, milestones, the year they married). Those rows have format '' and
+ * every path below still serves them exactly as before; new applications are format 'academic'
+ * and have one guest — side `a` — and no partner.
  *
  * THREE THINGS RUN THROUGH EVERY LINE HERE.
  *
  *  1. NOTHING IS A SECOND SYSTEM. The host's hours are an ordinary booking rule (Booking.php,
  *     slug 'artacast'); the recording is an ordinary meeting created THROUGH Booking::take — the
- *     same lock, the same UNIQUE ctx_key, the same letters, the same room bound at T-15m — and
- *     the partner is seated into it the way any guest is. A second implementation of any of those
- *     would be wrong about one of them within a month.
+ *     same lock, the same UNIQUE ctx_key, the same letters, the same room bound at T-15m.
  *
- *  2. THE PARTNER IS ASKED, NEVER ENROLLED. Somebody typing their spouse's email does not put that
- *     spouse in a meeting. A single-use secret goes to the address (hash stored, raw only in the
- *     letter and shown once to the requester, who chose the address); the partner's own click,
- *     signed in as themselves, is what seats them. The link is spent atomically and expires.
+ *  2. NOBODY IS ENROLLED BY SOMEONE ELSE. A guest applies for themselves, signed in as themselves;
+ *     (couples format) a partner was asked by a single-use link, never seated by a typed address.
  *
  *  3. THE PREVIEW IS THE BROWSER'S. The server holds facts, never a rendered frame: the thumbnail
- *     and the episode frame are drawn client-side from this row, so they are live as the couple
- *     types and cost nothing here. What is stored is what the kit needs to cut the episode.
+ *     and the episode frame are drawn client-side from this row.
+ *
+ * YOUTUBE NEVER DECIDES A BOOKING. Creating the broadcast happens after the meeting is written, in
+ * a try/catch, and a failure only marks the row for the five-minute tick to retry — the guest's
+ * booking stands either way, and the host sees the broadcast's state on the show page and in the
+ * meeting room.
  */
 final class Cast {
 
@@ -46,20 +53,103 @@ final class Cast {
 	 *  is the host's calendar — every meeting they are in blocks it (Booking::busy). So a couple sees
 	 *  "when the host is free", never "the show's hours". */
 	const RULE_DEFAULTS = [
-		'title'      => 'ArtaCast recording',
-		'blurb'      => 'A recorded conversation with a couple about how they stayed together — an encrypted ArtaMeet call.',
-		'minutes'    => 90,
+		'title'      => 'ArtaCast interview',
+		'blurb'      => 'A recorded, live-streamed conversation about academic life with the ArtaCast host — an encrypted ArtaMeet call, streamed to YouTube.',
+		'minutes'    => 60,
 		'days'       => '1111111',
 		'from_min'   => 540,   // 09:00
 		'to_min'     => 1260,  // 21:00
 		'buffer_min' => 30,
 		'notice_h'   => 24,
 		'horizon_d'  => 60,
-		'seats'      => 3,     // the host and both of them
+		'seats'      => 2,     // the host and the guest
 	];
+
+	/** The current format. Rows with format '' are the earlier couples episodes. */
+	const FORMAT = 'academic';
+	/** Honour status as Bilkent states it on a transcript: Honor (GPA 3.00–3.49) and High Honor (3.50+). */
+	const HONORS = [ 'honor' => 'Honor', 'high_honor' => 'High Honor' ];
+	const UNIVERSITY_DEFAULT = 'Bilkent University';
+	const UNIVERSITY_MAX = 80;
+	const DEPT_MAX  = 80;
+	const LEVEL_MAX = 40;
+	const TOPIC_MAX = 120;
+	const BIO_MAX   = 600;
+
+	/** Operator lever: `wp option update aq_artacast_public 0` closes applications to everyone but
+	 *  operators again (the show was admin-only from 2026-10-15 until the academic relaunch). */
+	const PUBLIC_OPTION = 'aq_artacast_public';
+
+	public static function is_academic( $r ) { return $r && self::FORMAT === (string) ( $r['format'] ?? '' ); }
+
+	/** Is the show taking applications from this member? Operators always may. */
+	private static function open_to( $uid ) {
+		if ( $uid > 0 && current_user_can( 'manage_options' ) ) { return true; }
+		return '0' !== (string) get_option( self::PUBLIC_OPTION, '1' );
+	}
+
+	/** "Name" (academic) or "Name & Name" (couples) — what a letter or a meeting title calls the guests. */
+	public static function label( $r ) {
+		$a = trim( (string) ( $r['a_name'] ?? '' ) );
+		$b = trim( (string) ( $r['b_name'] ?? '' ) );
+		if ( self::is_academic( $r ) || '' === $b ) { return '' !== $a ? $a : 'a guest'; }
+		return trim( $a . ' & ' . $b );
+	}
+
+	/** The line under the guest's name on the frame: "Computer Engineering · High Honor". */
+	public static function guest_line( $r ) {
+		$h = self::HONORS[ (string) ( $r['g_honor'] ?? '' ) ] ?? '';
+		return implode( ' · ', array_filter( [ trim( (string) ( $r['g_department'] ?? '' ) ), $h ] ) );
+	}
+
+	/** A random, URL-safe audience-room key. Not a credential — the room is public — just unguessable
+	 *  enough that rooms are not walked by id before their episode is announced. */
+	public static function new_live_key() {
+		return substr( strtr( rtrim( base64_encode( random_bytes( 12 ) ), '=' ), '+/', 'xy' ), 0, 16 );
+	}
+
+	/** Give a request its audience-room key once; returns the key. */
+	public static function ensure_live_key( $r ) {
+		$k = (string) ( $r['live_key'] ?? '' );
+		if ( '' !== $k ) { return $k; }
+		$k = self::new_live_key();
+		Data::update( 'aq_cast_requests', [ 'live_key' => $k ], [ 'id' => (int) $r['id'], 'live_key' => '' ] );
+		$fresh = self::row( (int) $r['id'] );
+		return (string) ( $fresh['live_key'] ?? $k );
+	}
+
+	/** Public: the row behind an audience-room key (never a cancelled one). */
+	public static function by_live_key( $key ) {
+		$key = preg_replace( '/[^A-Za-z0-9]/', '', (string) $key );
+		if ( strlen( $key ) < 8 ) { return null; }
+		return Data::one( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . " WHERE live_key = %s AND status <> 'cancelled' LIMIT 1", [ $key ] );
+	}
+
+	/** May this member moderate a request's live session — its host, the meeting's host, or an operator. */
+	public static function can_moderate( $r, $uid ) {
+		$uid = (int) $uid;
+		if ( $uid <= 0 || ! $r ) { return false; }
+		if ( current_user_can( 'manage_options' ) ) { return true; }
+		$h = self::host_of( $r );
+		if ( $h && (int) $h->ID === $uid ) { return true; }
+		if ( (int) $r['meet_id'] > 0 ) {
+			$m = Data::one( 'SELECT host_id FROM ' . Data::t( 'aq_meets' ) . ' WHERE id = %d', [ (int) $r['meet_id'] ] );
+			if ( $m && (int) $m['host_id'] === $uid ) { return true; }
+		}
+		return false;
+	}
 
 	/** A member who volunteered to host. The primary host (HOST_OPTION) is always one. */
 	const VOLUNTEER_META = 'aq_cast_host';
+	/** VOLUNTEER HOSTS ARE BY INVITATION NOW. The academic show streams to the ArtaFather YouTube
+	 *  channel, and a host can put it on air — so "any member may volunteer" (right for the couples
+	 *  show, recorded privately) is wrong here. Option '1' reopens volunteering; operators may always
+	 *  volunteer. Until then only the primary host (HOST_OPTION) and operators host. */
+	const VOLUNTEERS_OPTION = 'aq_artacast_volunteers';
+
+	public static function volunteers_open() {
+		return '1' === (string) get_option( self::VOLUNTEERS_OPTION, '0' );
+	}
 
 	const NAME_MAX      = 60;
 	const SUBTITLE_MAX  = 40;
@@ -98,7 +188,7 @@ final class Cast {
 		$h = self::host();
 		if ( $h ) { $out[ (int) $h->ID ] = $h; }
 		foreach ( get_users( [ 'meta_key' => self::VOLUNTEER_META, 'meta_value' => '1', 'number' => 50, 'orderby' => 'ID' ] ) as $u ) {
-			if ( ! self::blocked( $u->ID ) ) { $out[ (int) $u->ID ] = $u; }
+			if ( self::is_host_uid( $u->ID ) ) { $out[ (int) $u->ID ] = $u; }
 		}
 		return array_values( $out );
 	}
@@ -126,11 +216,12 @@ final class Cast {
 		if ( $uid <= 0 ) { return false; }
 		$h = self::host();
 		if ( $h && (int) $h->ID === $uid ) { return true; }
-		return (bool) get_user_meta( $uid, self::VOLUNTEER_META, true ) && ! self::blocked( $uid );
+		if ( ! get_user_meta( $uid, self::VOLUNTEER_META, true ) || self::blocked( $uid ) ) { return false; }
+		return self::volunteers_open() || user_can( $uid, 'manage_options' );
 	}
 
 	/** The host of one request: the one the couple chose, if they are still hosting, else the primary. */
-	private static function host_of( $r ) {
+	public static function host_of( $r ) {
 		$hid = (int) ( $r['host_id'] ?? 0 );
 		if ( $hid > 0 && self::is_host_uid( $hid ) ) { $u = get_userdata( $hid ); if ( $u ) { return $u; } }
 		return self::host();
@@ -143,7 +234,7 @@ final class Cast {
 	}
 
 	/** The same four keys ArtaMeet's guest card and the booking page use. */
-	private static function card( $uid ) {
+	public static function card( $uid ) {
 		$uid = (int) $uid;
 		if ( $uid <= 0 ) { return null; }
 		$u = get_userdata( $uid );
@@ -173,7 +264,7 @@ final class Cast {
 
 	// ── Rows ───────────────────────────────────────────────────────────────
 
-	private static function row( $id ) {
+	public static function row( $id ) {
 		$id = (int) $id;
 		return $id > 0 ? Data::one( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . ' WHERE id = %d', [ $id ] ) : null;
 	}
@@ -208,6 +299,18 @@ final class Cast {
 	 *  line under it, a photograph, the date of birth, and exactly ROWS_MAX milestones. The two
 	 *  rails must run in step — the story goes his turn, her turn — so neither may be short. */
 	private static function complete( $r, $s ) {
+		// ONE GUEST, NO RAILS. An academic episode airs a name, a face, the department and honour
+		// status under it, and the topic; the bio is what the host reads before the call.
+		if ( self::is_academic( $r ) ) {
+			if ( 'b' === $s ) { return true; }
+			return '' !== trim( (string) ( $r['a_name'] ?? '' ) )
+				&& '' !== (string) ( $r['a_photo'] ?? '' )
+				&& '' !== trim( (string) ( $r['g_university'] ?? '' ) )
+				&& '' !== trim( (string) ( $r['g_department'] ?? '' ) )
+				&& isset( self::HONORS[ (string) ( $r['g_honor'] ?? '' ) ] )
+				&& '' !== trim( (string) ( $r['g_topic'] ?? '' ) )
+				&& '' !== trim( (string) ( $r['story'] ?? '' ) );
+		}
 		$rows = Data::dec( (string) ( $r[ $s . '_rows' ] ?? '' ) );
 		return '' !== trim( (string) ( $r[ $s . '_name' ] ?? '' ) )
 			&& '' !== trim( (string) ( $r[ $s . '_subtitle' ] ?? '' ) )
@@ -302,6 +405,15 @@ final class Cast {
 				'retrying' => 'failed' === (string) ( $r['pipe_state'] ?? '' ) && str_starts_with( (string) ( $r['pipe_note'] ?? '' ), 'Kaggle refused' ) && (int) ( $r['pipe_tries'] ?? 0 ) < self::PIPE_TRIES,
 			],
 			'complete'  => [ 'a' => $a_ok, 'b' => $b_ok ],
+			'format'    => self::is_academic( $r ) ? self::FORMAT : 'couple',
+			'guest'     => [
+				'university' => (string) ( $r['g_university'] ?? '' ),
+				'department' => (string) ( $r['g_department'] ?? '' ),
+				'honor'      => (string) ( $r['g_honor'] ?? '' ),
+				'level'      => (string) ( $r['g_level'] ?? '' ),
+				'topic'      => (string) ( $r['g_topic'] ?? '' ),
+			],
+			'live'      => class_exists( '\\AQ\\CastLive' ) ? CastLive::payload( $r, $role ) : null,
 			'created'   => (int) $r['created'],
 			'updated'   => (int) $r['updated'],
 		];
@@ -319,7 +431,13 @@ final class Cast {
 		$uid  = Rest::uid();
 		$r = null;
 		$want = Rest::pint( $req, 'id', 0 );
-		if ( $want > 0 && self::is_host( $uid ) ) { $r = self::row( $want ); }
+		if ( $want > 0 && self::is_host( $uid ) ) {
+			// A VOLUNTEER HOST SEES THEIR OWN EPISODES, not every applicant's bio and address: naming a
+			// row by id used to be open to any host. Their own requests, or an operator.
+			$cand = self::row( $want );
+			$ch   = $cand ? self::host_of( $cand ) : null;
+			if ( $cand && ( current_user_can( 'manage_options' ) || ( $ch && (int) $ch->ID === $uid ) ) ) { $r = $cand; }
+		}
 		if ( ! $r && $uid ) { $r = self::mine( $uid ); }
 
 		// The host that matters is the one on MY request; before there is one, the primary host —
@@ -346,6 +464,11 @@ final class Cast {
 			'operator' => $uid > 0 && current_user_can( 'manage_options' ),
 			'request' => $r ? self::payload( $r, $uid ) : null,
 			'now'     => Data::now(),
+			'format'  => self::FORMAT,
+			'taking'  => self::open_to( $uid ),
+			'honors'  => self::HONORS,
+			'university' => self::UNIVERSITY_DEFAULT,
+			'channel' => class_exists( '\\AQ\\CastLive' ) ? CastLive::channel_public() : null,
 		];
 	}
 
@@ -413,10 +536,42 @@ final class Cast {
 
 		$now = Data::now();
 		$r   = self::mine( $uid );
+		if ( ! $r && ! self::open_to( $uid ) ) { return Rest::err( 'closed', 'ArtaCast is not taking applications right now.', 403 ); }
 		$role = $r ? self::role_of( $r, $uid ) : 'a';
 		$data = [ 'updated' => $now ];
+		$academic = ! $r || self::is_academic( $r );
 
-		if ( 'a' === $role ) {
+		if ( 'a' === $role && $academic ) {
+			if ( null !== Rest::p( $req, 'host', null ) ) {
+				$hid = Rest::pint( $req, 'host', 0 );
+				if ( ! self::is_host_uid( $hid ) ) { return Rest::err( 'bad_host', 'That member is not hosting.', 400 ); }
+				if ( $hid === $uid ) { return Rest::err( 'own_show', 'You cannot host your own episode.', 400 ); }
+				if ( $r && (int) $r['meet_id'] > 0 ) { return Rest::err( 'booked', 'The recording is booked with your host already — withdraw to change hosts.', 409 ); }
+				$data['host_id'] = $hid;
+			}
+			$a = Rest::p( $req, 'a', null );
+			if ( is_array( $a ) ) {
+				if ( array_key_exists( 'name', $a ) )     { $data['a_name']     = self::clean_text( $a['name'], self::NAME_MAX ); }
+				if ( array_key_exists( 'subtitle', $a ) ) { $data['a_subtitle'] = self::clean_text( $a['subtitle'], self::SUBTITLE_MAX ); }
+			}
+			$g = Rest::p( $req, 'guest', null );
+			if ( is_array( $g ) ) {
+				if ( array_key_exists( 'university', $g ) ) { $data['g_university'] = self::clean_text( $g['university'], self::UNIVERSITY_MAX ); }
+				if ( array_key_exists( 'department', $g ) ) { $data['g_department'] = self::clean_text( $g['department'], self::DEPT_MAX ); }
+				if ( array_key_exists( 'level', $g ) )      { $data['g_level']      = self::clean_text( $g['level'], self::LEVEL_MAX ); }
+				if ( array_key_exists( 'topic', $g ) )      { $data['g_topic']      = self::clean_text( $g['topic'], self::TOPIC_MAX ); }
+				if ( array_key_exists( 'honor', $g ) ) {
+					$hv = sanitize_key( (string) $g['honor'] );
+					if ( '' !== $hv && ! isset( self::HONORS[ $hv ] ) ) { return Rest::err( 'bad_honor', 'Choose Honor or High Honor.', 400 ); }
+					$data['g_honor'] = $hv;
+				}
+			}
+			if ( null !== Rest::p( $req, 'bio', null ) ) {
+				// Line breaks are kept (a bio is paragraphs); tags are not.
+				$bio = preg_replace( "/[ \t]+/u", ' ', wp_strip_all_tags( (string) Rest::p( $req, 'bio', '' ) ) );
+				$data['story'] = mb_substr( trim( preg_replace( "/\n{3,}/", "\n\n", str_replace( "\r", '', (string) $bio ) ) ), 0, self::BIO_MAX );
+			}
+		} elseif ( 'a' === $role ) {
 			if ( null !== Rest::p( $req, 'host', null ) ) {
 				$hid = Rest::pint( $req, 'host', 0 );
 				if ( ! self::is_host_uid( $hid ) ) { return Rest::err( 'bad_host', 'That member is not hosting.', 400 ); }
@@ -469,11 +624,15 @@ final class Cast {
 				'partner_id'   => 0,
 				'host_id'      => (int) ( $data['host_id'] ?? $h->ID ),
 				'status'       => 'draft',
+				'format'       => self::FORMAT,
+				'g_university' => self::UNIVERSITY_DEFAULT,
 				'a_name'       => self::clean_text( '' !== $full ? $full : ( $me ? $me->display_name : '' ), self::NAME_MAX ),
 				// THEIR PROFILE PICTURE IS THE PORTRAIT until they choose another: the frame airs a
 				// face, and the one they already show the platform is the obvious first answer.
 				'a_photo'      => self::portrait_of( $uid ),
-				'a_born'       => (string) ( self::clean_date( get_user_meta( $uid, 'aq_birthday', true ) ) ?? '' ),
+				// No date of birth: the academic frame airs none, and a field nobody reads is a field
+				// nobody should hold (the couples format prefilled it from the account).
+				'a_born'       => '',
 				'a_rows'       => '[]',
 				'b_rows'       => '[]',
 				'created'      => $now,
@@ -503,6 +662,7 @@ final class Cast {
 		$role = self::role_of( $r, $uid );
 		$side = 'b' === (string) Rest::p( $req, 'side', 'a' ) ? 'b' : 'a';
 		if ( 'b' === $role && 'a' === $side ) { return Rest::err( 'not_yours', 'That side of the frame is your partner’s.', 403 ); }
+		if ( 'b' === $side && self::is_academic( $r ) ) { return Rest::err( 'bad_side', 'An interview has one guest.', 400 ); }
 
 		$img = (string) Rest::p( $req, 'image', '' );
 		if ( ! preg_match( '#^data:(image/(?:jpeg|jpg|png|webp));base64,#i', $img, $m ) ) {
@@ -551,6 +711,7 @@ final class Cast {
 		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		$r = self::mine( $uid );
 		if ( ! $r || 'a' !== self::role_of( $r, $uid ) ) { return Rest::err( 'no_request', 'Start your request first.', 404 ); }
+		if ( self::is_academic( $r ) ) { return Rest::err( 'not_needed', 'An interview has one guest — there is nobody to invite.', 400 ); }
 		if ( (int) $r['partner_id'] > 0 ) { return Rest::err( 'already', 'Your partner has already joined.', 409 ); }
 		$em = (string) $r['b_email'];
 		if ( ! is_email( $em ) ) { return Rest::err( 'no_email', 'Enter your partner’s email address first.', 400 ); }
@@ -703,13 +864,14 @@ final class Cast {
 	 */
 	private static function tell_host_ready( $r ) {
 		if ( ! $r || 'cancelled' === (string) $r['status'] || (int) ( $r['confirmed_at'] ?? 0 ) > 0 ) { return; }
-		if ( (int) $r['partner_id'] <= 0 || ! self::complete( $r, 'a' ) || ! self::complete( $r, 'b' ) ) { return; }
+		$academic = self::is_academic( $r );
+		if ( ( ! $academic && (int) $r['partner_id'] <= 0 ) || ! self::complete( $r, 'a' ) || ! self::complete( $r, 'b' ) ) { return; }
 		$h = self::host_of( $r );
 		if ( ! $h ) { return; }
-		$names = trim( (string) $r['a_name'] . ' & ' . (string) $r['b_name'] );
+		$names = self::label( $r );
 		Notify::push_mail(
-			(int) $h->ID, 'artacast', Mailer::safe_var( $names, 80 ) . ' are ready for your word',
-			'Look at their frame and confirm the episode — they can book a time once you do.', '/artacast/',
+			(int) $h->ID, 'artacast', Mailer::safe_var( $names, 80 ) . ( $academic ? ' applied to ArtaCast' : ' are ready for your word' ),
+			$academic ? 'Read their application and confirm the interview — they can book a time once you do.' : 'Look at their frame and confirm the episode — they can book a time once you do.', '/artacast/',
 			'castready' . (int) $r['id'], 'cast_ready', [ 'names' => Mailer::safe_var( $names, 90 ) ]
 		);
 	}
@@ -743,12 +905,13 @@ final class Cast {
 		}
 		$now   = Data::now();
 		$ok    = Rest::pint( $req, 'ok', 1 ) === 1;
-		$names = trim( (string) $r['a_name'] . ( '' !== (string) $r['b_name'] ? ' & ' . (string) $r['b_name'] : '' ) );
+		$names = self::label( $r );
 		$hname = Mailer::safe_var( $h ? self::card( $h->ID )['name'] : 'The host' );
 		$people = array_values( array_filter( [ (int) $r['requester_id'], (int) $r['partner_id'] ] ) );
 		if ( $ok ) {
 			if ( (int) $r['confirmed_at'] > 0 ) { return [ 'ok' => true, 'already' => true, 'request' => self::payload( self::row( (int) $r['id'] ), $uid ) ]; }
 			Data::update( 'aq_cast_requests', [ 'confirmed_at' => $now, 'updated' => $now ], [ 'id' => (int) $r['id'] ] );
+			self::ensure_live_key( $r );
 			foreach ( $people as $p ) {
 				Notify::push_mail( $p, 'artacast', $hname . ' confirmed your ArtaCast episode', 'Pick a recording time from your show page.', '/artacast/',
 					'castok' . (int) $r['id'] . '-' . $p, 'cast_confirmed', [ 'host' => $hname, 'names' => Mailer::safe_var( $names, 90 ) ] );
@@ -758,12 +921,14 @@ final class Cast {
 		// Declined: the recording (if booked) is called off by its host — this caller — through
 		// ArtaMeet's own cancel, then the request is closed like a withdrawal.
 		$note = mb_substr( trim( wp_strip_all_tags( (string) Rest::p( $req, 'note', '' ) ) ), 0, 300 );
+		// THROUGH Meetings::cancel_for, not the member-facing Meetings::cancel: an operator declining
+		// on the host's behalf is not on the guest list, so that door answered 404 and the recording
+		// stayed booked in both calendars while the request said "declined".
 		if ( (int) $r['meet_id'] > 0 ) {
-			$undo = new \WP_REST_Request();
-			$undo->set_param( 'id', (int) $r['meet_id'] );
-			Meetings::cancel( $undo );
+			Meetings::cancel_for( (int) $r['meet_id'], 'ArtaCast · ' . $names . ' was called off by the host' );
 		}
 		Data::update( 'aq_cast_requests', [ 'status' => 'cancelled', 'invite_token' => '', 'invite_exp' => 0, 'updated' => $now ], [ 'id' => (int) $r['id'] ] );
+		if ( class_exists( '\\AQ\\CastLive' ) ) { CastLive::on_cancelled( self::row( (int) $r['id'] ) ); }
 		foreach ( $people as $p ) {
 			Notify::push_mail( $p, 'artacast', $hname . ' could not take your ArtaCast episode', $note, '/artacast/',
 				'castno' . (int) $r['id'] . '-' . $p, 'cast_declined', [ 'host' => $hname, 'names' => Mailer::safe_var( $names, 90 ), 'note_line' => '' !== $note ? "\n\nTheir note: " . Mailer::safe_var( $note, 300 ) : '' ] );
@@ -772,12 +937,18 @@ final class Cast {
 	}
 
 	public static function schedule( $req ) {
+		// Every other write here is throttled; booking was not, and each attempt takes the owner's
+		// booking lock and walks their calendar.
+		if ( Rest::throttle( 'aq_cast_schedule', 20, 3600 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
 		$uid = Rest::uid();
 		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		$r = self::mine( $uid );
 		if ( ! $r || 'a' !== self::role_of( $r, $uid ) ) { return Rest::err( 'no_request', 'Start your request first.', 404 ); }
+		$academic = self::is_academic( $r );
 		if ( ! self::complete( $r, 'a' ) || ! self::complete( $r, 'b' ) ) {
-			return Rest::err( 'incomplete', 'Both of you need a name, a line, a photograph, a date of birth and three milestones before a time can be booked.', 409 );
+			return Rest::err( 'incomplete', $academic
+				? 'Your application needs a name, a photograph, your department, your honour status, a topic and a short bio before a time can be booked.'
+				: 'Both of you need a name, a line, a photograph, a date of birth and three milestones before a time can be booked.', 409 );
 		}
 		$h = self::host_of( $r );
 		if ( ! $h ) { return Rest::err( 'no_host', 'The show has no host configured yet.', 503 ); }
@@ -802,18 +973,24 @@ final class Cast {
 		$sub->set_param( 'user',  (string) $h->ID );
 		$sub->set_param( 'type',  self::RULE_SLUG );
 		$sub->set_param( 'start', $start );
-		$sub->set_param( 'note',  (string) ( $r['story'] ?? '' ) );
+		$sub->set_param( 'note',  mb_substr( (string) ( $r['story'] ?? '' ), 0, 500 ) );
 		$made = Booking::take( $sub );
 		if ( $made instanceof \WP_REST_Response ) { return $made; }
 		$mid = (int) ( $made['meet_id'] ?? $made['id'] ?? 0 );
 		if ( ! $mid ) { return Rest::err( 'server_error', 'Could not book that time.', 500 ); }
 
 		$now   = Data::now();
-		$names = trim( (string) $r['a_name'] ) . ' & ' . trim( (string) $r['b_name'] );
+		$names = self::label( $r );
+		$key   = self::ensure_live_key( $r );
+		$about = $academic
+			? 'ArtaCast interview with ' . $names . ( '' !== self::guest_line( $r ) ? ' (' . self::guest_line( $r ) . ', ' . (string) $r['g_university'] . ')' : '' )
+				. '. Topic: ' . trim( (string) $r['g_topic'] ) . '. Request #' . (int) $r['id'] . '.'
+				. "\n\nAudience room: " . home_url( '/artacast/live/' . $key . '/' )
+			: 'ArtaCast recording with ' . $names . '. Request #' . (int) $r['id'] . '.' . ( '' !== trim( (string) $r['story'] ) ? "\n\n" . trim( (string) $r['story'] ) : '' );
 		Data::update( 'aq_meets', [
 			'title'   => mb_substr( 'ArtaCast · ' . $names, 0, Meetings::TITLE_MAX ),
-			'agenda'  => mb_substr( 'ArtaCast recording with ' . $names . '. Request #' . (int) $r['id'] . '.' . ( '' !== trim( (string) $r['story'] ) ? "\n\n" . trim( (string) $r['story'] ) : '' ), 0, Meetings::AGENDA_MAX ),
-			'seats'   => 3,
+			'agenda'  => mb_substr( $about, 0, Meetings::AGENDA_MAX ),
+			'seats'   => $academic ? 2 : 3,
 			'updated' => $now,
 		], [ 'id' => $mid ] );
 		Data::update( 'aq_cast_requests', [
@@ -825,6 +1002,12 @@ final class Cast {
 
 		$r = self::row( (int) $r['id'] );
 		if ( (int) $r['partner_id'] > 0 ) { self::seat_partner( $r ); }
+		// THE LIVE BROADCAST — after the booking is written, never instead of it. Any failure is the
+		// row's yt_state ('failed', with a note the host sees) and the five-minute tick retries it.
+		if ( $academic && class_exists( '\\AQ\\CastLive' ) ) {
+			try { CastLive::on_scheduled( $r ); } catch ( \Throwable $e ) { CastLive::mark( $r, 'failed', 'YouTube: ' . $e->getMessage() ); }
+			$r = self::row( (int) $r['id'] );
+		}
 
 		return [ 'ok' => true, 'request' => self::payload( $r, $uid ), 'meet_url' => '/meet/' . $mid ];
 	}
@@ -856,7 +1039,7 @@ final class Cast {
 				if ( $h ) {
 					Notify::push( (int) $h->ID, 'artacast', Mailer::safe_var( self::card( $uid )['name'] ) . ' withdrew from ArtaCast — please cancel the recording', '', '/meet/' . (int) $r['meet_id'], 'castwd' . (int) $r['id'] );
 				}
-				$note = 'The recording is a three-person meeting now, so only the host can cancel it — they have been asked to.';
+				$note = 'Only the host can cancel the booked meeting now — they have been asked to.';
 			}
 		}
 		foreach ( [ 'a_file', 'b_file' ] as $f ) {
@@ -867,6 +1050,7 @@ final class Cast {
 			'status' => 'cancelled', 'invite_token' => '', 'invite_exp' => 0,
 			'a_photo' => '', 'a_file' => '', 'b_photo' => '', 'b_file' => '', 'updated' => $now,
 		], [ 'id' => (int) $r['id'] ] );
+		if ( class_exists( '\\AQ\\CastLive' ) ) { CastLive::on_cancelled( self::row( (int) $r['id'] ) ); }
 		if ( (int) $r['partner_id'] > 0 ) {
 			Notify::push( (int) $r['partner_id'], 'artacast', 'Your ArtaCast request was withdrawn', '', '/artacast/', 'castwdp' . (int) $r['id'] );
 		}
@@ -908,6 +1092,18 @@ final class Cast {
 			'b'         => self::side( $r, 'b' ) + [ 'uid' => (int) $r['partner_id'] ],
 			'married_y' => (int) $r['married_y'],
 			'title'     => (string) ( $m['title'] ?? '' ),
+			'kind'      => self::is_academic( $r ) ? self::FORMAT : 'couple',
+			'guest'     => [
+				'university' => (string) ( $r['g_university'] ?? '' ),
+				'department' => (string) ( $r['g_department'] ?? '' ),
+				'honor'      => (string) ( self::HONORS[ (string) ( $r['g_honor'] ?? '' ) ] ?? '' ),
+				'level'      => (string) ( $r['g_level'] ?? '' ),
+				'topic'      => (string) ( $r['g_topic'] ?? '' ),
+				'line'       => self::guest_line( $r ),
+			],
+			'host_name' => (string) ( self::card( (int) ( $m['host_id'] ?? 0 ) )['name'] ?? '' ),
+			'request_id' => (int) $r['id'],
+			'live_key'  => (string) ( $r['live_key'] ?? '' ),
 		];
 	}
 
@@ -1020,6 +1216,9 @@ final class Cast {
 		$tz = $h ? (string) ( self::rule( $h )['tz'] ?? '' ) : '';
 		$tz = in_array( $tz, timezone_identifiers_list(), true ) ? new \DateTimeZone( $tz ) : null;
 		$at = (int) ( $r['recorded_at'] ?: ( $r['start_ts'] ?: Data::now() ) );
+		if ( self::is_academic( $r ) ) {
+			return 'ArtaCast-' . mb_substr( $clean( $r['a_name'] ), 0, 32 ) . '-' . wp_date( 'Y-m-d', $at, $tz );
+		}
 		return 'ArtaCast-' . mb_substr( $clean( $r['a_name'] ), 0, 24 ) . '-' . mb_substr( $clean( $r['b_name'] ), 0, 24 ) . '-' . wp_date( 'Y-m-d', $at, $tz );
 	}
 
@@ -1097,7 +1296,7 @@ final class Cast {
 		}
 		$h = self::host_of( $r );
 		if ( ! $h ) { return; }
-		$names = trim( (string) $r['a_name'] ) . ' & ' . trim( (string) $r['b_name'] );
+		$names = self::label( $r );
 		Notify::push_mail(
 			(int) $h->ID, 'artacast', 'Your ArtaCast episode with ' . $names . ' is finished', '', '/artacast/', 'castdone' . (int) $r['id'],
 			'cast_final', [ 'names' => Mailer::safe_var( $names, 90 ), 'model' => Mailer::safe_var( $model ?: 'the fallback chain', 60 ) ], ''
@@ -1179,6 +1378,10 @@ final class Cast {
 		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		if ( ! self::is_host( $uid ) ) { return Rest::err( 'forbidden', 'Only the host.', 403 ); }
 		$r = self::row( Rest::pint( $req, 'id', 0 ) );
+		// THIS episode's host, not any host: a volunteer could otherwise mint download links for
+		// every other host's finished files by walking ids.
+		$rh = $r ? self::host_of( $r ) : null;
+		if ( $r && ! current_user_can( 'manage_options' ) && ! ( $rh && (int) $rh->ID === $uid ) ) { return Rest::err( 'forbidden', 'Only this episode’s host.', 403 ); }
 		if ( ! $r || 'done' !== (string) $r['pipe_state'] ) { return Rest::err( 'not_ready', 'That episode is not finished yet.', 409 ); }
 		$seam = apply_filters( 'aq_cast_kaggle_read', null, (string) $r['pipe_kernel'] );
 		[ $code, $files, $log ] = is_array( $seam ) ? [ $seam[2], $seam[3], $seam[4] ] : Kaggle::output( Kaggle::owner(), (string) $r['pipe_kernel'] );
@@ -1201,10 +1404,15 @@ final class Cast {
 		self::pipeline_tick();
 		$h = self::host();
 		$mine_only = ! current_user_can( 'manage_options' ) || Rest::pint( $req, 'mine', 0 );
-		// host_id 0 is the primary host — rows written before hosts were chosen.
-		$where = $mine_only
-			? ( $h && (int) $h->ID === $uid ? "status <> 'cancelled' AND (host_id = %d OR host_id = 0)" : "status <> 'cancelled' AND host_id = %d" )
-			: "status <> 'cancelled'";
+		// host_id 0 is the primary host — rows written before hosts were chosen. A row whose chosen
+		// host no longer hosts (stepped down, blocked, volunteering closed) falls to the primary too
+		// (host_of), so the primary's inbox must list it, or nobody but an operator would see it.
+		if ( $mine_only && $h && (int) $h->ID === $uid ) {
+			$ids = array_values( array_unique( array_merge( [ 0, $uid ], array_map( function ( $u ) { return (int) $u->ID; }, self::hosts() ) ) ) );
+			$where = "status <> 'cancelled' AND (host_id = %d OR host_id = 0 OR host_id NOT IN (" . implode( ',', array_map( 'intval', $ids ) ) . '))';
+		} else {
+			$where = $mine_only ? "status <> 'cancelled' AND host_id = %d" : "status <> 'cancelled'";
+		}
 		[ $rows, $next ] = Data::page(
 			'aq_cast_requests', $where, $mine_only ? [ $uid ] : [],
 			Rest::pint( $req, 'cursor', 0 ), max( 1, min( 50, Rest::pint( $req, 'limit', 30 ) ) )
@@ -1262,6 +1470,9 @@ final class Cast {
 		$h = self::host();
 		if ( $h && (int) $h->ID === $uid ) { return Rest::err( 'primary', 'You are the show’s host already.', 400 ); }
 		if ( self::blocked( $uid ) ) { return Rest::err( 'forbidden', 'Hosting is not open to this account.', 403 ); }
+		if ( Rest::pint( $req, 'on', 1 ) && ! self::volunteers_open() && ! current_user_can( 'manage_options' ) ) {
+			return Rest::err( 'invite_only', 'Hosting ArtaCast is by invitation — the show streams to the ArtaFather channel.', 403 );
+		}
 		if ( ! class_exists( '\\AQ\\Verify' ) || ! Verify::has_birthday( $uid ) ) { return Rest::err( 'identity', 'State your name and date of birth first.', 403 ); }
 		if ( Rest::pint( $req, 'on', 1 ) ) {
 			update_user_meta( $uid, self::VOLUNTEER_META, '1' );
