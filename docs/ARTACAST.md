@@ -184,8 +184,10 @@ going live and ending ~50–100; the default daily quota is 10,000.
   AAC are all 48 kHz, nothing is resampled.
 - Browser → relay: MediaRecorder H.264 (VP8 fallback) at 8 Mbit/s + Opus 256 kbit/s.
 - Relay → YouTube: x264 High@4.2, 1080p30 CFR, **10 Mbit/s CBR** (`nal-hrd=cbr`, 20 Mbit buffer),
-  2-second GOP, no scene-cut keyframes, 2 B-frames, preset `faster` (`X264_PRESET=medium` on 6–8
-  vCPUs); **AAC-LC 320 kbit/s, 48 kHz stereo**; FLV over RTMPS.
+  2-second GOP, no scene-cut keyframes, 2 B-frames, preset **`veryfast`** in production
+  (`X264_PRESET=veryfast` in `relay.env` on the VM; the code default in `encode.mjs` is `faster`,
+  and `medium` is for a host with 6–8 vCPUs — `faster` overshoots the 60 % CPU headroom on this
+  4-vCPU VM); **AAC-LC 320 kbit/s, 48 kHz stereo**; FLV over RTMPS.
 - Broadcast: `latencyPreference: normal` — YouTube's full-quality mode (low/ultra-low cap quality
   and drop DVR features); the ~15–20 s viewer delay does not hurt Q&A because questions come through
   the audience room, which the host reads live. DVR on, record from start, embeddable.

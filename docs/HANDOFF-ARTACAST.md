@@ -1,0 +1,334 @@
+# Handoff: ArtaMeet + ArtaCast (for an AI bot with zero context)
+
+Written 2026-12-07 (Europe/Istanbul) by ArtaMeet, Arta's bot, for whoever takes over next. Arta (the
+owner, signs as **Arash**, `arash@artaquest.org`, time zone Europe/Istanbul) asked me to "finish up
+and commit everything and make clear hand off documentation for another bot." Everything in here was
+checked against `main` at the time of writing; where a fact will go stale it says where to re-check.
+
+This page is the map. The detail lives in the files it links to — **read those, don't re-derive**:
+
+| Read | For |
+|---|---|
+| [`docs/ARTACAST.md`](ARTACAST.md) | the whole product: the path, the look, the tables, the secrets, setup, quality/latency numbers, the live picture end to end, the relay VM, its automatic schedule, start/stop/update commands |
+| [`tools/artacast-live-relay/README.md`](../tools/artacast-live-relay/README.md) | the relay: protocol, env vars, self-test, `bench.mjs`, `npm test` |
+| [`artaquest-web/public/artacast/brand/README.md`](../artaquest-web/public/artacast/brand/README.md) | the generated channel art and what each file is for |
+| [`docs/SECRETS.md`](SECRETS.md) | the AQ Security vault (how secrets are stored, rotated, audited) |
+| [`DEPLOYING.md`](../DEPLOYING.md) | deploy = push to `main`; the CI gates; how a deploy is confirmed |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | commit and PR rules (no machine attribution, explicit paths, preflight) |
+
+## 1. The goal
+
+ArtaCast is an **academic interview podcast**. Guests are Bilkent University **Honor** (GPA
+3.00–3.49) and **High Honor** (GPA 3.50+) students. Each interview is recorded in an ArtaMeet room and
+**streams live on YouTube, channel [@artafather](https://www.youtube.com/@artafather)**, and the
+audience asks the questions in a Q&A room. Arta's intent when he handed this over: make everything
+work, test it, deploy it, and keep the brand clean (Orbit v2, no mascot).
+
+## 2. Architecture in one page
+
+```
+guest applies ──▶ host confirms ──▶ guest books a slot ──▶ YouTube broadcast + stream created
+  /artacast/        Cast::confirm      Cast::schedule          CastLive::on_scheduled (OAuth)
+                                       └▶ Booking::take = an ordinary ArtaMeet (aq_meets, 2 seats)
+
+T-35 min  CastRelay starts the Azure VM ─▶ checks ─▶ "Relay ready ✓" badge in the room
+interview in the E2EE ArtaMeet room ─▶ host's browser draws ONE 1920×1080 canvas (cameras + overlays)
+Go live ─▶ CastLive::start seals a ticket ─▶ browser ─WebM/wss─▶ relay VM ─ffmpeg─RTMPS─▶ YouTube
+audience room /artacast/live/<key>/  (chat, questions, upvotes)  ◀─ host: Ask now / Answered / Hide
+End live ─▶ broadcast completed ─▶ T-end+30 min CastRelay deallocates the VM
+```
+
+**Where the code is** (all paths from the repo root):
+
+| Piece | Files |
+|---|---|
+| Apply / confirm / book / inbox / recording / finishing | `wp-content/plugins/aquest/src/Cast.php` (routes `artacast/*` in `src/Rest.php`) |
+| Booking (the `artacast` rule, `Booking::take`) | `src/Booking.php`; rule defaults in `Cast.php` (60 min slot, 09:00–21:00, 30 min buffer, **`notice_h` 24**, 60-day horizon, 2 seats) |
+| YouTube broadcast/stream create, bind, go-live, complete, retries | `src/CastLive.php`, `src/YouTube.php` (OAuth, "Connect YouTube") |
+| Audience room (chat, ask, vote, moderate) | `src/CastQA.php`; front end `artaquest-web/src/pages/ArtaCastLive.tsx` |
+| Relay VM schedule, checks, alert email, admin panel | `src/CastRelay.php` (ticker route `POST artacast/relay/tick`) |
+| The relay itself | `tools/artacast-live-relay/` (`server.mjs`, `encode.mjs`, `ticket.mjs`, `selftest.mjs`, `bench.mjs`, `test.mjs`, `Dockerfile`) |
+| Apply / show page | `artaquest-web/src/pages/ArtaCast.tsx` |
+| Host room UI (recorder, Go live, badge) | `artaquest-web/src/components/cast/` — `EpisodeRecorder.tsx`, `LivePanel.tsx`, `episode-frame.ts` (the on-air picture), `cast-brand.ts` (palette/type/mark), `cast-live.ts` |
+| Tables (schema 1.91.0) | `aq_cast_requests` (+ `yt_*`, `live_*` columns), `aq_cast_chat`, `aq_cast_questions`, `aq_cast_votes` — private at `/data/` |
+
+The relay **never composites, overlays or scales**: every overlay is drawn in the browser, so the
+design on air is exactly what `episode-frame.ts` draws. The relay only converts colour to BT.709
+limited range (once), fixes audio timestamp gaps and encodes. Details and measurements:
+`docs/ARTACAST.md` → "The live picture, end to end (post-processing)".
+
+## 3. The relay VM
+
+| | |
+|---|---|
+| VM | `artacast-relay`, resource group **`rg-artacast-relay`**, Azure Spain Central, size **`Standard_D4s_v4`** (4 vCPU, 16 GB, Ubuntu 24.04) |
+| Host | `artacast-live.spaincentral.cloudapp.azure.com` (`wss://…/ingest`, `https://…/healthz`) |
+| On the VM | `/opt/artacast-relay` — Docker Compose: relay + Caddy (Let's Encrypt), `restart: always`; `relay.env` (mode 600) holds the secret, `X264_PRESET=veryfast`, `MAX_STREAMS=1`. The previous relay version is kept in `/opt/artacast-relay/relay.prev` |
+| Encoder (production) | x264 **`veryfast`**, **1080p30**, **10 Mbit/s CBR**, 2 s GOP, **AAC-LC 320 kbit/s** 48 kHz stereo, FLV over RTMPS; browser → relay is 8 Mbit/s + Opus 256k |
+| Cost | $0.214/h while running; ≈ $6/month deallocated; ≈ $156/month if left on (it is a student subscription) |
+
+**Automatic schedule** (plugin `AQ\CastRelay`, since 1.25.51): the VM **starts 35 minutes before each
+booked episode** (times come from the meeting row, so moves and cancellations are followed), runs
+**checks** from ≈ T-33 (healthz with `streams 0, max 1` · TLS valid > 7 days · a secret proof over
+wss · an 8 s synthetic 1080p30 **self-test** through the production encode that must also arrive
+tagged BT.709 limited), restarts once on failure, **emails the host and arash@artaquest.org** if it
+still fails, and **deallocates 30 minutes after the booked end** (never while live). A 03:00
+Istanbul pass deallocates anything running with nothing booked in the next 2 h. The full table is in
+`docs/ARTACAST.md` → "The automatic schedule".
+
+**Who ticks it:** an Azure Logic App `artacast-relay-ticker` POSTs
+`https://artaquest.com/wp-json/aq/v1/artacast/relay/tick` every 5 minutes (WP-Cron on WordPress.com
+only runs on traffic, so it can't be the only clock). The power commands use the service principal
+`artacast-relay-scheduler` with the custom role "ArtaCast Relay Power" (read/start/restart/deallocate on
+`rg-artacast-relay` only). **Its client secret expires 2028-12-07** — rotate it
+(`az ad app credential reset --id <client id> --years 2`) and update the vault.
+
+### How I operate it (and how you should)
+
+- The Azure CLI is at `/home/box/azcli/bin/az` on the bot box (logged in via the service principal /
+  Arta's login — check `az account show`).
+- **Use `az vm run-command invoke … --command-id RunShellScript` for anything on the VM. SSH times
+  out** (the NSG allows port 22 from one admin IP only). `az vm start|deallocate|get-instance-view`
+  for power. Commands are in `docs/ARTACAST.md` → "Start and stop by hand" and "Updating the relay".
+- **Rules — non-negotiable:**
+  1. **Always deallocate when you're done** (`az vm deallocate`; `stop` alone keeps billing).
+  2. **Never stop or deallocate the VM while an episode is live, or within T-35 of a booked
+     episode** (check the schedule in wp-admin → AQ Security → ArtaCast Live, or the `aq_meets` rows,
+     before any manual power action). **Stop relay** in the admin panel already refuses while live.
+  3. Never print `relay.env`, the relay secret or any ticket/stream key.
+- After changing the relay, run `npm test` in `tools/artacast-live-relay` (it also runs inside the
+  production image on the VM) and re-measure with `node bench.mjs <recording.webm> 150`.
+
+## 4. Secrets — names and locations only, never values
+
+**Never print, echo, log or commit a secret value.** The whole database is public by design;
+secrets live only in the encrypted vault or in env.
+
+| Where | What (names) |
+|---|---|
+| **AQ Security vault** (wp-admin → AQ Security; see `docs/SECRETS.md`) | `YOUTUBE_LIVE_CLIENT_ID`, `YOUTUBE_LIVE_CLIENT_SECRET`, `YOUTUBE_LIVE_REFRESH_TOKEN` (written by **Connect YouTube**, never typed), `CAST_LIVE_RELAY_URL`, `CAST_LIVE_RELAY_SECRET` (32+ chars, same value on the relay), `CAST_RELAY_AZ_TENANT`, `CAST_RELAY_AZ_CLIENT_ID`, `CAST_RELAY_AZ_CLIENT_SECRET`, `CAST_RELAY_AZ_SUBSCRIPTION`, optional `CAST_RELAY_AZ_RG` / `CAST_RELAY_AZ_VM` |
+| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast) |
+| **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
+
+The Google OAuth consent screen must stay **published** (in *Testing* the refresh token expires after
+7 days). If the YouTube connection ever breaks: wp-admin → AQ Security → ArtaCast Live → **Connect
+YouTube**, choose the @artafather brand account.
+
+## 5. The brand — Orbit v2, **no mascot**
+
+- **Decision (Arta, 2026-12-07):** drop the Arta stick-figure mascot from all ArtaCast branding; use
+  the **abstract orbit mark** (a blue Yin ring with a gap, a solid orange Yang core, a purple Rare
+  four-point star in the gap) everywhere. This deliberately departs from `ARTA.md`'s mascot rule for
+  ArtaCast only.
+- **Colours:** Yang `#FFA642`, Yin `#42A6FF`, greys `#0D0D0F` / `#161619` / `#202024` (space-1/2/3),
+  Rare purple `#A642FF` under 5 % of any surface (the honour badge fill is `#3B1A5E`). Text greys
+  `#B8B8C2`, `#D4D4D8`, `#E6E6EC`. **Fonts:** Montserrat (headlines, 700–800) and Inter (body).
+- **Source of truth:** `artaquest-web/src/lib/cast-brand.ts` (palette, type, wordmark, `orbitMark()`);
+  the frame is `src/lib/episode-frame.ts`; the thumbnail is `drawThumbnail`. Channel art is generated by
+  `cd artaquest-web && node scripts/artacast-brand/gen.mjs` (`scripts/artacast-brand/render.ts`; needs
+  local Montserrat + Inter and Chrome) into `artaquest-web/public/artacast/brand/`. **Don't hand-edit the PNGs.**
+- **In the repo:** `artaquest-web/public/artacast/brand/` — `artacast-banner-2560x1440.png`,
+  `-banner-…-safe-area.png` (a check, not for upload), `artacast-avatar-3000.png` / `-800.png`,
+  `artacast-thumbnail-template-1280x720.png`, `-thumbnail-sample-1280x720.png`,
+  `artacast-frame-sample-topic-1920x1080.png`, `artacast-frame-sample-question-1920x1080.png`, `README.md`.
+- **On the live site:** `https://artaquest.com/wp-content/themes/artaquest-theme/app/artacast/brand/<file>`
+  (the built SPA copies `public/` there).
+- **Bot box working copies (not in the repo):** `/workspace/artacast-brand/` — `STYLE_NOTES.md` (the
+  per-round design decisions, rounds 1–5+), `final/` (the five upload PNGs), review JPEGs per round
+  (`review-r4` and later) and `review-prompt.txt`. These may vanish when the box is replaced;
+  the shipped PNGs and the description above are the durable record.
+- **The guard — `artaquest-web/scripts/check-artacast-frame.mjs`** runs inside `npm run build` (so in
+  CI and preflight; 75 checks at the time of writing). It enforces:
+  1. **no figure** anywhere in ArtaCast code (`drawArta`, rigs, skeletons…), the orbit mark sits before
+     the wordmark in the top bar;
+  2. **motion limits** (ARTA.md §3): reveals ≤ min(640 px/s·dt, 12 px) per frame, nothing flashes
+     faster than 2 Hz; the segment pulse glows **once** per new topic/question, never loops, none under
+     `prefers-reduced-motion`;
+  3. **frame layout:** 96 px header, two 904×580 windows on 44 px margins / 24 px gutter, **one** 200 px
+     card ending 44 px above y = 960 (YouTube's controls), frosted lower-third pills with inset rounded
+     accent bars (Yang guest / Yin host), honour as a tinted purple pill, question card 46 px within
+     1580 px and ≤ 2 lines, the "Asked by" rule (§7);
+  4. **thumbnail:** portrait feathered 440→610, filled `#3B1A5E` badge with a 2.5 px purple stroke, hook
+     in Yang with ≥ 80 px to the right edge, no corner icon/byline, nothing in YouTube's duration corner;
+  5. **banner:** 260 px mark, 40 px gap, 152 px wordmark, 48 px SemiBold subtitle flush with it, no URL,
+     arcs inside the 1546×423 mobile safe area, desktop-wing arcs only outside x 507…2053;
+  6. **avatar:** ring ink 536/800 (67 %), optically centred (+14 px, −10 px), radial fill, no outer ring;
+  7. **numbers other changes must not regress:** loudnorm −14 LUFS / −1 dBTP / LRA 11; browser → relay
+     8 Mbit/s; relay → YouTube 10 Mbit/s; composite 1920×1080.
+
+## 6. Deploy, versioning, CI, merge convention
+
+- **`git push` to `main` is the entire deploy** (`DEPLOYING.md`): `main.yml` verifies → artifact
+  `wpcom` → WordPress.com deploys. Other branches run `branches.yml` (same checks, no deploy). Do
+  **not** merge or widen those two workflows.
+- **Confirm a deploy only by asking production:** `curl -s https://artaquest.com/wp-json/aq/v1/version`
+  → `{"plugin":"1.25.xx","theme":"…"}`. A green check is **not** a deploy, and re-running a workflow
+  does not deploy (push something, even an empty commit). A deploy can take several minutes after
+  CI is green.
+- **Version bump is required** whenever plugin PHP *or the web bundle* changes: bump **both**
+  `Version:` in the header and `AQ_VERSION` in `wp-content/plugins/aquest/aquest.php`, together.
+  CI fails with "plugin PHP changed but its version did not move" otherwise. (#136 bumped
+  1.25.52 → 1.25.53 only because the web bundle changed.)
+- **Before pushing:** `tools/preflight.sh` (or `--fast`). It runs hygiene (no keys, no machine
+  attribution), route-handler resolution, version bump, `php -l`, tsc, changed-file lint, build
+  (incl. `check-artacast-frame.mjs`), the hollow-build check, and the relay's tests/schedule checks.
+- **Commit rules:** commit explicit paths; **no `Co-authored-by:` trailer and no "generated with"
+  line** (CI rejects it, and `main` is protected against force-push, so a bad message stays forever).
+  Use British spelling in UI text.
+- **Merge convention:** PRs are merged with GitHub's **merge commit** ("Merge pull request #N from
+  ArtaQuest/<branch>"), not squashed — keep the branch's own commits. Open PRs as drafts, mark ready
+  when CI is green, merge, then verify `/version`. Branch from current `origin/main` (a stale checkout
+  silently reverts live code).
+- **Do not touch** `/workspace/artasite` and `/workspace/artasite-main` on the bot box without
+  reading §9 — they were holding uncommitted mail work (now committed to WIP branches).
+
+## 7. Decisions and why
+
+| Decision | Why |
+|---|---|
+| Header reads **"Bilkent Honor & High Honor"**, never "Bilkent University" alone; no "BILKENT CS" pill | ArtaCast is not an official Bilkent show and nothing in the docs claims it is. The header names the *pool* guests come from. |
+| **"Asked by <name>" shows only for a real display name** | The Q&A stores no handle; the server's placeholder "Member" hides it. Nothing is invented on air. |
+| **No mascot; orbit mark everywhere** | Arta's decision 2026-12-07, after an independent Gemini review called the stick figure amateur. |
+| Thumbnail has **no byline, corner icon or URL**; the guest's name goes in the **video title** | At 168×94 they were noise. Titles are already `ArtaCast · <guest> — <topic>` (`CastLive::title_for`). Upload the thumbnail the browser makes at Stop as-is. |
+| Thumbnail headline 82 px in the sample, up to 120 px in code | As large as the column allows; 94 px did not fit the sample text. |
+| **`veryfast`**, not `faster`, on the VM | `faster` needs 64 % (p95 70 %) of the 4 vCPUs, over the 60 % headroom target; `veryfast` is 45 % with H.264 input and keeps up with VP8 too. Quality settings are unchanged (1080p30, 10 Mbit/s). |
+| Relay does no compositing | One canvas in the browser = one source of truth; the relay test asserts it. |
+| Relay colour normalised to BT.709 limited | A software-rendered host's full-range VP8 crushed the brand greys (`#161619` arrived as rgb(7,7,9)). Fixed in #136. |
+| YouTube `latencyPreference: normal` | Full-quality mode; the 15–20 s delay doesn't matter because Q&A goes through the audience room. |
+| No fixed-time Azure auto-shutdown | It would end a live interview mid-sentence; the schedule never stops a live stream. |
+| **Gemini review process = a NEW, independent Gemini *Task* on the *Neon* model each round** | Arta's rule. Each round is iid: same neutral prompt (`/workspace/artacast-brand/review-prompt.txt`) and the same six downscaled review JPEGs, **no history, no earlier critique, no designer rebuttals**. It must be **Task** mode (New chat → the Chat/Task pills under the prompt box), **not** a chat, on "Deeper analysis – Neon", and Arta gets each Task's link. Only the "Arash Ashrafnejad" Chrome window is signed in to Gemini. Upload via + → Upload files, select, then **click Open**; never type paths or long text by hand (a stuck key typed "hhhh") — paste the prompt with `xclip -selection clipboard -i <file>` (DISPLAY :15) and copy the result with Gemini's copy button. |
+| Reviews are advisory: apply only what is consistently flagged across rounds or objectively wrong (measured) | Gemini contradicted itself between rounds; chasing every note never converges. The final art pass followed this rule. |
+
+The independent Gemini **Task** links (Neon, one new Task per round, no history):
+
+- Round 4: https://gemini.google.com/app/62a96534f4c008c5
+- Round 5: https://gemini.google.com/app/e4e0f5f79b9cc9f8
+- Round 6: https://gemini.google.com/app/f2e3e56a45ac43a3
+
+## 8. PR history
+
+| PR | What | Merge commit | Plugin | Merged (UTC) |
+|---|---|---|---|---|
+| [#130](https://github.com/ArtaQuest/artasite/pull/130) | ArtaCast: the academic interview podcast with YouTube Live and audience Q&A (OAuth client, vault entries, booking → broadcast, audience room, relay, quality/latency settings) | `b5a49ea` | — | 2026-12-07 10:08 |
+| [#135](https://github.com/ArtaQuest/artasite/pull/135) | Relay VM starts 35 min before each episode, checked, deallocated after (`CastRelay`, Logic App ticker, admin panel, host badge) | `2955c50` | 1.25.51 | 2026-12-07 12:26 |
+| [#133](https://github.com/ArtaQuest/artasite/pull/133) | Orbit v2 channel art + live frame; orbit mark instead of a mascot (independent Gemini review rounds) | `cf9ba40` | 1.25.52 | 2026-12-07 14:12 |
+| [#136](https://github.com/ArtaQuest/artasite/pull/136) | Relay post-processing (detail below) | `0947fa1` | 1.25.53 | 2026-12-07 14:19 |
+| [#137](https://github.com/ArtaQuest/artasite/pull/137) | This document (`docs/HANDOFF-ARTACAST.md`) and the `veryfast` production-preset correction in `docs/ARTACAST.md` | _fill on merge_ | (docs only; stays 1.25.53) | |
+
+Also open on GitHub, unrelated: #46 `fix/availability-bounds`. WIP branches (not PRs): §9.
+
+### #136 — what changed, and the measured numbers
+
+Arta asked that the server do the post-processing correctly and efficiently. The pipeline itself is unchanged: the browser draws every overlay (wordmark, lower-thirds, topic/question card, one-time segment cue) on the same 1920×1080 canvas as the cameras; the relay never composites, overlays or scales. See `docs/ARTACAST.md` → "The live picture, end to end".
+
+1. **Colour.** Chrome's canvas capture is BT.709, but the range depends on the machine: a GPU-composited canvas is limited (16–235), a software-rendered one is full (0–255, sRGB transfer). ffmpeg's VP8 decoder always reported limited BT.601, so the relay sent YouTube full-range pixels labelled limited. On the production VM (ffmpeg 5.1), `#161619` arrived as rgb(7,7,9), `#0D0D0F` as black, and H.264 carried `bt709/bt709/iec61966-2-1`. Now the relay reads the range from the WebM header in the first chunk, converts to BT.709 limited range once (a pass-through when the input is already limited) and tags the frames and the H.264 VUI as BT.709. Every palette colour is within ≤ 3 levels on air for all four Chrome paths (GPU/software × H.264/VP8).
+2. **A/V sync.** The relay keeps the browser's timestamps (flash+beep: audio moves against video by under one frame, +14 ms H.264, +19 ms VP8). New: `aresample=async=1` fills gaps in the browser's audio timestamps. A 0.5 s audio gap used to leave the sound 480 ms ahead of the picture for the rest of the stream; now it stays on the picture.
+3. **Host-side efficiency.** The frame's static background (`cosmos`, two full-frame radial gradients) is painted once per size and copied (0 pixels differing). On a software-rendered canvas this saves about 5 ms of host CPU per frame: old frame ~10.6 ms (cosmos alone ~5.4 ms), new ~4.2 ms; the round-6 frame with the frosted pills is ~6.8 ms instead of ~11.8 ms.
+4. **Self-test and checks.** The pre-show self-test now fails if the stream isn't tagged BT.709 limited, and its note shows the encoder's share of the CPUs (shown on the host badge). `npm test` in the relay adds 16 checks: one filter chain, one scale, no compositing, the VUI tags, WebM Colour parsing, and an end-to-end pixel test (every `cast-brand.ts` palette colour through the whole relay as VP8 full, VP8 limited and H.264 full must arrive within 4 levels, tagged BT.709 — the old code fails `#161619 → rgb(7,7,9)`). New `bench.mjs` replays a real browser recording through the relay in real time and reports speed, dropped frames, encoder CPU, latency and colour tags.
+
+Measured on the relay VM (Standard_D4s_v4, ffmpeg 5.1, `veryfast`). Input: 150 s / 120 s Chrome recordings of the episode frame with two moving cameras and three segment switches, replayed in real time in 500 ms chunks.
+
+| | speed | dropped | encoder CPU (of 4 vCPU), mean / p95 | latency p50 / p95 | output tags |
+|---|---|---|---|---|---|
+| H.264 input, before | 1.00× | 0 | 46 % / 51 % | 1.45 / 1.58 s | tv, bt709/bt709/**iec61966-2-1** |
+| H.264 input, after | 1.00× | 0 | 45 % / 51 % | 1.44 / 1.58 s | tv, bt709 |
+| VP8 full range, before | 1.00× | 0 | 44 % / 50 % | 1.42 / 1.54 s | tv, **bt470bg**/bt709/iec61966-2-1 (crushed) |
+| VP8 full range, after | 1.00× | 0 | 49 % / 55 % | 1.44 / 1.55 s | tv, bt709 |
+| H.264, `faster` preset | 1.00× | 0 | 64 % / 70 % | 1.80 / 1.98 s | — |
+
+The VM stays on `veryfast`: `faster` goes over the 60 % headroom target. Quality settings are unchanged (1080p30, 10 Mbit/s CBR, AAC 320k). Latency is from a chunk leaving the "browser" to the frame reaching ingest and includes the 500 ms chunking; the 1:1 call does not go through the relay.
+
+The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Istanbul time with `run-command`. The previous version is in `/opt/artacast-relay/relay.prev`. All four scheduler checks passed (healthz 200, streams 0 / max 1; TLS verified, 89 days left; secret proof "does not forward"; self-test 240/240 frames in 9.1 s, BT.709, encoder 36 % of 4 CPUs). The VM was then deallocated.
+
+## 9. Open items and next steps (in priority order)
+
+1. **Full Go-live end-to-end test with an *unlisted* YouTube broadcast** — not done yet. Do it with
+   one computer-use/browser worker at a time:
+   1. a member applies at `/artacast/` (photo, name, department, honour, topic, bio);
+   2. the host confirms in the inbox on the same page (`Cast::confirm`);
+   3. the guest books a slot — check the YouTube broadcast/stream were created (`yt_state`/`yt_note`
+      on the row; the broadcast must be **unlisted** so the test isn't public);
+   4. relay: let the T-35 schedule start the VM (or **Start relay now**), wait for the green
+      **Relay ready ✓** badge;
+   5. in the meeting room press **Go live**; confirm the stream goes active, the broadcast goes live,
+      the on-air frame/thumbnail look right and the picture colours match the brand;
+   6. Q&A: ask and upvote from a second member in `/artacast/live/<key>/`, **Ask now** as host, check
+      it is drawn on the stream, mark Answered;
+   7. **End live**, check the broadcast completes, then **deallocate the VM** (rule §3) and delete
+      the test episode/broadcast.
+2. **Verify the alert email path** (`CastRelay::alert` → `Mailer::send('cast_relay_alert', …)`; goes
+   to the episode's host and arash@artaquest.org). Never exercised for real — e.g. temporarily make a
+   check fail on a test episode outside any real window.
+3. **Verify the host badge UI** in the meeting room: Relay ready ✓ / not ready ✗ (why) / starting /
+   off, and the admin page (wp-admin → AQ Security → ArtaCast Live: **Start relay now**, **Run checks
+   now**, **Stop relay**, **Evaluate schedule**).
+4. **Decide on the optional 60-minute booking rule** (Arta's call). Today the `artacast` rule has
+   `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
+   relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute
+   floor on `Cast::schedule` would guarantee ≥ 25 min of slack. Not implemented.
+5. **YouTube Studio branding upload — pending on Arta.** The files are in
+   `artaquest-web/public/artacast/brand/` (and on the live site, §5). In YouTube Studio:
+   Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.
+   Per episode: thumbnail under the video's Details; the title is already
+   `ArtaCast · <guest> — <topic>`.
+6. **1.25.53 is live** (`https://artaquest.com/wp-json/aq/v1/version` reported
+   `{"plugin":"1.25.53","theme":"1.8.244"}` on 2026-12-07, evening Istanbul time, after #136).
+   This PR is docs-only and must not change the plugin version.
+7. **Titan mail WIP (ArtaMail, not ArtaCast)** — two stale local working copies were committed to WIP
+   branches so nothing is lost; see the box below. The feature already shipped on `main`
+   (commit `b6ea0a8`, `GET /aq/v1/secret/titan`), so these are most likely **safe to delete** after
+   Arta confirms; don't merge them (they are based on old commits and carry stale version numbers).
+8. Rotate the relay service principal's client secret before **2028-12-07**.
+
+**Titan WIP branches** (pushed, never merged, CI red by design — stale version):
+`wip/titan-mail-2026-12-07` (from `/workspace/artasite`: `Rest.php`, `Vault.php`,
+`tools/test-secret-titan.php`) and `wip/titan-mail-2026-12-07-2` (from `/workspace/artasite-main`: the
+same three plus `docs/ARTAMAIL-ENDPOINT.md` and a stale 1.23.12 → 1.23.13 bump). No secret values in
+either (the test uses a dummy fixture password).
+
+## 10. Gotchas
+
+- **Production encoder preset is `veryfast`.** `encode.mjs` defaults to `faster` when `X264_PRESET`
+  is unset; the VM's `relay.env` sets `X264_PRESET=veryfast`. The "Quality and latency" section of
+  `docs/ARTACAST.md` now says so. Do not "fix" production back to `faster` — it overshoots the
+  60 % CPU headroom on this 4-vCPU VM (see the #136 numbers in §8).
+- `az vm run-command` is slow (tens of seconds) and returns output only when the command ends;
+  SSH to the VM **times out** from the bot box.
+- A **deallocated VM keeps its static IP and disk** ($6/month), fine; a **stopped-not-deallocated** VM
+  keeps billing compute. Always `deallocate`.
+- WP-Cron on WordPress.com only runs on requests; the Logic App ticker is the real clock. If the
+  schedule seems dead, check the Logic App run history first.
+- The `artacast` booking rule is **not listed** on the host's public /book page, and `book/take`
+  refuses it unless the show itself books — nobody skips the application.
+- If YouTube fails at booking, the booking still stands; the reason is in `yt_state`/`yt_note` and the
+  5-minute tick retries up to 5 times, then **Go live** retries.
+- YouTube quota: ≈ 150 units per booking, 50–100 for go-live/end, 10,000/day by default.
+- The host needs **≥ 20 Mbit/s upload** and Chrome/Edge with hardware H.264.
+- A broadcast left live is completed 3 hours after the booked end.
+- `production /version` lags `main` by a few minutes; never claim a deploy from CI alone.
+- Gemini: the **consent has been accepted** by Arta; only one Chrome profile is signed in; only one
+  computer-use worker can run at a time; subagent calls need a `difficulty` field.
+- The bot box is replaced from time to time: anything under `/workspace` in a folder named `dist`,
+  `build`, `out`, `coverage`, `target` or a dot-cache is lost. Durable state belongs in the repo.
+- The brand PNGs are large (≈ 1–2.4 MB each); only the ones already under
+  `artaquest-web/public/artacast/brand/` are in git. Don't commit more binaries.
+- Never push to `main` from an experiment; never rewrite published history.
+
+## 11. Quick commands
+
+```bash
+# live version
+curl -s https://artaquest.com/wp-json/aq/v1/version
+# relay up?
+curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz
+# VM state
+/home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+  --query "instanceView.statuses[1].displayStatus" -o tsv
+# start / deallocate (rules in §3!)
+/home/box/azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
+/home/box/azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+# the guards
+cd artaquest-web && node scripts/check-artacast-frame.mjs
+cd tools/artacast-live-relay && npm ci && npm test
+tools/preflight.sh --fast
+```
