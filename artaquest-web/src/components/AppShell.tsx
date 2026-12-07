@@ -202,9 +202,9 @@ const NAV: { label: string; href: string; icon: IconKey; divider?: boolean; exte
   // ArtaChat — end-to-end encrypted DMs; keys live on the member's device, the DB holds ciphertext.
   { label: "ArtaChat", href: "/messages/", icon: "mail", external: true, auth: true },
   { label: "Calendar", href: "/calendar/", icon: "calendar", external: true, auth: true },
-  // ArtaCast — the show (pages/ArtaCast.tsx). ADMIN ONLY since 2026-10-15: the row, the route and
-  // every artacast/* endpoint ('admin' in Rest::ROUTES) are operator-only.
-  { label: "ArtaCast", href: "/artacast/", icon: "megaphone", external: true, auth: true, admin: true },
+  // ArtaCast — the academic interview podcast (pages/ArtaCast.tsx). Admin-only 2026-10-15 → 2026-12;
+  // public again for the academic show: anyone reads it, members apply (option aq_artacast_public).
+  { label: "ArtaCast", href: "/artacast/", icon: "megaphone", external: true },
   // Outreach — the ArtaTask review queue + dashboard (pages/Outreach.tsx). ADMIN ONLY, server-enforced.
   { label: "Outreach", href: "/artaoutreach/", icon: "send", external: true, auth: true, outreach: true },
   { label: "Rankings", href: "/rankings/", icon: "trophy", external: true },

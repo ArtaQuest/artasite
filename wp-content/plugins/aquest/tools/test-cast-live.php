@@ -1,0 +1,334 @@
+<?php
+/**
+ * test-cast-live.php — ArtaCast Live (YouTube broadcast) and the audience room (Q&A), without WordPress.
+ *
+ *   php wp-content/plugins/aquest/tools/test-cast-live.php        # exit 0 = green
+ *
+ * Part 1 (pure): what the broadcast says (no angle brackets, YouTube's length limits, the audience
+ * link in the description), the broadcast settings, the relay ticket (sealed, opened, refused when
+ * tampered with or under the wrong secret), and the Q&A text cleaning, ranking and duplicate check.
+ *
+ * Part 2 (database): the real CastLive, CastQA and Data classes over an in-memory SQLite database,
+ * with YouTube answered by a stub. It proves: a booking without a connected channel still stands
+ * ('off'); a booking creates broadcast + stream + bind and stores the ids; a partial failure is
+ * finished later without creating a second broadcast; a moved meeting moves the broadcast; a
+ * cancelled one is deleted; a forgotten live broadcast is completed; Go live hands back a sealed
+ * ticket the relay can open and never the stream key to a non-operator. In the room: one vote per
+ * member (the primary key decides), the asker's own vote, duplicates refused, the open-question
+ * cap, ranking by votes, moderation only by the host, one question on air at a time, hidden rows
+ * hidden from everyone but the host, sign-in required to write, and the room closing a day after.
+ */
+
+namespace {
+	define( 'ABSPATH', __DIR__ . '/' );
+	define( 'ARRAY_A', 'ARRAY_A' );
+	$GLOBALS['T_OPTS'] = []; $GLOBALS['T_SECRETS'] = []; $GLOBALS['T_NOTIFY'] = []; $GLOBALS['T_ADMIN'] = false; $GLOBALS['T_TRANS'] = [];
+	function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['T_OPTS'] ) ? $GLOBALS['T_OPTS'][ $k ] : $d; }
+	function update_option( $k, $v, $a = null ) { $GLOBALS['T_OPTS'][ $k ] = $v; return true; }
+	function get_transient( $k ) { return $GLOBALS['T_TRANS'][ $k ] ?? false; }
+	function set_transient( $k, $v, $t = 0 ) { $GLOBALS['T_TRANS'][ $k ] = $v; return true; }
+	function home_url( $p = '' ) { return 'https://artaquest.com' . $p; }
+	function admin_url( $p = '' ) { return 'https://artaquest.com/wp-admin/' . $p; }
+	function wp_json_encode( $v ) { return json_encode( $v, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ); }
+	function wp_strip_all_tags( $s ) { return trim( strip_tags( (string) $s ) ); }
+	function sanitize_key( $s ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $s ) ); }
+	function current_user_can( $cap ) { return (bool) $GLOBALS['T_ADMIN']; }
+	function is_wp_error( $x ) { return false; }
+
+	class WP_REST_Response {
+		public $data; public $status; public $headers = [];
+		public function __construct( $data = null, $status = 200 ) { $this->data = $data; $this->status = $status; }
+		public function header( $k, $v ) { $this->headers[ $k ] = $v; }
+	}
+
+	/** $wpdb over SQLite: just the calls Data, CastLive and CastQA make. */
+	final class T_Wpdb {
+		public $prefix = 'wp_'; public $insert_id = 0; private $pdo;
+		public function __construct( $pdo ) { $this->pdo = $pdo; }
+		public function prepare( $sql, ...$args ) {
+			if ( count( $args ) === 1 && is_array( $args[0] ) ) { $args = $args[0]; }
+			$i = 0; $pdo = $this->pdo;
+			return preg_replace_callback( '/%[ds]/', function ( $m ) use ( &$i, $args, $pdo ) {
+				$v = $args[ $i++ ] ?? null;
+				return $m[0] === '%d' ? (string) (int) $v : $pdo->quote( (string) $v );
+			}, $sql );
+		}
+		private function fix( $sql ) { return preg_replace( '/^\s*INSERT IGNORE/i', 'INSERT OR IGNORE', $sql ); }
+		public function query( $sql ) { $n = $this->pdo->exec( $this->fix( $sql ) ); return $n === false ? false : $n; }
+		public function get_row( $sql, $o = null ) { $r = $this->pdo->query( $sql )->fetch( \PDO::FETCH_ASSOC ); return $r ?: null; }
+		public function get_results( $sql, $o = null ) { return $this->pdo->query( $sql )->fetchAll( \PDO::FETCH_ASSOC ); }
+		public function get_var( $sql ) { $r = $this->pdo->query( $sql )->fetch( \PDO::FETCH_NUM ); return $r ? $r[0] : null; }
+		public function insert( $t, $d ) {
+			$st = $this->pdo->prepare( "INSERT INTO $t (" . implode( ',', array_keys( $d ) ) . ') VALUES (' . implode( ',', array_fill( 0, count( $d ), '?' ) ) . ')' );
+			$ok = $st->execute( array_values( $d ) ); $this->insert_id = (int) $this->pdo->lastInsertId(); return $ok ? 1 : false;
+		}
+		public function update( $t, $d, $w ) {
+			$set = implode( ',', array_map( fn( $k ) => "$k = ?", array_keys( $d ) ) );
+			$wh  = implode( ' AND ', array_map( fn( $k ) => "$k = ?", array_keys( $w ) ) );
+			$st  = $this->pdo->prepare( "UPDATE $t SET $set WHERE $wh" ); $st->execute( array_merge( array_values( $d ), array_values( $w ) ) );
+			return $st->rowCount();
+		}
+		public function suppress_errors( $s = true ) { return false; }
+	}
+}
+
+namespace AQ {
+	// Collaborators, reduced to what the assertions observe. Cast is stubbed to the few helpers the
+	// two classes read; its own paths are covered by the room and the build.
+	final class Secrets { public static function get( $k ) { return (string) ( $GLOBALS['T_SECRETS'][ $k ] ?? '' ); } }
+	final class Notify { public static function push( $uid, $type, $title, $body = '', $url = '', $key = '' ) { $GLOBALS['T_NOTIFY'][] = compact( 'uid', 'type', 'title', 'url' ); } }
+	final class Mailer { public static function safe_var( $s, $n ) { return mb_substr( (string) $s, 0, $n ); } }
+	final class Rest {
+		public static $uid = 0;
+		public static function uid() { return self::$uid; }
+		public static function p( $req, $k, $d = null ) { return $req[ $k ] ?? $d; }
+		public static function pint( $req, $k, $d = 0 ) { return (int) ( $req[ $k ] ?? $d ); }
+		public static function err( $code, $msg, $status = 400, $extra = [] ) { return array_merge( (array) $extra, [ 'error' => $code, 'message' => $msg, 'status' => $status ] ); }
+		public static function throttle( $b, $l = 30, $w = 60 ) { return false; }
+	}
+	final class Cast {
+		const FORMAT = 'academic';
+		const HONORS = [ 'honor' => 'Honor', 'high_honor' => 'High Honor' ];
+		const PUBLIC_OPTION = 'aq_artacast_public';
+		public static function row( $id ) { return Data::one( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . ' WHERE id = %d', [ (int) $id ] ); }
+		public static function is_academic( $r ) { return self::FORMAT === (string) ( $r['format'] ?? '' ); }
+		public static function label( $r ) { return (string) $r['a_name']; }
+		public static function host_of( $r ) { return (object) [ 'ID' => (int) $r['host_id'] ]; }
+		public static function card( $uid ) { return [ 'id' => (int) $uid, 'name' => 'Member ' . (int) $uid, 'slug' => '', 'avatar' => '' ]; }
+		public static function by_live_key( $k ) { return Data::one( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . " WHERE live_key = %s AND status <> 'cancelled'", [ (string) $k ] ); }
+		public static function ensure_live_key( $r ) { if ( '' === (string) $r['live_key'] ) { Data::update( 'aq_cast_requests', [ 'live_key' => 'k' . (int) $r['id'] . 'abcdefgh' ], [ 'id' => (int) $r['id'] ] ); } return 'k' . (int) $r['id'] . 'abcdefgh'; }
+		public static function can_moderate( $r, $uid ) { return $uid > 0 && ( $GLOBALS['T_ADMIN'] || (int) $r['host_id'] === (int) $uid ); }
+	}
+}
+
+namespace {
+	use AQ\CastLive;
+	use AQ\CastQA;
+	use AQ\Data;
+	use AQ\Rest;
+
+	$fails = 0; $passes = 0;
+	function t_ok( $cond, $label ) { global $fails, $passes; if ( $cond ) { $passes++; echo "PASS  $label\n"; } else { $fails++; echo "FAIL  $label\n"; } }
+
+	if ( ! function_exists( 'mb_substr' ) || ! function_exists( 'openssl_encrypt' ) ) { echo "SKIP  everything — mbstring/openssl is not installed (production and CI have them)\n"; exit( 2 ); }
+	$src = dirname( __DIR__ ) . '/src/';
+	require $src . 'Data.php';
+	require $src . 'CastLive.php';
+	require $src . 'CastQA.php';
+
+	// ── Part 1: pure ───────────────────────────────────────────────────────────────────────────
+	$r = [ 'id' => 7, 'a_name' => 'Ayşe <b>Yılmaz</b>', 'g_topic' => str_repeat( 'Topology & <script>proofs</script> ', 10 ), 'g_department' => 'Mathematics', 'g_honor' => 'high_honor', 'g_university' => 'Bilkent University', 'story' => str_repeat( 'I like <lemmas> and ', 600 ), 'live_key' => 'abcDEF123xyz' ];
+	$title = CastLive::title_for( $r );
+	t_ok( mb_strlen( $title ) <= 100 && strpos( $title, '<' ) === false && strpos( $title, '>' ) === false, 'title: ≤100 characters, no angle brackets' );
+	t_ok( str_starts_with( $title, 'ArtaCast · Ayşe Yılmaz' ), 'title names the guest, markup stripped' );
+	$desc = CastLive::description_for( $r );
+	t_ok( mb_strlen( $desc ) <= 4900 && strpos( $desc, '<' ) === false && strpos( $desc, '>' ) === false, 'description: ≤4900 characters, no angle brackets' );
+	t_ok( strpos( $desc, 'https://artaquest.com/artacast/live/abcDEF123xyz/' ) !== false, 'description links the audience room' );
+	t_ok( strpos( $desc, 'Mathematics, High Honor student, Bilkent University' ) !== false, 'description says who the guest is' );
+	t_ok( strpos( $desc, 'https://www.youtube.com/@artafather' ) !== false, 'description links the channel' );
+	$b = CastLive::broadcast_body( $r, 1798761600, 'nonsense' );
+	t_ok( $b['status']['privacyStatus'] === 'public' && $b['snippet']['scheduledStartTime'] === '2027-01-01T00:00:00Z', 'broadcast: unknown privacy falls back to public; ISO start time' );
+	t_ok( false === $b['contentDetails']['enableAutoStart'] && false === $b['contentDetails']['enableAutoStop'] && false === $b['contentDetails']['monitorStream']['enableMonitorStream'], 'broadcast: the host starts and stops it; no monitor stream' );
+	t_ok( CastLive::broadcast_body( $r, 0, 'unlisted' )['status']['privacyStatus'] === 'unlisted', 'broadcast: unlisted is honoured' );
+	t_ok( CastLive::stream_body( $r )['cdn']['ingestionType'] === 'rtmp', 'stream: RTMP ingestion' );
+
+	$secret = str_repeat( 's3cr3t-', 6 );
+	$tk = CastLive::seal( [ 'u' => 'rtmps://a.rtmps.youtube.com/live2/abcd-efgh', 'r' => 7, 'e' => 2000000000 ], $secret );
+	t_ok( (bool) preg_match( '/^[A-Za-z0-9_-]+$/', $tk ) && strpos( $tk, 'abcd-efgh' ) === false, 'ticket is base64url and does not show the stream key' );
+	t_ok( CastLive::open( $tk, $secret ) === [ 'u' => 'rtmps://a.rtmps.youtube.com/live2/abcd-efgh', 'r' => 7, 'e' => 2000000000 ], 'ticket opens under the same secret' );
+	t_ok( null === CastLive::open( $tk, $secret . 'x' ), 'ticket refuses the wrong secret' );
+	$bad = $tk; $bad[ 40 ] = $bad[ 40 ] === 'A' ? 'B' : 'A';
+	t_ok( null === CastLive::open( $bad, $secret ), 'ticket refuses tampering (GCM tag)' );
+	t_ok( null === CastLive::open( 'short', $secret ), 'ticket refuses junk' );
+
+	t_ok( CastQA::clean( "  <i>What</i>\n\n is   a\tgroup? ", 280 ) === 'What is a group?', 'clean: tags, controls and runs of space go' );
+	t_ok( mb_strlen( CastQA::clean( str_repeat( 'ğ', 400 ), 280 ) ) === 280, 'clean: clipped by characters, not bytes' );
+	t_ok( CastQA::fingerprint( 'How did you study?' ) === CastQA::fingerprint( 'how did you  study' ), 'fingerprint ignores case, spacing and punctuation' );
+	$ranked = array_column( CastQA::rank( [
+		[ 'id' => 1, 'votes' => 3, 'state' => 'open' ], [ 'id' => 2, 'votes' => 9, 'state' => 'answered' ],
+		[ 'id' => 3, 'votes' => 5, 'state' => 'open' ], [ 'id' => 4, 'votes' => 5, 'state' => 'open' ],
+		[ 'id' => 5, 'votes' => 0, 'state' => 'onair' ], [ 'id' => 6, 'votes' => 99, 'state' => 'hidden' ],
+	] ), 'id' );
+	t_ok( $ranked === [ 5, 3, 4, 1, 2, 6 ], 'rank: on air first, then votes, ties to the earlier question; answered and hidden last' );
+
+	// ── Part 2: the database ───────────────────────────────────────────────────────────────────
+	if ( ! class_exists( 'PDO' ) || ! in_array( 'sqlite', \PDO::getAvailableDrivers(), true ) ) {
+		echo "SKIP  database cases — pdo_sqlite is not installed (CI has it)\n";
+		echo "\n" . ( $fails ? "✗ $fails FAILED" : '✓ pure cases pass' ) . "  $passes passed, database cases SKIPPED\n";
+		exit( $fails ? 1 : 2 );
+	}
+	$pdo = new \PDO( 'sqlite::memory:' );
+	$pdo->setAttribute( \PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION );
+	$GLOBALS['wpdb'] = new \T_Wpdb( $pdo );
+	$pdo->exec( "CREATE TABLE wp_aq_meets (id INTEGER PRIMARY KEY AUTOINCREMENT, host_id INTEGER, start_ts INTEGER, end_ts INTEGER, tz TEXT DEFAULT 'Europe/Istanbul', status TEXT DEFAULT 'scheduled')" );
+	$pdo->exec( "CREATE TABLE wp_aq_cast_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, requester_id INTEGER DEFAULT 0, host_id INTEGER DEFAULT 0, status TEXT DEFAULT 'scheduled',
+		format TEXT DEFAULT 'academic', a_name TEXT DEFAULT '', a_photo TEXT DEFAULT '', story TEXT DEFAULT '', g_university TEXT DEFAULT '', g_department TEXT DEFAULT '', g_honor TEXT DEFAULT '',
+		g_level TEXT DEFAULT '', g_topic TEXT DEFAULT '', meet_id INTEGER DEFAULT 0, start_ts INTEGER DEFAULT 0, confirmed_at INTEGER DEFAULT 0, live_key TEXT DEFAULT '',
+		yt_broadcast TEXT DEFAULT '', yt_stream TEXT DEFAULT '', yt_state TEXT DEFAULT '', yt_note TEXT DEFAULT '', yt_start INTEGER DEFAULT 0, yt_tries INTEGER DEFAULT 0,
+		yt_at INTEGER DEFAULT 0, live_at INTEGER DEFAULT 0, live_end INTEGER DEFAULT 0, onair_q INTEGER DEFAULT 0)" );
+	$pdo->exec( 'CREATE TABLE wp_aq_cast_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER, user_id INTEGER, name TEXT, body TEXT, hidden INTEGER DEFAULT 0, created INTEGER)' );
+	$pdo->exec( "CREATE TABLE wp_aq_cast_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER, user_id INTEGER, name TEXT, body TEXT, votes INTEGER DEFAULT 0, state TEXT DEFAULT 'open', created INTEGER, updated INTEGER)" );
+	$pdo->exec( 'CREATE TABLE wp_aq_cast_votes (question_id INTEGER, user_id INTEGER, created INTEGER, PRIMARY KEY (question_id, user_id))' );
+
+	// YouTube, answered by a script: each call is logged; answers come from $yt[ "METHOD path" ].
+	$calls = []; $yt = [];
+	CastLive::$http = function ( $method, $url, $args ) use ( &$calls, &$yt ) {
+		$path = preg_replace( '#^https://(oauth2\.googleapis\.com/token|www\.googleapis\.com/youtube/v3/)#', '', strtok( $url, '?' ) );
+		$path = $path === '' ? 'token' : $path;
+		$calls[] = "$method $path";
+		$a = $yt[ "$method $path" ] ?? [ 200, [] ];
+		if ( is_callable( $a ) ) { $a = $a( $url, $args ); }
+		return [ $a[0], json_encode( $a[1] ) ];
+	};
+	$count = function ( $what ) use ( &$calls ) { return count( array_filter( $calls, fn( $c ) => $c === $what ) ); }; // by reference: an arrow fn would freeze $calls
+	$now = time();
+	$HOST = 50; $GUEST = 60;
+	$pdo->exec( "INSERT INTO wp_aq_meets (host_id, start_ts, end_ts) VALUES ($HOST, " . ( $now + 86400 ) . ', ' . ( $now + 86400 + 3600 ) . ')' );
+	$pdo->exec( "INSERT INTO wp_aq_cast_requests (requester_id, host_id, a_name, g_department, g_honor, g_university, g_topic, meet_id, start_ts, confirmed_at) VALUES ($GUEST, $HOST, 'Ayşe Yılmaz', 'Mathematics', 'high_honor', 'Bilkent University', 'Proofs', 1, " . ( $now + 86400 ) . ", $now)" );
+	$row = fn() => Data::one( 'SELECT * FROM wp_aq_cast_requests WHERE id = 1' );
+
+	// Not connected: the booking stands, the state says why.
+	CastLive::on_scheduled( $row() );
+	t_ok( $row()['yt_state'] === 'off' && $row()['live_key'] !== '' && $calls === [], 'not connected: no call to YouTube, state off, the room has a key' );
+	t_ok( CastLive::reconcile( $row(), $now ) === 'skip', 'tick skips while not connected' );
+
+	// Connected: broadcast + stream + bind.
+	$GLOBALS['T_SECRETS'] = [ 'YOUTUBE_LIVE_CLIENT_ID' => 'cid.apps.googleusercontent.com', 'YOUTUBE_LIVE_CLIENT_SECRET' => 'csecret', 'YOUTUBE_LIVE_REFRESH_TOKEN' => 'rtok' ];
+	CastLive::reset_token();
+	$yt['POST token'] = [ 200, [ 'access_token' => 'AT', 'expires_in' => 3600 ] ];
+	$yt['POST liveBroadcasts'] = [ 200, [ 'id' => 'BID1' ] ];
+	$yt['POST liveStreams'] = [ 403, [ 'error' => [ 'message' => 'x', 'errors' => [ [ 'reason' => 'liveStreamingNotEnabled' ] ] ] ] ];
+	t_ok( CastLive::reconcile( $row(), $now ) === 'failed', 'stream refused → failed' );
+	t_ok( $row()['yt_state'] === 'failed' && $row()['yt_broadcast'] === 'BID1' && strpos( $row()['yt_note'], 'live streaming is not enabled' ) !== false, 'the broadcast id is kept and the host is told why, in words' );
+	t_ok( (int) $row()['yt_tries'] === 1, 'the failure counts toward the retry limit' );
+	$yt['POST liveStreams'] = [ 200, [ 'id' => 'SID1' ] ];
+	t_ok( CastLive::reconcile( $row(), $now ) === 'created', 'the next tick finishes the job' );
+	t_ok( $count( 'POST liveBroadcasts' ) === 1, 'no second broadcast is created' );
+	t_ok( $count( 'POST liveBroadcasts/bind' ) === 1 && $row()['yt_stream'] === 'SID1' && $row()['yt_state'] === 'ready' && (int) $row()['yt_tries'] === 0, 'bound, ready, retries reset' );
+	t_ok( $count( 'POST token' ) === 1, 'the access token is fetched once per request' );
+	t_ok( count( $GLOBALS['T_NOTIFY'] ) === 1 && $GLOBALS['T_NOTIFY'][0]['uid'] === $HOST, 'the host is notified once it is scheduled' );
+	t_ok( CastLive::reconcile( $row(), $now ) === 'ok', 'a ready, unmoved broadcast needs nothing' );
+
+	// The meeting moves → the broadcast moves.
+	$pdo->exec( 'UPDATE wp_aq_meets SET start_ts = start_ts + 7200, end_ts = end_ts + 7200 WHERE id = 1' );
+	t_ok( CastLive::reconcile( $row(), $now ) === 'moved' && $count( 'PUT liveBroadcasts' ) === 1 && (int) $row()['yt_start'] === $now + 86400 + 7200, 'a moved meeting moves the broadcast' );
+
+	// Go live: a ticket for the relay, never the key to a volunteer host.
+	$yt['GET liveStreams'] = [ 200, [ 'items' => [ [ 'cdn' => [ 'ingestionInfo' => [ 'streamName' => 'abcd-efgh-ijkl', 'ingestionAddress' => 'rtmp://a.rtmp.youtube.com/live2', 'rtmpsIngestionAddress' => 'rtmps://a.rtmps.youtube.com/live2' ] ], 'status' => [ 'streamStatus' => 'ready' ] ] ] ] ];
+	Rest::$uid = $GUEST;
+	t_ok( ( CastLive::start( [ 'id' => 1 ] )['error'] ?? '' ) === 'forbidden', 'only the host goes live' );
+	Rest::$uid = $HOST;
+	t_ok( ( CastLive::start( [ 'id' => 1 ] )['error'] ?? '' ) === 'too_early', 'Go live opens 30 minutes before' );
+	$pdo->exec( 'UPDATE wp_aq_meets SET start_ts = ' . ( $now + 600 ) . ', end_ts = ' . ( $now + 4200 ) . ' WHERE id = 1' );
+	$out = CastLive::start( [ 'id' => 1 ] );
+	t_ok( empty( $out['relay'] ) && empty( $out['obs'] ) && $row()['yt_state'] === 'starting', 'no relay and not an operator: no stream address handed out' );
+	$GLOBALS['T_SECRETS']['CAST_LIVE_RELAY_URL'] = 'wss://relay.example/ingest';
+	$GLOBALS['T_SECRETS']['CAST_LIVE_RELAY_SECRET'] = $secret;
+	$out = CastLive::start( [ 'id' => 1 ] );
+	$opened = CastLive::open( $out['relay']['ticket'] ?? '', $secret );
+	t_ok( ( $out['relay']['url'] ?? '' ) === 'wss://relay.example/ingest' && ( $opened['u'] ?? '' ) === 'rtmps://a.rtmps.youtube.com/live2/abcd-efgh-ijkl' && (int) $opened['r'] === 1, 'the relay ticket carries the RTMPS target, sealed' );
+	t_ok( strpos( json_encode( $out ), 'abcd-efgh-ijkl' ) === false, 'the stream key never appears in the host\'s answer' );
+	t_ok( CastLive::advance_start( $row() ) === 'waiting', 'starting: waits until YouTube sees the picture' );
+	$yt['GET liveStreams'] = [ 200, [ 'items' => [ [ 'status' => [ 'streamStatus' => 'active' ] ] ] ] ];
+	$yt['POST liveBroadcasts/transition'] = [ 200, [ 'id' => 'BID1' ] ];
+	t_ok( CastLive::advance_start( $row() ) === 'live' && $row()['yt_state'] === 'live' && (int) $row()['live_at'] > 0, 'active stream → transitioned to live' );
+	$yt['POST liveBroadcasts/transition'] = [ 403, [ 'error' => [ 'errors' => [ [ 'reason' => 'redundantTransition' ] ] ] ] ];
+	t_ok( CastLive::transition( $row(), 'live' ) === [ true, '' ], 'a redundant transition counts as done' );
+	$yt['POST liveBroadcasts/transition'] = [ 200, [] ];
+	CastLive::stop( [ 'id' => 1 ] );
+	t_ok( $row()['yt_state'] === 'complete' && (int) $row()['live_end'] > 0, 'End live completes the broadcast' );
+	t_ok( ( CastLive::start( [ 'id' => 1 ] )['error'] ?? '' ) === 'complete', 'a completed broadcast cannot go live again' );
+
+	// Forgotten live broadcast → completed by the tick.
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET yt_state = 'live' WHERE id = 1" );
+	$pdo->exec( 'UPDATE wp_aq_meets SET start_ts = ' . ( $now - 20000 ) . ', end_ts = ' . ( $now - 16000 ) . ' WHERE id = 1' );
+	t_ok( CastLive::reconcile( $row(), $now ) === 'closed' && $row()['yt_state'] === 'complete', 'live three hours past the end → completed' );
+
+	// A stale "starting" goes back to ready.
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET yt_state = 'starting', yt_at = " . ( $now - 3600 ) . ' WHERE id = 1' );
+	t_ok( CastLive::reconcile( $row(), $now ) === 'reset' && $row()['yt_state'] === 'ready', 'a Go live left half-done is reset' );
+
+	// Cancelled → deleted on YouTube; an aired one is left alone.
+	$pdo->exec( "UPDATE wp_aq_meets SET status = 'cancelled' WHERE id = 1" );
+	CastLive::on_cancelled( $row() );
+	t_ok( $count( 'DELETE liveBroadcasts' ) === 1 && $count( 'DELETE liveStreams' ) === 1 && $row()['yt_state'] === 'deleted', 'a called-off episode loses its broadcast and stream' );
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET yt_state = 'complete' WHERE id = 1" );
+	CastLive::on_cancelled( $row() );
+	t_ok( $count( 'DELETE liveBroadcasts' ) === 1, 'an aired broadcast is never deleted' );
+
+	// Google revoked the token: no exception, the admin page learns why.
+	CastLive::reset_token();
+	$yt['POST token'] = [ 400, [ 'error' => 'invalid_grant' ] ];
+	t_ok( CastLive::access_token() === '' && ! empty( $GLOBALS['T_OPTS'][ CastLive::CHANNEL_OPTION ]['revoked_at'] ), 'a revoked refresh token is recorded, not thrown' );
+	t_ok( ! array_key_exists( 'by', (array) ( $GLOBALS['T_OPTS'][ CastLive::CHANNEL_OPTION ] ?? [] ) ), 'the public options table carries no login name' );
+
+	// ── The audience room ─────────────────────────────────────────────────────────────────────
+	$pdo->exec( "UPDATE wp_aq_meets SET status = 'scheduled', start_ts = " . ( $now + 3600 ) . ', end_ts = ' . ( $now + 7200 ) . ' WHERE id = 1' );
+	$key = $row()['live_key'];
+	Rest::$uid = 0;
+	t_ok( ( CastQA::ask( [ 'key' => $key, 'body' => 'What made you choose maths?' ] )['error'] ?? '' ) === 'auth', 'writing needs a signed-in member' );
+	$feed = CastQA::feed( [ 'key' => $key ] );
+	t_ok( $feed instanceof \WP_REST_Response && strpos( $feed->headers['Cache-Control'] ?? '', 'no-store' ) !== false, 'the feed is never cached' );
+	t_ok( ( CastQA::feed( [ 'key' => 'nope-nope-nope' ] )['error'] ?? '' ) === 'not_found', 'an unknown room is 404' );
+
+	Rest::$uid = 101;
+	t_ok( ! empty( CastQA::chat( [ 'key' => $key, 'body' => 'Hello from Ankara! <b>hi</b>' ] )['ok'] ), 'a member chats' );
+	t_ok( ( CastQA::chat( [ 'key' => $key, 'body' => '   ' ] )['error'] ?? '' ) === 'empty', 'an empty line is refused' );
+	$q1 = CastQA::ask( [ 'key' => $key, 'body' => 'What made you choose maths?' ] )['id'] ?? 0;
+	t_ok( $q1 > 0 && (int) Data::col( 'SELECT votes FROM wp_aq_cast_questions WHERE id = %d', [ $q1 ] ) === 1, 'a question starts with its asker\'s vote' );
+	t_ok( ( CastQA::ask( [ 'key' => $key, 'body' => 'what made you CHOOSE maths' ] )['error'] ?? '' ) === 'duplicate', 'the same question twice is refused' );
+	t_ok( ( CastQA::ask( [ 'key' => $key, 'body' => 'Why?' ] )['error'] ?? '' ) === 'short', 'a too-short question is refused' );
+	t_ok( ( CastQA::vote( [ 'key' => $key, 'id' => $q1 ] )['error'] ?? '' ) === 'own', 'the asker cannot vote twice for their own' );
+	CastQA::ask( [ 'key' => $key, 'body' => 'How many hours a day do you study?' ] );
+	CastQA::ask( [ 'key' => $key, 'body' => 'Which course was the hardest one?' ] );
+	t_ok( ( CastQA::ask( [ 'key' => $key, 'body' => 'One more question from the same member' ] )['error'] ?? '' ) === 'too_many', 'at most three open questions per member' );
+
+	Rest::$uid = 102;
+	$q4 = CastQA::ask( [ 'key' => $key, 'body' => 'What would you tell a first-year student?' ] )['id'];
+	CastQA::vote( [ 'key' => $key, 'id' => $q4 ] );
+	t_ok( (int) Data::col( 'SELECT votes FROM wp_aq_cast_questions WHERE id = %d', [ $q4 ] ) === 1, 'voting for your own again changes nothing (refused)' );
+	foreach ( [ 103, 104, 105 ] as $u ) { Rest::$uid = $u; CastQA::vote( [ 'key' => $key, 'id' => $q4 ] ); }
+	Rest::$uid = 103; $again = CastQA::vote( [ 'key' => $key, 'id' => $q4 ] );
+	t_ok( $again['votes'] === 4, 'one vote per member: a second vote is not counted' );
+	CastQA::vote( [ 'key' => $key, 'id' => $q4, 'on' => 0 ] );
+	t_ok( (int) Data::col( 'SELECT votes FROM wp_aq_cast_questions WHERE id = %d', [ $q4 ] ) === 3, 'a vote can be taken back' );
+	CastQA::vote( [ 'key' => $key, 'id' => $q4, 'on' => 0 ] );
+	t_ok( (int) Data::col( 'SELECT votes FROM wp_aq_cast_questions WHERE id = %d', [ $q4 ] ) === 3, 'taking it back twice changes nothing' );
+	t_ok( (int) Data::col( 'SELECT COUNT(*) FROM wp_aq_cast_votes WHERE question_id = %d', [ $q4 ] ) === 3, 'the counter matches the vote rows' );
+
+	$f = CastQA::feed( [ 'key' => $key ] )->data;
+	t_ok( $f['questions'][0]['id'] === $q4 && $f['questions'][0]['votes'] === 3 && $f['questions'][0]['voted'] === false, 'the most-voted question is first; my own vote shows' );
+	t_ok( count( $f['chat'] ) === 1 && $f['chat'][0]['body'] === 'Hello from Ankara! hi', 'chat comes through, cleaned' );
+
+	// Moderation.
+	t_ok( ( CastQA::moderate( [ 'id' => $q4, 'action' => 'hide' ] )['error'] ?? '' ) === 'forbidden', 'a viewer cannot moderate' );
+	Rest::$uid = $HOST;
+	CastQA::moderate( [ 'id' => $q4, 'action' => 'onair' ] );
+	t_ok( (int) $row()['onair_q'] === $q4 && Data::col( 'SELECT state FROM wp_aq_cast_questions WHERE id = %d', [ $q4 ] ) === 'onair', 'the host puts a question on air' );
+	CastQA::moderate( [ 'id' => $q1, 'action' => 'onair' ] );
+	t_ok( Data::col( 'SELECT state FROM wp_aq_cast_questions WHERE id = %d', [ $q4 ] ) === 'answered' && (int) $row()['onair_q'] === $q1, 'one on air at a time: the previous becomes answered' );
+	CastQA::moderate( [ 'id' => $q1, 'action' => 'answered' ] );
+	t_ok( (int) $row()['onair_q'] === 0, 'answering the on-air question clears it' );
+	$q2 = (int) Data::col( "SELECT id FROM wp_aq_cast_questions WHERE body LIKE 'How many%'" );
+	CastQA::moderate( [ 'id' => $q2, 'action' => 'hide' ] );
+	CastQA::moderate( [ 'id' => 1, 'kind' => 'chat', 'action' => 'hide' ] );
+	Rest::$uid = 103;
+	$f = CastQA::feed( [ 'key' => $key ] )->data;
+	t_ok( ! in_array( $q2, array_column( $f['questions'], 'id' ), true ) && count( $f['chat'] ) === 0, 'hidden rows are hidden from viewers' );
+	t_ok( ( CastQA::vote( [ 'key' => $key, 'id' => $q2 ] )['error'] ?? '' ) === 'not_found', 'a hidden question cannot be voted for' );
+	t_ok( ( CastQA::feed( [ 'key' => $key, 'mod' => 1 ] )->data['moderator'] ) === false, 'a viewer asking for the host view gets the public one' );
+	Rest::$uid = $HOST;
+	$f = CastQA::feed( [ 'id' => 1, 'mod' => 1 ] )->data;
+	t_ok( $f['moderator'] && in_array( $q2, array_column( $f['questions'], 'id' ), true ) && count( $f['chat'] ) === 1 && $f['chat'][0]['hidden'], 'the host sees hidden rows, marked' );
+	t_ok( ( CastQA::feed( [ 'key' => $key, 'after' => 1 ] )->data['chat'] ?? null ) === [], 'after= returns only newer chat' );
+
+	// The room closes a day after the booked end.
+	$pdo->exec( 'UPDATE wp_aq_meets SET start_ts = ' . ( $now - 200000 ) . ', end_ts = ' . ( $now - 190000 ) . ' WHERE id = 1' );
+	Rest::$uid = 101;
+	t_ok( ( CastQA::chat( [ 'key' => $key, 'body' => 'late' ] )['error'] ?? '' ) === 'closed', 'the room closes a day after the episode' );
+	$pdo->exec( 'UPDATE wp_aq_cast_requests SET confirmed_at = 0 WHERE id = 1' );
+	t_ok( ! CastQA::writable( $row(), null, $now )[0], 'an unconfirmed episode takes no questions' );
+
+	echo "\n" . ( $fails ? "✗ $fails FAILED" : '✓ ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
+	exit( $fails ? 1 : 0 );
+}

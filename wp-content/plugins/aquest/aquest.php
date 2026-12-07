@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.45
+ * Version:     1.25.46
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.45' );
+define( 'AQ_VERSION', '1.25.46' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -37,7 +37,7 @@ spl_autoload_register( function ( $class ) {
  * that worker, yielding "Class AQ\Db not found". Loading all classes up-front (each guarded
  * by class_exists) makes the backend deterministic regardless of autoload/opcache timing.
  */
-foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'Chat', 'Rooms', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard' ] as $aq_cls ) {
+foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastLive', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'Chat', 'Rooms', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard' ] as $aq_cls ) {
 	$aq_file = AQ_DIR . '/src/' . $aq_cls . '.php';
 	if ( ! class_exists( 'AQ\\' . $aq_cls, false ) && is_readable( $aq_file ) ) { require_once $aq_file; }
 }
@@ -54,6 +54,9 @@ add_action( 'aq_dm_email', [ 'AQ\\Chat', 'send_dm_email' ], 10, 5 );
 add_action( 'aq_meet_tick', [ 'AQ\\Meetings', 'tick' ] );
 /** Every five minutes: ArtaCast episodes being finished on Kaggle — poll, deliver, and tell the host. */
 add_action( 'aq_meet_tick', [ 'AQ\\Cast', 'pipeline_tick' ] );
+/** Every five minutes: ArtaCast YouTube broadcasts — create the ones a booking could not, follow a
+ *  moved time, delete a cancelled one, and complete one left live. Self-gated (AQ\CastLive::tick). */
+add_action( 'aq_meet_tick', [ 'AQ\\CastLive', 'tick' ] );
 // Every meeting's recording follows the same road as an episode's.
 add_action( 'aq_meet_tick', [ 'AQ\\Record', 'pipeline_tick' ] );
 /** Daily: once a fiscal period has ended, post its accrual adjustment, freeze it so a late entry
@@ -414,6 +417,13 @@ add_action( 'plugins_loaded', function () {
 	if ( ! wp_next_scheduled( 'aq_watchdog' ) ) { wp_schedule_event( time() + 90, 'hourly', 'aq_watchdog' ); }
 } );
 add_action( 'admin_menu', [ 'AQ\\Vault', 'admin_menu' ] );
+/** wp-admin → AQ Security → ArtaCast Live: connect the ArtaFather YouTube channel (OAuth; the refresh
+ *  token goes to the Vault), see the relay, set the broadcast privacy. AQ\CastLive. */
+add_action( 'admin_menu', [ 'AQ\\CastLive', 'admin_menu' ], 20 );
+add_action( 'admin_post_aq_cast_yt_connect', [ 'AQ\\CastLive', 'connect_http' ] );
+add_action( 'admin_post_aq_cast_yt_oauth', [ 'AQ\\CastLive', 'oauth_http' ] );
+add_action( 'admin_post_aq_cast_yt_disconnect', [ 'AQ\\CastLive', 'disconnect_http' ] );
+add_action( 'admin_post_aq_cast_yt_settings', [ 'AQ\\CastLive', 'settings_http' ] );
 add_action( 'admin_init', [ 'AQ\\Vault', 'migrate_names' ], 5 ); // old secret names → new (2026-10-26), logged
 add_action( 'admin_init', [ 'AQ\\Vault', 'handle_actions' ] );
 

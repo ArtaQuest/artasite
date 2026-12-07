@@ -1,0 +1,17 @@
+{
+  "name": "artacast-live-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ArtaCast Live relay: WebM over WebSocket from the host's browser → ffmpeg → RTMPS to YouTube Live.",
+  "type": "module",
+  "main": "server.mjs",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "license": "AGPL-3.0-only"
+}

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  FRAME_H, FRAME_W, THUMB_H, THUMB_W, drawEpisodeFrame, drawThumbnail, episodeRows, loadPortraits, pickRecordingType, recordingName, warmFonts,
+  FRAME_H, FRAME_W, THUMB_H, THUMB_W, drawEpisodeFrame, drawThumbnail, episodeRows, isAcademicSpec, loadPortraits, pickRecordingType, recordingName, warmFonts,
   type EpisodeSpec, type FrameInput,
 } from "../../lib/episode-frame";
+import { LivePanel } from "./LivePanel";
 import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, type SendState } from "../../lib/episode-upload";
 import { chapterSequence, cursorsAt, firstName } from "../../lib/cast-frame";
 import { castRecorded } from "../../lib/api";
@@ -10,6 +11,12 @@ import { canStore, deleteRecording, listRecordings, openRecording, recordingFile
 
 /**
  * THE RECORDER — the host's device cuts the episode while it happens.
+ *
+ * ACADEMIC EPISODES (spec.kind 'academic', the show since 2026-12) draw one guest beside the host,
+ * have no chapters, and carry the LIVE desk (./LivePanel): the same canvas that is recorded here is
+ * what streams to YouTube, with the audience question the host puts on air drawn across it. The
+ * panel stays mounted (only visually hidden) while it is collapsed, so hiding it never cuts a
+ * stream.
  *
  * ArtaMeet is end-to-end encrypted: no server ever holds a frame, so the only place an episode can
  * be recorded is a participant's browser. This panel, shown to the HOST of an ArtaCast recording,
@@ -96,6 +103,10 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
    *  same microphone track (a screen share does that), and the same voice must not be mixed twice. */
   const mixed = useRef<Set<string>>(new Set());
   const startedAt = useRef(0);
+  const academic = isAcademicSpec(spec);
+  /** The audience question on air now — read by the draw loop each frame. */
+  const onAir = useRef("");
+  const setOnAir = useCallback((t: string) => { onAir.current = t; }, []);
   const rows = useMemo(() => episodeRows(spec), [spec]);
   const type = useMemo(() => pickRecordingType(), []);
 
@@ -119,13 +130,13 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-      if (e.key === "ArrowRight") { nextBoth(); e.preventDefault(); }
-      else if (e.key === "ArrowLeft") { backBoth(); e.preventDefault(); }
+      if (e.key === "ArrowRight" && !academic) { nextBoth(); e.preventDefault(); }
+      else if (e.key === "ArrowLeft" && !academic) { backBoth(); e.preventDefault(); }
       else if (e.key.toLowerCase() === "n") { setNames((v) => !v); e.preventDefault(); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, nextBoth, backBoth]);
+  }, [open, nextBoth, backBoth, academic]);
 
   /** Who is in which window. The requester is the left window, the partner the right, the host
    *  below — by member id, never by arrival order. */
@@ -158,7 +169,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
   useEffect(() => {
     const read = () => {
       const out: string[] = [];
-      for (const side of [spec.a, spec.b]) {
+      for (const side of academic ? [spec.a] : [spec.a, spec.b]) {
         // Judged by FRAMES, not by the track's flags: a received track flickers "muted" for a
         // moment as packets pause, and that moment was reported as a missing picture.
         const v = videoFor(side.uid);
@@ -176,13 +187,14 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
     read();
     const iv = window.setInterval(read, 1500);
     return () => window.clearInterval(iv);
-  }, [videoFor, spec]);
+  }, [videoFor, spec, academic]);
 
   // The draw loop runs while the panel is open, recording or not: the small live picture is how
   // the host frames the shot before pressing Record.
   useEffect(() => {
     const c = canvas.current;
-    if (!c || !open) return;
+    // An academic episode keeps drawing while the panel is collapsed: the canvas may be live on YouTube.
+    if (!c || (!open && !academic)) return;
     const ctx = c.getContext("2d", { alpha: false });
     if (!ctx) return;
     let stop = false;
@@ -201,13 +213,14 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
       const input: FrameInput = {
         a: videoFor(spec.a.uid), b: videoFor(spec.b.uid), host: videoFor(spec.host_id),
         cursorA: slide.current.a, cursorB: slide.current.b, active: state.current.active, names: state.current.names,
+        question: onAir.current,
       };
       drawEpisodeFrame(ctx, spec, rows, input);
     };
     const t = window.setInterval(tick, 1000 / FPS);
     tick();
     return () => { stop = true; window.clearInterval(t); };
-  }, [spec, rows, videoFor, open]);
+  }, [spec, rows, videoFor, open, academic]);
 
   useEffect(() => {
     if (!rec) return;
@@ -350,19 +363,19 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
   }
 
   const btn = "inline-flex h-10 shrink-0 items-center rounded-pill px-3 text-[12.5px] font-semibold";
-  const missing = [spec.a.uid, spec.b.uid].filter((u) => !feedFor(u)?.getVideoTracks().length).length;
+  const missing = (academic ? [spec.a.uid] : [spec.a.uid, spec.b.uid]).filter((u) => !feedFor(u)?.getVideoTracks().length).length;
 
   return (
     <section className="border-t border-line bg-space-2/60" aria-label="Episode recorder">
       <div className="flex items-center gap-2 px-3 py-2">
         <span className={`h-2.5 w-2.5 rounded-full ${rec ? "bg-red-500 animate-pulse" : "bg-ink-3"}`} aria-hidden />
         <p className="min-w-0 flex-1 text-[13px] font-semibold text-ink">
-          {rec ? <>Recording · <span data-ay-skip="1">{fmtClock(seconds)}</span> · <span data-ay-skip="1">{fmtBytes(bytes)}</span></> : "ArtaCast episode recorder"}
+          {rec ? <>Recording · <span data-ay-skip="1">{fmtClock(seconds)}</span> · <span data-ay-skip="1">{fmtBytes(bytes)}</span></> : academic ? "ArtaCast studio — record and go live" : "ArtaCast episode recorder"}
         </p>
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className={`${btn} border border-line text-ink-2`}>{open ? "Hide" : "Show"}</button>
       </div>
-      {open && (
-        <div className="flex flex-col gap-2 px-3 pb-3">
+      {(open || academic) && (
+        <div className={`flex flex-col gap-2 px-3 pb-3${open ? "" : " hidden"}`}>
           {/* The live cut, small. This canvas IS the recording: what the host sees here is the file. */}
           <canvas ref={canvas} width={FRAME_W} height={FRAME_H} className="w-full rounded-card bg-black" aria-label="The episode frame as it is being recorded" />
           <div className="flex flex-wrap items-center gap-2">
@@ -375,13 +388,17 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
             {/* THE HOST DRIVES THE STORY. One press moves both timelines to the next chapter — the
                 gold slides down each rail as the conversation reaches that year — and the arrow keys
                 do the same while the call has the keyboard. Each spouse can also be moved alone. */}
-            <button type="button" onClick={backBoth} disabled={chapter <= 0}
-              className={`${btn} border border-line text-ink-2 disabled:opacity-40`} title="←" aria-label="Back a chapter">←</button>
-            <button type="button" onClick={nextBoth} disabled={chapter >= seq.length - 1}
-              className={`${btn} bg-yin/15 text-ink disabled:opacity-40`} title="→">Next chapter</button>
-            <span className="text-[12.5px] text-ink-2" aria-live="polite">
-              <span data-ay-skip="1">{chapter + 1}/{seq.length}</span> · <span data-ay-skip="1">{chapterLine}</span>
-            </span>
+            {!academic && (
+              <>
+                <button type="button" onClick={backBoth} disabled={chapter <= 0}
+                  className={`${btn} border border-line text-ink-2 disabled:opacity-40`} title="←" aria-label="Back a chapter">←</button>
+                <button type="button" onClick={nextBoth} disabled={chapter >= seq.length - 1}
+                  className={`${btn} bg-yin/15 text-ink disabled:opacity-40`} title="→">Next chapter</button>
+                <span className="text-[12.5px] text-ink-2" aria-live="polite">
+                  <span data-ay-skip="1">{chapter + 1}/{seq.length}</span> · <span data-ay-skip="1">{chapterLine}</span>
+                </span>
+              </>
+            )}
           </div>
           {!rec && noPicture.length > 0 && (
             <p className="text-[12.5px] leading-relaxed text-yang" role="status">
@@ -393,10 +410,13 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
               ? <>1920×1080 at 30 fps, {type.label}, 8 Mbit/s — upload it to YouTube as it is. {diskOk !== false
                   ? "It is written to this computer as you go, and saved to your Downloads when you press Stop."
                   : "This browser holds the recording in memory until Stop — keep it under an hour, or use Chrome, Edge or Safari on a laptop."}
-                  {missing > 0 && <> · <span className="text-yang">{missing === 2 ? "Neither guest’s camera is in yet." : "One guest’s camera is not in yet."}</span></>}</>
+                  {missing > 0 && <> · <span className="text-yang">{academic ? "The guest’s camera is not in yet." : missing === 2 ? "Neither guest’s camera is in yet." : "One guest’s camera is not in yet."}</span></>}</>
               : "This browser cannot record video. Use Chrome or Edge on a laptop."}
           </p>
           {err && <p className="text-[12.5px] text-yang" role="alert">{err}</p>}
+          {academic && (spec.request_id || 0) > 0 && (
+            <LivePanel requestId={spec.request_id || 0} liveKey={spec.live_key || ""} canvas={canvas} local={local} peers={peers} onOnAir={setOnAir} />
+          )}
           {done && (
             <div className="rounded-card border border-yang/40 bg-yang/[0.06] p-3 text-[13px] text-ink">
               <p className="font-semibold">Saved: <span data-ay-skip="1">{done.name}</span></p>

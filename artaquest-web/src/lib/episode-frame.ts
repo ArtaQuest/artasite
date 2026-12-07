@@ -24,7 +24,15 @@ export type EpisodeSpec = {
   b: CastSide & { uid: number };
   married_y: number;
   title: string;
+  /** 'academic' = the interview show (one guest + the host); absent/'couple' = the earlier format. */
+  kind?: "academic" | "couple";
+  guest?: { university: string; department: string; honor: string; level: string; topic: string; line: string };
+  host_name?: string;
+  request_id?: number;
+  live_key?: string;
 };
+
+export const isAcademicSpec = (spec: EpisodeSpec) => spec.kind === "academic";
 
 /** What the compositor is told each frame: which video element carries which window, and the
  *  chapter each timeline has reached. */
@@ -39,6 +47,8 @@ export type FrameInput = {
   active?: "a" | "b" | null;
   /** Lower-thirds shown or hidden (they come in on a guest's first words and leave later). */
   names: boolean;
+  /** Academic show: the audience question the host has put ON AIR ('' = none). */
+  question?: string;
 };
 
 const INK1 = "#F4F4F5", INK2 = "#A6A8B0", INK3 = "#8B8E98";
@@ -224,9 +234,77 @@ export function episodeRows(spec: EpisodeSpec): { a: CastRow[]; b: CastRow[]; to
   return { a, b, top: Math.round(549 + (513 - most * 64) / 2) };
 }
 
+/**
+ * THE ACADEMIC FRAME — one guest and the host, side by side at the same size (912×513 each, the
+ * kit's window), the guest's lower-third carrying their department and honour, the topic under
+ * the windows, and — when the host puts one on air — the audience's question on a plate across
+ * the bottom with a gold "AUDIENCE QUESTION" label. The channel's handle sits in the corner, small.
+ */
+function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, input: FrameInput): void {
+  const top = 150;
+  window_(ctx, input.a, 32, top, 912, 513);
+  window_(ctx, input.host, 976, top, 912, 513);
+  if (input.names) {
+    const g = spec.guest;
+    lowerThird(ctx, { ...spec.a, subtitle: g?.line || spec.a.subtitle }, 32, top, 912, 513);
+    if (spec.host_name) lowerThird(ctx, { name: spec.host_name, subtitle: "Host", born: "", place: "", photo: "", rows: [] }, 976, top, 912, 513);
+  }
+  // the show line above the windows
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  ctx.fillStyle = GOLD;
+  ctx.font = `800 40px ${DISPLAY}`;
+  ctx.fillText("ARTACAST", 32, 92);
+  const uni = (spec.guest?.university || "").trim();
+  if (uni) {
+    const w = ctx.measureText("ARTACAST").width;
+    ctx.fillStyle = INK2;
+    ctx.font = `600 32px ${BODY}`;
+    ctx.fillText(uni, 32 + w + 24, 92);
+  }
+  ctx.textAlign = "right";
+  ctx.fillStyle = INK3;
+  ctx.font = `600 28px ${BODY}`;
+  ctx.fillText("youtube.com/@artafather", FRAME_W - 32, 92);
+  ctx.textAlign = "left";
+  const q = (input.question || "").trim();
+  const topic = (spec.guest?.topic || "").trim();
+  if (q) {
+    // the question plate: label, then up to three lines
+    ctx.font = `600 44px ${BODY}`;
+    const lines = wrap(ctx, q, FRAME_W - 64 - 80).slice(0, 3);
+    const h = 24 + 34 + 12 + lines.length * 56 + 24;
+    const y = FRAME_H - 24 - h;
+    ctx.fillStyle = "rgba(0,0,0,0.80)";
+    roundRect(ctx, 32, y, FRAME_W - 64, h, 16);
+    ctx.fill();
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(32, y + 16, 10, h - 32);
+    ctx.font = `800 28px ${DISPLAY}`;
+    ctx.fillText("AUDIENCE QUESTION", 72, y + 24 + 26);
+    ctx.fillStyle = INK1;
+    ctx.font = `600 44px ${BODY}`;
+    lines.forEach((l, i) => ctx.fillText(l, 72, y + 24 + 34 + 12 + 44 + i * 56));
+  } else if (topic) {
+    ctx.fillStyle = INK1;
+    ctx.font = `700 48px ${DISPLAY}`;
+    ctx.textAlign = "center";
+    const lines = wrap(ctx, `“${topic}”`, FRAME_W - 200).slice(0, 2);
+    lines.forEach((l, i) => ctx.fillText(l, FRAME_W / 2, top + 513 + 130 + i * 60));
+    ctx.textAlign = "left";
+  }
+}
+
 /** Draw one whole frame. Call at the recording's frame rate. */
 export function drawEpisodeFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, rows: ReturnType<typeof episodeRows>, input: FrameInput): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (isAcademicSpec(spec)) {
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = SPACE;
+    ctx.fillRect(0, 0, FRAME_W, FRAME_H);
+    drawAcademicFrame(ctx, spec, input);
+    return;
+  }
   ctx.globalAlpha = 1;
   ctx.fillStyle = SPACE;
   ctx.fillRect(0, 0, FRAME_W, FRAME_H);
@@ -266,6 +344,7 @@ export function pickRecordingType(): { mime: string; ext: string; label: string 
 export function recordingName(spec: EpisodeSpec, ext: string, when = new Date()): string {
   const clean = (s: string) => (s || "").normalize("NFKD").replace(/[^\w]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "guest";
   const d = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
+  if (isAcademicSpec(spec)) return `ArtaCast-${clean(spec.a.name)}-${d}.${ext}`;
   return `ArtaCast-${clean(spec.a.name)}-${clean(spec.b.name)}-${d}.${ext}`;
 }
 
@@ -289,7 +368,7 @@ export function loadPortraits(spec: EpisodeSpec): Promise<[HTMLImageElement | nu
     i.src = url;
     window.setTimeout(() => resolve(i.complete && i.naturalWidth > 0 ? i : null), 8000);
   });
-  return Promise.all([one(spec.a.photo), one(spec.b.photo)]);
+  return Promise.all([one(spec.a.photo), isAcademicSpec(spec) ? Promise.resolve(null) : one(spec.b.photo)]);
 }
 
 function coverInto(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, w: number, h: number, fx: number, fy: number) {
@@ -299,12 +378,47 @@ function coverInto(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: num
   ctx.drawImage(img, x + (w - dw) * fx, y + (h - dh) * fy, dw, dh);
 }
 
+/** The academic thumbnail: the guest's portrait on the left, desaturated; on the right the honour
+ *  as the hook (HIGH HONOR / HONOR), the department, the first name, and the topic. */
+function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, a: CanvasImageSource | null): void {
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, 560, 720); ctx.clip();
+  ctx.fillStyle = WINDOW; ctx.fillRect(0, 0, 560, 720);
+  if (a) { ctx.filter = "grayscale(1)"; coverInto(ctx, a, 0, 0, 560, 720, 0.5, 0.3); ctx.filter = "none"; }
+  else bust(ctx, 0, 0, 560, 720);
+  ctx.restore();
+  const g = spec.guest;
+  const x = 610, max = THUMB_W - x - 40;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = GOLD;
+  ctx.font = `800 40px ${DISPLAY}`;
+  ctx.fillText("ARTACAST", x, 96);
+  const honor = (g?.honor || "").toUpperCase();
+  ctx.fillStyle = INK1;
+  ctx.font = `800 96px ${DISPLAY}`;
+  let y = 210;
+  for (const l of wrap(ctx, honor || "ACADEMIA", max).slice(0, 2)) { ctx.fillText(l, x, y); y += 96; }
+  ctx.fillStyle = BLUE;
+  ctx.font = `700 40px ${DISPLAY}`;
+  for (const l of wrap(ctx, (g?.department || "").toUpperCase(), max).slice(0, 2)) { ctx.fillText(l, x, y); y += 46; }
+  y += 10;
+  ctx.fillStyle = INK2;
+  ctx.font = `700 34px ${DISPLAY}`;
+  const first = (spec.a.name || "").trim().split(/\s+/)[0] || "";
+  if (first) { ctx.fillText(first.toUpperCase() + (g?.university ? ` · ${g.university.replace(/ University$/i, "").toUpperCase()}` : ""), x, y); y += 52; }
+  ctx.fillStyle = INK1;
+  ctx.font = `600 34px ${BODY}`;
+  for (const l of wrap(ctx, g?.topic || "", max).slice(0, 3)) { ctx.fillText(l, x, y); y += 42; }
+}
+
 export function drawThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, a: CanvasImageSource | null, b: CanvasImageSource | null, now = new Date()): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   ctx.filter = "none";
   ctx.fillStyle = SPACE;
   ctx.fillRect(0, 0, THUMB_W, THUMB_H);
+  if (isAcademicSpec(spec)) { drawAcademicThumbnail(ctx, spec, a); return; }
   // the two crops, 380 × 720, desaturated
   for (const [img, x, fx] of [[a, 0, 0.6], [b, 900, 0.4]] as [CanvasImageSource | null, number, number][]) {
     ctx.save();

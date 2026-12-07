@@ -15,7 +15,7 @@ final class Schema {
 
 	/** Bump this whenever migrate() gains new DDL so existing installs actually run it.
 	 *  1.25.33 added follower/following columns but left this at 1.90.0, so production never got them and every ingest upsert failed silently. */
-	const VERSION = '1.90.2';
+	const VERSION = '1.91.0';
 
 	/** Map of unprefixed table key → CREATE TABLE body (without prefix/charset). */
 	public static function tables() {
@@ -1030,13 +1030,70 @@ final class Schema {
 				final_files TEXT NULL,
 				iso_files TEXT NULL,
 				confirmed_at INT UNSIGNED NOT NULL DEFAULT 0,
+				format VARCHAR(12) NOT NULL DEFAULT '',
+				g_university VARCHAR(191) NOT NULL DEFAULT '',
+				g_department VARCHAR(191) NOT NULL DEFAULT '',
+				g_honor VARCHAR(12) NOT NULL DEFAULT '',
+				g_level VARCHAR(64) NOT NULL DEFAULT '',
+				g_topic VARCHAR(255) NOT NULL DEFAULT '',
+				live_key VARCHAR(24) NOT NULL DEFAULT '',
+				yt_broadcast VARCHAR(32) NOT NULL DEFAULT '',
+				yt_stream VARCHAR(64) NOT NULL DEFAULT '',
+				yt_state VARCHAR(12) NOT NULL DEFAULT '',
+				yt_note VARCHAR(255) NOT NULL DEFAULT '',
+				yt_start INT UNSIGNED NOT NULL DEFAULT 0,
+				yt_tries TINYINT UNSIGNED NOT NULL DEFAULT 0,
+				yt_at INT UNSIGNED NOT NULL DEFAULT 0,
+				live_at INT UNSIGNED NOT NULL DEFAULT 0,
+				live_end INT UNSIGNED NOT NULL DEFAULT 0,
+				onair_q BIGINT UNSIGNED NOT NULL DEFAULT 0,
 				created INT UNSIGNED NOT NULL DEFAULT 0,
 				updated INT UNSIGNED NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
+				KEY live_key (live_key),
+				KEY yt_state (yt_state, start_ts),
 				KEY requester_status (requester_id, status),
 				KEY partner_status (partner_id, status),
 				KEY host_status (host_id, status),
 				KEY invite_token (invite_token)",
+
+			// ── ArtaCast Live — the audience room beside a live episode (src/CastQA.php) ──────
+			// Members watching the YouTube stream join a chat and put questions to the guest; every
+			// member has ONE vote per question (aq_cast_votes' primary key is the proof), and the host
+			// sees the questions ranked by votes. All three are PRIVATE at /data/ (Extra::PRIVATE_TABLES):
+			// a viewer's words belong to the live session, and a moderator's "hide" must really hide.
+			'aq_cast_chat' => "
+				id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+				request_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+				user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+				name VARCHAR(255) NOT NULL DEFAULT '',
+				body TEXT NULL,
+				hidden TINYINT UNSIGNED NOT NULL DEFAULT 0,
+				created INT UNSIGNED NOT NULL DEFAULT 0,
+				PRIMARY KEY  (id),
+				KEY request_id (request_id, id),
+				KEY user_req (user_id, request_id)",
+
+			'aq_cast_questions' => "
+				id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+				request_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+				user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+				name VARCHAR(255) NOT NULL DEFAULT '',
+				body TEXT NULL,
+				votes INT NOT NULL DEFAULT 0,
+				state VARCHAR(10) NOT NULL DEFAULT 'open',
+				created INT UNSIGNED NOT NULL DEFAULT 0,
+				updated INT UNSIGNED NOT NULL DEFAULT 0,
+				PRIMARY KEY  (id),
+				KEY req_state_votes (request_id, state, votes, id),
+				KEY user_req (user_id, request_id)",
+
+			'aq_cast_votes' => "
+				question_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+				user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+				created INT UNSIGNED NOT NULL DEFAULT 0,
+				PRIMARY KEY  (question_id, user_id),
+				KEY user_id (user_id)",
 
 			// EVERY MEETING IS RECORDABLE (2026-09-10). One row per meeting, written the first time
 			// that meeting is recorded: what the host's device wrote, where the finishing run got to,
@@ -1435,7 +1492,10 @@ final class Schema {
 			'aq_meets' => [ 'desc' => 'ArtaMeet — a scheduled meeting. The E2EE room that carries it is bound at T-15m and released after, so room_id is 0 for almost all of a meeting\'s life.', 'cols' => [ 'room_id' => 'the ArtaRooms room, only while live', 'seq' => 'iCalendar SEQUENCE — clients ignore an updated event without it', 'sort_key' => 'start_ts*1e7+id, a unique keyset cursor (start_ts alone ties)', 'ctx_key' => 'idempotency handle, e.g. grant:12:t-14' ] ],
 			'aq_meet_guests' => [ 'desc' => 'Who is invited to an ArtaMeet, and whether they have been seated in its room yet.', 'cols' => [ 'rsvp' => 'none|yes|no|maybe', 'seated' => 'when they were added to the live room (0 = not yet)' ] ],
 			'aq_meet_records' => [ 'desc' => 'Every meeting is recordable, and what comes out is what ArtaCast ships: the host\'s browser composites the call, writes it to their own computer, sends it to their shelf, and the same finishing script cleans the voices and sets the loudness on Kaggle. One row per meeting.', 'cols' => [ 'meet_id' => 'the meeting (aq_meets)', 'recorded_at' => 'when the host\'s device finished writing', 'raw_media_id' => 'the raw on the host\'s shelf, deleted once the finished file exists', 'pipe_state' => 'finishing: queued | running | done | failed', 'final_files' => 'the finished outputs as Kaggle listed them', 'iso_files' => 'each guest\'s own camera track' ] ],
-			'aq_cast_requests' => [ 'desc' => 'ArtaCast — a couple\'s request to appear on the show: the facts the episode frame airs (names, one line each, birth, photographs, the year they married, milestones), the partner\'s invitation, and the recording (an ordinary aq_meets row booked from the host\'s published hours).', 'cols' => [ 'status' => 'draft | scheduled | cancelled', 'a_*' => 'the member who asked', 'b_*' => 'their partner', 'a_rows' => 'milestones as [{y, l}] for the timeline', 'invite_token' => 'sha256 of the partner\'s single-use link (masked)', 'b_email' => 'the partner\'s address, typed by their spouse (masked)', 'meet_id' => 'the recording, once booked', 'recorded_at' => 'when the host\'s device finished writing the episode', 'raw_media_id' => 'the raw recording on the host\'s ArtaCloud shelf (aq_media)', 'pipe_state' => 'finishing on Kaggle: queued | running | done | failed', 'pipe_kernel' => 'the Kaggle script kernel that cleans the voices and normalises loudness', 'final_files' => 'the finished outputs (names + sizes) as Kaggle listed them', 'confirmed_at' => 'when the host confirmed the episode (0 = not yet; booking waits for it)' ] ],
+			'aq_cast_requests' => [ 'desc' => 'ArtaCast — a guest\'s application to appear on the show. Since 2026-12 the show interviews successful people in academia (first: Bilkent University honour and high-honour students); rows with format=\'\' are the earlier couples format and keep their a_/b_ columns. The recording is an ordinary aq_meets row booked from the host\'s published hours; a YouTube live broadcast is created for it on the channel.', 'cols' => [ 'status' => 'draft | scheduled | cancelled', 'format' => 'academic (current) | \'\' (the earlier couples format)', 'a_*' => 'the guest (name, photo, one line)', 'b_*' => 'couples format only: their partner', 'g_university' => 'the guest\'s university', 'g_department' => 'their department', 'g_honor' => 'honor | high_honor', 'g_topic' => 'what the conversation is about', 'story' => 'the guest\'s short bio (couples format: their story)', 'live_key' => 'the public audience-room slug (/artacast/live/<key>)', 'yt_broadcast' => 'the YouTube liveBroadcast id (also its video id)', 'yt_state' => 'YouTube: \'\' | off | pending | ready | failed | live | complete | deleted', 'onair_q' => 'the audience question the host is asking now', 'invite_token' => 'sha256 of the partner\'s single-use link (masked)', 'b_email' => 'the partner\'s address (masked)', 'meet_id' => 'the recording, once booked', 'recorded_at' => 'when the host\'s device finished writing the episode', 'raw_media_id' => 'the raw recording on the host\'s ArtaCloud shelf (aq_media)', 'pipe_state' => 'finishing on Kaggle: queued | running | done | failed', 'confirmed_at' => 'when the host confirmed the episode (0 = not yet; booking waits for it)' ] ],
+			'aq_cast_chat' => [ 'desc' => 'ArtaCast Live — the audience chat beside a live episode. Private: it belongs to the session.', 'cols' => [ 'hidden' => '1 = hidden by the host' ] ],
+			'aq_cast_questions' => [ 'desc' => 'ArtaCast Live — audience questions for the guest, ranked by votes for the host.', 'cols' => [ 'votes' => 'denormalised count of aq_cast_votes rows', 'state' => 'open | onair | answered | hidden' ] ],
+			'aq_cast_votes' => [ 'desc' => 'ArtaCast Live — one row per (question, member): the primary key IS the one-vote rule.', 'cols' => [] ],
 			'aq_grant_meetings' => [ 'desc' => 'Scheduled group working sessions for a grant\'s registrants.', 'cols' => [ 'reminder_key' => 'milestone (e.g. t-14, t-1)', 'meet_url' => 'RETIRED — the Google Meet link these sessions used before ArtaMeet; kept for the record, read by nothing' ] ],
 			'aq_competitions'   => [ 'desc' => 'Kaggle-style predictive-modelling contests. Public train/test data are files under uploads/competitions/<slug>/; the hidden holdout targets are server-only (never in this public DB).', 'cols' => [ 'owner_uid' => 'the member who opened the competition', 'metric' => 'scorer (r2)', 'holdout' => 'how the hidden test split is defined', 'status' => 'active | closed', 'n_train' => 'training rows', 'n_test' => 'holdout rows', 'n_features' => 'features per row', 'n_targets' => 'number of prediction targets', 'prize' => 'coin prize pool paid 50/30/20 to the top-3 at the deadline (0 = no prize)', 'thread_id' => 'the competition\'s official discussion thread (aq_threads.id)' ] ],
 			'aq_comp_subs'      => [ 'desc' => 'APPEND-ONLY competition submissions. The leaderboard takes the MAX score per member, so a better submission outranks earlier ones and a worse one never demotes them.', 'cols' => [ 'comp_id' => 'the competition', 'uid' => 'submitter', 'score' => 'R² against the hidden holdout', 'place' => 'leaderboard position snapshot at submission time', 'note' => 'optional submitter note', 'score' => 'R\xc2\xb2 on the PUBLIC holdout half (the live leaderboard); the private half decides the prize at the deadline', 'preds' => 'the submitted predictions (JSON, holdout rows only; oversized blobs stored as "gz:"+base64(deflate)) — kept so the private-half prize can be re-scored at settlement; public like every row here (they are the submitter\'s own guesses, not the hidden answers)', 'phase' => 'phase-metric telemetry (JSON): the full shift→R² distribution, the best shift, its zodiac sign, the per-30°-sector zodiac distribution and rep — which sky rotation the model locked onto, and how decisively', 'code_url' => 'open code the member submitted for adversarial review', 'method' => 'the member\'s method write-up', 'review' => 'review state: none | submitted | reviewing | verified | flagged | revisions-requested', 'verified' => 'the ArtaCompete reviewer ran the code + confirmed the score reproduces with no holdout leakage — required to win the prize' ] ],

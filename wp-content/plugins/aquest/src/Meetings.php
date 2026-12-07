@@ -919,6 +919,21 @@ final class Meetings {
 		return [ 'ok' => true, 'meet' => self::meet_payload( self::row( $mid ) ) ];
 	}
 
+	/**
+	 * Call a meeting off on the platform's behalf — for a caller that has ALREADY decided it may
+	 * (ArtaCast: the host or an operator declining an episode). Meetings::cancel is the member-facing
+	 * door and rightly refuses anyone who is not on the guest list; an operator declining on a host's
+	 * behalf is not, so that door answered 404 and the request closed while the recording stayed in
+	 * everyone's calendar. Same row change, same letters, nothing else. Returns false when there is
+	 * nothing to cancel.
+	 */
+	public static function cancel_for( $mid, $headline ) {
+		$m = self::row( (int) $mid );
+		if ( ! $m || 'cancelled' === (string) $m['status'] ) { return false; }
+		self::cancel_row( $m, (string) $headline );
+		return true;
+	}
+
 	private static function cancel_row( $m, $headline ) {
 		Data::update( 'aq_meets', [
 			'status'  => 'cancelled',

@@ -3118,7 +3118,17 @@ export function bookRuleOff(id: number) {
   return post<{ ok: boolean; rule?: BookRule }>("/book/rule-off", { id });
 }
 
-// ── ArtaCast — a couple asks to appear on the show (src/Cast.php) ────────────
+// ── ArtaCast — the academic interview show (src/Cast.php, CastLive.php, CastQA.php) ─
+/** Bilkent's two honour standings, as the server names them. */
+export type CastHonor = "" | "honor" | "high_honor";
+/** The academic guest's facts (format 'academic'); empty on the earlier couples rows. */
+export type CastGuest = { university: string; department: string; honor: CastHonor | string; level: string; topic: string };
+/** The YouTube side of an episode. `state`: '' | off | pending | ready | failed | starting | live | complete | deleted.
+ *  `note` is the reason in words, shown to the guest and the host only. */
+export type CastLive = {
+  key: string; audience: string; state: string; note: string;
+  video_id: string; watch_url: string; channel: string; live_at: number; live_end: number;
+};
 /** One milestone on a guest's timeline: the year on the rail, the label beside it. */
 export type CastRow = { y: number; l: string };
 /** One half of the couple, as the episode frame airs it. `born` is YYYY-MM-DD or ''. */
@@ -3153,6 +3163,10 @@ export type CastRequest = {
   /** Each guest's isolated camera track, once sent — for the editor; visible to the host and the couple. */
   iso?: { uid: number; name: string; bytes: number; url: string }[];
   complete: { a: boolean; b: boolean };
+  /** 'academic' (the show now) or 'couple' (the earlier format, kept readable). */
+  format?: "academic" | "couple";
+  guest?: CastGuest;
+  live?: CastLive | null;
   created: number;
   updated: number;
 };
@@ -3172,6 +3186,12 @@ export type CastPage = {
   operator?: boolean;
   request: CastRequest | null;
   now: number;
+  format?: "academic";
+  /** Applications open (operators can always). */
+  taking?: boolean;
+  honors?: Record<string, string>;
+  university?: string;
+  channel?: { url: string; handle: string; connected: boolean; title: string } | null;
 };
 /* ── Every meeting is recordable, and finished the way an episode is ── */
 export type MeetRecording = {
@@ -3207,7 +3227,7 @@ export function meetFinal(id: number) {
 export function castPage(id?: number) {
   return get<CastPage>("/artacast/page", id ? { id } : undefined);
 }
-export type CastSave = { a?: Partial<CastSide>; b?: Partial<CastSide>; married_y?: number; story?: string; b_email?: string; host?: number };
+export type CastSave = { a?: Partial<CastSide>; b?: Partial<CastSide>; married_y?: number; story?: string; b_email?: string; host?: number; guest?: Partial<CastGuest>; bio?: string };
 /** Create my request, or update it. Absent keys keep what the row already says. */
 export function castSave(b: CastSave) {
   return post<{ ok: boolean; request: CastRequest }>("/artacast/save", b as unknown as Json);
@@ -3239,10 +3259,16 @@ export function castInbox(cursor = 0) {
 export function castHostOpen(tz: string) {
   return post<{ ok: boolean; rule: BookRule | null; edit_url: string }>("/artacast/host-open", { tz });
 }
+export type CastEpisode = {
+  ok: boolean; meet_id: number; host_id: number; a: CastSide & { uid: number }; b: CastSide & { uid: number }; married_y: number; title: string;
+  kind?: "academic" | "couple";
+  guest?: CastGuest & { line: string };
+  host_name?: string; request_id?: number; live_key?: string;
+};
 /** The episode spec for a meeting that is an ArtaCast recording — who sits in which window, the
  *  facts the frame airs. 404 when the meeting is not one; guests of the meeting only. */
 export function castEpisode(meet: number) {
-  return get<{ ok: boolean; meet_id: number; host_id: number; a: CastSide & { uid: number }; b: CastSide & { uid: number }; married_y: number; title: string }>("/artacast/episode", { meet });
+  return get<CastEpisode>("/artacast/episode", { meet });
 }
 /** The host's device finished a recording — the request remembers it for the inbox. */
 export function castRecorded(meet: number, r: { seconds: number; bytes: number; format: string }) {
@@ -3381,3 +3407,56 @@ export const OutreachApi = {
   syncApply: (ids: number[]) =>
     post<{ ok: boolean; updated: number; unchanged: number; skipped: number; fields: number }>("/outreach/profile-sync", { ids, confirm: true }),
 };
+
+// ── ArtaCast Live — YouTube on the ArtaFather channel, and the audience room ──────────────
+export type CastLiveHost = {
+  ok: boolean; request_id: number; connected: boolean; relay_ready: boolean; live: CastLive;
+  start_ts: number; end_ts: number; window: [number, number];
+  /** Go live: the relay address and a sealed one-time ticket (the stream key never reaches the browser). */
+  relay?: { url: string; ticket: string };
+  /** Operators without a relay: stream from OBS instead. */
+  obs?: { server: string; key: string };
+  already?: boolean;
+};
+export function castLiveState(id: number) {
+  return get<CastLiveHost>("/artacast/live/state", { id, _: Date.now() });
+}
+export function castLiveStart(id: number) {
+  return post<CastLiveHost>("/artacast/live/start", { id });
+}
+export function castLiveStop(id: number) {
+  return post<CastLiveHost>("/artacast/live/stop", { id });
+}
+export type CastRoomInfo = {
+  ok: boolean; key: string;
+  guest: { name: string; photo: string; university: string; department: string; honor: string; level: string; topic: string; bio: string };
+  host: CastCard | null; start_ts: number; end_ts: number; tz: string;
+  live: CastLive; writable: boolean; closed_note: string; signed_in: boolean; moderator: boolean; now: number;
+};
+export type CastChatLine = { id: number; name: string; body: string; created: number; hidden: boolean; mine: boolean };
+export type CastQuestion = { id: number; name: string; body: string; votes: number; state: "open" | "onair" | "answered" | "hidden"; created: number; voted: boolean; mine: boolean };
+export type CastFeed = { ok: boolean; chat: CastChatLine[]; last: number; questions: CastQuestion[]; onair: CastQuestion | null; live: CastLive; moderator: boolean; now: number };
+export function castRoom(key: string) {
+  return get<CastRoomInfo>("/artacast/live/room", { key, _: Date.now() });
+}
+/** The room's poll: chat after `after`, and the ranked questions. `id` + `mod` is the host's view. */
+export function castFeed(q: { key?: string; id?: number; after?: number; mod?: boolean }) {
+  const p: Record<string, string | number> = { _: Date.now() };
+  if (q.key) p.key = q.key;
+  if (q.id) p.id = q.id;
+  if (q.after) p.after = q.after;
+  if (q.mod) p.mod = 1;
+  return get<CastFeed>("/artacast/live/feed", p);
+}
+export function castChat(key: string, body: string) {
+  return post<{ ok: boolean; id: number }>("/artacast/live/chat", { key, body });
+}
+export function castAsk(key: string, body: string) {
+  return post<{ ok: boolean; id: number }>("/artacast/live/ask", { key, body });
+}
+export function castVote(key: string, id: number, on: boolean) {
+  return post<{ ok: boolean; id: number; votes: number; voted: boolean }>("/artacast/live/vote", { key, id, on: on ? 1 : 0 });
+}
+export function castModerate(id: number, action: "hide" | "unhide" | "answered" | "reopen" | "onair", kind: "question" | "chat" = "question") {
+  return post<{ ok: boolean; state?: string }>("/artacast/live/moderate", { id, action, kind });
+}
