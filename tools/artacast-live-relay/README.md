@@ -1,0 +1,77 @@
+# ArtaCast live relay
+
+YouTube Live accepts RTMP(S), HLS or DASH. A browser can produce none of those, so the host's
+browser sends the composed interview (the same canvas the episode recorder draws, plus every voice
+mixed) as **WebM over a WebSocket** to this relay. The relay re-encodes it with ffmpeg (H.264 + AAC,
+2-second keyframes, as YouTube requires) and pushes it over **RTMPS** to the broadcast's ingest
+address.
+
+```
+host's browser ──WebM/wss──▶ relay (this) ──RTMPS──▶ YouTube Live ──▶ youtube.com/@artafather
+        ▲                                                         
+        └── ticket from POST /aq/v1/artacast/live/start (stream key sealed inside)
+```
+
+**The stream key never reaches the browser.** WordPress seals the ingest URL in a *ticket*
+(AES-256-GCM, key = sha256(`CAST_LIVE_RELAY_SECRET`), valid 6 hours) and the browser only forwards
+it. The relay opens it, checks the expiry, and forwards only to YouTube hosts. Keys are never logged.
+
+## Run
+
+```
+npm ci
+CAST_LIVE_RELAY_SECRET='<same value as in the WordPress vault>' node server.mjs
+```
+
+or with Docker:
+
+```
+docker build -t artacast-live-relay .
+docker run -d --restart=always -p 127.0.0.1:8790:8790 \
+  -e CAST_LIVE_RELAY_SECRET='…' artacast-live-relay
+```
+
+Put it behind a TLS proxy (Caddy, nginx, Cloudflare Tunnel…) so the browser reaches it as
+`wss://live.artaquest.com/ingest`. That full URL is `CAST_LIVE_RELAY_URL` in the WordPress vault.
+
+Caddy example:
+
+```
+live.artaquest.com {
+  reverse_proxy 127.0.0.1:8790
+}
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CAST_LIVE_RELAY_SECRET` | — (required, 32+ chars) | Same value as the vault's `CAST_LIVE_RELAY_SECRET`. Generate: `openssl rand -base64 48` |
+| `PORT` | `8790` | Listen port (HTTP + WebSocket at `/ingest`, health at `/healthz`) |
+| `ALLOWED_ORIGINS` | `https://artaquest.com,https://www.artaquest.com` | Browser origins allowed to connect |
+| `ALLOWED_TARGET_HOSTS` | `youtube.com` | Ingest hosts the relay forwards to (subdomains included) |
+| `MAX_STREAMS` | `3` | Concurrent live streams |
+| `VIDEO_KBPS` | `4500` | Output video bitrate (YouTube recommends 4500–9000 for 1080p30) |
+
+Sizing: one 1080p30 stream re-encoded with `veryfast` uses about 1.5–2 CPU cores. The host's
+uplink needs about 6 Mbit/s.
+
+## Test
+
+```
+npm test
+```
+
+Checks the ticket format against `CastLive.php` (when PHP is installed), the target allow-list, and
+— when ffmpeg is installed — a full run: WebM chunks over the WebSocket → relay → ffmpeg → a local
+RTMP listener standing in for YouTube.
+
+## Protocol
+
+1. Browser → `{"t":"hello","ticket":"…","mime":"video/webm;codecs=vp8,opus"}`
+2. Relay → `{"t":"ready"}` (or `{"t":"error","message":"…"}` and close)
+3. Browser → binary WebM chunks (MediaRecorder, 500 ms timeslice)
+4. Relay → `{"t":"stats","kbps":…}` every 5 s
+5. Browser closes with 1000 → ffmpeg flushes and exits. A new connection for the same episode
+   replaces the old one.
+
+Going live on YouTube itself (ready → live) is done by WordPress once YouTube reports the stream
+active; ending it (live → complete) is the host's **End live** button.
