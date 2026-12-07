@@ -16,6 +16,11 @@ host's browser ──WebM/wss──▶ relay (this) ──RTMPS──▶ YouTube
 (AES-256-GCM, key = sha256(`CAST_LIVE_RELAY_SECRET`), valid 6 hours) and the browser only forwards
 it. The relay opens it, checks the expiry, and forwards only to YouTube hosts. Keys are never logged.
 
+## Production
+
+Runs on an Azure VM at `wss://artacast-live.spaincentral.cloudapp.azure.com/ingest` — size, cost,
+measured encoder speed and the start/stop commands are in `docs/ARTACAST.md` ("Where the relay runs").
+
 ## Run
 
 ```
