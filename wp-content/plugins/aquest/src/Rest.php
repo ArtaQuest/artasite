@@ -563,23 +563,36 @@ final class Rest {
 		[ 'GET',  'book/rules',                    'Booking::my_rules',   'user'   ], // my own availability
 		[ 'POST', 'book/rules',                    'Booking::set_rule',   'user'   ], // create or update one
 		[ 'POST', 'book/rule-off',                 'Booking::drop_rule',  'user'   ], // stop offering it
-		// ── ArtaCast — a couple asks to appear on the show (src/Cast.php) ─────────
-		[ 'GET',  'artacast/page',                 'Cast::page',          'admin' ], // the show, the host, whether hours are open, my request
-		[ 'POST', 'artacast/save',                 'Cast::save',          'admin'   ], // create or update my request (the requester writes both sides; the partner their own)
-		[ 'POST', 'artacast/photo',                'Cast::photo',         'admin'   ], // {side, image} one portrait, stored like an avatar
-		[ 'POST', 'artacast/invite',               'Cast::invite',        'admin'   ], // mint + email the partner's single-use link (hash stored)
-		[ 'POST', 'artacast/accept',               'Cast::accept',        'admin'   ], // {k} the partner's click, signed in as themselves — spent atomically
-		[ 'POST', 'artacast/schedule',             'Cast::schedule',      'admin'   ], // {start} take a recording slot — through Booking::take, seats the partner
-		[ 'POST', 'artacast/confirm',                 'Cast::confirm',       'admin' ], // the host confirms (ok=1) or declines (ok=0) an episode; booking waits for it
-		[ 'POST', 'artacast/withdraw',             'Cast::withdraw',      'admin'   ], // the requester takes it back
-		[ 'GET',  'artacast/inbox',                'Cast::inbox',         'admin'   ], // host/operator: every live request
-		[ 'POST', 'artacast/host-open',            'Cast::host_open',     'admin'   ], // a host: make sure my calendar is open to couples (the 'artacast' booking rule; idempotent)
-		[ 'POST', 'artacast/volunteer',            'Cast::volunteer',     'admin'   ], // {on, tz} offer to host episodes, or stop
-		[ 'GET',  'artacast/episode',              'Cast::episode',       'admin'   ], // ?meet= → the frame's facts for a recording (guests of the meeting; 404 = not an episode)
-		[ 'POST', 'artacast/recorded',             'Cast::recorded',      'admin'   ], // host: the device finished writing an episode — remembered for the inbox
-		[ 'POST', 'artacast/finish',               'Cast::finish',        'admin'   ], // host: {meet, media_id, thumb?} the raw is on ArtaCloud — start finishing it on Kaggle (also = retry)
-		[ 'GET',  'artacast/final',                'Cast::final',         'admin'   ], // host: ?id= → fresh download links for the finished episode (signed, short-lived)
-		[ 'POST', 'artacast/iso',                  'Cast::iso',           'admin'   ], // a guest: {meet, media_id} my own camera track is on my shelf — attach it to the episode
+		// ── ArtaCast — the academic interview show: a student applies, books, the host confirms (src/Cast.php)
+		// Open to members since 1.25.46 (admin-only 2026-10-15 → now); the handlers carry their own checks,
+		// and option aq_artacast_public = '0' shuts applications again without a deploy.
+		[ 'GET',  'artacast/page',                 'Cast::page',          'public' ], // the show, the host, whether hours are open, my application
+		[ 'POST', 'artacast/save',                 'Cast::save',          'user'   ], // create or update my application
+		[ 'POST', 'artacast/photo',                'Cast::photo',         'user'   ], // {side, image} the guest's portrait, stored like an avatar
+		[ 'POST', 'artacast/invite',               'Cast::invite',        'user'   ], // couples rows only: mint + email the partner's single-use link
+		[ 'POST', 'artacast/accept',               'Cast::accept',        'user'   ], // couples rows only: {k} the partner's click
+		[ 'POST', 'artacast/schedule',             'Cast::schedule',      'user'   ], // {start} take an interview slot — through Booking::take; creates the YouTube broadcast
+		[ 'POST', 'artacast/confirm',              'Cast::confirm',       'user'   ], // the host confirms (ok=1) or declines (ok=0) an episode
+		[ 'POST', 'artacast/withdraw',             'Cast::withdraw',      'user'   ], // the applicant takes it back
+		[ 'GET',  'artacast/inbox',                'Cast::inbox',         'user'   ], // host/operator: every live request
+		[ 'POST', 'artacast/host-open',            'Cast::host_open',     'user'   ], // a host: make sure my calendar is open (the 'artacast' booking rule; idempotent)
+		[ 'POST', 'artacast/volunteer',            'Cast::volunteer',     'user'   ], // {on, tz} offer to host episodes (by invitation: option aq_artacast_volunteers)
+		[ 'GET',  'artacast/episode',              'Cast::episode',       'user'   ], // ?meet= → the frame's facts for a recording (guests of the meeting; 404 = not an episode)
+		[ 'POST', 'artacast/recorded',             'Cast::recorded',      'user'   ], // host: the device finished writing an episode
+		[ 'POST', 'artacast/finish',               'Cast::finish',        'user'   ], // host: {meet, media_id, thumb?} the raw is on ArtaCloud — start finishing it (also = retry)
+		[ 'GET',  'artacast/final',                'Cast::final',         'user'   ], // host: ?id= → fresh download links for the finished episode
+		[ 'POST', 'artacast/iso',                  'Cast::iso',           'user'   ], // a guest: {meet, media_id} my own camera track — attach it to the episode
+		// YouTube Live on the ArtaFather channel (src/CastLive.php) — host/operator checks inside
+		[ 'GET',  'artacast/live/state',           'CastLive::state',     'user'   ], // ?id=<request> → broadcast state; advances starting → live
+		[ 'POST', 'artacast/live/start',           'CastLive::start',     'user'   ], // {id} Go live: the relay ticket (or OBS ingest for operators)
+		[ 'POST', 'artacast/live/stop',            'CastLive::stop',      'user'   ], // {id} End live
+		// The audience room: chat, questions, votes (src/CastQA.php) — read by anyone, written by members
+		[ 'GET',  'artacast/live/room',            'CastQA::room_info',   'public' ], // ?key= → the episode, the stream, may I write
+		[ 'GET',  'artacast/live/feed',            'CastQA::feed',        'public' ], // ?key=&after= (or ?id=&mod=1 for the host) → chat + ranked questions, no-store
+		[ 'POST', 'artacast/live/chat',            'CastQA::chat',        'user'   ], // {key, body}
+		[ 'POST', 'artacast/live/ask',             'CastQA::ask',         'user'   ], // {key, body}
+		[ 'POST', 'artacast/live/vote',            'CastQA::vote',        'user'   ], // {key, id, on} one vote per member per question
+		[ 'POST', 'artacast/live/moderate',        'CastQA::moderate',    'user'   ], // {id, kind, action} host: hide | unhide | answered | reopen | onair
 		[ 'GET',  'meet/list',                     'Meetings::list_mine', 'user' ], // ?scope=upcoming|past
 		[ 'GET',  'meet/get',                      'Meetings::get',       'user' ], // ?id= → one meeting + its guests
 		[ 'POST', 'meet/create',                   'Meetings::create',    'user' ], // {title, start, minutes, tz, guests[]}
