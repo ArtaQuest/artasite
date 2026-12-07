@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// Build-time guard for ArtaCast's frame and Arta on it (src/lib/cast-brand.ts, episode-frame.ts).
+// Build-time guard for ArtaCast's frame, thumbnail and channel-art code (src/lib/cast-brand.ts,
+// episode-frame.ts, the recorder, scripts/artacast-brand).
 //
 // What it holds, and why each matters:
-//   • ARTA.md §3, the motion-safety ceiling: no drawn point moves more than min(640 px/s·dt, 12 px)
-//     per PAINTED frame — checked for Arta's director at 30 fps (the stream) and 120 Hz, through a
-//     storm of questions going on and off air, and for the arrow's flight.
-//   • ≤ 2 Hz: a plate toggled every frame still cannot complete on→off→on faster than 0.5 s.
-//   • Arta's feet on a visible border: the soles sit exactly on the card's lid, the figure never
-//     reaches into a window, and its arrow lands above the card's text. Arta faces right.
-//   • The thumbnail keeps YouTube's duration-badge corner clear.
+//   • NO FIGURE: ArtaCast carries no mascot (Arta's decision, 2026-12-07) — none of its code draws or
+//     steers the stick figure, and the orbit mark is what brands the frame and the thumbnail.
+//   • The motion ceiling (ARTA.md §3, still the site's rule for anything that moves): reveals move
+//     ≤ min(640 px/s·dt, 12 px) per painted frame; nothing flashes faster than 2 Hz — including the
+//     card's accent-bar pulse, which glows ONCE per new segment and never loops.
+//   • The card: space-3 fill, an inner border, a 6 px accent bar — Yang for today's topic, Yin for a
+//     question. Windows exactly 16:9, the stack centred top to bottom.
+//   • The thumbnail keeps YouTube's duration-badge corner clear, its honour pill keeps purple to the star.
 //   • YouTube's loudness target in the finishing script (−14 LUFS, −1 dBTP), and the live encode
 //     numbers set in 1.25.48 (browser→relay 8 Mbit/s, relay→YouTube 10 Mbit/s CBR, 1080p30).
 // Pure node: the TS is bundled with the rolldown the build already installs.
@@ -21,54 +23,47 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "aq-castframe-"));
 const entry = join(tmp, "entry.ts");
-writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, artaCue, artaGround, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
+writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, segmentCue, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
 execFileSync(join(web, "node_modules/.bin/rolldown"), [entry, "--format", "esm", "--file", join(tmp, "out.mjs")], { cwd: web, stdio: "pipe" });
 const M = await import(pathToFileURL(join(tmp, "out.mjs")).href);
 
 let bad = 0, n = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log(`FAIL ${what}`); } };
 
-// ── 1. Arta's director under the ceiling ────────────────────────────────────────────────────────
-for (const fps of [30, 60, 120]) {
-  const d = new M.ArtaDirector(M.ACADEMIC.arta.h, M.ACADEMIC.arta.aimDeg, false, M.ACADEMIC.arta.facing);
-  let worst = 0;
-  const dt = 1 / fps;
-  for (let i = 0; i < fps * 40; i++) {
-    // a question on, swapped, cleared, re-asked — at irregular moments, plus a dropped frame now and then
-    const sec = i / fps;
-    const q = sec % 7 < 3 ? "first" : sec % 11 < 6 ? "second question" : "";
-    const step = i % 97 === 0 ? dt * 3 : dt;
-    d.step(step, q);
-    const budget = M.motionBudget(Math.min(step, 0.25));
-    worst = Math.max(worst, d.moved / budget);
+// ── 1. no figure anywhere in ArtaCast ───────────────────────────────────────────────────────────
+const FILES = ["src/lib/cast-brand.ts", "src/lib/episode-frame.ts", "src/components/cast/EpisodeRecorder.tsx", "src/components/cast/CastPreview.tsx", "scripts/artacast-brand/render.ts"];
+for (const f of FILES) {
+  const src = readFileSync(join(web, f), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+  check(!/\b(drawArta|artaJoints|ArtaDirector|skeleton|footDrop|artaGround|artaCue)\b|generated\/arta\/rig\/arta"[^\n]*\b(point|stand|skeleton|RIG)\b/.test(src), `${f}: no stick figure is drawn or steered`);
+}
+check(!("ArtaDirector" in M) && !("drawArta" in M) && !("artaJoints" in M), "cast-brand exports no figure API");
+{
+  const src = readFileSync(join(web, "src/lib/episode-frame.ts"), "utf8");
+  const fr = src.slice(src.indexOf("function drawAcademicFrame("), src.indexOf("export function drawEpisodeFrame"));
+  check(/orbitMark\(/.test(fr) && fr.indexOf("orbitMark(") < fr.indexOf("wordmark("), "frame: the orbit mark sits before the wordmark in the top bar");
+}
+
+// ── 1b. the segment pulse: once per new segment, never a loop, never a flash ────────────────────
+{
+  check(M.segmentCue("", "T") === "t:T" && M.segmentCue("Q?", "T") === "q:Q?" && M.segmentCue("", "") === "", "segmentCue: a question wins, else the topic, else nothing");
+  const p = new M.CuePulse(false);
+  let peaks = 0, prev = 0, rising = false, worstRate = 0;
+  const dt = 1 / 30;
+  for (let i = 0; i < 30 * 12; i++) {
+    const v = p.step(dt, "t:topic");
+    if (v > prev) rising = true; else if (rising && v < prev) { peaks++; rising = false; }
+    worstRate = Math.max(worstRate, Math.abs(v - prev) / dt); prev = v;
   }
-  check(worst <= 1 + 1e-6, `Arta at ${fps} fps moved ${worst.toFixed(3)}× its per-frame budget`);
-}
-// the director actually aims (and comes back) — a director that never moves passes the ceiling trivially
-{
-  const d = new M.ArtaDirector(120, 70, false, -1);
-  let aimed = false, arrow = false;
-  for (let i = 0; i < 30 * 4; i++) { const r = d.step(1 / 30, "q"); aimed ||= r.aiming; arrow ||= !!r.arrow; }
-  const after = d.step(1 / 30, "q");
-  check(aimed && arrow && !after.aiming, "Arta aims at a new question, fires one arrow, and stops aiming after 2.6 s");
-  check(d.pose.face === -1, "facing is exactly ±1 (intent is never an easing value)");
-}
-// the topic card is a cue too: Arta notices it once (aims at TODAY'S TOPIC), then rests — no loop
-{
-  const cue = M.artaCue("", "Four finals in one week");
-  check(cue !== "" && M.artaCue("", "") === "" && M.artaCue("Q?", "T") === "Q?", "artaCue: a question wins, else the topic, else nothing");
-  const d = new M.ArtaDirector(124, 74, false, 1);
-  let aims = 0, was = false;
-  for (let i = 0; i < 30 * 12; i++) { const r = d.step(1 / 30, cue); if (r.aiming && !was) aims++; was = r.aiming; }
-  check(aims === 1, `the topic frame: Arta points at TODAY'S TOPIC exactly once in 12 s (${aims})`);
-}
-// the arrow's ease-out flight stays inside the ceiling at the stream's 30 fps
-{
-  const reach = M.ACADEMIC.arrowReach;
-  check(reach <= M.arrowReachMax(30) + 1e-9, `arrow reach ${reach} ≤ ${M.arrowReachMax(30)} at 30 fps`);
-  let prev = 0, worst = 0;
-  for (let f = 1; f <= 15; f++) { const u = Math.min(1, f / 30 / 0.5); const t = reach * (u * (2 - u)); worst = Math.max(worst, t - prev); prev = t; }
-  check(worst <= M.SAFE.MAX_PX_PER_FRAME + 1e-9, `arrow moves ${worst.toFixed(2)} px in a frame (≤ 12)`);
+  check(peaks === 1 && prev === 0, `one segment → exactly one pulse in 12 s, then rest (${peaks})`);
+  check(worstRate <= 4 + 1e-6, `pulse brightness changes at ${worstRate.toFixed(2)}/s (≤ 4/s, so ≤ 2 Hz)`);
+  // a host hammering the question button: the glow still never completes on→off→on in < 0.5 s
+  const s2 = new M.CuePulse(false);
+  let last = 0, worst2 = 0;
+  for (let i = 0; i < 30 * 10; i++) { const v = s2.step(dt, `q:${Math.floor(i / 7)}`); worst2 = Math.max(worst2, Math.abs(v - last) / dt); last = v; }
+  check(worst2 <= 4 + 1e-6, `cues changing every 0.23 s: the glow still changes at ≤ 4/s (${worst2.toFixed(2)}/s), so ≤ 2 Hz`);
+  const r = new M.CuePulse(true);
+  let any = 0; for (let i = 0; i < 60; i++) any = Math.max(any, r.step(dt, "t:x"));
+  check(any === 0, "prefers-reduced-motion: no pulse");
 }
 
 // ── 2. reveals: motion budget and the 2 Hz flash ceiling ────────────────────────────────────────
@@ -82,44 +77,27 @@ for (const fps of [30, 60, 120]) {
   check(v === 1 && t <= 1.0, `a reveal settles (took ${t.toFixed(2)} s)`);
 }
 
-// ── 3. feet on the lid, body in the clear ───────────────────────────────────────────────────────
+// ── 3. the frame's layout and the card ─────────────────────────────────────────────────────────
 {
   const L = M.ACADEMIC, P = L.plate;
-  const ax = P.x + L.arta.x, ground = M.artaGround();
-  check(L.arta.facing === 1, "Arta faces right on the frame, as on the banner and the cover");
   check(P.h <= 180 && L.win.w / L.win.h > 1.776 && L.win.w / L.win.h < 1.779, "card ≤ 180 px; windows exactly 16:9");
   check(L.win.xb + L.win.w <= M.FRAME_W - 32 && L.top + L.win.h < P.y, "windows inside the frame and above the card");
-  for (const [name, pose] of [["stand", M.stand()], ["point", M.point(L.arta.aimDeg, 1)]]) {
-    const j = M.artaJoints(pose, ax, ground, L.arta.h);
-    const ys = j.filter((_, i) => i % 2), xs = j.filter((_, i) => !(i % 2));
-    const r = 20 * M.artaScale(L.arta.h) + L.arta.h * M.ARTA_WEIGHT;
-    // joint centres sit half a stroke above the ground stroke, so the round caps rest exactly on it
-    const sole = Math.max(...ys) + (L.arta.h * M.ARTA_WEIGHT) / 2;
-    check(Math.abs(sole - (P.y - L.foot.width)) < 0.5, `${name}: soles rest on the ground stroke (${sole.toFixed(2)} vs ${P.y - L.foot.width})`);
-    check(Math.min(...ys) - r > L.top + L.win.h + 4, `${name}: Arta clears the windows (and their lower-thirds)`);
-    check(Math.min(...xs) - r > 8 && Math.max(...xs) + r < M.FRAME_W - 8, `${name}: Arta inside the frame`);
-    if (name === "point") {
-      // the arrow flies from the hand (armR's end) and must land ABOVE the card, never in its text
-      const hx = j[14], hy = j[15], dir = M.aimDir(L.arta.aimDeg, 1);
-      const ey = hy + Math.sin(dir) * (L.arrowReach + 8);
-      check(ey < P.y - 4, `the arrow stays above the card (ends at y ${ey.toFixed(1)}, card at ${P.y})`);
-      check(hx + Math.cos(dir) * L.arrowReach < M.FRAME_W - 32, "the arrow stays inside the frame");
-    }
-  }
-  // vertical rhythm: header margin ≈ bottom margin; the middle gap is Arta's stage, not dead space
+  // vertical rhythm: the header's cap line to the top ≈ the card's bottom to the bottom
   const topM = L.head - 38, botM = M.FRAME_H - P.y - P.h, mid = P.y - (L.top + L.win.h);
   check(Math.abs(topM - botM) <= 6, `top margin ${topM} ≈ bottom margin ${botM} (±6)`);
-  check(mid >= L.arta.h + 12 && mid <= L.arta.h + 24, `middle gap ${mid} px = Arta (${L.arta.h}) + 12–24 px clearance`);
-  // z-order: Arta (and the ground stroke) are painted after the card, so nothing ever covers the feet
-  const src0 = readFileSync(join(web, "src/lib/episode-frame.ts"), "utf8");
-  const fr = src0.slice(src0.indexOf("function drawAcademicFrame("));
-  const card = fr.indexOf("roundRect(ctx, P.x, P.y, P.w, P.h"), lastPaint = fr.indexOf("drawArta(");
-  check(card > 0 && lastPaint > card && !/\bctx\.(fill|stroke|fillText|drawImage)\(/.test(fr.slice(lastPaint, fr.indexOf("\n}\n"))), "z-order: Arta is drawn after the card and nothing is drawn over Arta");
-  // the thumbnail's bottom-right belongs to YouTube's duration badge; nothing of ours goes there
+  check(mid >= 40 && mid <= 80, `windows → card gap ${mid} px (40–80)`);
+  check(L.accent.w === 6 && L.accent.topic === M.C.yang && L.accent.question === M.C.yin, "accent bar: 6 px, Yang for the topic, Yin for a question");
   const src = readFileSync(join(web, "src/lib/episode-frame.ts"), "utf8");
+  const fr = src.slice(src.indexOf("function drawAcademicFrame("), src.indexOf("export function drawEpisodeFrame"));
+  check(/fillStyle = C\.space3;\s*roundRect\(ctx, P\.x, P\.y, P\.w, P\.h/.test(fr) && /CARD_EDGE; ctx\.lineWidth = 1/.test(fr), "card: space-3 fill with a 1 px inner border");
+  // the thumbnail: the bottom-right belongs to YouTube's duration badge; the brand corner is the
+  // top-right; purple only on the pill's star
+  const T = M.THUMB_ACADEMIC;
   const thumb = src.slice(src.indexOf("function drawAcademicThumbnail"), src.indexOf("export function drawThumbnail"));
-  check(!/drawArta|wordmark\(/.test(thumb) && /badgeZone\.y - 20 - block/.test(thumb), "thumbnail: no mascot or wordmark, and the stack ends above the duration badge");
-  check(/badgeZone: \{ x: 1110, y: 640 \}/.test(src), "thumbnail: the duration-badge zone is x ≥ 1110, y ≥ 640");
+  check(/badgeZone\.y - 20 - block/.test(thumb) && /badgeZone: \{ x: 1110, y: 640 \}/.test(src), "thumbnail: the stack ends above the duration badge (x ≥ 1110, y ≥ 640)");
+  check(T.mark.y + T.mark.d / 2 < T.badgeZone.y - 200 && T.mark.x + T.mark.d / 2 <= M.THUMB_W - 24, "thumbnail: the orbit mark is in the top-right corner, far from the badge");
+  check(!/createLinearGradient|rgba\(13,13,15/.test(thumb), "thumbnail: no feathered vignette on the portrait");
+  check(/honourPill\([^)]*"outline"\)/.test(thumb) && /\[38, 34\], \(px\) => `700/.test(thumb), "thumbnail: outline honour pill; name line Inter Bold 38");
 }
 
 // ── 4. numbers other changes must not regress ───────────────────────────────────────────────────

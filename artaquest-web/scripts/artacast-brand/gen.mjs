@@ -73,11 +73,11 @@ for (const [name, w, h, call] of jobs) {
   const pct = (purple * 100).toFixed(2);
   if (purple > 0.05 && !name.includes("check") && !name.includes("safe")) { console.error(`  ✗ ${name}: Rare purple covers ${pct}% (> 5%)`); process.exitCode = 1; }
   else console.log(`  ✓ ${name}  (purple ${pct}%)`);
-  // The banner reports its own layout: text ≥ 50 px clear of the orbit motif, equal margins inside
-  // the safe area, and everything that must read inside it.
-  if (metrics && "clearance" in metrics) {
-    const m = metrics, ok = m.clearance >= 50 && Math.abs(m.marginLeft - m.marginRight) <= 4 && m.inSafe;
-    console.log(`    ${ok ? "✓" : "✗"} banner: text→orbit ${m.clearance.toFixed(0)} px, margins ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, in safe area: ${m.inSafe}`);
+  // The banner reports its own layout: the lockup centred in the safe area, and its two lines
+  // big enough to read on a 375 px phone.
+  if (metrics && "markGap" in metrics) {
+    const m = metrics, ok = m.inSafe && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.urlPx >= 9.5 && m.taglinePx >= 12.5;
+    console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px in the safe area; on a 375 px phone the tagline is ${m.taglinePx.toFixed(1)} px, the address ${m.urlPx.toFixed(1)} px`);
     if (!ok) process.exitCode = 1;
   }
 }

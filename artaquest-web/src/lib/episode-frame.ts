@@ -1,6 +1,6 @@
 import type { CastRow, CastSide } from "./api";
 import { timelineRows } from "./cast-frame";
-import { ARTA_WEIGHT, C, arrowReachMax, cosmos, drawArta, fitLines, honourPill, ledge, pillWidth, wordmark, wrapN, type Arrow, type Pose } from "./cast-brand";
+import { C, cosmos, fitLines, honourPill, orbitMark, pillWidth, wordmark, wrapN } from "./cast-brand";
 
 /**
  * THE EPISODE FRAME, DRAWN ON A CANVAS — the YouTube kit's Main board (1920×1080) as pixels.
@@ -54,8 +54,9 @@ export type FrameInput = {
    *  revealStep — eased, held to the motion ceiling). Absent = fully in/out per `names`/`question`. */
   namesK?: number;
   questionK?: number;
-  /** Academic show: Arta's pose this frame, from an ArtaDirector the caller steps once per frame. */
-  arta?: { pose: Pose; arrow: Arrow | null } | null;
+  /** Academic show: the card's accent-bar glow this frame, 0..1, from a CuePulse the caller steps
+   *  once per frame with segmentCue() — the one-time cue when the segment changes. */
+  pulse?: number;
 };
 
 const INK1 = "#F4F4F5", INK2 = "#A6A8B0", INK3 = "#8B8E98";
@@ -242,37 +243,33 @@ export function episodeRows(spec: EpisodeSpec): { a: CastRow[]; b: CastRow[]; to
   return { a, b, top: Math.round(549 + (513 - most * 64) / 2) };
 }
 
-/** The academic frame's geometry, exported so the test can check that Arta's feet are on the
- *  card's lid and nothing it draws reaches a window, the card's text or the frame's edge. */
+/** The card's inner border: a step lighter than the brand line grey, so it shows on space-3. */
+const CARD_EDGE = "#34343C";
+const hexA = (hex: string, a: number) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+
+/** The academic frame's geometry, exported for the test and the channel-art renderer. */
 export const ACADEMIC = {
   /** header baseline, then the two windows — the kit's 912×513 (exactly 16:9, and as wide as two
-   *  side-by-side windows can be in 1920 with 32 px margins and gutter) */
-  head: 115, top: 175, win: { w: 912, h: 513, xa: 32, xb: 976 },
-  /** the card under the windows: 176 tall, fixed, so the ledge Arta stands on never moves */
-  plate: { x: 32, y: 829, w: FRAME_W - 64, h: 176 },
-  text: 72,
-  /** Arta at the card's LEFT end facing right (as on the banner and the cover), aiming down-right
-   *  at the card's text when a question goes on air */
-  arta: { x: 92, h: 124, aimDeg: 74, facing: 1 as const },
-  /** the short ground stroke under Arta's feet: the card's lid made visible where it is stood on */
-  foot: { half: 46, width: 3, color: "#5A5A66" },
-  /** how far the arrow may fly at 30 fps inside the motion ceiling, kept above the card */
-  arrowReach: Math.min(80, arrowReachMax(30)),
+   *  side-by-side windows can be in 1920 with 32 px margins and gutter). With no figure standing
+   *  between the windows and the card, the stack is centred: 128 px above the header's cap line,
+   *  56 px between the windows and the card, 129 px under the card. */
+  head: 166, top: 206, win: { w: 912, h: 513, xa: 32, xb: 976 },
+  /** the card under the windows: 176 tall, fixed */
+  plate: { x: 32, y: 775, w: FRAME_W - 64, h: 176 },
+  text: 76,
+  /** the card's left accent bar: Yang for today's topic, Yin for an audience question */
+  accent: { w: 6, topic: C.yang, question: C.yin },
+  /** the orbit mark beside the wordmark in the top bar */
+  mark: { d: 54 },
 } as const;
 
-/** Where Arta's sole POINTS go so the round caps of its strokes sit on the top of the ground stroke. */
-export function artaGround(): number {
-  const L = ACADEMIC;
-  return L.plate.y - L.foot.width - (L.arta.h * ARTA_WEIGHT) / 2;
-}
-
-/** What Arta reacts to on the card: the question on air, else today's topic. A change of either is
- *  a thing the viewer just saw happen, so Arta notices it once (aims for 2.6 s) — it never loops. */
-export function artaCue(question: string, topic: string): string {
+/** The card's segment key: the question on air, else today's topic. A change of it is a new
+ *  segment, so the accent bar pulses once (CuePulse) — it never loops. */
+export function segmentCue(question: string, topic: string): string {
   const q = (question || "").trim();
-  if (q) return q;
+  if (q) return `q:${q}`;
   const t = (topic || "").trim();
-  return t ? `\u0000topic:${t}` : "";
+  return t ? `t:${t}` : "";
 }
 
 /** The academic lower-third: the name on one plate, the department under it, the honour as a solid
@@ -349,9 +346,9 @@ export function questionLines(ctx: CanvasRenderingContext2D, q: string, max: num
  * THE ACADEMIC FRAME (Orbit v2) — the cosmos; the wordmark and the university over two 16:9
  * windows (guest left, host right); each lower-third a name plate and a department plate, the
  * guest's carrying the honour as a solid purple pill; under the windows ONE fixed 176 px card with
- * today's topic, or the audience question the host puts on air. Arta stands on that card's lid at
- * its left end (feet on a visible border, body in the clear, blocking nothing), facing right, and
- * aims at a question when it goes on air. The site URL, not the channel handle, is the call to
+ * today's topic, or the audience question the host puts on air, marked by a left accent bar
+ * (Yang = topic, Yin = question) that glows once when the segment changes. No mascot figure: the
+ * orbit mark sits beside the wordmark in the top bar (Arta's decision, 2026-12-07). The site URL, not the channel handle, is the call to
  * action — the viewer is already on the channel.
  */
 function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, input: FrameInput): void {
@@ -365,7 +362,9 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
   if (spec.host_name) academicLowerThird(ctx, spec.host_name, "Host", "", L.win.xb, top, L.win.w, L.win.h, nk);
   // the show line above the windows
   ctx.textBaseline = "alphabetic";
-  const w = wordmark(ctx, 32, L.head, 52);
+  orbitMark(ctx, 32 + L.mark.d / 2, L.head - 19, L.mark.d);
+  const wx = 32 + L.mark.d + 14;
+  const w = wordmark(ctx, wx, L.head, 52) + wx - 32;
   const uni = (g?.university || "").trim();
   if (uni) {
     ctx.textAlign = "left";
@@ -381,26 +380,48 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
   ctx.fillText("artaquest.com/artacast", FRAME_W - 32, L.head - 4);
   ctx.textAlign = "left";
   const P = L.plate;
+  // the card: space-3 with a 1 px inner border a step lighter than the line grey, so it reads as
+  // a raised panel on the cosmos instead of a flat patch
   ctx.save();
-  ctx.fillStyle = C.space2;
+  ctx.fillStyle = C.space3;
   roundRect(ctx, P.x, P.y, P.w, P.h, 16); ctx.fill();
-  ctx.strokeStyle = C.space3; ctx.lineWidth = 1; ctx.stroke();
+  ctx.strokeStyle = CARD_EDGE; ctx.lineWidth = 1;
+  roundRect(ctx, P.x + 0.5, P.y + 0.5, P.w - 1, P.h - 1, 15.5); ctx.stroke();
   ctx.restore();
-  // the lid Arta stands on: a visible border, a shade brighter than the card's own edge
-  ledge(ctx, P.x + 16, P.x + P.w - 16, P.y, 2, C.line);
   const q = (input.question || "").trim();
   const qk = input.questionK ?? (q ? 1 : 0);
   const topic = (g?.topic || "").trim();
   const max = P.w - (L.text - P.x) - 48;
-  const label = (t: string) => {
+  // the accent bar marks the segment: Yang while today's topic shows, Yin under a question,
+  // cross-faded with the card's text; a one-time glow (input.pulse) is the segment-change cue
+  if (topic || q) {
+    ctx.save();
+    roundRect(ctx, P.x, P.y, P.w, P.h, 16); ctx.clip();
+    const glow = Math.max(0, Math.min(1, input.pulse ?? 0));
+    const bar = (col: string, a: number) => {
+      if (a <= 0) return;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = col;
+      ctx.fillRect(P.x, P.y, L.accent.w, P.h);
+      if (glow > 0) {
+        const gr = ctx.createLinearGradient(P.x + L.accent.w, 0, P.x + 96, 0);
+        gr.addColorStop(0, hexA(col, 0.3 * glow)); gr.addColorStop(1, hexA(col, 0));
+        ctx.fillStyle = gr; ctx.fillRect(P.x + L.accent.w, P.y, 90, P.h);
+      }
+    };
+    bar(L.accent.topic, topic ? 1 - qk : 0);
+    bar(L.accent.question, q ? qk : 0);
+    ctx.restore();
+  }
+  const label = (t: string, col: string) => {
     ctx.font = `800 24px ${DISPLAY}`;
-    ctx.fillStyle = C.yangInk;
+    ctx.fillStyle = col;
     ctx.fillText(t, L.text, P.y + 46);
   };
   if (topic && qk < 1) {
     ctx.save();
     ctx.globalAlpha = 1 - qk;
-    label("TODAY’S TOPIC");
+    label("TODAY’S TOPIC", C.yangInk);
     ctx.fillStyle = C.ink1;
     const f = fitLines(ctx, topic, max, 2, [44, 38], (px) => `700 ${px}px ${DISPLAY}`);
     f.lines.forEach((l, i) => ctx.fillText(l, L.text, P.y + 46 + 10 + f.size + i * (f.size + 10)));
@@ -409,20 +430,12 @@ function drawAcademicFrame(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, inp
   if (q && qk > 0) {
     ctx.save();
     ctx.globalAlpha = qk;
-    label("AUDIENCE QUESTION");
+    label("AUDIENCE QUESTION", C.yinInk);
     ctx.fillStyle = C.ink1;
     const f = questionLines(ctx, q, max);
     ctx.font = `600 ${f.size}px ${BODY}`;
     f.lines.forEach((l, i) => ctx.fillText(l, L.text, P.y + 46 + 8 + f.size + i * f.lh));
     ctx.restore();
-  }
-  // ARTA LAST — above the card, never behind it — its soles' round caps resting on the top of a
-  // short, brighter ground stroke laid on the lid
-  const arta = input.arta;
-  if (arta) {
-    const ax = P.x + L.arta.x;
-    ledge(ctx, ax - L.foot.half, ax + L.foot.half, P.y - L.foot.width / 2, L.foot.width, L.foot.color);
-    drawArta(ctx, arta.pose, ax, artaGround(), L.arta.h, { arrow: arta.arrow ? { ...arta.arrow, reach: L.arrowReach } : null });
   }
 }
 
@@ -510,7 +523,7 @@ function coverInto(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: num
 
 /** The academic thumbnail's geometry (exported for the test and the channel-art template). The
  *  bottom-right corner is kept EMPTY: YouTube's duration badge covers about x 1130–1265, y 655–705. */
-export const THUMB_ACADEMIC = { photoW: 470, col: 512, right: THUMB_W - 44, badgeZone: { x: 1110, y: 640 } } as const;
+export const THUMB_ACADEMIC = { photoW: 470, cut: 36, col: 532, right: THUMB_W - 44, badgeZone: { x: 1110, y: 640 }, mark: { x: 1196, y: 84, d: 88 } } as const;
 
 /**
  * THE ACADEMIC THUMBNAIL (Orbit v2, round 1). The hook is primary: the topic as a white
@@ -522,21 +535,22 @@ export const THUMB_ACADEMIC = { photoW: 470, col: 512, right: THUMB_W - 44, badg
 function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, a: CanvasImageSource | null): void {
   const T = THUMB_ACADEMIC, g = spec.guest;
   cosmos(ctx, THUMB_W, THUMB_H);
+  // the portrait: a crisp diagonal cut (no feathered vignette eating the hair), desaturated, with
+  // a 4 px Yang edge along the cut to separate it from the cosmos
+  const cutTop = T.photoW + T.cut, cutBot = T.photoW - T.cut;
   ctx.save();
-  ctx.beginPath(); ctx.rect(0, 0, T.photoW, THUMB_H); ctx.clip();
-  ctx.fillStyle = WINDOW; ctx.fillRect(0, 0, T.photoW, THUMB_H);
-  if (a) { ctx.filter = "grayscale(1) contrast(1.06)"; coverInto(ctx, a, 0, 0, T.photoW, THUMB_H, 0.5, 0.3); ctx.filter = "none"; }
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(cutTop, 0); ctx.lineTo(cutBot, THUMB_H); ctx.lineTo(0, THUMB_H); ctx.closePath(); ctx.clip();
+  ctx.fillStyle = WINDOW; ctx.fillRect(0, 0, cutTop, THUMB_H);
+  if (a) { ctx.filter = "grayscale(1) contrast(1.06)"; coverInto(ctx, a, 0, 0, cutTop, THUMB_H, 0.5, 0.3); ctx.filter = "none"; }
   else { const bw = 720, bh = bw * 513 / 912; bust(ctx, (T.photoW - bw) / 2, THUMB_H - bh, bw, bh); }
-  // rim light: a warm band just inside the portrait's edge, added (screen) so it lights, not tints
-  ctx.globalCompositeOperation = "screen";
-  const rim = ctx.createLinearGradient(T.photoW - 170, 0, T.photoW - 50, 0);
-  rim.addColorStop(0, "rgba(255,166,66,0)"); rim.addColorStop(0.8, "rgba(255,166,66,0.20)"); rim.addColorStop(1, "rgba(255,166,66,0)");
-  ctx.fillStyle = rim; ctx.fillRect(T.photoW - 170, 0, 120, THUMB_H);
-  ctx.globalCompositeOperation = "source-over";
-  const fade = ctx.createLinearGradient(T.photoW - 90, 0, T.photoW, 0);
-  fade.addColorStop(0, "rgba(13,13,15,0)"); fade.addColorStop(1, "rgba(13,13,15,1)");
-  ctx.fillStyle = fade; ctx.fillRect(T.photoW - 90, 0, 90, THUMB_H);
   ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = C.yang; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(cutTop, -4); ctx.lineTo(cutBot, THUMB_H + 4); ctx.stroke();
+  ctx.restore();
+  // the brand corner: the orbit mark top-right, the corner YouTube leaves alone (the duration
+  // badge is bottom-right). Big enough to be a colour-shape in the feed at 168×94, never text.
+  orbitMark(ctx, T.mark.x, T.mark.y, T.mark.d);
   const x = T.col, max = T.right - x;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -547,19 +561,19 @@ function drawAcademicThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec,
   const f = fitLines(ctx, topic, max, 3, [84, 76, 68, 60], (px) => `800 ${px}px ${DISPLAY}`);
   const lh = Math.round(f.size * 1.08);
   const who = [(spec.a.name || "").trim(), (g?.department || "").trim()].filter(Boolean).join(" · ");
-  const w = fitLines(ctx, who, max, 2, [36, 32], (px) => `600 ${px}px ${BODY}`);
+  const w = fitLines(ctx, who, max, 2, [38, 34], (px) => `700 ${px}px ${BODY}`);
   // the stack, centred vertically — but never reaching down into the duration badge's rows
   const badgeH = badge ? 30 * 1.75 + 30 : 0;
   const block = badgeH + f.lines.length * lh + 34 + w.lines.length * (w.size + 10);
   let y = Math.max(48, Math.min((THUMB_H - block) / 2, T.badgeZone.y - 20 - block));
-  if (badge) { honourPill(ctx, badge, x, y, 30); y += badgeH; }
+  if (badge) { honourPill(ctx, badge, x, y, 30, "outline"); y += badgeH; }
   ctx.fillStyle = "#FFFFFF";
   ctx.font = `800 ${f.size}px ${DISPLAY}`;
   y += f.size * 0.86;
   for (const l of f.lines) { ctx.fillText(l, x, y); y += lh; }
   y += 22 - lh + w.size + 26;
   ctx.fillStyle = C.yang;
-  ctx.font = `600 ${w.size}px ${BODY}`;
+  ctx.font = `700 ${w.size}px ${BODY}`;
   for (const l of w.lines) { ctx.fillText(l, x, y); y += w.size + 10; }
 }
 

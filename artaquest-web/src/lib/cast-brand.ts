@@ -1,21 +1,19 @@
-import { RIG, SAFE, footDrop, point, skeleton, stand, type Pose } from "../generated/arta/rig/arta";
+import { SAFE } from "../generated/arta/rig/arta";
 
 /**
- * ARTACAST'S LOOK, AS CODE — one place for the palette, the type, the wordmark and Arta, shared by
+ * ARTACAST'S LOOK, AS CODE — one place for the palette, the type, the wordmark and the orbit mark, shared by
  * the live/recorded frame (lib/episode-frame.ts), the thumbnail drawn at Stop, and the channel art
  * (scripts/artacast-brand). Pure Canvas 2D; no React, no DOM beyond the context it is handed.
  *
- * The rules come from two places, and the newer one wins where they differ:
- *   • the site's Orbit v2 brand (index.css, theme assets/brand/README.md, 2026-12-04): Yang orange
- *     #FFA642 (the why), Yin blue #42A6FF (the how), Rare purple #A642FF only for awards and
- *     milestones (≤5% of any surface), on the neutral dark-grey cosmos; Montserrat display, Inter
- *     body; soft geometry; the orbital motif.
- *   • artalife ARTA.md, the mascot's guide: Arta is a FACELESS stick figure in the site's gold
- *     (`--color-arta`), anything it wields is blue (`--color-arta-tool`); it never blocks, its feet
- *     are on a visible border, it points at what matters and fires a SHORT arrow; and nothing drawn
- *     moves more than min(640 px/s·dt, 12 px) per painted frame or flashes faster than 2 Hz.
+ * The look is the site's Orbit v2 brand (index.css, theme assets/brand/README.md, 2026-12-04): Yang
+ * orange #FFA642 (the why), Yin blue #42A6FF (the how), Rare purple #A642FF only for awards and
+ * milestones (≤5% of any surface), on the neutral dark-grey cosmos; Montserrat display, Inter body;
+ * soft geometry; the orbital motif.
  *
- * Arta is drawn from the vendored rig (`skeleton()` over the pose library) — never hand-drawn.
+ * ArtaCast carries NO mascot figure. That is a deliberate departure from artalife ARTA.md (Arta in
+ * every composition), decided by Arta on 2026-12-07: the show's mark is the abstract orbit mark
+ * below. ARTA.md's motion ceiling still applies to everything that moves here: nothing moves more
+ * than min(640 px/s·dt, 12 px) per painted frame, and nothing flashes faster than 2 Hz.
  */
 
 // ── palette (Orbit v2) ─────────────────────────────────────────────────────────────────────────
@@ -24,8 +22,6 @@ export const C = {
   ink1: "#F4F4F5", ink2: "#A6A8B0", ink3: "#8B8E98",
   yang: "#FFA642", yin: "#42A6FF", rare: "#A642FF",
   yangInk: "#FFB866", yinInk: "#6EB9FF", rareInk: "#D19EFF", rareLight: "#C685FF",
-  /** Arta's line and its tools (index.css --color-arta / --color-arta-tool). */
-  arta: "#FFA642", artaTool: "#7AC2FF",
   /** a plate laid over a picture: space-2 at 92% (round 1 — reads as the site's raised panel) */
   plate: "rgba(22,22,25,0.92)",
 } as const;
@@ -73,11 +69,12 @@ export function wordmark(ctx: CanvasRenderingContext2D, x: number, y: number, si
   return w;
 }
 
-/** The honour as an award: a SOLID Rare-purple pill with white bold text and the mark's star.
- *  White on #A642FF is ~4.3:1 — above the 3:1 WCAG floor for large/bold text, and the pill is only
- *  ever set bold at ≥ 22 px. Solid so it holds its contrast over a moving picture. Returns the width;
- *  `y` is the pill's top. */
-export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number): number {
+/** The honour as an award. "solid" (the live lower-third): a Rare-purple pill, white bold text and
+ *  a white star — white on #A642FF is ~4.3:1, above the 3:1 floor for bold text ≥ 22 px, and solid
+ *  so it holds over a moving picture. "outline" (the thumbnail): a space-3 pill with a 2 px Yang
+ *  border, white text, and purple only on the star — purple stays the rare accent. Returns the
+ *  width; `y` is the pill's top. */
+export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, size: number, style: "solid" | "outline" = "solid"): number {
   const t = label.trim().toUpperCase();
   if (!t) return 0;
   ctx.save();
@@ -85,9 +82,15 @@ export function honourPill(ctx: CanvasRenderingContext2D, label: string, x: numb
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const w = pillWidth(ctx, t, size), h = size * 1.75, padX = size * 0.7;
-  ctx.fillStyle = C.rare;
-  roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
-  star(ctx, x + padX + size * 0.3, y + h / 2, size * 0.36, "#FFFFFF");
+  if (style === "outline") {
+    ctx.fillStyle = C.space3;
+    roundRect(ctx, x + 1, y + 1, w - 2, h - 2, h / 2 - 1); ctx.fill();
+    ctx.strokeStyle = C.yang; ctx.lineWidth = 2; ctx.stroke();
+  } else {
+    ctx.fillStyle = C.rare;
+    roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
+  }
+  star(ctx, x + padX + size * 0.3, y + h / 2, size * (style === "outline" ? 0.42 : 0.36), style === "outline" ? C.rare : "#FFFFFF");
   ctx.fillStyle = "#FFFFFF";
   ctx.fillText(t, x + padX + size * 0.9, y + h / 2 + size * 0.04);
   ctx.restore();
@@ -152,92 +155,35 @@ export function wrapN(ctx: CanvasRenderingContext2D, text: string, max: number, 
   return out;
 }
 
-// ── Arta ────────────────────────────────────────────────────────────────────────────────────────
+// ── the orbit mark ──────────────────────────────────────────────────────────────────────────────
 
-/** Body weight relative to height: the mascot's 4.5 CSS px at its ~132 px figure (Arta.tsx). */
-export const ARTA_WEIGHT = 4.5 / 132;
-/** World units → pixels for a figure `height` px tall, crown to sole. */
-export const artaScale = (height: number) => height / RIG.HEIGHT;
+/** The orbit mark's geometry, as fractions of its radius R (half its overall width): a Yin ring
+ *  broken by a gap at 45° (top-right), a solid Yang core, and the Rare star sitting in the gap.
+ *  Heavy on purpose — the ring stroke is 0.27 R so the mark still reads as a ring at 36 px. */
+export const MARK = { ring: 0.68, stroke: 0.27, core: 0.34, star: 0.3, starAt: -Math.PI / 4, starPad: 0.1 } as const;
 
-/** Where a pose's drawn joints are, in pixels, standing with its soles on `ground` and its hip at
- *  `x`. Read from the rig's own `skeleton()` so the geometry is the rig's, not a copy. */
-export function artaJoints(pose: Pose, x: number, ground: number, height: number): number[] {
-  const s = artaScale(height);
-  const p = { ...pose, x: 0, y: -footDrop(pose) };
-  const sk = skeleton(p);
-  const out: number[] = [];
-  for (const d of [sk.torso, sk.armL, sk.armR, sk.legL, sk.legR]) {
-    const n = d.match(/-?\d+(?:\.\d+)?/g)?.map(Number) || [];
-    for (let i = 0; i + 1 < n.length; i += 2) out.push(x + n[i] * s, ground + n[i + 1] * s);
-  }
-  out.push(x + sk.head.cx * s, ground + sk.head.cy * s);
-  return out;
-}
-
-export type Arrow = { age: number; dir: number; reach: number };
-
-/** The screen direction (radians from +x, y down) a forearm aimed at `deg` points, facing `f`. */
-export const aimDir = (deg: number, f: number) => Math.atan2(Math.cos((deg * Math.PI) / 180), f * Math.sin((deg * Math.PI) / 180));
-
-/**
- * Draw Arta: gold, round caps, no face, soles exactly on `ground`. `weight` multiplies the body
- * line (1 = the mascot's). An arrow, if given, is the rig's short shaft in flight: ease-out over
- * 0.5 s, fading out from 1.1 s, `dir` in radians from +x, `reach` in px.
- */
-export function drawArta(ctx: CanvasRenderingContext2D, pose: Pose, x: number, ground: number, height: number, opts: { weight?: number; arrow?: Arrow | null; color?: string } = {}): void {
-  const s = artaScale(height);
-  const lw = height * ARTA_WEIGHT * (opts.weight ?? 1);
-  const p = { ...pose, x: 0, y: -footDrop(pose) };
-  const sk = skeleton(p);
+/** Draw the orbit mark centred at (cx, cy), `d` px across (ring, core and star all fit in d×d). */
+export function orbitMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, d: number): void {
+  const R = d / 2, M = MARK;
+  const r = M.ring * R, sw = M.stroke * R, sr = M.star * R;
+  // the star centre is pushed out along the gap so its tips reach the mark's edge, not past it
+  const sd = R - sr;
+  const gap = 2 * Math.asin(Math.min(1, (sr + M.starPad * R) / (2 * r))) + (sw / 2) / r;
   ctx.save();
-  ctx.translate(x, ground);
-  ctx.scale(s, s);
   ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.lineWidth = lw / s;
-  ctx.strokeStyle = opts.color || C.arta;
-  for (const d of [sk.torso, sk.armL, sk.legL, sk.armR, sk.legR]) ctx.stroke(new Path2D(d));
-  ctx.beginPath(); ctx.arc(sk.head.cx, sk.head.cy, sk.head.r, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = sw;
+  ctx.strokeStyle = C.yin;
+  ctx.beginPath(); ctx.arc(cx, cy, r, M.starAt + gap, M.starAt + Math.PI * 2 - gap); ctx.stroke();
+  ctx.fillStyle = C.yang;
+  ctx.beginPath(); ctx.arc(cx, cy, M.core * R, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  const a = opts.arrow;
-  if (a && a.age >= 0 && a.age < 1.7) {
-    const hx = x + sk.hand.x * s, hy = ground + sk.hand.y * s;
-    const ux = Math.cos(a.dir), uy = Math.sin(a.dir);
-    const shaft = Math.min(58 * s, a.reach * 0.4);
-    const u = Math.min(1, a.age / 0.5);
-    const t0 = 22 * s + Math.max(0, a.reach - shaft - 22 * s) * (u * (2 - u));
-    const ax = hx + ux * t0, ay = hy + uy * t0, bx = ax + ux * shaft, by = ay + uy * shaft;
-    const px = -uy, py = ux, b = 13 * s, w = 8 * s;
-    const fade = Math.min(1, a.age / 0.12) * (1 - Math.max(0, Math.min(1, (a.age - 1.1) / 0.6)));
-    ctx.save();
-    ctx.globalAlpha *= 0.85 * fade;
-    ctx.strokeStyle = C.artaTool;
-    ctx.lineWidth = lw * (2.5 / 4.5);
-    ctx.lineCap = "round"; ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-    ctx.moveTo(bx - ux * b + px * w, by - uy * b + py * w); ctx.lineTo(bx, by); ctx.lineTo(bx - ux * b - px * w, by - uy * b - py * w);
-    ctx.stroke();
-    ctx.restore();
-  }
-}
-
-/** A ledge for Arta to stand on — a visible border is the rule, never thin air. */
-export function ledge(ctx: CanvasRenderingContext2D, x1: number, x2: number, y: number, width = 2, color: string = C.line) {
-  ctx.save();
-  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke();
-  ctx.restore();
+  star(ctx, cx + sd * Math.cos(M.starAt), cy + sd * Math.sin(M.starAt), sr, C.rare);
 }
 
 // ── motion, held to the ceiling ─────────────────────────────────────────────────────────────────
 
 /** The per-painted-frame motion budget in px (ARTA.md §3): computed once per PAINTED frame. */
 export const motionBudget = (dt: number) => Math.min(SAFE.MAX_PX_PER_SEC * dt, SAFE.MAX_PX_PER_FRAME);
-
-/** The farthest an arrow may fly at `fps` and stay inside the ceiling: its ease-out flight
- *  t·(2−t) over 0.5 s peaks at 4·reach px/s on its first frame. */
-export const arrowReachMax = (fps: number) => Math.min(SAFE.MAX_PX_PER_FRAME * fps, SAFE.MAX_PX_PER_SEC) * 0.5 / 2;
 
 /**
  * Ease a 0..1 reveal (a lower-third, the question plate) toward its target. It eases like a
@@ -254,88 +200,34 @@ export function revealStep(cur: number, target: number, dt: number, travel = 24)
   return Math.abs(target - next) < 0.002 ? target : next;
 }
 
-/** The rig's FOLLOW rates (shoulder leads, elbow trails, head last); legs are not dragged. */
-const FOLLOW = { tilt: 0.7, shoulder: 0.85, elbow: 0.55 } as const;
-const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
-function blendPose(a: Pose, b: Pose, u: number): Pose {
-  const t = 1 - Math.pow(1 - u, FOLLOW.tilt), s = 1 - Math.pow(1 - u, FOLLOW.shoulder), e = 1 - Math.pow(1 - u, FOLLOW.elbow);
-  return {
-    x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), lean: lerp(a.lean, b.lean, u), tilt: lerp(a.tilt, b.tilt, t),
-    sq: lerp(a.sq, b.sq, u), bre: lerp(a.bre, b.bre, u), face: lerp(a.face, b.face, u),
-    la: [lerp(a.la[0], b.la[0], s), lerp(a.la[1], b.la[1], e)], ra: [lerp(a.ra[0], b.ra[0], s), lerp(a.ra[1], b.ra[1], e)],
-    ll: [lerp(a.ll[0], b.ll[0], u), lerp(a.ll[1], b.ll[1], u)], rl: [lerp(a.rl[0], b.rl[0], u), lerp(a.rl[1], b.rl[1], u)],
-  };
-}
-const spread = (a: number[], b: number[]) => {
-  let w = 0;
-  for (let i = 0; i + 1 < a.length; i += 2) w = Math.max(w, Math.hypot(b[i] - a[i], b[i + 1] - a[i + 1]));
-  return w;
-};
-
 /**
- * Arta on the episode frame. It stands on the lid of the plate under the windows and does one
- * thing: when the host puts an audience question on air it NOTICES (a 0.3 s reaction delay), aims
- * at the question for 2.6 s and fires one short arrow — the signature gesture, answering the
- * question the viewer already has. Otherwise it rests and breathes. It never moves for anything
- * else (it reacts, never interrupts), and every painted frame is held to the motion ceiling.
+ * The segment cue: when the card's segment changes (today's topic appears, or a new question goes
+ * on air), its left accent bar glows ONCE — up over 0.4 s, back down over 1.2 s — and then rests.
+ * That is the cue the mascot's aim used to give. One rise and one fall per new cue, so it cannot
+ * flash faster than 2 Hz however often the host switches; reduced motion = no pulse.
  */
-export class ArtaDirector {
-  pose: Pose = stand();
-  t = 0;
-  private lastQ = "";
-  private aimAt = -1;
-  /** the largest single-point move the last step painted, px — for the test, and for honesty */
-  moved = 0;
-  readonly height: number;
-  readonly aimDeg: number;
-  readonly reduced: boolean;
-  /** which way Arta faces on its ledge: 1 = toward +x, −1 = toward −x (ARTA.md: exactly ±1) */
-  readonly facing: 1 | -1;
-  constructor(height: number, aimDeg = 72, reduced = false, facing: 1 | -1 = 1) {
-    this.height = height; this.aimDeg = aimDeg; this.reduced = reduced; this.facing = facing;
-    this.pose = { ...stand(), face: facing };
-  }
-
-  /** One PAINTED frame. Returns the pose to draw and the arrow, if one is in flight. */
-  step(dt: number, question: string): { pose: Pose; arrow: Arrow | null; aiming: boolean } {
-    dt = Math.max(0, Math.min(dt, 0.25));
-    this.t += dt;
-    const q = (question || "").trim();
-    if (q && q !== this.lastQ) this.aimAt = this.t + 0.3;
-    if (!q) this.aimAt = -1;
-    this.lastQ = q;
-    const since = this.aimAt >= 0 ? this.t - this.aimAt : -1;
-    const aiming = since >= 0 && since < 2.6;
-    // `face` scales every horizontal offset (the rig's turn), so the aim is posed facing +x and
-    // then given the facing — never point(deg, −1), whose face stays 1 and would turn Arta.
-    const want = aiming ? { ...point(this.aimDeg, 1), face: this.facing } : { ...stand(), face: this.facing };
-    // A rest pose must still move: the breath lengthens the spine, never the legs.
-    if (!aiming) want.bre = 1 + 0.012 * Math.sin(2 * Math.PI * 0.42 * this.t);
-    if (this.reduced) { this.pose = want; this.moved = 0; }
-    else {
-      const before = artaJoints(this.pose, 0, 0, this.height);
-      let u = 1 - Math.exp(-11 * dt);
-      let next = blendPose(this.pose, want, u);
-      const moved = spread(before, artaJoints(next, 0, 0, this.height));
-      const budget = motionBudget(dt);
-      if (moved > budget && moved > 0) {
-        // The follow rates make displacement non-linear in u, so a single proportional scale can
-        // overshoot by a few per cent: bisect for the largest u that fits the budget.
-        let lo = 0, hi = u;
-        for (let i = 0; i < 18; i++) {
-          const mid = (lo + hi) / 2;
-          if (spread(before, artaJoints(blendPose(this.pose, want, mid), 0, 0, this.height)) <= budget) lo = mid; else hi = mid;
-        }
-        u = lo; next = blendPose(this.pose, want, u);
-      }
-      this.moved = spread(before, artaJoints(next, 0, 0, this.height));
-      this.pose = next;
+export class CuePulse {
+  private cue = "";
+  private since = Infinity;
+  private level = 0;
+  private readonly reduced: boolean;
+  constructor(reduced = false) { this.reduced = reduced; }
+  static readonly RISE = 0.4;
+  static readonly FALL = 1.2;
+  /** Advance by `dt` seconds with the card's current segment key; returns the glow, 0..1. */
+  step(dt: number, cue: string): number {
+    if (cue !== this.cue) { this.cue = cue; this.since = cue ? 0 : Infinity; }
+    else this.since += Math.max(0, dt);
+    const t = this.since, R = CuePulse.RISE, F = CuePulse.FALL;
+    let env = 0;
+    if (!this.reduced && Number.isFinite(t)) {
+      if (t < R) { const u = t / R; env = u * u * (3 - 2 * u); }
+      else if (t < R + F) { const u = 1 - (t - R) / F; env = u * u * (3 - 2 * u); }
     }
-    const age = since - 0.25;
-    const arrow = aiming && age >= 0 && age < 1.7 ? { age, dir: aimDir(this.aimDeg, this.facing), reach: 0 } : null;
-    return { pose: this.pose, arrow, aiming };
+    // the glow itself never changes faster than 4/s, so a cue that restarts mid-pulse eases on
+    // from where it is instead of jumping — the 2 Hz flash ceiling holds however fast cues come
+    const cap = 4 * Math.max(0, dt);
+    this.level += Math.max(-cap, Math.min(cap, env - this.level));
+    return this.level;
   }
 }
-
-export { point, stand };
-export type { Pose };
