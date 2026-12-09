@@ -10,7 +10,8 @@ import net from "node:net";
 import http from "node:http";
 import WebSocket from "ws";
 import { openTicket, sealTicket, targetAllowed } from "./ticket.mjs";
-import { ffmpegArgs, videoFilter, webmColour } from "./encode.mjs";
+import { audioFilter, ffmpegArgs, videoFilter, webmColour } from "./encode.mjs";
+import { TARGET_WPM, WpmTracker, countWords, paceZone } from "./wpm.mjs";
 
 let fails = 0;
 const ok = (c, label) => { console.log(`${c ? "PASS" : "FAIL"}  ${label}`); if (!c) fails++; };
@@ -67,7 +68,10 @@ ok(!targetAllowed("https://a.youtube.com/x", ["youtube.com"]), "a non-RTMP schem
   ok(/setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709/.test(vf), "video: frames tagged BT.709 limited");
   ok(/-color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709/.test(a.join(" ")), "video: BT.709 limited range said in the H.264 VUI");
   ok(/scale=in_range=auto:out_range=tv:in_color_matrix=bt709/.test(videoFilter({})), "video: a WebM that says nothing → the decoder's range, Chrome's BT.709 matrix");
-  ok(/-af aresample=async=1:first_pts=0 -c:a aac/.test(a.join(" ")), "audio: gaps in the browser's audio timestamps are filled, so it stays on the picture");
+  ok(/-af aresample=async=1:first_pts=0,highpass=f=70,afftdn=nf=-22,.*alimiter=limit=0\.891:level=false -c:a aac/.test(a.join(" ")), "audio: gaps filled + realtime denoise, vocal EQ, compressor and −1 dBTP limiter");
+  ok(audioFilter({ AUDIO_POSTPROC: "0" }) === "aresample=async=1:first_pts=0", "audio: postprocessing can be toggled off via AUDIO_POSTPROC=0");
+  const withAsr = ffmpegArgs("rtmps://a.rtmps.youtube.com/live2/k", {}, {}, { asrPipe: true }).join(" ");
+  ok(/pipe:3/.test(withAsr) && /rtmps:\/\/a\.rtmps\.youtube\.com\/live2\/k$/.test(withAsr), "audio: optional 16 kHz mono PCM ASR tee precedes the YouTube FLV output");
   // Matroska Colour (0x55B0) children: MatrixCoefficients 0x55B1, Range 0x55B9 — as Chrome writes them
   const hdr = (range, matrix) => Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0xe0, 0x55, 0xb0, 0x89, 0x55, 0xb1, 0x81, matrix, 0x55, 0xb9, 0x81, range, 0x55, 0xba, 0x81, 13]);
   ok(JSON.stringify(webmColour(hdr(2, 1))) === JSON.stringify({ range: "pc", matrix: "bt709" }), "WebM colour: full range, BT.709 (Chrome, software canvas)");
@@ -75,6 +79,21 @@ ok(!targetAllowed("https://a.youtube.com/x", ["youtube.com"]), "a non-RTMP schem
   ok(webmColour(hdr(1, 6)).matrix === "bt601", "WebM colour: a BT.601 matrix is recognised (and converted)");
   ok(JSON.stringify(webmColour(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x55, 0xb9, 0x81, 2]))) === JSON.stringify({ range: "", matrix: "" }), "WebM colour: ids outside a Colour element are ignored");
   ok(JSON.stringify(webmColour(Buffer.alloc(0))) === JSON.stringify({ range: "", matrix: "" }), "WebM colour: nothing said → nothing assumed");
+}
+
+// ── realtime WPM tracker (150 WPM target) ───────────────────────────────────────────────────────
+{
+  ok(TARGET_WPM === 150, "WPM target is 150 words per minute");
+  ok(countWords("  Hello,   world!  123  ... ") === 3, "countWords counts real words and numbers");
+  const tr = new WpmTracker(60_000);
+  const t0 = 1_000_000;
+  // 10 words every 4 seconds = 150 WPM steady cruising speed
+  let snap = tr.snapshot(t0);
+  for (let i = 1; i <= 15; i++) {
+    snap = tr.ingest("one two three four five six seven eight nine ten", true, t0 + i * 4000, 4000);
+  }
+  ok(snap.wpm === 150 && snap.wpm_avg === 150 && snap.zone === "target" && snap.delta === 0, `WPM tracker hits 150 WPM on steady 10w/4s speech (got ${snap.wpm})`);
+  ok(paceZone(95) === "slow" && paceZone(150) === "target" && paceZone(205) === "fast", "paceZone classifies slow / target (150) / fast");
 }
 
 // ── end to end, when ffmpeg exists ─────────────────────────────────────────────────────────

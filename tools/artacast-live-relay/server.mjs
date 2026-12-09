@@ -9,11 +9,23 @@
 // short synthetic 1080p30 encode to a local RTMP listener — and answers {"t":"selftest",ok,…}.
 // WordPress asks for it before every episode. Refused while a real stream is on.
 import http from "node:http";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { openTicket, targetAllowed } from "./ticket.mjs";
 import { ffmpegArgs, webmColour } from "./encode.mjs";
 import { selfTest } from "./selftest.mjs";
+import { WpmTracker } from "./wpm.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PYTHON = process.env.PYTHON || "python3";
+const ASR_SCRIPT = path.join(HERE, "asr_worker.py");
+const ASR_AVAILABLE = String(process.env.ASR_ENABLED || "1") !== "0"
+  && spawnSync(PYTHON, [ASR_SCRIPT, "--check"], { stdio: "ignore" }).status === 0;
+const POSTPROC_TAG = String(process.env.AUDIO_POSTPROC || "1") === "0"
+  ? "bt709"
+  : "bt709+denoise+eq+comp+limiter";
 
 const PORT = Number(process.env.PORT || 8790);
 const SECRET = process.env.CAST_LIVE_RELAY_SECRET || "";
@@ -41,7 +53,7 @@ let selftesting = false;
 const server = http.createServer((req, res) => {
   if (req.url === "/healthz") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ ok: true, streams: sessions.size, max: MAX_STREAMS, selftest: selftesting }));
+    res.end(JSON.stringify({ ok: true, streams: sessions.size, max: MAX_STREAMS, selftest: selftesting, postproc: POSTPROC_TAG, asr: ASR_AVAILABLE }));
     return;
   }
   res.writeHead(404); res.end();
@@ -55,10 +67,12 @@ const wss = new WebSocketServer({
 wss.on("connection", (ws, req) => {
   const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
   let ff = null;
+  let asr = null;
   let rid = 0;
   let target = ""; // the ingest, once the ticket is accepted
   let bytes = 0, lastBytes = 0, lastAt = Date.now();
   let statsTimer = null;
+  const wpm = new WpmTracker();
   const say = (o) => { try { ws.send(JSON.stringify(o)); } catch { /* closed */ } };
   const bail = (message) => { say({ t: "error", message }); try { ws.close(1011, message.slice(0, 120)); } catch { /* closed */ } };
   const hello = setTimeout(() => bail("No ticket within 10 seconds."), 10000);
@@ -66,6 +80,7 @@ wss.on("connection", (ws, req) => {
   const end = () => {
     clearTimeout(hello);
     if (statsTimer) clearInterval(statsTimer);
+    if (asr) { try { asr.stdin.end(); } catch { /* gone */ } const a = asr; setTimeout(() => { try { a.kill("SIGTERM"); } catch { /* gone */ } }, 1500); asr = null; }
     if (ff) { try { ff.stdin.end(); } catch { /* gone */ } const p = ff; setTimeout(() => { try { p.kill("SIGINT"); } catch { /* gone */ } }, 4000); ff = null; }
     if (rid && sessions.get(rid)?.ws === ws) sessions.delete(rid);
   };
@@ -110,17 +125,65 @@ wss.on("connection", (ws, req) => {
       sessions.set(rid, { ws, ff: null, at: Date.now() });
       statsTimer = setInterval(() => {
         const now = Date.now();
-        say({ t: "stats", kbps: ((bytes - lastBytes) * 8) / Math.max(1, now - lastAt), s: Math.round((now - (sessions.get(rid)?.at || now)) / 1000) });
+        const snap = wpm.snapshot(now);
+        say({
+          t: "stats",
+          kbps: ((bytes - lastBytes) * 8) / Math.max(1, now - lastAt),
+          s: Math.round((now - (sessions.get(rid)?.at || now)) / 1000),
+          postproc: POSTPROC_TAG,
+          wpm: snap.wpm,
+          wpm_avg: snap.wpm_avg,
+        });
         lastBytes = bytes; lastAt = now;
       }, 5000);
-      say({ t: "ready" });
+      say({ t: "ready", postproc: POSTPROC_TAG, asr: ASR_AVAILABLE });
       return;
     }
     if (!target) { bail("Send the ticket first."); return; }
     if (!ff) {
       const colour = webmColour(data);
-      log(`request ${rid}: picture ${colour.range || "range unsaid"}${colour.matrix ? `, ${colour.matrix}` : ""} → BT.709 limited`);
-      ff = spawn(FFMPEG, ffmpegArgs(target, process.env, colour), { stdio: ["pipe", "ignore", "pipe"] });
+      log(`request ${rid}: picture ${colour.range || "range unsaid"}${colour.matrix ? `, ${colour.matrix}` : ""} → BT.709 limited (${POSTPROC_TAG}, asr=${ASR_AVAILABLE})`);
+      if (ASR_AVAILABLE) {
+        try {
+          asr = spawn(PYTHON, [ASR_SCRIPT], { stdio: ["pipe", "pipe", "ignore"] });
+          asr.stdin.on("error", () => { /* worker exited — stream continues */ });
+          let lineBuf = "";
+          asr.stdout.on("data", (chunk) => {
+            lineBuf += String(chunk);
+            let nl;
+            while ((nl = lineBuf.indexOf("\n")) >= 0) {
+              const line = lineBuf.slice(0, nl).trim();
+              lineBuf = lineBuf.slice(nl + 1);
+              if (!line) continue;
+              try {
+                const ev = JSON.parse(line);
+                if (typeof ev.text === "string" && ev.text.trim()) {
+                  const spanMs = Math.max(800, Math.round(((Number(ev.end_s) || 0) - (Number(ev.start_s) || 0)) * 1000));
+                  const snap = wpm.ingest(ev.text, !!ev.final, Date.now(), spanMs);
+                  say({ t: "transcript", text: ev.text, final: !!ev.final, start_s: ev.start_s, end_s: ev.end_s, wpm: snap.wpm, wpm_avg: snap.wpm_avg });
+                }
+              } catch { /* ignore malformed line */ }
+            }
+          });
+          asr.on("error", () => { asr = null; });
+          asr.on("exit", () => { asr = null; });
+        } catch {
+          asr = null;
+        }
+      }
+      const useAsrPipe = !!asr;
+      ff = spawn(FFMPEG, ffmpegArgs(target, process.env, colour, { asrPipe: useAsrPipe }), {
+        stdio: useAsrPipe ? ["pipe", "ignore", "pipe", "pipe"] : ["pipe", "ignore", "pipe"],
+      });
+      if (useAsrPipe && ff.stdio[3]) {
+        // Always drain pipe:3 inside Node so an ASR worker exit can never backpressure or EPIPE ffmpeg.
+        ff.stdio[3].on("data", (pcm) => {
+          if (asr && asr.stdin && !asr.stdin.destroyed && asr.stdin.writable) {
+            try { asr.stdin.write(pcm); } catch { /* drop PCM, keep YouTube live */ }
+          }
+        });
+        ff.stdio[3].on("error", () => { /* closed */ });
+      }
       const s = sessions.get(rid); if (s?.ws === ws) s.ff = ff;
       const mine = ff;
       ff.stderr.on("data", (d) => { const t = String(d).trim(); if (t) log(`request ${rid}: ffmpeg: ${redact(t).slice(0, 300)}`); });

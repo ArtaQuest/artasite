@@ -56,13 +56,41 @@ export function videoFilter(colour = {}) {
   ].join(",");
 }
 
-export function ffmpegArgs(target, env = process.env, colour = {}) {
+/**
+ * Realtime broadcast audio mastering chain on the Azure relay (~1.5% of 1 vCPU at 48 kHz):
+ *   1. aresample=async=1:first_pts=0 — fills browser timestamp gaps so sound stays locked to picture
+ *   2. highpass=f=70                 — strips desk thumps, AC hum and plosive rumble
+ *   3. afftdn=nf=-22                 — realtime FFT spectral noise reduction
+ *   4. equalizer 220 Hz / 3.4 kHz    — cuts room boxiness and lifts vocal intelligibility
+ *   5. acompressor 2.5:1             — smooth speech levelling across host and guest
+ *   6. alimiter limit=0.891 (−1 dBTP)— YouTube true-peak ceiling
+ */
+export function audioFilter(env = process.env) {
+  if (String(env.AUDIO_POSTPROC || "1") === "0") return "aresample=async=1:first_pts=0";
+  return [
+    "aresample=async=1:first_pts=0",
+    "highpass=f=70",
+    "afftdn=nf=-22",
+    "equalizer=f=220:t=q:w=1.2:g=-2",
+    "equalizer=f=3400:t=q:w=1.1:g=2",
+    "acompressor=threshold=0.1:ratio=2.5:attack=10:release=150:makeup=1.5",
+    "alimiter=limit=0.891:level=false",
+  ].join(",");
+}
+
+export function ffmpegArgs(target, env = process.env, colour = {}, opts = {}) {
   const kbps = Number(env.VIDEO_KBPS || VIDEO_KBPS);
   const gop = FPS * 2; // a keyframe every 2 s, as YouTube asks
+  const asrOut = opts.asrPipe ? [
+    "-map", "0:a:0?", "-vn",
+    "-af", "aresample=async=1:first_pts=0,highpass=f=70",
+    "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:3",
+  ] : [];
   return [
     "-hide_banner", "-loglevel", "warning",
     "-fflags", "+genpts", "-thread_queue_size", "1024",
     "-i", "pipe:0",
+    ...asrOut,
     "-map", "0:v:0", "-map", "0:a:0?",
     "-vf", videoFilter(colour),
     // Constant frame rate out of a variable-timestamp MediaRecorder input.
@@ -75,10 +103,9 @@ export function ffmpegArgs(target, env = process.env, colour = {}) {
     "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
     // CBR, which is what YouTube's ingest wants: steady bitrate, 2 s of buffer.
     "-b:v", `${kbps}k`, "-minrate", `${kbps}k`, "-maxrate", `${kbps}k`, "-bufsize", `${kbps * 2}k`, "-x264-params", "nal-hrd=cbr:force-cfr=1",
-    // AAC-LC, 48 kHz stereo (the browser mix is 48 kHz already — no resampling), high bitrate.
-    // aresample async: a gap or overlap in the browser's audio timestamps (a tab that stalled, an
-    // AudioContext that hiccupped) is filled or trimmed so the sound stays on the picture.
-    "-af", "aresample=async=1:first_pts=0",
+    // AAC-LC, 48 kHz stereo (the browser mix is 48 kHz already — no resampling), high bitrate,
+    // with realtime spectral denoise, vocal EQ, levelling compressor and −1 dBTP peak limiting.
+    "-af", audioFilter(env),
     "-c:a", "aac", "-b:a", `${AUDIO_KBPS}k`, "-ar", "48000", "-ac", "2",
     "-f", "flv", "-flvflags", "no_duration_filesize", target,
   ];

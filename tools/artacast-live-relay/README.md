@@ -64,7 +64,10 @@ live.artaquest.com {
 | `VIDEO_KBPS` | `10000` | Output video bitrate, CBR (YouTube's recommendation for 1080p30 H.264) |
 | `AUDIO_KBPS` | `320` | AAC-LC bitrate, 48 kHz stereo |
 | `FPS` | `30` | Output frame rate (the cameras and the composite are 30 fps) |
-| `X264_PRESET` | `faster` | x264 speed/quality; `medium` if the host has 6–8 dedicated vCPUs |
+| `X264_PRESET` | `faster` | x264 speed/quality; `veryfast` in production on 4 vCPUs; `medium` if 6–8 dedicated vCPUs |
+| `AUDIO_POSTPROC` | `1` | Realtime broadcast audio chain (`highpass` 70 Hz, `afftdn` denoiser, vocal EQ, 2.5:1 compressor, −1 dBTP `alimiter`) |
+| `ASR_ENABLED` | `1` | Stream live 16 kHz PCM into `asr_worker.py` (`faster-whisper`) when installed, returning `{"t":"transcript",…,"wpm",…}` |
+| `ASR_MODEL` | `base` | Whisper model size for live relay transcription (`tiny`, `base`, `small`) |
 
 Sizing: one 1080p30 stream at 10 Mbit/s with preset `faster` needs about 3 CPU cores sustained —
 use **4 dedicated vCPUs and 2 GB RAM per concurrent stream** (`MAX_STREAMS` accordingly). The host's
