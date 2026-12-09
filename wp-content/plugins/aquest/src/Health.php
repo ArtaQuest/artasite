@@ -251,6 +251,10 @@ final class Health {
 			// reason and by the same mechanism: it presents the ticket THIS site signed, which is both
 			// the authentication and the name of the member being billed (Shell::close).
 			'Shell::close',
+			// Key-protected alumni directory ingest (verifies ARTAOUTREACH_INGEST_KEY in constant time).
+			'AlumniSearch::ingest',
+			// Azure Logic App 5-minute clock for the ArtaCast relay VM schedule (takes zero input, self-throttled).
+			'CastRelay::rest_tick',
 		];
 		$open   = [];
 		foreach ( $routes as [ $method, $path, $handler, $auth ] ) {
