@@ -3128,6 +3128,9 @@ export type CastGuest = { university: string; department: string; honor: CastHon
 export type CastLive = {
   key: string; audience: string; state: string; note: string;
   video_id: string; watch_url: string; channel: string; live_at: number; live_end: number;
+  privacy?: "public" | "unlisted" | "private";
+  wpm_avg?: number;
+  has_transcript?: boolean;
 };
 /** One milestone on a guest's timeline: the year on the rail, the label beside it. */
 export type CastRow = { y: number; l: string };
@@ -3167,6 +3170,8 @@ export type CastRequest = {
   format?: "academic" | "couple";
   guest?: CastGuest;
   live?: CastLive | null;
+  wpm_avg?: number;
+  has_transcript?: boolean;
   created: number;
   updated: number;
 };
@@ -3201,6 +3206,8 @@ export type MeetRecording = {
   files: { name: string }[];
   raw: number; kernel: string; tries: number;
   iso: { uid: number; name: string; bytes: number; url: string }[];
+  wpm_avg?: number;
+  has_transcript?: boolean;
   retrying: boolean;
 };
 /** Is there a take of this meeting, and where has its finishing got to? Anyone in the meeting. */
@@ -3423,11 +3430,23 @@ export type CastLiveHost = {
 export function castLiveState(id: number) {
   return get<CastLiveHost>("/artacast/live/state", { id, _: Date.now() });
 }
-export function castLiveStart(id: number) {
-  return post<CastLiveHost>("/artacast/live/start", { id });
+export function castLiveStart(id: number, opts?: { privacy?: "public" | "unlisted" | "private"; thumb?: string }) {
+  return post<CastLiveHost>("/artacast/live/start", { id, ...(opts || {}) });
 }
-export function castLiveStop(id: number) {
-  return post<CastLiveHost>("/artacast/live/stop", { id });
+export function castLiveStop(id: number, opts?: { wpm_avg?: number; transcript?: string; vtt?: string; lang?: string; thumb?: string }) {
+  return post<CastLiveHost>("/artacast/live/stop", { id, ...(opts || {}) });
+}
+export function castLiveThumb(id: number, thumb: string) {
+  return post<{ ok: boolean; video_id: string }>("/artacast/live/thumb", { id, thumb });
+}
+export function liveTranscriptGet(q: { id?: number; meet?: number }) {
+  const p: Record<string, number> = { _: Date.now() };
+  if (q.id) p.id = q.id;
+  if (q.meet) p.meet = q.meet;
+  return get<{ ok: boolean; kind: "cast" | "meet"; wpm_avg: number; transcript: string }>("/artacast/live/transcript", p);
+}
+export function liveTranscriptSave(b: { id?: number; meet?: number; transcript?: string; wpm_avg?: number; vtt?: string; lang?: string }) {
+  return post<{ ok: boolean; kind: "cast" | "meet"; wpm_avg: number; captions_uploaded: boolean }>("/artacast/live/transcript", b);
 }
 export type CastRoomInfo = {
   ok: boolean; key: string;

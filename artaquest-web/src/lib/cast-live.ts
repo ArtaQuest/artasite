@@ -20,6 +20,8 @@
  *   → close (code 1000) = End live
  */
 
+import { emitRelayTranscript } from "./live-transcript";
+
 export type LivePhase = "idle" | "connecting" | "streaming" | "stopping" | "error";
 export type LiveStatus = {
   phase: LivePhase;
@@ -113,7 +115,7 @@ export class LiveSender {
         } else if (m.t === "stats") {
           this.set({ kbps: Math.round(Number(m.kbps) || 0), ...(m.postproc ? { postproc: m.postproc } : {}) });
         } else if (m.t === "transcript" && typeof m.text === "string") {
-          this.onTranscript?.({
+          const pkt: RelayTranscriptMsg = {
             t: "transcript",
             text: m.text,
             final: !!m.final,
@@ -121,7 +123,9 @@ export class LiveSender {
             end_s: m.end_s,
             wpm: m.wpm,
             wpm_avg: m.wpm_avg,
-          });
+          };
+          emitRelayTranscript(pkt);
+          this.onTranscript?.(pkt);
         } else if (m.t === "error") {
           window.clearTimeout(giveUp);
           fail(m.message || "The relay stopped.");

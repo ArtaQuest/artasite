@@ -12,6 +12,7 @@ import {
   Segmented, Select, Textarea, cx,
 } from "../components/ui";
 import { CastFrame, CastThumb, type PreviewData } from "../components/cast/CastPreview";
+import { SavedTranscriptViewer } from "../components/cast/TranscriptPanel";
 import { sendForFinishing, sendIso, sendState, storedEpisodes, subscribeSend, type SendState, type Sidecar } from "../lib/episode-upload";
 import { deleteRecording } from "../lib/episode-store";
 import { CheckGlyph, ChevronGlyph, DayGrid, GlobeGlyph, GridSkeleton, WeekdayStrip } from "../components/cast/grid";
@@ -628,7 +629,7 @@ function GuestCard({ name, photo, university, department, honor, level, topic, b
 }
 
 /** Where the episode's YouTube broadcast stands, in words — for the guest and the host. */
-function LiveLine({ live, compact = false }: { live?: CastLive | null; compact?: boolean }) {
+function LiveLine({ live, requestId, compact = false }: { live?: CastLive | null; requestId?: number; compact?: boolean }) {
   if (!live) return null;
   const st = live.state;
   const watch = live.watch_url;
@@ -640,12 +641,17 @@ function LiveLine({ live, compact = false }: { live?: CastLive | null; compact?:
   };
   if (!st && !room) return null;
   return (
-    <p className={cx("text-[12.5px]", compact ? "" : "mt-1", tone)}>
-      {words[st] && <span className="font-semibold">{words[st]}</span>}
-      {live.note && (st === "off" || st === "failed" || !compact) && <> — <span data-ay-skip="1">{live.note}</span></>}
-      {watch && st !== "deleted" && <> · <a className="underline" href={watch} target="_blank" rel="noreferrer">YouTube</a></>}
-      {room && st !== "deleted" && <> · <a className="underline" href={room}>Audience room</a></>}
-    </p>
+    <div>
+      <p className={cx("text-[12.5px]", compact ? "" : "mt-1", tone)}>
+        {words[st] && <span className="font-semibold">{words[st]}</span>}
+        {live.note && (st === "off" || st === "failed" || !compact) && <> — <span data-ay-skip="1">{live.note}</span></>}
+        {watch && st !== "deleted" && <> · <a className="underline" href={watch} target="_blank" rel="noreferrer">YouTube</a></>}
+        {room && st !== "deleted" && <> · <a className="underline" href={room}>Audience room</a></>}
+      </p>
+      {!compact && requestId && (live.has_transcript || (live.wpm_avg && live.wpm_avg > 0)) ? (
+        <SavedTranscriptViewer requestId={requestId} wpmAvg={live.wpm_avg} hasTranscript={live.has_transcript} />
+      ) : null}
+    </div>
   );
 }
 
@@ -739,7 +745,7 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
             An encrypted ArtaMeet video call with <span data-ay-skip="1">{hostName}</span>. The room opens fifteen minutes before; join from the meeting page.
             The interview streams live on the ArtaFather YouTube channel when the host presses Go live, and viewers send their questions in the audience room — the most-voted ones reach the host.
           </p>
-          <LiveLine live={request.live} />
+          <LiveLine live={request.live} requestId={request.id} />
           <div className="mt-3 flex flex-wrap gap-2">
             <Button href={booked.url}>Open the meeting</Button>
             {request.live?.audience && <Button variant="outline" href={localePath(request.live.audience)}>Audience room</Button>}
@@ -1110,7 +1116,7 @@ export default function ArtaCast() {
                 honor={hostPreview.guest?.honor || ""} level={hostPreview.guest?.level || ""} topic={hostPreview.guest?.topic || ""} />
             </div>
             {hostPreview.story && <p className="mt-3 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{hostPreview.story}</p>}
-            <LiveLine live={hostPreview.live} />
+            <LiveLine live={hostPreview.live} requestId={hostPreview.id} />
           </section>
         )}
         {hostPreview && !isAcademic(hostPreview) && (

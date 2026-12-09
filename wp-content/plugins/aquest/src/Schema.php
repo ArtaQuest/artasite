@@ -15,7 +15,7 @@ final class Schema {
 
 	/** Bump this whenever migrate() gains new DDL so existing installs actually run it.
 	 *  1.25.33 added follower/following columns but left this at 1.90.0, so production never got them and every ingest upsert failed silently. */
-	const VERSION = '1.91.1';
+	const VERSION = '1.91.2';
 
 	/** Map of unprefixed table key → CREATE TABLE body (without prefix/charset). */
 	public static function tables() {
@@ -1047,6 +1047,9 @@ final class Schema {
 				live_at INT UNSIGNED NOT NULL DEFAULT 0,
 				live_end INT UNSIGNED NOT NULL DEFAULT 0,
 				onair_q BIGINT UNSIGNED NOT NULL DEFAULT 0,
+				yt_privacy VARCHAR(12) NOT NULL DEFAULT '',
+				wpm_avg SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+				transcript MEDIUMTEXT NULL,
 				created INT UNSIGNED NOT NULL DEFAULT 0,
 				updated INT UNSIGNED NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
@@ -1114,6 +1117,8 @@ final class Schema {
 				pipe_tries TINYINT UNSIGNED NOT NULL DEFAULT 0,
 				final_files TEXT NULL,
 				iso_files TEXT NULL,
+				wpm_avg SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+				transcript MEDIUMTEXT NULL,
 				created INT UNSIGNED NOT NULL DEFAULT 0,
 				updated INT UNSIGNED NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
@@ -1491,8 +1496,8 @@ final class Schema {
 			'aq_meet_rules' => [ 'desc' => 'When a member is open to being booked. A rule, not a diary — the free/busy answer is computed against aq_meets at read time, and a booking becomes an ordinary meeting.', 'cols' => [ 'days' => '7-char mask, Monday first', 'from_min' => 'minutes from midnight in the owner\'s own tz', 'notice_h' => 'how little warning is acceptable' ] ],
 			'aq_meets' => [ 'desc' => 'ArtaMeet — a scheduled meeting. The E2EE room that carries it is bound at T-15m and released after, so room_id is 0 for almost all of a meeting\'s life.', 'cols' => [ 'room_id' => 'the ArtaRooms room, only while live', 'seq' => 'iCalendar SEQUENCE — clients ignore an updated event without it', 'sort_key' => 'start_ts*1e7+id, a unique keyset cursor (start_ts alone ties)', 'ctx_key' => 'idempotency handle, e.g. grant:12:t-14' ] ],
 			'aq_meet_guests' => [ 'desc' => 'Who is invited to an ArtaMeet, and whether they have been seated in its room yet.', 'cols' => [ 'rsvp' => 'none|yes|no|maybe', 'seated' => 'when they were added to the live room (0 = not yet)' ] ],
-			'aq_meet_records' => [ 'desc' => 'Every meeting is recordable, and what comes out is what ArtaCast ships: the host\'s browser composites the call, writes it to their own computer, sends it to their shelf, and the same finishing script cleans the voices and sets the loudness on Kaggle. One row per meeting.', 'cols' => [ 'meet_id' => 'the meeting (aq_meets)', 'recorded_at' => 'when the host\'s device finished writing', 'raw_media_id' => 'the raw on the host\'s shelf, deleted once the finished file exists', 'pipe_state' => 'finishing: queued | running | done | failed', 'final_files' => 'the finished outputs as Kaggle listed them', 'iso_files' => 'each guest\'s own camera track' ] ],
-			'aq_cast_requests' => [ 'desc' => 'ArtaCast — a guest\'s application to appear on the show. Since 2026-12 the show interviews successful people in academia (first: Bilkent University honour and high-honour students); rows with format=\'\' are the earlier couples format and keep their a_/b_ columns. The recording is an ordinary aq_meets row booked from the host\'s published hours; a YouTube live broadcast is created for it on the channel.', 'cols' => [ 'status' => 'draft | scheduled | cancelled', 'format' => 'academic (current) | \'\' (the earlier couples format)', 'a_*' => 'the guest (name, photo, one line)', 'b_*' => 'couples format only: their partner', 'g_university' => 'the guest\'s university', 'g_department' => 'their department', 'g_honor' => 'honor | high_honor', 'g_topic' => 'what the conversation is about', 'story' => 'the guest\'s short bio (couples format: their story)', 'live_key' => 'the public audience-room slug (/artacast/live/<key>)', 'yt_broadcast' => 'the YouTube liveBroadcast id (also its video id)', 'yt_state' => 'YouTube: \'\' | off | pending | ready | failed | live | complete | deleted', 'onair_q' => 'the audience question the host is asking now', 'invite_token' => 'sha256 of the partner\'s single-use link (masked)', 'b_email' => 'the partner\'s address (masked)', 'meet_id' => 'the recording, once booked', 'recorded_at' => 'when the host\'s device finished writing the episode', 'raw_media_id' => 'the raw recording on the host\'s ArtaCloud shelf (aq_media)', 'pipe_state' => 'finishing on Kaggle: queued | running | done | failed', 'confirmed_at' => 'when the host confirmed the episode (0 = not yet; booking waits for it)' ] ],
+			'aq_meet_records' => [ 'desc' => 'Every meeting is recordable, and what comes out is what ArtaCast ships: the host\'s browser composites the call, writes it to their own computer, sends it to their shelf, and the same finishing script cleans the voices and sets the loudness on Kaggle. One row per meeting.', 'cols' => [ 'meet_id' => 'the meeting (aq_meets)', 'recorded_at' => 'when the host\'s device finished writing', 'raw_media_id' => 'the raw on the host\'s shelf, deleted once the finished file exists', 'pipe_state' => 'finishing: queued | running | done | failed', 'final_files' => 'the finished outputs as Kaggle listed them', 'iso_files' => 'each guest\'s own camera track', 'wpm_avg' => 'average speaking rate in words per minute (target 150)', 'transcript' => 'auto-generated meeting transcript (masked at /data/)' ] ],
+			'aq_cast_requests' => [ 'desc' => 'ArtaCast — a guest\'s application to appear on the show. Since 2026-12 the show interviews successful people in academia (first: Bilkent University honour and high-honour students); rows with format=\'\' are the earlier couples format and keep their a_/b_ columns. The recording is an ordinary aq_meets row booked from the host\'s published hours; a YouTube live broadcast is created for it on the channel.', 'cols' => [ 'status' => 'draft | scheduled | cancelled', 'format' => 'academic (current) | \'\' (the earlier couples format)', 'a_*' => 'the guest (name, photo, one line)', 'b_*' => 'couples format only: their partner', 'g_university' => 'the guest\'s university', 'g_department' => 'their department', 'g_honor' => 'honor | high_honor', 'g_topic' => 'what the conversation is about', 'story' => 'the guest\'s short bio (couples format: their story)', 'live_key' => 'the public audience-room slug (/artacast/live/<key>)', 'yt_broadcast' => 'the YouTube liveBroadcast id (also its video id)', 'yt_state' => 'YouTube: \'\' | off | pending | ready | failed | live | complete | deleted', 'yt_privacy' => 'per-episode YouTube visibility override (public | unlisted | private)', 'onair_q' => 'the audience question the host is asking now', 'wpm_avg' => 'average speaking rate in words per minute (target 150)', 'transcript' => 'auto-generated interview transcript (masked)', 'invite_token' => 'sha256 of the partner\'s single-use link (masked)', 'b_email' => 'the partner\'s address (masked)', 'meet_id' => 'the recording, once booked', 'recorded_at' => 'when the host\'s device finished writing the episode', 'raw_media_id' => 'the raw recording on the host\'s ArtaCloud shelf (aq_media)', 'pipe_state' => 'finishing on Kaggle: queued | running | done | failed', 'confirmed_at' => 'when the host confirmed the episode (0 = not yet; booking waits for it)' ] ],
 			'aq_cast_chat' => [ 'desc' => 'ArtaCast Live — the audience chat beside a live episode. Private: it belongs to the session.', 'cols' => [ 'hidden' => '1 = hidden by the host' ] ],
 			'aq_cast_questions' => [ 'desc' => 'ArtaCast Live — audience questions for the guest, ranked by votes for the host.', 'cols' => [ 'votes' => 'denormalised count of aq_cast_votes rows', 'state' => 'open | onair | answered | hidden' ] ],
 			'aq_cast_votes' => [ 'desc' => 'ArtaCast Live — one row per (question, member): the primary key IS the one-vote rule.', 'cols' => [] ],
@@ -1729,6 +1734,28 @@ final class Schema {
 		// is EXACTLY the old default is replaced, so a host's own edit is never touched. Idempotent.
 		if ( class_exists( __NAMESPACE__ . '\\Cast' ) && self::table_exists( "{$p}aq_meet_rules" ) ) {
 			Cast::migrate_rule_copy();
+		}
+		// 1.91.2 — auto-transcript, average WPM (150 WPM target) and per-episode YouTube privacy override.
+		if ( self::table_exists( "{$p}aq_cast_requests" ) ) {
+			foreach ( [
+				'yt_privacy' => "yt_privacy VARCHAR(12) NOT NULL DEFAULT ''",
+				'wpm_avg'    => 'wpm_avg SMALLINT UNSIGNED NOT NULL DEFAULT 0',
+				'transcript' => 'transcript MEDIUMTEXT NULL',
+			] as $col => $def ) {
+				if ( ! self::column_exists( "{$p}aq_cast_requests", $col ) ) {
+					$wpdb->query( "ALTER TABLE {$p}aq_cast_requests ADD COLUMN $def" );
+				}
+			}
+		}
+		if ( self::table_exists( "{$p}aq_meet_records" ) ) {
+			foreach ( [
+				'wpm_avg'    => 'wpm_avg SMALLINT UNSIGNED NOT NULL DEFAULT 0',
+				'transcript' => 'transcript MEDIUMTEXT NULL',
+			] as $col => $def ) {
+				if ( ! self::column_exists( "{$p}aq_meet_records", $col ) ) {
+					$wpdb->query( "ALTER TABLE {$p}aq_meet_records ADD COLUMN $def" );
+				}
+			}
 		}
 		// 1.70.0 — a proposed new time for a meeting, and who proposed it. One pending proposal per
 		// meeting is deliberate: two people trading times is a conversation, and they have one.

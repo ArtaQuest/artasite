@@ -3,7 +3,8 @@ import { FRAME_H, FRAME_W, clockLabel, drawMeetingFrame, meetingRecordingName, t
 import { startFrameClock } from "../../lib/frame-clock";
 import { pickRecordingType, warmFonts } from "../../lib/episode-frame";
 import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, type SendState } from "../../lib/episode-upload";
-import { meetRecorded } from "../../lib/api";
+import { liveTranscriptSave, meetRecorded } from "../../lib/api";
+import { currentTranscriptSnapshot } from "../../lib/live-transcript";
 import { canStore, openRecording, recordingFile, type Writable } from "../../lib/episode-store";
 
 /**
@@ -227,6 +228,14 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
         // STRAIGHT INTO DOWNLOADS: the host pressed Stop; the file should be on their computer.
         if (url) download(url, name);
         meetRecorded(meetId, { seconds: secs, bytes: total, format: type.label }).catch(() => undefined);
+        const snap = currentTranscriptSnapshot();
+        if (snap.plain || snap.avgWpm > 0) {
+          liveTranscriptSave({
+            meet: meetId,
+            transcript: snap.plain,
+            wpm_avg: snap.avgWpm || snap.wpm,
+          }).catch(() => undefined);
+        }
       };
       void finish();
       audioCtx.current?.close().catch(() => undefined);

@@ -423,6 +423,8 @@ final class Cast {
 				'topic'      => (string) ( $r['g_topic'] ?? '' ),
 			],
 			'live'      => class_exists( '\\AQ\\CastLive' ) ? CastLive::payload( $r, $role ) : null,
+			'wpm_avg'   => (int) ( $r['wpm_avg'] ?? 0 ),
+			'has_transcript' => '' !== trim( (string) ( $r['transcript'] ?? '' ) ),
 			'created'   => (int) $r['created'],
 			'updated'   => (int) $r['updated'],
 		];

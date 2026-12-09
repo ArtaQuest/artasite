@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { roomsCall, roomsIce, roomsMessages, roomsSend, type Room } from "../../lib/api";
 import {
   decodePayload, encodePayload, openRoomMessage, sealRoomMessage,
@@ -16,9 +16,12 @@ import { callModePref, deviceSuggestedMode, rememberCallMode, useVideoLive } fro
 import { Whiteboard, type Ping, type Stroke } from "./Whiteboard";
 import { EpisodeRecorder } from "../cast/EpisodeRecorder";
 import { IsoRecorder } from "../cast/IsoRecorder";
+import { TranscriptPanel } from "../cast/TranscriptPanel";
+import { WpmSpeedPill } from "../cast/WpmSpeedometer";
 import { MeetingRecorder } from "./MeetingRecorder";
 import { Appearance } from "./Appearance";
 import { reshapeCapture, setStudio } from "../../lib/webrtc";
+import { useLiveTranscript } from "../../lib/live-transcript";
 import type { EpisodeSpec } from "../../lib/episode-frame";
 
 /**
@@ -317,7 +320,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
   // them can answer; with no connections yet, nothing has been shed.
   const sendingVideo = Object.values(links).every((l) => l.videoOn !== false);
   const [pins, setPins] = useState<number[]>([]);
-  const [panel, setPanel] = useState<"" | "quality" | "devices" | "cheer" | "host">("");
+  const [panel, setPanel] = useState<"" | "quality" | "devices" | "cheer" | "host" | "pace">("");
   const [more, setMore] = useState(false);
   const calls = useRef(new Map<number, Call>());
   const seen = useRef(new Set<number>());
@@ -615,13 +618,29 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
     for (const c of calls.current.values()) c.sendData(raw);
   }
 
+  const memberName = useCallback(
+    (uid: number) => room.members.find((m2) => m2.id === uid)?.name || (uid === me ? "You" : "Guest"),
+    [room.members, me],
+  );
+  const transcript = useLiveTranscript({
+    enabled: true,
+    micOn,
+    me,
+    myName: memberName(me),
+    callStartedAt: startedAt.current,
+    nameFor: memberName,
+    broadcastCaption: (pkt) => broadcastData(pkt as unknown as Record<string, unknown>),
+  });
+
   /** Handle direct peer-to-peer RTCDataChannel packets (live broadcast state, captions, WPM). */
   const onPeerDataRef = useRef<(uid: number, raw: string) => void>(() => {});
   onPeerDataRef.current = (uid: number, raw: string) => {
     let pkt: Record<string, unknown>;
     try { pkt = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
     if (!pkt || typeof pkt.t !== "string") return;
-    if (pkt.t === "live" && uid === hostId) {
+    if (pkt.t === "caption") {
+      transcript.onPeerCaption(uid, pkt);
+    } else if (pkt.t === "live" && uid === hostId) {
       const on = !!pkt.on;
       setLiveOn(on);
       setLiveUrl(on ? safeYoutubeUrl(pkt.url) : "");
@@ -1260,6 +1279,20 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
       )}
       {note && <p className="text-[12.5px] leading-relaxed text-ink" role="status">{note}</p>}
 
+      {panel === "pace" && (
+        <TranscriptPanel
+          lines={transcript.lines}
+          interims={transcript.interims}
+          wpm={transcript.wpm}
+          avgWpm={transcript.avgWpm}
+          speakerWpm={transcript.speakerWpm}
+          asrActive={transcript.asrActive}
+          nameFor={memberName}
+          requestId={episode?.request_id}
+          meetId={episode?.meet_id || meeting?.id}
+          canSave={isHost}
+        />
+      )}
       {panel === "quality" && (
         <div className="rounded-card border border-line bg-veil/[0.04] p-2.5">
           <CallModeChoice value={mode} onChange={applyMode} compact suggested={suggested} />
@@ -1379,6 +1412,12 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
           className={chip(panel === "quality")}>
           Quality
         </button>
+        <WpmSpeedPill
+          wpm={transcript.wpm}
+          avgWpm={transcript.avgWpm}
+          open={panel === "pace"}
+          onClick={() => setPanel((p) => (p === "pace" ? "" : "pace"))}
+        />
         <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more}
           className={`${btn} border border-line text-ink-2 sm:hidden`}>
           {more ? "Less" : "More"}

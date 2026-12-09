@@ -1,0 +1,245 @@
+import { TARGET_WPM, classifyPace } from "../../lib/live-transcript";
+import { cx } from "../ui";
+
+/**
+ * Car-dashboard speedometer gauge for realtime speaking rate (0..300 WPM, 150 WPM dead-centre).
+ *
+ * Geometry:
+ *   - 240° sweep from −120° (0 WPM, bottom-left) through 0° (150 WPM target, top 12 o'clock)
+ *     to +120° (300 WPM, bottom-right).
+ *   - Colour bands follow Orbit v2:
+ *       0–120 WPM   Yin blue (#42A6FF)   — unhurried / pausing
+ *       120–180 WPM Emerald  (#22C55E)   — optimal 150 WPM cruising zone
+ *       180–225 WPM Yang     (#FFA642)   — brisk / high RPM
+ *       225–300 WPM Redline  (#EF4444)   — rushing
+ */
+
+const MAX_WPM = 300;
+const START_DEG = -120;
+const SWEEP_DEG = 240;
+const CX = 130;
+const CY = 132;
+const R_ARC = 98;
+const R_OUTER = 104;
+
+function wpmToDeg(wpm: number): number {
+  const clamped = Math.max(0, Math.min(MAX_WPM, wpm));
+  return START_DEG + (clamped / MAX_WPM) * SWEEP_DEG;
+}
+
+function polar(r: number, degFromTop: number): { x: number; y: number } {
+  const rad = ((degFromTop - 90) * Math.PI) / 180;
+  return { x: CX + r * Math.cos(rad), y: CY + r * Math.sin(rad) };
+}
+
+function arcPath(r: number, wpmFrom: number, wpmTo: number): string {
+  const a0 = wpmToDeg(wpmFrom);
+  const a1 = wpmToDeg(wpmTo);
+  const p0 = polar(r, a0);
+  const p1 = polar(r, a1);
+  const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+  return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
+}
+
+const MAJOR_TICKS = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300];
+const MINOR_TICKS = Array.from({ length: 31 }, (_, i) => i * 10).filter((v) => v % 30 !== 0);
+
+export function WpmSpeedometer({
+  wpm,
+  avgWpm,
+  asrActive,
+  className,
+}: {
+  wpm: number;
+  avgWpm: number;
+  asrActive?: boolean;
+  className?: string;
+}) {
+  const angle = wpmToDeg(wpm);
+  const zone = classifyPace(wpm);
+  const delta = wpm - TARGET_WPM;
+  const zoneLabel =
+    zone === "idle" ? (asrActive ? "Listening…" : "Idle")
+    : zone === "slow" ? "Below cruise"
+    : zone === "target" ? "On target · 150 cruise"
+    : "High pace";
+
+  const zoneTone =
+    zone === "target" ? "text-emerald-400"
+    : zone === "slow" ? "text-yin-ink"
+    : zone === "fast" ? "text-yang"
+    : "text-ink-3";
+
+  const targetTop = polar(R_OUTER + 7, 0);
+
+  return (
+    <div
+      className={cx(
+        "flex flex-col items-center rounded-card border border-line bg-[#0D0D0F] px-3 pt-2.5 pb-3 text-[#F4F4F5] shadow-card",
+        className,
+      )}
+      data-ay-skip="1"
+      aria-label={`Speaking speed ${wpm} words per minute, target ${TARGET_WPM}`}>
+      <svg viewBox="0 0 260 192" className="h-44 w-64 select-none overflow-visible" role="img" aria-hidden>
+        <defs>
+          <radialGradient id="aq-speedo-face" cx="50%" cy="58%" r="56%">
+            <stop offset="0%" stopColor="#1D1D24" />
+            <stop offset="70%" stopColor="#121216" />
+            <stop offset="100%" stopColor="#0D0D0F" />
+          </radialGradient>
+        </defs>
+
+        {/* Outer bezel */}
+        <path d={arcPath(R_OUTER + 4, 0, 300)} fill="none" stroke="#26262E" strokeWidth="2" strokeLinecap="round" />
+        <circle cx={CX} cy={CY} r={R_OUTER} fill="url(#aq-speedo-face)" opacity="0.88" />
+
+        {/* Track background */}
+        <path d={arcPath(R_ARC, 0, 300)} fill="none" stroke="#23232B" strokeWidth="10" strokeLinecap="round" />
+
+        {/* Automotive RPM / speed colour bands */}
+        <path d={arcPath(R_ARC, 0, 120)} fill="none" stroke="#42A6FF" strokeOpacity="0.65" strokeWidth="8" strokeLinecap="butt" />
+        <path d={arcPath(R_ARC, 120, 180)} fill="none" stroke="#22C55E" strokeOpacity="0.92" strokeWidth="9.5" strokeLinecap="butt" />
+        <path d={arcPath(R_ARC, 180, 225)} fill="none" stroke="#FFA642" strokeOpacity="0.85" strokeWidth="8" strokeLinecap="butt" />
+        <path d={arcPath(R_ARC, 225, 300)} fill="none" stroke="#EF4444" strokeOpacity="0.88" strokeWidth="8" strokeLinecap="butt" />
+
+        {/* 150 WPM dead-centre 12 o'clock target chevron */}
+        <polygon
+          points={`${targetTop.x},${targetTop.y + 8} ${targetTop.x - 5.5},${targetTop.y - 2} ${targetTop.x + 5.5},${targetTop.y - 2}`}
+          fill="#22C55E"
+        />
+
+        {/* Minor 10-WPM ticks */}
+        {MINOR_TICKS.map((v) => {
+          const deg = wpmToDeg(v);
+          const p0 = polar(R_ARC - 7, deg);
+          const p1 = polar(R_ARC - 12, deg);
+          return <line key={v} x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke="#52525E" strokeWidth="1.2" />;
+        })}
+
+        {/* Major 30-WPM ticks + dial numerals */}
+        {MAJOR_TICKS.map((v) => {
+          const deg = wpmToDeg(v);
+          const isTarget = v === TARGET_WPM;
+          const p0 = polar(R_ARC - 5, deg);
+          const p1 = polar(R_ARC - (isTarget ? 18 : 15), deg);
+          const labelPos = polar(R_ARC - 29, deg);
+          return (
+            <g key={v}>
+              <line
+                x1={p0.x}
+                y1={p0.y}
+                x2={p1.x}
+                y2={p1.y}
+                stroke={isTarget ? "#22C55E" : v >= 240 ? "#EF4444" : "#D4D4DC"}
+                strokeWidth={isTarget ? "2.6" : "1.8"}
+                strokeLinecap="round"
+              />
+              <text
+                x={labelPos.x}
+                y={labelPos.y + 3.5}
+                textAnchor="middle"
+                fill={isTarget ? "#4ADE80" : "#B8B8C4"}
+                fontSize={isTarget ? "11.5" : "9.5"}
+                fontWeight={isTarget ? "800" : "600"}
+                fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif">
+                {v}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Speedometer needle — GPU-smoothed rotation around (CX, CY) */}
+        <g
+          style={{
+            transform: `rotate(${angle.toFixed(1)}deg)`,
+            transformOrigin: `${CX}px ${CY}px`,
+            transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
+          }}>
+          <polygon
+            points={`${CX},${CY - (R_ARC - 10)} ${CX - 3.6},${CY + 12} ${CX + 3.6},${CY + 12}`}
+            fill="#FFA642"
+          />
+          <line x1={CX} y1={CY - (R_ARC - 12)} x2={CX} y2={CY - 16} stroke="#FFF7ED" strokeWidth="1.2" strokeLinecap="round" />
+        </g>
+
+        {/* Automotive centre hub cap */}
+        <circle cx={CX} cy={CY} r="13" fill="#202028" stroke="#3F3F4C" strokeWidth="2" />
+        <circle cx={CX} cy={CY} r="5" fill="#FFA642" />
+
+        {/* Digital dashboard readout */}
+        <text
+          x={CX}
+          y={CY + 38}
+          textAnchor="middle"
+          fill="#F4F4F5"
+          fontSize="26"
+          fontWeight="800"
+          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
+          {wpm}
+        </text>
+        <text
+          x={CX}
+          y={CY + 51}
+          textAnchor="middle"
+          fill="#9E9EAA"
+          fontSize="9.5"
+          fontWeight="700"
+          letterSpacing="1.6"
+          fontFamily="ui-sans-serif, system-ui, sans-serif">
+          WPM · TARGET {TARGET_WPM}
+        </text>
+      </svg>
+
+      <div className="mt-0.5 flex w-full items-center justify-between gap-2 border-t border-white/10 pt-2 text-[11.5px]">
+        <span className={cx("font-semibold", zoneTone)}>{zoneLabel}</span>
+        <span className="tabular-nums text-[#B8B8C2]">
+          {wpm > 0 ? `${delta >= 0 ? "+" : ""}${delta} vs ${TARGET_WPM}` : `Target ${TARGET_WPM}`}
+          {avgWpm > 0 ? ` · Avg ${avgWpm}` : ""}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** Compact car-gauge pill for the call toolbar so live WPM is always visible at a glance. */
+export function WpmSpeedPill({
+  wpm,
+  avgWpm,
+  open,
+  onClick,
+}: {
+  wpm: number;
+  avgWpm: number;
+  open: boolean;
+  onClick: () => void;
+}) {
+  const zone = classifyPace(wpm);
+  const angle = wpmToDeg(wpm);
+  const dotColor =
+    zone === "target" ? "#22C55E"
+    : zone === "slow" ? "#42A6FF"
+    : zone === "fast" ? "#FFA642"
+    : "#8B8E98";
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={open}
+      title={`Live speaking speed (${wpm} WPM · target ${TARGET_WPM} WPM${avgWpm > 0 ? ` · avg ${avgWpm} WPM` : ""}) — click for speedometer & auto-transcript`}
+      className={cx(
+        "inline-flex h-10 shrink-0 items-center gap-2 rounded-pill px-3 text-[12.5px] font-semibold tabular-nums",
+        open ? "bg-yang text-on-accent" : "border border-line text-ink-2 hover:border-yin-ink hover:text-ink",
+      )}>
+      <svg viewBox="0 0 28 20" className="h-4 w-6 shrink-0" aria-hidden>
+        <path d="M 3 17 A 11 11 0 0 1 25 17" fill="none" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M 9.2 7.2 A 11 11 0 0 1 18.8 7.2" fill="none" stroke="#22C55E" strokeWidth="2.6" strokeLinecap="round" />
+        <g style={{ transform: `rotate(${angle.toFixed(1)}deg)`, transformOrigin: "14px 17px", transition: "transform 260ms ease-out" }}>
+          <line x1="14" y1="17" x2="14" y2="7" stroke={open ? "currentColor" : dotColor} strokeWidth="2" strokeLinecap="round" />
+        </g>
+        <circle cx="14" cy="17" r="2" fill={open ? "currentColor" : dotColor} />
+      </svg>
+      <span data-ay-skip="1">{wpm} WPM</span>
+    </button>
+  );
+}

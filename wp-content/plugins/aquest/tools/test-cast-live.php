@@ -168,7 +168,7 @@ namespace {
 		format TEXT DEFAULT 'academic', a_name TEXT DEFAULT '', a_photo TEXT DEFAULT '', story TEXT DEFAULT '', g_university TEXT DEFAULT '', g_department TEXT DEFAULT '', g_honor TEXT DEFAULT '',
 		g_level TEXT DEFAULT '', g_topic TEXT DEFAULT '', meet_id INTEGER DEFAULT 0, start_ts INTEGER DEFAULT 0, confirmed_at INTEGER DEFAULT 0, live_key TEXT DEFAULT '',
 		yt_broadcast TEXT DEFAULT '', yt_stream TEXT DEFAULT '', yt_state TEXT DEFAULT '', yt_note TEXT DEFAULT '', yt_start INTEGER DEFAULT 0, yt_tries INTEGER DEFAULT 0,
-		yt_at INTEGER DEFAULT 0, live_at INTEGER DEFAULT 0, live_end INTEGER DEFAULT 0, onair_q INTEGER DEFAULT 0)" );
+		yt_at INTEGER DEFAULT 0, live_at INTEGER DEFAULT 0, live_end INTEGER DEFAULT 0, onair_q INTEGER DEFAULT 0, yt_privacy TEXT DEFAULT '', wpm_avg INTEGER DEFAULT 0, transcript TEXT DEFAULT '')" );
 	$pdo->exec( 'CREATE TABLE wp_aq_cast_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER, user_id INTEGER, name TEXT, body TEXT, hidden INTEGER DEFAULT 0, created INTEGER)' );
 	$pdo->exec( "CREATE TABLE wp_aq_cast_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER, user_id INTEGER, name TEXT, body TEXT, votes INTEGER DEFAULT 0, state TEXT DEFAULT 'open', created INTEGER, updated INTEGER)" );
 	$pdo->exec( 'CREATE TABLE wp_aq_cast_votes (question_id INTEGER, user_id INTEGER, created INTEGER, PRIMARY KEY (question_id, user_id))' );
@@ -176,7 +176,7 @@ namespace {
 	// YouTube, answered by a script: each call is logged; answers come from $yt[ "METHOD path" ].
 	$calls = []; $yt = [];
 	CastLive::$http = function ( $method, $url, $args ) use ( &$calls, &$yt ) {
-		$path = preg_replace( '#^https://(oauth2\.googleapis\.com/token|www\.googleapis\.com/youtube/v3/)#', '', strtok( $url, '?' ) );
+		$path = preg_replace( '#^https://(oauth2\.googleapis\.com/token|www\.googleapis\.com/(?:upload/)?youtube/v3/)#', '', strtok( $url, '?' ) );
 		$path = $path === '' ? 'token' : $path;
 		$calls[] = "$method $path";
 		$a = $yt[ "$method $path" ] ?? [ 200, [] ];
@@ -238,8 +238,22 @@ namespace {
 	$yt['POST liveBroadcasts/transition'] = [ 403, [ 'error' => [ 'errors' => [ [ 'reason' => 'redundantTransition' ] ] ] ] ];
 	t_ok( CastLive::transition( $row(), 'live' ) === [ true, '' ], 'a redundant transition counts as done' );
 	$yt['POST liveBroadcasts/transition'] = [ 200, [] ];
-	CastLive::stop( [ 'id' => 1 ] );
+	$yt['PUT liveBroadcasts'] = [ 200, [ 'id' => 'BID1' ] ];
+	$yt['POST thumbnails/set'] = [ 200, [ 'items' => [ [ 'default' => [ 'url' => 'https://i.ytimg.com/vi/BID1/default.jpg' ] ] ] ] ];
+	$yt['POST captions'] = [ 200, [ 'id' => 'CAP1' ] ];
+	$tinyPng = 'data:image/png;base64,' . base64_encode( str_repeat( 'P', 120 ) );
+	$vttSample = "WEBVTT\n\n00:00:01.000 --> 00:00:05.000\n<v Host>Welcome to ArtaCast at 150 words per minute.\n";
+	t_ok( CastLive::set_privacy( $row(), 'unlisted' )[0] && $row()['yt_privacy'] === 'unlisted', 'host can set per-episode YouTube privacy to unlisted' );
+	t_ok( ! empty( CastLive::thumb( [ 'id' => 1, 'thumb' => $tinyPng ] )['ok'] ) && $count( 'POST thumbnails/set' ) === 1, 'custom 1280x720 thumbnail uploads to YouTube thumbnails/set' );
+	$stopOut = CastLive::stop( [ 'id' => 1, 'wpm_avg' => 152, 'transcript' => '[00:01] Host: Welcome to ArtaCast.', 'vtt' => $vttSample ] );
 	t_ok( $row()['yt_state'] === 'complete' && (int) $row()['live_end'] > 0, 'End live completes the broadcast' );
+	t_ok( (int) $row()['wpm_avg'] === 152 && ! empty( $stopOut['captions_uploaded'] ) && $count( 'POST captions' ) === 1, 'End live persists wpm_avg + transcript and attaches WebVTT captions to YouTube' );
+	Rest::$uid = $GUEST;
+	$trOut = CastLive::transcript_get( [ 'id' => 1 ] );
+	t_ok( ( $trOut['wpm_avg'] ?? 0 ) === 152 && strpos( $trOut['transcript'] ?? '', 'Welcome to ArtaCast' ) !== false, 'guest can read the saved episode transcript and average WPM' );
+	Rest::$uid = 999;
+	t_ok( ( CastLive::transcript_get( [ 'id' => 1 ] )['error'] ?? '' ) === 'forbidden', 'non-participant cannot read a private transcript' );
+	Rest::$uid = $HOST;
 	t_ok( ( CastLive::start( [ 'id' => 1 ] )['error'] ?? '' ) === 'complete', 'a completed broadcast cannot go live again' );
 
 	// Forgotten live broadcast → completed by the tick.

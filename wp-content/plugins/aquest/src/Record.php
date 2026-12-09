@@ -59,6 +59,26 @@ class Record {
 		return (bool) Data::col( 'SELECT 1 FROM ' . Data::t( 'aq_meet_guests' ) . ' WHERE meet_id = %d AND user_id = %d LIMIT 1', [ (int) $mid, (int) $uid ] );
 	}
 
+	public static function can_read( $mid, $uid ) {
+		return (int) $uid > 0 && ( self::in_meet( $mid, $uid ) || current_user_can( 'manage_options' ) );
+	}
+
+	public static function can_write( $mid, $uid ) {
+		return (int) $uid > 0 && ( self::is_host( $mid, $uid ) || current_user_can( 'manage_options' ) );
+	}
+
+	public static function save_transcript( $mid, $transcript, $wpm_avg = 0 ) {
+		$m = self::meet( $mid );
+		if ( ! $m ) { return false; }
+		$r = self::ensure( (int) $m['id'], (int) $m['host_id'] );
+		if ( ! $r ) { return false; }
+		$upd = [ 'updated' => Data::now() ];
+		if ( '' !== $transcript ) { $upd['transcript'] = $transcript; }
+		if ( (int) $wpm_avg > 0 ) { $upd['wpm_avg'] = min( 999, max( 1, (int) $wpm_avg ) ); }
+		Data::update( 'aq_meet_records', $upd, [ 'id' => (int) $r['id'] ] );
+		return true;
+	}
+
 	/** The row for this meeting, created on first use. */
 	private static function ensure( $mid, $host_id ) {
 		$r = self::by_meet( $mid );
@@ -105,6 +125,8 @@ class Record {
 			'kernel'   => '' !== (string) ( $r['pipe_kernel'] ?? '' ) ? Kaggle::kernel_url( (string) $r['pipe_kernel'] ) : '',
 			'tries'    => (int) ( $r['pipe_tries'] ?? 0 ),
 			'iso'      => self::iso_list( $r ),
+			'wpm_avg'  => (int) ( $r['wpm_avg'] ?? 0 ),
+			'has_transcript' => '' !== trim( (string) ( $r['transcript'] ?? '' ) ),
 			'retrying' => 'failed' === (string) ( $r['pipe_state'] ?? '' )
 				&& str_starts_with( (string) ( $r['pipe_note'] ?? '' ), 'Kaggle refused' )
 				&& (int) ( $r['pipe_tries'] ?? 0 ) < self::PIPE_TRIES,

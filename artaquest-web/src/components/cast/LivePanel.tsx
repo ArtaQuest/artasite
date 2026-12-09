@@ -4,6 +4,7 @@ import {
   type CastLiveHost, type CastQuestion,
 } from "../../lib/api";
 import { LiveSender, pickLiveType, type LiveStatus } from "../../lib/cast-live";
+import { currentTranscriptSnapshot } from "../../lib/live-transcript";
 import { localePath } from "../../lib/wp";
 import { cx } from "../ui";
 
@@ -31,7 +32,7 @@ function clock(s: number) {
   return (h ? `${h}:` : "") + `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`;
 }
 
-export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, onLiveState }: {
+export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, onLiveState, makeThumb }: {
   requestId: number;
   liveKey: string;
   /** The episode recorder's canvas — the composed picture. */
@@ -42,8 +43,12 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   onOnAir: (text: string, askedBy?: string) => void;
   /** Announces live broadcast state to everyone in the room. */
   onLiveState?: (on: boolean, url?: string) => void;
+  /** Generates the 1280×720 Orbit v2 custom thumbnail data URL for automatic YouTube upload. */
+  makeThumb?: () => Promise<string>;
 }) {
   const [host, setHost] = useState<CastLiveHost | null>(null);
+  const [privacy, setPrivacy] = useState<"public" | "unlisted" | "private">("public");
+  const privacySynced = useRef(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState<"" | "start" | "stop">("");
   const [send, setSend] = useState<LiveStatus>({ phase: "idle", note: "", kbps: 0, seconds: 0, sentBytes: 0 });
@@ -70,7 +75,16 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
     let stop = false;
     let t = 0;
     const tick = async () => {
-      try { const h = await castLiveState(requestId); if (!stop) setHost(h); } catch { /* next tick */ }
+      try {
+        const h = await castLiveState(requestId);
+        if (!stop) {
+          setHost(h);
+          if (!privacySynced.current && h.live.privacy) {
+            privacySynced.current = true;
+            setPrivacy(h.live.privacy);
+          }
+        }
+      } catch { /* next tick */ }
       if (!stop) t = window.setTimeout(tick, st === "starting" ? 2000 : 10000);
     };
     void tick();
@@ -133,7 +147,8 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   async function goLive() {
     setErr(""); setBusy("start"); setObs(null);
     try {
-      const h = await castLiveStart(requestId);
+      const thumb = await makeThumb?.().catch(() => "") || "";
+      const h = await castLiveStart(requestId, { privacy, ...(thumb ? { thumb } : {}) });
       setHost(h);
       if (h.relay) {
         const stream = buildStream();
@@ -153,7 +168,16 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
     if (!window.confirm("End the live stream? YouTube keeps the recording; the stream cannot be restarted.")) return;
     setErr(""); setBusy("stop");
     sender.current?.stop();
-    try { setHost(await castLiveStop(requestId)); }
+    try {
+      const snap = currentTranscriptSnapshot();
+      const thumb = await makeThumb?.().catch(() => "") || "";
+      setHost(await castLiveStop(requestId, {
+        ...(snap.avgWpm || snap.wpm ? { wpm_avg: snap.avgWpm || snap.wpm } : {}),
+        ...(snap.plain ? { transcript: snap.plain } : {}),
+        ...(snap.vtt ? { vtt: snap.vtt } : {}),
+        ...(thumb ? { thumb } : {}),
+      }));
+    }
     catch (e) { setErr(errText(e, "Couldn’t end the broadcast — end it in YouTube Studio.")); }
     finally { setBusy(""); }
   }
@@ -180,9 +204,21 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
         <span className={cx("inline-flex h-6 items-center rounded-pill px-2 text-[11px] font-bold uppercase tracking-wide", isLive ? "bg-red-600 text-white" : "bg-yang/15 text-yang")}>{isLive ? "Live" : "YouTube"}</span>
         <p className="min-w-0 flex-1 text-[13px] font-semibold text-ink">{words[st] ?? st}</p>
         {!isLive && st !== "complete" && (
-          <button type="button" className={cx(btn, "bg-red-600 text-white")} disabled={!!busy || sending || (!host?.connected && st !== "")} onClick={() => void goLive()}>
-            {busy === "start" ? "Starting…" : st === "starting" ? "Restart" : "Go live"}
-          </button>
+          <>
+            <select
+              aria-label="YouTube broadcast visibility"
+              value={privacy}
+              disabled={!!busy || sending}
+              onChange={(e) => setPrivacy(e.target.value as "public" | "unlisted" | "private")}
+              className="h-10 rounded-pill border border-line bg-space-1 px-3 text-[12.5px] font-semibold text-ink">
+              <option value="public">Public</option>
+              <option value="unlisted">Unlisted</option>
+              <option value="private">Private</option>
+            </select>
+            <button type="button" className={cx(btn, "bg-red-600 text-white")} disabled={!!busy || sending || (!host?.connected && st !== "")} onClick={() => void goLive()}>
+              {busy === "start" ? "Starting…" : st === "starting" ? "Restart" : "Go live"}
+            </button>
+          </>
         )}
         {(isLive || st === "starting" || sending) && (
           <button type="button" className={cx(btn, "border border-line text-ink")} disabled={busy === "stop"} onClick={() => void endLive()}>{busy === "stop" ? "Ending…" : "End live"}</button>
@@ -197,7 +233,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
       {host?.live.note && <p className="text-[12.5px] text-ink-2" data-ay-skip="1">{host.live.note}</p>}
       {send.phase !== "idle" && (
         <p className={cx("text-[12.5px]", send.phase === "error" ? "text-yang" : "text-ink-2")} role="status">
-          {send.phase === "streaming" && <>Sending · <span data-ay-skip="1">{clock(send.seconds)}</span>{send.kbps > 0 && <> · <span data-ay-skip="1">{send.kbps}</span> kbit/s at the relay</>} · </>}
+          {send.phase === "streaming" && <>Sending · <span data-ay-skip="1">{clock(send.seconds)}</span>{send.kbps > 0 && <> · <span data-ay-skip="1">{send.kbps}</span> kbit/s at the Azure relay</>}{send.postproc && <> · <span data-ay-skip="1">Azure postproc ({send.postproc})</span></>} · </>}
           {send.note}
         </p>
       )}

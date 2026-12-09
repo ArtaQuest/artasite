@@ -9,7 +9,8 @@ import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, t
 import { chapterSequence, cursorsAt, firstName } from "../../lib/cast-frame";
 import { CuePulse, revealStep } from "../../lib/cast-brand";
 import { segmentCue } from "../../lib/episode-frame";
-import { castRecorded } from "../../lib/api";
+import { castRecorded, liveTranscriptSave } from "../../lib/api";
+import { currentTranscriptSnapshot } from "../../lib/live-transcript";
 import { canStore, deleteRecording, listRecordings, openRecording, recordingFile, type StoredRecording, type Writable } from "../../lib/episode-store";
 
 /**
@@ -114,6 +115,16 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
   const onAir = useRef("");
   const onAirBy = useRef("");
   const setOnAir = useCallback((t: string, by = "") => { onAir.current = t; onAirBy.current = by; }, []);
+  const makeThumb = useCallback(async (): Promise<string> => {
+    const [pa, pb] = await loadPortraits(spec);
+    const tc = document.createElement("canvas");
+    tc.width = THUMB_W;
+    tc.height = THUMB_H;
+    const tctx = tc.getContext("2d");
+    if (!tctx) return "";
+    drawThumbnail(tctx, spec, pa, pb);
+    return tc.toDataURL("image/jpeg", 0.92);
+  }, [spec]);
   const rows = useMemo(() => episodeRows(spec), [spec]);
   const type = useMemo(() => pickRecordingType(), []);
 
@@ -355,6 +366,16 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
         // without another decision. The button below is the way back if the browser held it.
         if (url) download(url, name);
         castRecorded(meetId, { seconds: secs, bytes: total, format: type.label }).catch(() => undefined);
+        const snap = currentTranscriptSnapshot();
+        if (snap.plain || snap.avgWpm > 0) {
+          liveTranscriptSave({
+            ...(spec.request_id ? { id: spec.request_id } : {}),
+            meet: meetId,
+            transcript: snap.plain,
+            wpm_avg: snap.avgWpm || snap.wpm,
+            ...(snap.vtt ? { vtt: snap.vtt } : {}),
+          }).catch(() => undefined);
+        }
         // THE THUMBNAIL, drawn now from the same facts, kept beside the recording.
         try {
           const [pa, pb] = await loadPortraits(spec);
@@ -447,7 +468,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
           </p>
           {err && <p className="text-[12.5px] text-yang" role="alert">{err}</p>}
           {academic && (spec.request_id || 0) > 0 && (
-            <LivePanel requestId={spec.request_id || 0} liveKey={spec.live_key || ""} canvas={canvas} local={local} peers={peers} onOnAir={setOnAir} onLiveState={onLiveState} />
+            <LivePanel requestId={spec.request_id || 0} liveKey={spec.live_key || ""} canvas={canvas} local={local} peers={peers} onOnAir={setOnAir} onLiveState={onLiveState} makeThumb={makeThumb} />
           )}
           {done && (
             <div className="rounded-card border border-yang/40 bg-yang/[0.06] p-3 text-[13px] text-ink">

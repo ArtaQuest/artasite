@@ -583,9 +583,12 @@ final class Rest {
 		[ 'GET',  'artacast/final',                'Cast::final',         'user'   ], // host: ?id= → fresh download links for the finished episode
 		[ 'POST', 'artacast/iso',                  'Cast::iso',           'user'   ], // a guest: {meet, media_id} my own camera track — attach it to the episode
 		// YouTube Live on the ArtaFather channel (src/CastLive.php) — host/operator checks inside
-		[ 'GET',  'artacast/live/state',           'CastLive::state',     'user'   ], // ?id=<request> → broadcast state; advances starting → live
-		[ 'POST', 'artacast/live/start',           'CastLive::start',     'user'   ], // {id} Go live: the relay ticket (or OBS ingest for operators)
-		[ 'POST', 'artacast/live/stop',            'CastLive::stop',      'user'   ], // {id} End live
+		[ 'GET',  'artacast/live/state',           'CastLive::state',           'user'   ], // ?id=<request> → broadcast state; advances starting → live
+		[ 'POST', 'artacast/live/start',           'CastLive::start',           'user'   ], // {id, privacy?, thumb?} Go live: the relay ticket (or OBS ingest for operators)
+		[ 'POST', 'artacast/live/stop',            'CastLive::stop',            'user'   ], // {id, wpm_avg?, transcript?, vtt?, thumb?} End live
+		[ 'POST', 'artacast/live/thumb',           'CastLive::thumb',           'user'   ], // {id|meet, thumb} upload 1280x720 thumbnail to YouTube
+		[ 'GET',  'artacast/live/transcript',      'CastLive::transcript_get',  'user'   ], // ?id=|meet= → saved transcript + wpm_avg
+		[ 'POST', 'artacast/live/transcript',      'CastLive::transcript_save', 'user'   ], // {id|meet, transcript, wpm_avg?, vtt?} save transcript + upload YouTube captions
 		[ 'POST', 'artacast/relay/tick',           'CastRelay::rest_tick', 'public' ], // the outside ticker (Azure Logic App, 5 min): run the relay VM schedule; no input, ticks < 45 s apart dropped
 		// The audience room: chat, questions, votes (src/CastQA.php) — read by anyone, written by members
 		[ 'GET',  'artacast/live/room',            'CastQA::room_info',   'public' ], // ?key= → the episode, the stream, may I write

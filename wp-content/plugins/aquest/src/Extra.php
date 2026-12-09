@@ -923,6 +923,10 @@ final class Extra {
 			'invite_token' => 'partner invitation verifier',
 			'b_email'      => 'a partner\'s address, typed by their spouse',
 			'story'        => 'what the couple wrote for the host',
+			'transcript'   => 'the episode\'s spoken transcript',
+		],
+		'aq_meet_records' => [
+			'transcript'   => 'a private meeting\'s spoken transcript',
 		],
 	];
 

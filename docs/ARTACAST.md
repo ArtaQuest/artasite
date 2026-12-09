@@ -24,12 +24,17 @@ asks the questions.
 4. **The interview** — the E2EE meeting room. The host's browser composes the picture (guest + host
    side by side, names, department · honour, topic; `lib/episode-frame.ts` academic mode) and can
    record it locally as before (EpisodeRecorder → Kaggle finishing).
-5. **Go live** — one button under the recorder (components/cast/LivePanel.tsx). The server hands
-   back a sealed relay ticket (`CastLive::start`); the browser streams the same canvas + mixed
-   voices to the relay (tools/artacast-live-relay) which pushes RTMPS to YouTube. The server moves
-   the broadcast to **live** once YouTube reports the stream active (`CastLive::state` poll).
-   **End live** completes it; YouTube keeps the recording. A broadcast left live is completed
-   three hours after the booked end.
+5. **Go live** — one button under the recorder (`components/cast/LivePanel.tsx`), with a per-episode
+   visibility selector (**Public** / **Unlisted** / **Private**). Pressing **Go live** automatically
+   uploads the 1280×720 Orbit v2 thumbnail to YouTube (`thumbnails/set`), hands back a sealed relay
+   ticket (`CastLive::start`), and streams the canvas + mixed voices in 250 ms chunks to the Azure
+   relay (`tools/artacast-live-relay`), which runs realtime broadcast audio mastering (`highpass`,
+   `afftdn` denoiser, vocal EQ, compressor, −1 dBTP `alimiter`), optional streaming ASR + WPM, and
+   pushes 1080p30 10 Mbit/s CBR H.264 + 320 kbit/s AAC over RTMPS to YouTube. Every call also displays
+   a realtime **150 WPM car speedometer** (`WpmSpeedometer.tsx`) and live speaker-attributed
+   auto-transcript (`TranscriptPanel.tsx`) over a zero-DB P2P WebRTC `RTCDataChannel`; **End live**
+   completes the broadcast, persists `wpm_avg` + `transcript`, and attaches WebVTT captions to the
+   YouTube recording.
 6. **The audience room** — `/artacast/live/<key>/` (pages/ArtaCastLive.tsx → `CastQA`), linked
    from the YouTube description and the show page. Anyone reads; members chat, ask (≤280 chars,
    ≤3 open each, no duplicates) and upvote (one vote per member per question — the primary key of

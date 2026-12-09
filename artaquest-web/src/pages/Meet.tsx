@@ -14,6 +14,7 @@ import { distributeRoomKey, roomKey } from "../lib/rooms";
 import { shouldAnchor } from "../lib/anchor";
 import { RoomThread } from "../components/chat/RoomThread";
 import { RoomCall } from "../components/chat/RoomCall";
+import { SavedTranscriptViewer } from "../components/cast/TranscriptPanel";
 import type { EpisodeSpec } from "../lib/episode-frame";
 import type { MeetRecording } from "../lib/api";
 import { CallModeChoice } from "../components/chat/CallPanel";
@@ -1725,6 +1726,7 @@ function MeetingRecordingPanel({ meetId, live }: { meetId: number; live: boolean
         <div className="mt-3"><Button size="sm" variant="outline" disabled={busy}
           onClick={() => { setBusy(true); meetFinish(meetId, rec.raw).then(() => meetRecording(meetId)).then((r) => setRec(r.recording)).catch(() => undefined).finally(() => setBusy(false)); }}>Try again</Button></div>
       )}
+      <SavedTranscriptViewer meetId={meetId} wpmAvg={rec.wpm_avg} hasTranscript={rec.has_transcript} />
     </section>
   );
 }
