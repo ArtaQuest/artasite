@@ -933,12 +933,55 @@ final class Auth {
 	public static function harden() {
 		add_filter( 'authenticate', [ self::class, 'block_password_login' ], 30, 3 );
 		add_filter( 'wp_is_application_passwords_available', '__return_false' );
+		add_filter( 'auth_cookie_expiration', [ self::class, 'member_cookie_ttl' ], 10, 3 );
 		add_filter( 'auth_cookie_expiration', [ self::class, 'admin_cookie_cap' ], 20, 3 );
+		// After determine_current_user has run (init 0..9), before any output.
+		add_action( 'init', [ self::class, 'renew_session' ], 11 );
 	}
 
-	/** Cap ADMINISTRATOR sessions at 72h (members keep WP's 14-day remember-me). A hijacked or
-	 *  forgotten operator cookie is full site takeover; bounding its lifetime bounds that exposure,
-	 *  and operators just re-enter an email code every few days. */
+	/** A member's session lives MEMBER_TTL from their last visit, not from the day they signed in. */
+	const MEMBER_TTL = 60 * DAY_IN_SECONDS;
+
+	/** Members: 60 days (WP's 14-day remember-me was the "it logged me out" complaint). Admins are
+	 *  still capped by admin_cookie_cap below, which runs after this. */
+	public static function member_cookie_ttl( $ttl, $user_id, $remember ) {
+		return $remember ? max( (int) $ttl, self::MEMBER_TTL ) : $ttl;
+	}
+
+	/**
+	 * SLIDING SESSIONS — a member who keeps using the site is never signed out.
+	 *
+	 * WordPress fixes a session's expiry at sign-in: the cookie AND the session_tokens row both carry
+	 * one absolute timestamp, so an active member was thrown out exactly N days after their last
+	 * sign-in however often they came back. Here, once per day at most, an authenticated cookie request
+	 * pushes BOTH forward by the full TTL. Same token, so the REST nonce (which is bound to the token)
+	 * stays valid and no other tab is disturbed; the session row is updated in place, so Account →
+	 * Security still lists one session per device. Idle accounts still expire (60 days for members,
+	 * 72 hours for operators — the admin cap is now an IDLE limit, not a hard one).
+	 *
+	 * Token-authenticated (Bearer) requests are skipped: they carry no cookie to renew.
+	 */
+	public static function renew_session() {
+		if ( headers_sent() || ! is_user_logged_in() ) { return; }
+		if ( class_exists( '\\AQ\\Api' ) && Api::via_token() ) { return; }
+		$cookie = wp_parse_auth_cookie( '', 'logged_in' );
+		if ( ! $cookie || empty( $cookie['token'] ) || empty( $cookie['expiration'] ) ) { return; }
+		$uid = get_current_user_id();
+		$ttl = (int) apply_filters( 'auth_cookie_expiration', self::MEMBER_TTL, $uid, true );
+		$left = (int) $cookie['expiration'] - time();
+		// Renew only when more than a day of the window has been used — one write per member per day.
+		if ( $left > $ttl - DAY_IN_SECONDS ) { return; }
+		$mgr     = \WP_Session_Tokens::get_instance( $uid );
+		$session = $mgr->get( $cookie['token'] );
+		if ( ! is_array( $session ) ) { return; } // revoked elsewhere — let it lapse, never resurrect it
+		$session['expiration'] = time() + $ttl;
+		$mgr->update( $cookie['token'], $session );
+		wp_set_auth_cookie( $uid, true, '', $cookie['token'] );
+	}
+
+	/** Cap ADMINISTRATOR sessions at 72h of IDLE time (renew_session slides it while the operator is
+	 *  active). A hijacked or forgotten operator cookie is full site takeover; bounding its idle
+	 *  lifetime bounds that exposure without signing out an operator who is using the site. */
 	public static function admin_cookie_cap( $ttl, $user_id, $remember ) {
 		return user_can( (int) $user_id, 'manage_options' ) ? min( (int) $ttl, 3 * DAY_IN_SECONDS ) : $ttl;
 	}
