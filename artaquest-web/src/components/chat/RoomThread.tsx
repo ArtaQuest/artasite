@@ -45,7 +45,10 @@ function fmtTime(ts: number) {
 // publishes a link score into the room, and RoomThread loads the newest 50 rows and never pages
 // back — so a minute into a four-way call every one of those 50 rows was a beacon, all filtered
 // here, and the transcript beside the call rendered EMPTY. A message stream is for what people said.
-const SIGNAL_ONLY = new Set(["rtc", "draw", "point", "hand", "timer", "link"]);
+const SIGNAL_ONLY = new Set([
+  "rtc", "draw", "point", "hand", "timer", "link",
+  "mic", "rec", "live", "cheer", "share", "hush", "end",
+]);
 
 export function RoomThread({
   roomId, me: meProp, onLeave, compact = false, managed = false, renderCall,

@@ -71,9 +71,12 @@ export function hasRelay(): boolean {
 }
 
 /** How long to wait for ICE gathering before sending anyway. Gathering "completes" only after every
- *  server has answered or timed out, and one unreachable STUN server should not hold a call. The
- *  candidates found so far are still in the SDP, so sending early degrades reach, never correctness. */
-const GATHER_MS = 3000;
+ *  server has answered or timed out, and one unreachable STUN server should not hold a call. Once a
+ *  usable reflexive/relay candidate lands we wait only a short quiet window for stragglers, bounded
+ *  by GATHER_MS overall. */
+const GATHER_MS = 1200;
+const GATHER_QUIET_MS = 220;
+const GATHER_RELAY_GRACE_MS = 550;
 
 /**
  * ── WHAT THE CALL IS ALLOWED TO SEND ────────────────────────────────────────────────────────────
@@ -128,6 +131,8 @@ export type CallHandlers = {
   onRestart?: () => void;
   /** The link, about every two seconds. What the UI tells the member with it is its business. */
   onLink?: (r: LinkReport) => void;
+  /** Direct peer-to-peer RTCDataChannel message (~15ms latency, zero server round-trips). */
+  onData?: (msg: string) => void;
   onRemote: (stream: MediaStream | null) => void;
   onLocal: (stream: MediaStream | null) => void;
 };
@@ -165,13 +170,16 @@ const CAPTURE: Record<"low" | "full", MediaTrackConstraints> = {
 };
 
 /** Microphone. Mono deliberately: stereo doubles the bitrate to carry a second copy of one person
- *  talking into one phone, and every Opus setting below assumes one channel. */
-const MIC: MediaTrackConstraints = {
+ *  talking into one phone, and every Opus setting below assumes one channel. 48 kHz + 10 ms target
+ *  capture latency keeps end-to-end voice delay tight and feeds clean broadcast audio upstream. */
+const MIC = {
   echoCancellation: true,
   noiseSuppression: true,
   autoGainControl: true,
   channelCount: { ideal: 1 },
-};
+  sampleRate: { ideal: 48000 },
+  latency: { ideal: 0.01 },
+} as MediaTrackConstraints;
 
 /** TOTAL video uplink this device will spend, kbit/s, SHARED across every peer it is talking to.
  *  A mesh means the budget is per device, not per connection — four peers get a quarter each. */
@@ -462,6 +470,7 @@ const SHAPED = new WeakMap<MediaStreamTrack, "low" | "full">();
  * which a camera may only satisfy or refuse.
  */
 async function shapeCapture(track: MediaStreamTrack, mode: "low" | "full"): Promise<void> {
+  try { if (!track.contentHint) track.contentHint = "motion"; } catch { /* readonly */ }
   if (SHAPED.get(track) === mode) return;
   SHAPED.set(track, mode);
   const want = CAPTURE[mode];
@@ -491,13 +500,14 @@ function opusParams(mode: SendMode): Record<string, string> {
   if (studioOn && mode === "full") {
     // THE INTERVIEW: fidelity over thrift. Mono stays — one voice into one microphone with echo
     // cancellation is a mono signal, and Chrome downmixes an echo-cancelled capture anyway; the
-    // bits go to bandwidth (full-band 48 kHz) and bitrate instead.
+    // bits go to bandwidth (full-band 48 kHz), 10 ms framing, and bitrate instead.
     return {
-      minptime: "10", useinbandfec: "1", usedtx: "0", stereo: "0", "sprop-stereo": "0",
+      ptime: "10", minptime: "10", useinbandfec: "1", usedtx: "0", stereo: "0", "sprop-stereo": "0",
       maxplaybackrate: "48000", "sprop-maxcapturerate": "48000", maxaveragebitrate: String(STUDIO.audioBps),
     };
   }
   const p: Record<string, string> = {
+    ptime: "10",
     minptime: "10",
     useinbandfec: "1",
     usedtx: "1",
@@ -655,6 +665,7 @@ export class Call {
   private videoSender: RTCRtpSender | null = null;
   /** What we WOULD send if video were on. Held across a shed so recovery costs no renegotiation. */
   private videoTrack: MediaStreamTrack | null = null;
+  private dc: RTCDataChannel | null = null;
 
   private timer: number | null = null;
   /** Counts down from "disconnected" to asking for a restart. */
@@ -728,13 +739,25 @@ export class Call {
   }
 
   private setup() {
-    // max-bundle + rtcp-mux: one transport for audio and video, so one ICE pair to find and keep.
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" });
+    // max-bundle + rtcp-mux + pre-warmed ICE pool: one transport for audio/video/data, fast pair discovery.
+    const pc = new RTCPeerConnection({
+      iceServers: ICE_SERVERS,
+      iceCandidatePoolSize: 2,
+      bundlePolicy: "max-bundle",
+      rtcpMuxPolicy: "require",
+    });
     // ONE remote stream, filled as tracks arrive. Building it here rather than trusting
     // `event.streams[0]` means a peer that negotiates audio and video as separate streams still
     // renders as one <video>.
     this.remote = new MediaStream();
     pc.ontrack = (e) => {
+      const rx = e.receiver as RTCRtpReceiver & {
+        playoutDelayHint?: number;
+        jitterBufferTarget?: number;
+      };
+      const isAudio = e.track.kind === "audio";
+      try { if ("playoutDelayHint" in rx) rx.playoutDelayHint = isAudio ? 0.02 : 0.03; } catch { /* unsupported */ }
+      try { if ("jitterBufferTarget" in rx) rx.jitterBufferTarget = isAudio ? 20 : 30; } catch { /* unsupported */ }
       this.remote?.addTrack(e.track);
       this.h.onRemote(this.remote);
     };
@@ -788,6 +811,32 @@ export class Call {
       this.emit(this.lastRtt, this.lastLoss, this.lastKbps);
     }
   };
+
+  /** Open the pre-negotiated SCTP data channel (`id: 0`) for low-latency P2P captions and telemetry. */
+  private openDataChannel(pc: RTCPeerConnection): void {
+    if (this.dc) return;
+    try {
+      const dc = pc.createDataChannel("arta", { negotiated: true, id: 0, ordered: true });
+      dc.onmessage = (e) => {
+        if (this.done) return;
+        if (typeof e.data === "string") this.h.onData?.(e.data);
+      };
+      dc.onerror = () => { /* closed during teardown */ };
+      this.dc = dc;
+    } catch { /* SCTP unavailable — room signalling remains as backstop */ }
+  }
+
+  /** Send a small UTF-8 packet directly to this peer (~15ms, zero database writes). */
+  sendData(msg: string): boolean {
+    if (this.done || !this.dc || this.dc.readyState !== "open") return false;
+    if (this.dc.bufferedAmount > 65536) return false;
+    try {
+      this.dc.send(msg);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   /** Camera + microphone. Separated so a permission refusal is reported as itself, not as a
    *  mysterious failure to connect. */
@@ -938,14 +987,35 @@ export class Call {
     for (const c of Call.live) void c.applySend();
   }
 
-  /** Resolve once ICE has gathered everything it is going to, or GATHER_MS passes. */
+  /** Resolve as soon as ICE finishes gathering, or shortly after a reflexive/relay candidate lands,
+   *  bounded by GATHER_MS so a slow secondary STUN server never stalls call setup for 3 seconds. */
   private gathered(pc: RTCPeerConnection): Promise<void> {
     if (pc.iceGatheringState === "complete") return Promise.resolve();
+    const wantRelay = hasRelay();
     return new Promise((resolve) => {
-      const finish = () => { clearTimeout(timer); pc.removeEventListener("icegatheringstatechange", check); resolve(); };
+      let quiet: ReturnType<typeof setTimeout> | null = null;
+      const schedule = (ms: number) => {
+        if (quiet !== null) clearTimeout(quiet);
+        quiet = setTimeout(finish, ms);
+      };
+      const finish = () => {
+        clearTimeout(hard);
+        if (quiet !== null) clearTimeout(quiet);
+        pc.removeEventListener("icegatheringstatechange", check);
+        pc.removeEventListener("icecandidate", onCand);
+        resolve();
+      };
       const check = () => { if (pc.iceGatheringState === "complete") finish(); };
-      const timer = setTimeout(finish, GATHER_MS);
+      const onCand = (e: RTCPeerConnectionIceEvent) => {
+        if (!e.candidate) { finish(); return; }
+        const line = e.candidate.candidate || "";
+        const typ = e.candidate.type || (/\btyp\s+(\S+)/i.exec(line)?.[1]?.toLowerCase() ?? "");
+        if (typ === "relay") schedule(GATHER_QUIET_MS);
+        else if (typ === "srflx") schedule(wantRelay ? GATHER_RELAY_GRACE_MS : GATHER_QUIET_MS);
+      };
+      const hard = setTimeout(finish, GATHER_MS);
       pc.addEventListener("icegatheringstatechange", check);
+      pc.addEventListener("icecandidate", onCand);
     });
   }
 
@@ -991,6 +1061,7 @@ export class Call {
     const pc = this.setup();
     const s = shared ? this.adopt(shared) : await this.media(video);
     this.attach(pc, s);
+    this.openDataChannel(pc);
     preferStudioCodecs(pc);
     await this.setLocal(pc, await pc.createOffer());
     Call.rebalance();
@@ -1003,9 +1074,13 @@ export class Call {
   async answer(offerSdp: string, video = true, shared?: MediaStream): Promise<string> {
     if (!video) this.pref = this.send = "audio";   // as in offer(): their ask, not our diagnosis
     const pc = this.setup();
-    await this.setRemote(pc, JSON.parse(offerSdp) as RTCSessionDescriptionInit);
+    const remoteDesc = JSON.parse(offerSdp) as RTCSessionDescriptionInit;
+    await this.setRemote(pc, remoteDesc);
     const s = shared ? this.adopt(shared) : await this.media(video);
     this.attach(pc, s);
+    if (typeof remoteDesc.sdp === "string" && remoteDesc.sdp.includes("m=application")) {
+      this.openDataChannel(pc);
+    }
     preferStudioCodecs(pc);
     await this.setLocal(pc, await pc.createAnswer());
     Call.rebalance();
@@ -1237,6 +1312,8 @@ export class Call {
     Call.live.delete(this);
     if (this.ownsMedia) this.local?.getTracks().forEach((t) => t.stop());
     this.remote?.getTracks().forEach((t) => t.stop());
+    try { this.dc?.close(); } catch { /* already gone */ }
+    this.dc = null;
     try { this.pc?.close(); } catch { /* already gone */ }
     this.pc = null;
     this.local = null;

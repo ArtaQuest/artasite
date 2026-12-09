@@ -21,9 +21,25 @@
  */
 
 export type LivePhase = "idle" | "connecting" | "streaming" | "stopping" | "error";
-export type LiveStatus = { phase: LivePhase; note: string; kbps: number; seconds: number; sentBytes: number };
+export type LiveStatus = {
+  phase: LivePhase;
+  note: string;
+  kbps: number;
+  seconds: number;
+  sentBytes: number;
+  postproc?: string;
+};
+export type RelayTranscriptMsg = {
+  t: "transcript";
+  text: string;
+  final: boolean;
+  start_s?: number;
+  end_s?: number;
+  wpm?: number;
+  wpm_avg?: number;
+};
 
-const CHUNK_MS = 500;
+const CHUNK_MS = 250;
 /** Browser → relay. High enough that the relay's 10 Mbit/s 1080p30 H.264 for YouTube is not
  *  re-encoding mush, low enough to sit beside the ~6 Mbit/s interview call on a home uplink. */
 const VIDEO_BPS = 8_000_000;
@@ -50,8 +66,12 @@ export class LiveSender {
   private timer = 0;
   private status: LiveStatus = { phase: "idle", note: "", kbps: 0, seconds: 0, sentBytes: 0 };
   private onStatus: (s: LiveStatus) => void;
+  private onTranscript?: (ev: RelayTranscriptMsg) => void;
 
-  constructor(onStatus: (s: LiveStatus) => void) { this.onStatus = onStatus; }
+  constructor(onStatus: (s: LiveStatus) => void, onTranscript?: (ev: RelayTranscriptMsg) => void) {
+    this.onStatus = onStatus;
+    this.onTranscript = onTranscript;
+  }
 
   private set(p: Partial<LiveStatus>) {
     this.status = { ...this.status, ...p };
@@ -83,15 +103,25 @@ export class LiveSender {
       ws.onopen = () => ws.send(JSON.stringify({ t: "hello", ticket, mime }));
       ws.onmessage = (ev) => {
         if (this.ws !== ws || typeof ev.data !== "string") return;
-        let m: { t?: string; message?: string; kbps?: number };
+        let m: { t?: string; message?: string; kbps?: number; postproc?: string; text?: string; final?: boolean; start_s?: number; end_s?: number; wpm?: number; wpm_avg?: number };
         try { m = JSON.parse(ev.data); } catch { return; }
         if (m.t === "ready") {
           window.clearTimeout(giveUp);
           try { this.record(stream, mime); } catch (e) { fail(`Couldn’t start the encoder: ${(e as Error)?.message || "unknown error"}`); return; }
-          this.set({ phase: "streaming", note: "Sending the picture to YouTube…" });
+          this.set({ phase: "streaming", note: "Sending the picture to YouTube…", postproc: m.postproc });
           if (!settled) { settled = true; resolve(); }
         } else if (m.t === "stats") {
-          this.set({ kbps: Math.round(Number(m.kbps) || 0) });
+          this.set({ kbps: Math.round(Number(m.kbps) || 0), ...(m.postproc ? { postproc: m.postproc } : {}) });
+        } else if (m.t === "transcript" && typeof m.text === "string") {
+          this.onTranscript?.({
+            t: "transcript",
+            text: m.text,
+            final: !!m.final,
+            start_s: m.start_s,
+            end_s: m.end_s,
+            wpm: m.wpm,
+            wpm_avg: m.wpm_avg,
+          });
         } else if (m.t === "error") {
           window.clearTimeout(giveUp);
           fail(m.message || "The relay stopped.");

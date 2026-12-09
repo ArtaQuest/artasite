@@ -4,6 +4,7 @@ import {
   type EpisodeSpec, type FrameInput,
 } from "../../lib/episode-frame";
 import { LivePanel } from "./LivePanel";
+import { startFrameClock } from "../../lib/frame-clock";
 import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, type SendState } from "../../lib/episode-upload";
 import { chapterSequence, cursorsAt, firstName } from "../../lib/cast-frame";
 import { CuePulse, revealStep } from "../../lib/cast-brand";
@@ -65,13 +66,14 @@ function download(url: string, name: string) {
   document.body.appendChild(a); a.click(); a.remove();
 }
 
-export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: {
+export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, onLiveState }: {
   spec: EpisodeSpec;
   local: MediaStream | null;
   peers: Feed[];
   me: number;
   meetId: number;
   onRecState: (on: boolean) => void;
+  onLiveState?: (on: boolean, url?: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const videos = useRef<Map<number, HTMLVideoElement>>(new Map());
@@ -202,6 +204,8 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
     if (!c || (!open && !academic)) return;
     const ctx = c.getContext("2d", { alpha: false });
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     let stop = false;
     void warmFonts();
     // The plates' reveals and the card's segment-change pulse: stepped ONCE per painted frame so
@@ -243,9 +247,9 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
       }
       drawEpisodeFrame(ctx, spec, rows, input);
     };
-    const t = window.setInterval(tick, 1000 / FPS);
+    const stopClock = startFrameClock(FPS, tick);
     tick();
-    return () => { stop = true; window.clearInterval(t); };
+    return () => { stop = true; stopClock(); };
   }, [spec, rows, videoFor, open, academic]);
 
   useEffect(() => {
@@ -443,7 +447,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState }: 
           </p>
           {err && <p className="text-[12.5px] text-yang" role="alert">{err}</p>}
           {academic && (spec.request_id || 0) > 0 && (
-            <LivePanel requestId={spec.request_id || 0} liveKey={spec.live_key || ""} canvas={canvas} local={local} peers={peers} onOnAir={setOnAir} />
+            <LivePanel requestId={spec.request_id || 0} liveKey={spec.live_key || ""} canvas={canvas} local={local} peers={peers} onOnAir={setOnAir} onLiveState={onLiveState} />
           )}
           {done && (
             <div className="rounded-card border border-yang/40 bg-yang/[0.06] p-3 text-[13px] text-ink">

@@ -265,6 +265,8 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
 }) {
   const [peers, setPeers] = useState<Record<number, Peer>>({});
   const [recOn, setRecOn] = useState(false);
+  const [liveOn, setLiveOn] = useState(false);
+  const [liveUrl, setLiveUrl] = useState("");
   const [local, setLocal] = useState<MediaStream | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
@@ -349,14 +351,16 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
   const hostId = episode?.host_id || room.owner;
   const isHost = hostId === me;
 
-  /** THE STUDIO PROFILE, before any camera opens. Declared ahead of the media effects so it runs
-   *  first; undone on unmount so the next ordinary call is not asked for 720p. */
+  /** THE STUDIO PROFILE, before any camera opens. Enabled automatically for ArtaCast episodes and
+   *  whenever a recording or live YouTube broadcast is active, then undone on unmount. */
+  const studioWanted = !!episode || recOn || liveOn;
+  const broadcastRef = useRef(studioWanted);
+  useEffect(() => { broadcastRef.current = studioWanted; }, [studioWanted]);
   useEffect(() => {
-    setStudio(!!episode);
-    // Already filming at 360p because the spec arrived after the camera opened: ask again.
-    if (episode) for (const t of media.current?.getVideoTracks() ?? []) void reshapeCapture(t);
+    setStudio(studioWanted);
+    if (studioWanted) for (const t of media.current?.getVideoTracks() ?? []) void reshapeCapture(t);
     return () => setStudio(false);
-  }, [episode]);
+  }, [studioWanted]);
 
   /** The ICE servers, before the first offer. A failed fetch is not a failed call: after a short
    *  wait the STUN defaults are used, which is what every call was built with before relays. */
@@ -364,7 +368,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
     let done = false;
     const go = () => { if (!done) { done = true; setIceReady(true); } };
     roomsIce().then((r) => { setIceServers(r.servers); go(); }).catch(go);
-    const t = window.setTimeout(go, 4000);
+    const t = window.setTimeout(go, 1500);
     return () => { window.clearTimeout(t); };
   }, []);
 
@@ -392,6 +396,8 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
   const hiddenFrom = useRef<CallMode | null>(null);
   useEffect(() => { setRoster((cur) => (cur.join() === room.in_call.join() ? cur : room.in_call)); }, [room.in_call]);
   const others = roster.filter((u) => u !== me);
+  const othersRef = useRef(others);
+  othersRef.current = others;
 
   /**
    * PUBLISH WHAT OUR LINK IS DOING, AND WORK OUT WHO SHOULD CARRY THE SHARED WORK.
@@ -597,6 +603,33 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
   const peersRef = useRef(peers);
   peersRef.current = peers;
 
+  /** Validate a YouTube watch URL announced by the host before rendering a clickable link. */
+  function safeYoutubeUrl(u: unknown): string {
+    if (typeof u !== "string") return "";
+    return /^https:\/\/(www\.youtube\.com\/(watch\?v=|live\/)|youtu\.be\/)[A-Za-z0-9_-]{6,}/.test(u) ? u : "";
+  }
+
+  /** Broadcast a small JSON packet over every open P2P RTCDataChannel (~15ms, zero DB writes). */
+  function broadcastData(pkt: Record<string, unknown>): void {
+    const raw = JSON.stringify(pkt);
+    for (const c of calls.current.values()) c.sendData(raw);
+  }
+
+  /** Handle direct peer-to-peer RTCDataChannel packets (live broadcast state, captions, WPM). */
+  const onPeerDataRef = useRef<(uid: number, raw: string) => void>(() => {});
+  onPeerDataRef.current = (uid: number, raw: string) => {
+    let pkt: Record<string, unknown>;
+    try { pkt = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
+    if (!pkt || typeof pkt.t !== "string") return;
+    if (pkt.t === "live" && uid === hostId) {
+      const on = !!pkt.on;
+      setLiveOn(on);
+      setLiveUrl(on ? safeYoutubeUrl(pkt.url) : "");
+    } else if (pkt.t === "rec" && uid === hostId) {
+      setRecOn(!!pkt.on);
+    }
+  };
+
   /** A connection to one participant, created once. */
   function peerFor(uid: number): Call {
     const have = calls.current.get(uid);
@@ -612,6 +645,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
       onRestart: () => onPathLost(uid),
       onRemote: (stream) => setPeers((cur) => (cur[uid] ? { ...cur, [uid]: { ...cur[uid], stream } } : cur)),
       onLocal: () => {},
+      onData: (raw) => onPeerDataRef.current(uid, raw),
       onLink: (r) => {
         setLinks((cur) => (same(cur[uid], r) ? cur : { ...cur, [uid]: r }));
         // Our own outgoing link, sampled from whichever connection reported. In a mesh these are
@@ -675,7 +709,9 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
       // NEVER REMEMBERED. This is the device economising, not the member choosing — and a reload
       // hides the page on its way out, so persisting the audio rung here meant every member came
       // back from a reload with no camera and "Sound only" under their own name.
+      // During an episode recording or live YouTube broadcast, never drop the camera on tab switch!
       if (document.visibilityState === "hidden") {
+        if (broadcastRef.current) return;
         if (modeRef.current !== "audio") { hiddenFrom.current = modeRef.current; applyMode("audio", false); }
       } else if (hiddenFrom.current) {
         const back = hiddenFrom.current;
@@ -867,10 +903,18 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
   }, [micOn, roomKey]);
 
   // Read the room's signalling — the same rows the thread reads, opened with the same key.
+  // Fires immediately on mount and runs at a fast 600ms cadence while any peer is still handshaking,
+  // relaxing to 1500ms once every peer connection is live.
   useEffect(() => {
     if (!roomKey) return;
+    const rk = roomKey;
     let stop = false;
-    const t = setInterval(async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
+    async function tick() {
+      if (inFlight || stop) return;
+      inFlight = true;
+      timer = undefined;
       try {
         const page = await roomsMessages(room.id, lastSig.current ? { after: lastSig.current } : {});
         if (stop) return;
@@ -879,7 +923,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
           lastSig.current = Math.max(lastSig.current, m.id);
           if (m.sender === me || seen.current.has(m.id)) continue;
           seen.current.add(m.id);
-          const plain = await openRoomMessage(roomKey, m.iv, m.ct, room.id, m.sender);
+          const plain = await openRoomMessage(rk, m.iv, m.ct, room.id, m.sender);
           if (plain === null) continue;
           const p = decodePayload(plain);
           if (p.t === "draw") {
@@ -897,7 +941,14 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
           if (p.t === "hand") { setHands((cur) => ({ ...cur, [m.sender]: p.up })); continue; }
           if (p.t === "mic") { setMics((cur) => ({ ...cur, [m.sender]: p.on })); continue; }
           if (p.t === "timer") { setTimerEnds(p.ends); continue; }
-          if (p.t === "rec") { setRecOn(!!p.on); continue; }
+          if (p.t === "rec") { if (m.sender === hostId) setRecOn(!!p.on); continue; }
+          if (p.t === "live") {
+            if (m.sender === hostId) {
+              setLiveOn(!!p.on);
+              setLiveUrl(p.on ? safeYoutubeUrl(p.url) : "");
+            }
+            continue;
+          }
           if (p.t === "link") { scores.current[m.sender] = { score: p.score, at: Date.now() }; continue; }
           if (p.t === "cheer") {
             // Only a recent reaction is shown: the signalling poll can hand over a minute of rows
@@ -950,16 +1001,29 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
           } else if (p.kind === "answer" && p.sdp) {
             await calls.current.get(m.sender)?.accept(p.sdp).catch(() => undefined);
           } else if (p.kind === "bye") {
-            // The host leaving ends the recording by definition; the banner must not outlive them.
-            if (episode && m.sender === episode.host_id) setRecOn(false);
+            // The host leaving ends any active recording or live broadcast; banners must not outlive them.
+            if (m.sender === hostId) { setRecOn(false); setLiveOn(false); setLiveUrl(""); }
             forget(m.sender);
             if (p.retry) setRetryTick((x) => x + 1);
             else { setSharer((cur) => (cur === m.sender ? 0 : cur)); setHands((cur) => ({ ...cur, [m.sender]: false })); }
           }
         }
       } catch { /* transient */ }
-    }, 1500);
-    return () => { stop = true; clearInterval(t); };
+      inFlight = false;
+      if (!stop && !timer) {
+        const handshaking = othersRef.current.length === 0
+          || othersRef.current.some((u) => peersRef.current[u]?.state !== "live");
+        timer = setTimeout(() => { void tick(); }, handshaking ? 600 : 1500);
+      }
+    }
+    void tick();
+    const onVis = () => { if (!document.hidden && !inFlight) { clearTimeout(timer); timer = undefined; void tick(); } };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
     // peerFor and signal are rebuilt every render. Listing them would tear down and re-subscribe
     // the signalling poll on every state change — which drops offers mid-handshake, and is the one
     // thing this loop must never do.
@@ -1414,8 +1478,20 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
           <button type="button" onClick={() => setErr(null)} className="font-semibold underline underline-offset-2">Dismiss</button>
         </p>
       )}
-      {/* EVERYONE IS TOLD. A recording the guests cannot see is a recording they did not agree to;
-          the host's device says so through the room, and this line stays for as long as it is on. */}
+      {/* EVERYONE IS TOLD. A recording or live stream the guests cannot see is one they did not
+          agree to; the host's device says so through the room, and the banner stays while on air. */}
+      {liveOn && !isHost && (
+        <p className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden />
+          <span>{episode ? "This episode is streaming live on YouTube" : "This meeting is streaming live on YouTube"}</span>
+          {liveUrl && (
+            <a href={liveUrl} target="_blank" rel="noopener noreferrer" data-ay-skip="1"
+              className="ms-auto text-[12px] text-yin-ink underline underline-offset-2">
+              Watch on YouTube ↗
+            </a>
+          )}
+        </p>
+      )}
       {recOn && (episode ? episode.host_id !== me : meeting ? meeting.hostId !== me : false) && (
         <p className="flex items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden /> {episode ? "The host is recording this episode" : "The host is recording this meeting"}
@@ -1427,7 +1503,22 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
       {episode && episode.host_id === me && (
         <EpisodeRecorder spec={episode} local={local} me={me} meetId={episode.meet_id}
           peers={tiles.map((p) => ({ uid: p.uid, stream: p.stream }))}
-          onRecState={(on) => { setRecOn(on); void signal({ v: 2, t: "rec", on }); }} />
+          onRecState={(on) => {
+            setRecOn(on);
+            broadcastData({ t: "rec", on });
+            void signal({ v: 2, t: "rec", on });
+          }}
+          onLiveState={(on, url) => {
+            const safe = on ? safeYoutubeUrl(url) : "";
+            setLiveOn((prev) => {
+              if (prev !== on) {
+                broadcastData({ t: "live", on, url: safe });
+                void signal({ v: 2, t: "live", on, ...(safe ? { url: safe } : {}) });
+              }
+              return on;
+            });
+            setLiveUrl(safe);
+          }} />
       )}
       {/* EVERY MEETING IS RECORDABLE. The host of an ordinary meeting gets the same panel over a
           plain grid; each guest's own camera is kept at full quality beside it, as on the show. */}
@@ -1435,7 +1526,11 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
         <MeetingRecorder meetId={meeting.id} title={meeting.title} local={local} me={me}
           myName={nameOf(me)?.name || "You"}
           peers={tiles.map((p) => ({ uid: p.uid, stream: p.stream, name: nameOf(p.uid)?.name || "Guest" }))}
-          onRecState={(on) => { setRecOn(on); void signal({ v: 2, t: "rec", on }); }} />
+          onRecState={(on) => {
+            setRecOn(on);
+            broadcastData({ t: "rec", on });
+            void signal({ v: 2, t: "rec", on });
+          }} />
       )}
       {!episode && meeting && meeting.hostId !== me && (
         <IsoRecorder local={local} on={recOn} meetId={meeting.id} me={me} spec={null} who={nameOf(me)?.name || "guest"} />

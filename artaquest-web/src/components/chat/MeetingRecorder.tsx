@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FRAME_H, FRAME_W, clockLabel, drawMeetingFrame, meetingRecordingName, type Tile } from "../../lib/meeting-frame";
+import { startFrameClock } from "../../lib/frame-clock";
 import { pickRecordingType, warmFonts } from "../../lib/episode-frame";
 import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, type SendState } from "../../lib/episode-upload";
 import { meetRecorded } from "../../lib/api";
@@ -104,6 +105,8 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
     if (!c || !open) return;
     const ctx = c.getContext("2d", { alpha: false });
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     let stop = false;
     void warmFonts();
     const tick = () => {
@@ -111,9 +114,9 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
       const tiles: Tile[] = roster.map((f) => ({ uid: f.uid, name: f.name, video: videoFor(f.uid, f.stream) }));
       drawMeetingFrame(ctx, tiles, { title, seconds: state.current.seconds, names: state.current.names });
     };
-    const t = window.setInterval(tick, 1000 / FPS);
+    const stopClock = startFrameClock(FPS, tick);
     tick();
-    return () => { stop = true; window.clearInterval(t); };
+    return () => { stop = true; stopClock(); };
   }, [roster, videoFor, open, title]);
 
   useEffect(() => {
@@ -147,7 +150,8 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
     const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
       || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return null;
-    const ctx = new AC();
+    let ctx: AudioContext;
+    try { ctx = new AC({ sampleRate: 48000, latencyHint: "interactive" }); } catch { ctx = new AC(); }
     audioCtx.current = ctx;
     audioDest.current = ctx.createMediaStreamDestination();
     mixed.current = new Set();

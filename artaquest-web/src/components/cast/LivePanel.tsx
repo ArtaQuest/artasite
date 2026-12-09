@@ -31,7 +31,7 @@ function clock(s: number) {
   return (h ? `${h}:` : "") + `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`;
 }
 
-export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir }: {
+export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, onLiveState }: {
   requestId: number;
   liveKey: string;
   /** The episode recorder's canvas — the composed picture. */
@@ -40,6 +40,8 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir }:
   peers: Feed[];
   /** The question on air now ('' for none) and who asked it (the Q&A's display name) — drawn on the stream by the recorder. */
   onOnAir: (text: string, askedBy?: string) => void;
+  /** Announces live broadcast state to everyone in the room. */
+  onLiveState?: (on: boolean, url?: string) => void;
 }) {
   const [host, setHost] = useState<CastLiveHost | null>(null);
   const [err, setErr] = useState("");
@@ -58,6 +60,12 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir }:
 
   // The YouTube state: every 2s while going live, every 10s otherwise.
   const st = host?.live.state || "";
+  const watchUrl = host?.live.watch_url || "";
+  const sendingNow = send.phase === "streaming";
+  useEffect(() => {
+    const active = st === "live" || sendingNow;
+    onLiveState?.(active, active ? watchUrl : "");
+  }, [st, sendingNow, watchUrl, onLiveState]);
   useEffect(() => {
     let stop = false;
     let t = 0;

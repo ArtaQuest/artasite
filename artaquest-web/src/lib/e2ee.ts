@@ -497,7 +497,9 @@ export type ChatPayload =
   /** The host of an ArtaCast recording has started (or stopped) recording the episode on THEIR
    *  device. Everybody in the room is told, on screen, for as long as it is on. Sealed like every
    *  other payload: the server never learns that a recording exists. */
-  | { v: 2; t: "rec"; on: boolean };
+  | { v: 2; t: "rec"; on: boolean }
+  /** The host has started (or stopped) streaming this episode or meeting live on YouTube. */
+  | { v: 2; t: "live"; on: boolean; url?: string };
 
 export function encodePayload(p: ChatPayload): string {
   return JSON.stringify(p);
