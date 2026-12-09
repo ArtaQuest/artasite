@@ -982,19 +982,48 @@ final class Rest {
 	}
 
 	/**
-	 * Simple per-user/per-IP fixed-window rate limit on a key. Returns true if the
-	 * caller is over the limit (the handler should bail). Backed by transients.
+	 * Per-user/per-IP fixed-window rate limit. Returns true if the caller is over
+	 * the limit (the handler should bail).
+	 *
+	 * The counter is atomic: wp_cache_incr where an object cache is present, otherwise
+	 * the same option-row lock Economy uses for money, so a burst cannot all read the
+	 * same count and all write count+1. The window is armed only when the counter is
+	 * created — an allowed call must not push the expiry back, or "30 per hour" never
+	 * expires while traffic continues.
 	 */
 	public static function throttle( $bucket, $limit = 30, $window = 60 ) {
-		$id = self::uid() ?: ( $_SERVER['REMOTE_ADDR'] ?? '0' );
-		// A TRUE fixed window: the window index is part of the key. The old key was re-set with a
-		// fresh TTL on every hit, so under steady traffic (one busy NAT, a classroom) it never expired
-		// and behaved as "N requests, ever, until the caller goes quiet for a whole window".
-		$w  = max( 1, (int) $window );
-		$k  = 'aq_rl_' . md5( $bucket . '|' . $id . '|' . (int) floor( time() / $w ) );
-		$n  = (int) get_transient( $k );
-		if ( $n >= $limit ) { return true; }
-		set_transient( $k, $n + 1, $w );
-		return false;
+		$id    = self::uid() ?: ( $_SERVER['REMOTE_ADDR'] ?? '0' );
+		$w     = max( 1, (int) $window );
+		$k     = 'aq_rl_' . md5( $bucket . '|' . $id . '|' . (int) floor( time() / $w ) );
+		$limit = (int) $limit;
+		if ( wp_using_ext_object_cache() ) {
+			$added = wp_cache_add( $k, 0, 'aq_rl', $w );
+			$n     = wp_cache_incr( $k, 1, 'aq_rl' );
+			if ( false !== $n ) { return (int) $n > $limit; }
+			if ( $added ) {
+				wp_cache_set( $k, 1, 'aq_rl', $w );
+				return 1 > $limit;
+			}
+		}
+		$lock = 'rl_' . $k;
+		$got  = false;
+		for ( $i = 0; $i < 8 && ! $got; $i++ ) {
+			$got = Economy::acquire_lock( $lock, 10 );
+			if ( ! $got ) { usleep( 25000 ); }
+		}
+		if ( ! $got ) { return true; }
+		try {
+			$n = get_transient( $k );
+			if ( false === $n ) {
+				set_transient( $k, 1, $w );
+				return 1 > $limit;
+			}
+			$n = (int) $n;
+			if ( $n >= $limit ) { return true; }
+			update_option( '_transient_' . $k, $n + 1, false );
+			return false;
+		} finally {
+			Economy::release_lock( $lock );
+		}
 	}
 }
