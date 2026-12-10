@@ -23,7 +23,7 @@ const payload = { u: "rtmps://a.rtmps.youtube.com/live2/abcd-efgh", r: 7, e: 200
 const t = sealTicket(payload, SECRET);
 ok(JSON.stringify(openTicket(t, SECRET)) === JSON.stringify(payload), "a sealed ticket opens");
 ok(openTicket(t, SECRET + "x") === null, "the wrong secret is refused");
-ok(openTicket(t.slice(0, -2) + (t.endsWith("A") ? "B" : "A") + t.slice(-1), SECRET) === null, "a tampered ticket is refused");
+ok(openTicket(t.slice(0, -4) + (t.at(-4) === "A" ? "B" : "A") + t.slice(-3), SECRET) === null, "a tampered ticket is refused");
 ok(openTicket("junk", SECRET) === null, "junk is refused");
 
 // Sealed by the real PHP code (CastLive::seal), opened here — the two sides agree on the format.
