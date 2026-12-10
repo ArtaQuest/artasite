@@ -15,6 +15,7 @@ THUMB_URL  = "{{THUMB_URL}}"
 ISO_JSON   = "{{ISO_JSON}}"   # the guests' isolated camera tracks: [{"name","url"}], copied untouched for the editor
 OUT_BASE   = "{{OUT_BASE}}"
 REQUEST_ID = "{{REQUEST_ID}}"
+YT_UPLOAD_URL = "{{YT_UPLOAD_URL}}"
 
 WORK = "/kaggle/working"
 TMP  = "/kaggle/tmp/artacast"
@@ -367,10 +368,64 @@ if THUMB_URL.startswith("http"):
     except Exception as e:
         step("thumbnail", False, error=str(e)[:200])
 
+# ── 7. direct resumable upload of the finished master to YouTube (single-video session URI) ──────
+if YT_UPLOAD_URL.startswith("https://www.googleapis.com/upload/youtube/v3/videos") and has_video and out_path and os.path.isfile(out_path):
+    try:
+        import urllib.request, urllib.error
+        total_b = os.path.getsize(out_path)
+        mime_t = "video/webm" if out_path.lower().endswith(".webm") else "video/mp4"
+        chunk_b = 16 * 1024 * 1024
+        off_b = 0
+        yt_vid = ""
+        with open(out_path, "rb") as vf:
+            while off_b < total_b:
+                vf.seek(off_b)
+                data_b = vf.read(min(chunk_b, total_b - off_b))
+                end_b = off_b + len(data_b) - 1
+                for attempt in range(4):
+                    req = urllib.request.Request(
+                        YT_UPLOAD_URL,
+                        data=data_b,
+                        method="PUT",
+                        headers={
+                            "Content-Type": mime_t,
+                            "Content-Length": str(len(data_b)),
+                            "Content-Range": f"bytes {off_b}-{end_b}/{total_b}",
+                        },
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=180) as resp:
+                            body_j = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+                            yt_vid = str(body_j.get("id") or "")
+                            off_b = total_b
+                            break
+                    except urllib.error.HTTPError as he:
+                        if he.code == 308:
+                            rng = he.headers.get("Range") or ""
+                            m_rng = re.search(r"bytes=0-(\d+)", rng)
+                            off_b = (int(m_rng.group(1)) + 1) if m_rng else (end_b + 1)
+                            break
+                        if attempt < 3 and he.code >= 500:
+                            time.sleep(3 * (attempt + 1))
+                            continue
+                        raise
+                    except Exception:
+                        if attempt < 3:
+                            time.sleep(3 * (attempt + 1))
+                            continue
+                        raise
+        if yt_vid:
+            report["yt_video_id"] = yt_vid
+            step("youtube-upload", True, video_id=yt_vid, bytes=total_b)
+        else:
+            step("youtube-upload", False, error="upload completed without video id")
+    except Exception as e:
+        step("youtube-upload", False, error=str(e)[:300])
+
 for stray in ("checkpoints", "outputs", "__pycache__"):
     shutil.rmtree(os.path.join(WORK, stray), ignore_errors=True)
 report["outputs"] = sorted(os.path.basename(p) for p in glob.glob(os.path.join(WORK, "*")) if os.path.isfile(p))
 report["seconds"] = round(time.time() - T0, 1)
 json.dump(report, open(os.path.join(WORK, OUT_BASE + "-report.json"), "w"), indent=1)
 shutil.rmtree(TMP, ignore_errors=True)
-print("ARTACAST_DONE " + json.dumps({"model": model, "lufs_before": report["lufs_before"], "lufs_after": report["lufs_after"], "lufs_final": report.get("lufs_final"), "tp_final": report.get("tp_final"), "outputs": report["outputs"]}), flush=True)
+print("ARTACAST_DONE " + json.dumps({"model": model, "lufs_before": report["lufs_before"], "lufs_after": report["lufs_after"], "lufs_final": report.get("lufs_final"), "tp_final": report.get("tp_final"), "yt_video_id": report.get("yt_video_id", ""), "outputs": report["outputs"]}), flush=True)

@@ -307,6 +307,16 @@ final class CastRelay {
 		return [ $ok, $streams, 'HTTP 200 · streams ' . $streams . ' · max ' . (int) ( $j['max'] ?? -1 ) ];
 	}
 
+	/** Whether the relay currently reports at least one active browser → YouTube stream on /healthz. */
+	public static function has_active_stream() {
+		$s = self::state();
+		if ( self::managed() && ! in_array( (string) ( $s['power'] ?? 'unknown' ), [ 'running', 'unknown' ], true ) ) {
+			return false;
+		}
+		[ , $streams ] = self::healthz();
+		return $streams > 0;
+	}
+
 	/** Every check, in order. [ 'state' => pass|fail, 'checks' => [ [ name, ok, detail ], … ] ]. */
 	public static function run_checks() {
 		$now    = self::now();
@@ -588,8 +598,16 @@ final class CastRelay {
 		return $d < 90 ? 'just now' : ( $d < 5400 ? round( $d / 60 ) . ' min ago' : round( $d / 3600 ) . ' h ago' );
 	}
 
-	/** POST /aq/v1/artacast/relay/tick — the outside ticker (an Azure Logic App, every 5 minutes). */
+	/** POST /aq/v1/artacast/relay/tick — the outside ticker (an Azure Logic App, every 5 minutes).
+	 *  Also ticks CastLive (broadcast create retries, move/cancel sync, idle auto-end) and Cast::pipeline_tick
+	 *  (Kaggle finishing + automatic YouTube final upload) so none of ArtaCast depends on visitor WP-Cron. */
 	public static function rest_tick( $req ) {
+		if ( class_exists( '\\AQ\\CastLive' ) && method_exists( '\\AQ\\CastLive', 'tick' ) ) {
+			try { CastLive::tick(); } catch ( \Throwable $e ) {}
+		}
+		if ( class_exists( '\\AQ\\Cast' ) && method_exists( '\\AQ\\Cast', 'pipeline_tick' ) ) {
+			try { Cast::pipeline_tick(); } catch ( \Throwable $e ) {}
+		}
 		$act = self::tick( false );
 		return [ 'ok' => true, 'did' => $act ];
 	}

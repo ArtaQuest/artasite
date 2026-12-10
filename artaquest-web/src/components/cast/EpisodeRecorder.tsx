@@ -315,7 +315,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
     // A file in the browser's own store, no prompt. Null means memory — the panel already said so.
     writable.current = await openRecording(name);
     // Which meeting this file belongs to, beside it — so the show page can send it later without asking.
-    if (writable.current) void writeSidecar(name, { meet_id: meetId, request_id: 0, spec, at: Date.now() });
+    if (writable.current) void writeSidecar(name, { meet_id: meetId, request_id: spec.request_id || 0, spec, at: Date.now() });
     await warmFonts();
     const stream = c.captureStream(FPS);
     const audio = mixAudio();
@@ -468,7 +468,19 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
           </p>
           {err && <p className="text-[12.5px] text-yang" role="alert">{err}</p>}
           {academic && (spec.request_id || 0) > 0 && (
-            <LivePanel requestId={spec.request_id || 0} liveKey={spec.live_key || ""} canvas={canvas} local={local} peers={peers} onOnAir={setOnAir} onLiveState={onLiveState} makeThumb={makeThumb} />
+            <LivePanel
+              requestId={spec.request_id || 0}
+              liveKey={spec.live_key || ""}
+              canvas={canvas}
+              local={local}
+              peers={peers}
+              onOnAir={setOnAir}
+              onLiveState={onLiveState}
+              makeThumb={makeThumb}
+              isRecording={rec}
+              onStartMaster={() => start()}
+              onStopMaster={stop}
+            />
           )}
           {done && (
             <div className="rounded-card border border-yang/40 bg-yang/[0.06] p-3 text-[13px] text-ink">

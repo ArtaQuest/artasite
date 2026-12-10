@@ -97,6 +97,8 @@ namespace AQ {
 		public static function card( $uid ) { return [ 'id' => (int) $uid, 'name' => 'Member ' . (int) $uid, 'slug' => '', 'avatar' => '' ]; }
 		public static function by_live_key( $k ) { return Data::one( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . " WHERE live_key = %s AND status <> 'cancelled'", [ (string) $k ] ); }
 		public static function ensure_live_key( $r ) { if ( '' === (string) $r['live_key'] ) { Data::update( 'aq_cast_requests', [ 'live_key' => 'k' . (int) $r['id'] . 'abcdefgh' ], [ 'id' => (int) $r['id'] ] ); } return 'k' . (int) $r['id'] . 'abcdefgh'; }
+		public static $kaggle = [ 200, [], '' ];
+		public static function kaggle_files_of( $r ) { return self::$kaggle; }
 		public static function can_moderate( $r, $uid ) { return $uid > 0 && ( $GLOBALS['T_ADMIN'] || (int) $r['host_id'] === (int) $uid ); }
 	}
 }
@@ -168,7 +170,9 @@ namespace {
 		format TEXT DEFAULT 'academic', a_name TEXT DEFAULT '', a_photo TEXT DEFAULT '', story TEXT DEFAULT '', g_university TEXT DEFAULT '', g_department TEXT DEFAULT '', g_honor TEXT DEFAULT '',
 		g_level TEXT DEFAULT '', g_topic TEXT DEFAULT '', meet_id INTEGER DEFAULT 0, start_ts INTEGER DEFAULT 0, confirmed_at INTEGER DEFAULT 0, live_key TEXT DEFAULT '',
 		yt_broadcast TEXT DEFAULT '', yt_stream TEXT DEFAULT '', yt_state TEXT DEFAULT '', yt_note TEXT DEFAULT '', yt_start INTEGER DEFAULT 0, yt_tries INTEGER DEFAULT 0,
-		yt_at INTEGER DEFAULT 0, live_at INTEGER DEFAULT 0, live_end INTEGER DEFAULT 0, onair_q INTEGER DEFAULT 0, yt_privacy TEXT DEFAULT '', wpm_avg INTEGER DEFAULT 0, transcript TEXT DEFAULT '')" );
+		yt_at INTEGER DEFAULT 0, live_at INTEGER DEFAULT 0, live_end INTEGER DEFAULT 0, onair_q INTEGER DEFAULT 0, yt_privacy TEXT DEFAULT '',
+		yt_final TEXT DEFAULT '', yt_final_state TEXT DEFAULT '', yt_final_note TEXT DEFAULT '', pipe_state TEXT DEFAULT '', pipe_kernel TEXT DEFAULT '', thumb_url TEXT DEFAULT '',
+		wpm_avg INTEGER DEFAULT 0, transcript TEXT DEFAULT '', transcript_vtt TEXT DEFAULT '', updated INTEGER DEFAULT 0)" );
 	$pdo->exec( 'CREATE TABLE wp_aq_cast_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER, user_id INTEGER, name TEXT, body TEXT, hidden INTEGER DEFAULT 0, created INTEGER)' );
 	$pdo->exec( "CREATE TABLE wp_aq_cast_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER, user_id INTEGER, name TEXT, body TEXT, votes INTEGER DEFAULT 0, state TEXT DEFAULT 'open', created INTEGER, updated INTEGER)" );
 	$pdo->exec( 'CREATE TABLE wp_aq_cast_votes (question_id INTEGER, user_id INTEGER, created INTEGER, PRIMARY KEY (question_id, user_id))' );
@@ -181,7 +185,8 @@ namespace {
 		$calls[] = "$method $path";
 		$a = $yt[ "$method $path" ] ?? [ 200, [] ];
 		if ( is_callable( $a ) ) { $a = $a( $url, $args ); }
-		return [ $a[0], json_encode( $a[1] ) ];
+		$raw = is_string( $a[1] ?? null ) ? $a[1] : json_encode( $a[1] ?? [] );
+		return isset( $a[2] ) ? [ $a[0], $raw, $a[2] ] : [ $a[0], $raw ];
 	};
 	$count = function ( $what ) use ( &$calls ) { return count( array_filter( $calls, fn( $c ) => $c === $what ) ); }; // by reference: an arrow fn would freeze $calls
 	$now = time();
@@ -345,6 +350,59 @@ namespace {
 	t_ok( ( CastQA::chat( [ 'key' => $key, 'body' => 'late' ] )['error'] ?? '' ) === 'closed', 'the room closes a day after the episode' );
 	$pdo->exec( 'UPDATE wp_aq_cast_requests SET confirmed_at = 0 WHERE id = 1' );
 	t_ok( ! CastQA::writable( $row(), null, $now )[0], 'an unconfirmed episode takes no questions' );
+
+	// ── Auto-shutdown on meeting end + 30-min idle & YouTube final master upload ──────────────
+	CastLive::reset_token();
+	$yt['POST token'] = [ 200, [ 'access_token' => 'AT2', 'expires_in' => 3600 ] ];
+	$yt['POST liveBroadcasts/transition'] = [ 200, [ 'id' => 'BID1' ] ];
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET confirmed_at = $now, yt_state = 'live' WHERE id = 1" );
+	CastLive::on_meeting_ended( 1 );
+	t_ok( $row()['yt_state'] === 'complete', 'closing the meeting (Meetings::end) immediately completes any active YouTube broadcast' );
+
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET yt_state = 'live' WHERE id = 1" );
+	$pdo->exec( "UPDATE wp_aq_meets SET status = 'scheduled', start_ts = " . ( $now - 5400 ) . ', end_ts = ' . ( $now - 1860 ) . ' WHERE id = 1' );
+	t_ok( CastLive::reconcile( $row(), $now ) === 'closed' && $row()['yt_state'] === 'complete', '30+ minutes past booked end with no active relay stream completes the broadcast so the VM can deallocate' );
+
+	$synthVtt = CastLive::vtt_from_transcript( "[00:02] Host: Welcome to ArtaCast.\n[00:08] Ayşe: Thank you for having me!" );
+	t_ok( str_starts_with( $synthVtt, 'WEBVTT' ) && strpos( $synthVtt, '00:00:02.000 --> 00:00:08.000' ) !== false && strpos( $synthVtt, '<v Host>Welcome to ArtaCast.' ) !== false, 'plain transcript lines convert cleanly into timestamped WebVTT cues' );
+
+	// Resumable YouTube final master upload (two slices: 308 -> 200 + automatic thumbnail + WebVTT captions).
+	$fakeMp4   = str_repeat( 'M', CastLive::FINAL_CHUNK + 2048 );
+	$fakeThumb = str_repeat( 'T', 256 );
+	$yt['POST videos'] = fn( $url, $args ) => [ 200, [], [ 'Location' => 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=UP123' ] ];
+	$yt['GET https://kaggle.test/ep1.mp4'] = function ( $url, $args ) use ( $fakeMp4 ) {
+		$rng = $args['headers']['Range'] ?? '';
+		if ( preg_match( '/bytes=(\d+)-(\d+)/', $rng, $m ) ) {
+			$s = (int) $m[1]; $e = min( strlen( $fakeMp4 ) - 1, (int) $m[2] );
+			return [ 206, substr( $fakeMp4, $s, $e - $s + 1 ), [ 'Content-Range' => "bytes {$s}-{$e}/" . strlen( $fakeMp4 ) ] ];
+		}
+		return [ 200, $fakeMp4, [ 'Content-Length' => (string) strlen( $fakeMp4 ) ] ];
+	};
+	$yt['GET https://kaggle.test/ep1-thumbnail.png'] = [ 200, $fakeThumb, [ 'Content-Type' => 'image/png' ] ];
+	$putRanges = [];
+	$yt['PUT videos'] = function ( $url, $args ) use ( &$putRanges, $fakeMp4 ) {
+		$cr = $args['headers']['Content-Range'] ?? '';
+		$putRanges[] = $cr;
+		if ( preg_match( '/bytes (\d+)-(\d+)\/(\d+)/', $cr, $m ) && (int) $m[2] + 1 < (int) $m[3] ) {
+			return [ 308, '', [ 'Range' => 'bytes=0-' . $m[2] ] ];
+		}
+		return [ 200, [ 'id' => 'FINAL_VID_1' ] ];
+	};
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET pipe_state = 'done', pipe_kernel = 'artacast-episode-1', transcript_vtt = '', transcript = '[00:02] Host: Clean -14 LUFS master.' WHERE id = 1" );
+	\AQ\Cast::$kaggle = [ 200, [
+		[ 'name' => 'ISO-guest.webm', 'url' => 'https://kaggle.test/iso.webm' ],
+		[ 'name' => 'ArtaCast-Ayse-2026-12-10.mp4', 'url' => 'https://kaggle.test/ep1.mp4' ],
+		[ 'name' => 'ArtaCast-Ayse-2026-12-10-thumbnail.png', 'url' => 'https://kaggle.test/ep1-thumbnail.png' ],
+	], '' ];
+	Rest::$uid = $HOST;
+	$thumbsBefore = $count( 'POST thumbnails/set' );
+	$capsBefore   = $count( 'POST captions' );
+	$p1 = CastLive::final_youtube( [ 'id' => 1, 'privacy' => 'unlisted' ] );
+	t_ok( ( $p1['state'] ?? '' ) === 'uploading' && count( $putRanges ) === 1 && $row()['yt_final_state'] === 'uploading', 'first final_youtube slice starts resumable upload and advances 8 MB (HTTP 308)' );
+	$p2 = CastLive::final_youtube( [ 'id' => 1 ] );
+	t_ok( ( $p2['state'] ?? '' ) === 'uploaded' && ( $p2['video_id'] ?? '' ) === 'FINAL_VID_1' && count( $putRanges ) === 2, 'second final_youtube slice finishes upload and records FINAL_VID_1' );
+	t_ok( $row()['yt_final'] === 'FINAL_VID_1' && $row()['yt_final_state'] === 'uploaded' && ( $p2['live']['final_url'] ?? '' ) === 'https://www.youtube.com/watch?v=FINAL_VID_1', 'final YouTube watch URL and uploaded state are persisted on the episode' );
+	t_ok( $count( 'POST thumbnails/set' ) === $thumbsBefore + 1 && $count( 'POST captions' ) === $capsBefore + 1, 'final YouTube upload automatically sets the Orbit v2 thumbnail and attaches WebVTT captions' );
 
 	echo "\n" . ( $fails ? "✗ $fails FAILED" : '✓ ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
 	exit( $fails ? 1 : 0 );

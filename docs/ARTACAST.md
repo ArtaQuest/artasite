@@ -33,8 +33,10 @@ asks the questions.
    pushes 1080p30 10 Mbit/s CBR H.264 + 320 kbit/s AAC over RTMPS to YouTube. Every call also displays
    a realtime **150 WPM car speedometer** (`WpmSpeedometer.tsx`) and live speaker-attributed
    auto-transcript (`TranscriptPanel.tsx`) over a zero-DB P2P WebRTC `RTCDataChannel`; **End live**
-   completes the broadcast, persists `wpm_avg` + `transcript`, and attaches WebVTT captions to the
-   YouTube recording.
+   completes the broadcast, stops & saves the paired 12 Mbit/s local master recording, persists
+   `wpm_avg` + `transcript` (+ WebVTT), and attaches WebVTT captions to the YouTube recording. Closing
+   the meeting (`Meetings::end`) or going 30 minutes past the booked end with 0 active relay streams
+   also auto-completes the broadcast so `CastRelay` deallocates the Azure VM on schedule.
 6. **The audience room** — `/artacast/live/<key>/` (pages/ArtaCastLive.tsx → `CastQA`), linked
    from the YouTube description and the show page. Anyone reads; members chat, ask (≤280 chars,
    ≤3 open each, no duplicates) and upvote (one vote per member per question — the primary key of
@@ -42,6 +44,15 @@ asks the questions.
    ranking live in the meeting room and can **Ask now** (on air: highlighted for the audience and
    drawn on the stream), mark **Answered**, or **Hide** (chat lines too). The room accepts writing
    from confirmation until a day after the episode.
+7. **YouTube final master upload** — when the local 12 Mbit/s master is sent to Kaggle
+   (`Cast::finish` → `data/artacast-finish.py`), WordPress mints a single-video YouTube Resumable Upload
+   Session URI (`CastLive::init_resumable_upload`, carrying no OAuth credentials). After `MossFormer2`
+   speech enhancement and two-pass `−14 LUFS / −1 dBTP` loudness mastering, Kaggle uploads the finished
+   master directly to YouTube (`videos.insert`), and WordPress (`CastLive::finalize_uploaded_video`,
+   driven every 5 minutes by the Azure Logic App ticker as well as WP-Cron) attaches the 1280×720
+   Orbit v2 thumbnail and WebVTT captions (`yt_final`). An on-demand resumable chunk pump
+   (`POST artacast/final/youtube` / **Upload final to YouTube** on `/artacast/`) covers retries or
+   earlier finished episodes.
 
 ## The look (Orbit v2 + the orbit mark)
 
@@ -110,12 +121,13 @@ four-point star in the gap.
   on the *encoded* file (AAC/Opus overshoot) and, if over −1 dBTP, the gain is trimmed and the audio
   re-muxed once; the video is copied, never re-encoded. The report carries `lufs_final` / `tp_final`.
 
-## Tables (Schema 1.91.2)
+## Tables (Schema 1.91.3)
 
 - `aq_cast_requests` — columns `format`, `g_university`, `g_department`, `g_honor`, `g_level`,
   `g_topic`, `live_key`, `yt_broadcast`, `yt_stream`, `yt_state`, `yt_note`, `yt_start`, `yt_tries`,
-  `yt_at`, `yt_privacy`, `live_at`, `live_end`, `onair_q`, `wpm_avg`, `transcript`. Rows with
-  `format = ''` are the earlier couples format and keep working; `transcript` is masked at `/data/`.
+  `yt_at`, `yt_privacy`, `yt_final`, `yt_final_state`, `yt_final_note`, `live_at`, `live_end`,
+  `onair_q`, `wpm_avg`, `transcript`, `transcript_vtt`. Rows with `format = ''` are the earlier
+  couples format and keep working; `transcript` and `transcript_vtt` are masked at `/data/`.
 - `aq_meet_records` — carries `wpm_avg` and `transcript` (masked at `/data/`) for standalone
   ArtaMeet call recordings as well.
 - `aq_cast_chat`, `aq_cast_questions`, `aq_cast_votes` — the audience room. All four ArtaCast tables

@@ -846,6 +846,9 @@ final class Meetings {
 		}
 		if ( (int) $m['start_ts'] > $now ) { return Rest::err( 'not_started', 'This meeting hasn’t started — cancel it instead.', 400 ); }
 		Data::update( 'aq_meets', [ 'end_ts' => $now, 'seq' => (int) $m['seq'] + 1, 'updated' => $now ], [ 'id' => $mid ] );
+		if ( class_exists( '\\AQ\\CastLive' ) && method_exists( '\\AQ\\CastLive', 'on_meeting_ended' ) ) {
+			try { CastLive::on_meeting_ended( $mid ); } catch ( \Throwable $e ) {}
+		}
 		// The room goes now, not on the next tick: whoever is still in it is told by their own call
 		// surface, and nothing of the conversation is kept.
 		delete_transient( 'aq_meet_tick' );

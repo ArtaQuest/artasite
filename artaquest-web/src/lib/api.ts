@@ -3128,6 +3128,7 @@ export type CastGuest = { university: string; department: string; honor: CastHon
 export type CastLive = {
   key: string; audience: string; state: string; note: string;
   video_id: string; watch_url: string; channel: string; live_at: number; live_end: number;
+  final_id?: string; final_url?: string; final_studio_url?: string; final_state?: string; final_note?: string;
   privacy?: "public" | "unlisted" | "private";
   wpm_avg?: number;
   has_transcript?: boolean;
@@ -3288,6 +3289,21 @@ export function castFinish(meet: number, media_id: number, thumb = "") {
 /** Fresh, signed download links for a finished episode — minted on each call, never stored. */
 export function castFinal(id: number) {
   return get<{ ok: boolean; files: { name: string; url: string }[]; summary: string; kernel: string }>("/artacast/final", { id });
+}
+export type CastFinalYoutubeProgress = {
+  ok: boolean;
+  state: "uploading" | "uploaded";
+  offset?: number;
+  total?: number;
+  frac: number;
+  video_id?: string;
+  watch_url?: string;
+  note?: string;
+  live: CastLive;
+};
+/** Upload (or advance by one 8 MB resumable slice) the finished Kaggle master onto YouTube + set thumbnail & captions. */
+export function castFinalYoutube(id: number, opts?: { privacy?: "public" | "unlisted" | "private"; reset?: 0 | 1 }) {
+  return post<CastFinalYoutubeProgress>("/artacast/final/youtube", { id, ...(opts || {}) });
 }
 /** Offer to host episodes (or stop). A volunteer's calendar opens to couples like the primary host's. */
 export function castVolunteer(on: boolean, tz: string) {

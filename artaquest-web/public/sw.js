@@ -407,9 +407,12 @@
 // 150 WPM car speedometer gauge, realtime speaker-attributed auto-transcript, and WebVTT caption upload
 // all shipped as chunk-only builds while sw.js stayed at v71 — bump so every SW-cached device purges
 // pre-ArtaCast shell/asset caches and auto-reloads onto the finalized production build.
-const VERSION = "aq-sw-v72";
-const SHELL = "aq-shell-v44";   // last good app-shell HTML (any route boots the SPA offline)
-const ASSETS = "aq-assets-v44"; // hashed JS/CSS from the theme's app/ build dir
+// v73: ArtaCast end-to-end pipeline completion — paired 12 Mbit/s master recording on Go live / End live,
+// automatic & 1-click YouTube final master upload (resumable videos.insert + Orbit v2 thumbnail + WebVTT captions),
+// and auto-shutdown safeguards; bump so SW-cached devices reload onto 1.25.60 / 1.8.246.
+const VERSION = "aq-sw-v73";
+const SHELL = "aq-shell-v45";   // last good app-shell HTML (any route boots the SPA offline)
+const ASSETS = "aq-assets-v45"; // hashed JS/CSS from the theme's app/ build dir
 const IMG = "aq-img-v4";
 // Oldest-first cap on the image cache. Cache Storage keys() returns insertion order, so dropping
 // from the front is a true FIFO — good enough, and far better than unbounded.

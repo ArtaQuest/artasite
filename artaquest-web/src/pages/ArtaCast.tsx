@@ -2,7 +2,7 @@ import { MILESTONES } from "../lib/cast-frame";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RailPortal } from "../components/RightRail";
 import {
-  ApiError, bookSlots, castAccept, castConfirm, castFinal, castFinish, castHostOpen, castInbox, castInvite, castPage, castPhoto, castSave,
+  ApiError, bookSlots, castAccept, castConfirm, castFinal, castFinalYoutube, castFinish, castHostOpen, castInbox, castInvite, castPage, castPhoto, castSave,
   castSchedule, castVolunteer, castWithdraw,
   type BookRule, type CastLive, type CastPage, type CastRequest, type CastSide, type CastRow,
 } from "../lib/api";
@@ -363,13 +363,37 @@ function PipelineLine({ r }: { r: CastRequest }) {
   const p = r.pipeline;
   const [links, setLinks] = useState<{ name: string; url: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ytBusy, setYtBusy] = useState(false);
+  const [ytPct, setYtPct] = useState<number | null>(null);
+  const [ytLive, setYtLive] = useState<CastLive | null>(r.live || null);
+  const [ytPriv, setYtPriv] = useState<"public" | "unlisted" | "private">(r.live?.privacy || "public");
   const [err, setErr] = useState("");
   if (!p || !p.state) return null;
+  const liveInfo = ytLive || r.live || null;
+  const finalUrl = liveInfo?.final_url || "";
+  const finalStudioUrl = liveInfo?.final_studio_url || "";
+  const finalState = liveInfo?.final_state || "";
+  const finalNote = liveInfo?.final_note || "";
   async function fetchLinks() {
     setBusy(true); setErr("");
     try { const f = await castFinal(r.id); setLinks(f.files); }
     catch (e) { setErr(errText(e, "Kaggle did not answer — try again in a moment.")); }
     finally { setBusy(false); }
+  }
+  async function uploadToYoutube(reset = false) {
+    setYtBusy(true); setErr(""); setYtPct(0);
+    try {
+      for (let guard = 0; guard < 1024; guard++) {
+        const res = await castFinalYoutube(r.id, { privacy: ytPriv, ...(reset && guard === 0 ? { reset: 1 } : {}) });
+        setYtLive(res.live);
+        setYtPct(Math.round((res.frac || 0) * 100));
+        if (res.state === "uploaded" || res.live?.final_url) break;
+      }
+    } catch (e) {
+      setErr(errText(e, "Could not upload the final episode to YouTube."));
+    } finally {
+      setYtBusy(false);
+    }
   }
   async function retry() {
     if (!r.meet) return;
@@ -380,7 +404,11 @@ function PipelineLine({ r }: { r: CastRequest }) {
   const label = (n: string) => /-report\.json$/.test(n) ? "Report" : /thumbnail/.test(n) ? "Thumbnail" : /\.(mp4|webm|m4a)$/.test(n) ? "Final episode" : n;
   return (
     <div className="mt-1 text-[12.5px]">
-      {p.state === "running" && <p className="text-ink-2">Finishing on Kaggle GPU — cleaning the voices, setting the loudness — since <span data-ay-skip="1">{longInstant(p.started, VIEWER_TZ)}</span>. Usually under an hour; you will be emailed.</p>}
+      {p.state === "running" && (
+        <p className="text-ink-2">
+          Finishing on Kaggle GPU — cleaning the voices, setting the loudness{finalState === "uploading" ? ", and uploading the final master straight to YouTube" : ""} — since <span data-ay-skip="1">{longInstant(p.started, VIEWER_TZ)}</span>. Usually under an hour; you will be emailed.
+        </p>
+      )}
       {p.state === "failed" && p.retrying && (
         <p className="text-ink-2">Kaggle refused the run (<span data-ay-skip="1">{p.note.replace(/^Kaggle refused the kernel: /, "")}</span>) — it is retried automatically every ten minutes, up to four times.</p>
       )}
@@ -396,15 +424,54 @@ function PipelineLine({ r }: { r: CastRequest }) {
       {p.state === "done" && (
         <div>
           <p className="text-ink"><span className="font-semibold text-yang">Release ready</span> · <span data-ay-skip="1">{p.note}</span></p>
-          {links ? (
-            <div className="mt-1 flex flex-wrap gap-2">
-              {links.map((f) => <a key={f.name} href={f.url} className="inline-flex h-9 items-center rounded-pill bg-yang px-3 text-[12.5px] font-bold text-on-accent" download={f.name}>{label(f.name)}</a>)}
-              {p.thumb && !links.some((f) => /thumbnail/.test(f.name)) && <a href={p.thumb} className="inline-flex h-9 items-center rounded-pill border border-line px-3 text-[12.5px] font-semibold text-ink-2" download>Thumbnail</a>}
-            </div>
-          ) : (
-            <button type="button" className="mt-1 inline-flex h-9 items-center rounded-pill bg-yang px-3 text-[12.5px] font-bold text-on-accent" disabled={busy} onClick={() => void fetchLinks()}>{busy ? "Fetching…" : "Get the downloads"}</button>
-          )}
-          <p className="mt-1 text-ink-3">Upload the final episode to YouTube as it is, with the thumbnail. Links expire after a while — press the button again for fresh ones.</p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            {finalUrl ? (
+              <>
+                <a href={finalUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-pill bg-red-600 px-3 text-[12.5px] font-bold text-white">
+                  Final on YouTube ↗
+                </a>
+                {finalStudioUrl && (
+                  <a href={finalStudioUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-pill border border-line px-3 text-[12.5px] font-semibold text-ink-2">
+                    YouTube Studio ↗
+                  </a>
+                )}
+              </>
+            ) : r.role === "host" && (
+              <>
+                <select
+                  aria-label="YouTube final upload visibility"
+                  value={ytPriv}
+                  disabled={ytBusy}
+                  onChange={(e) => setYtPriv(e.target.value as "public" | "unlisted" | "private")}
+                  className="h-9 rounded-pill border border-line bg-space-1 px-2.5 text-[12px] font-semibold text-ink">
+                  <option value="public">Public</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="private">Private</option>
+                </select>
+                <button
+                  type="button"
+                  className="inline-flex h-9 items-center rounded-pill bg-red-600 px-3 text-[12.5px] font-bold text-white disabled:opacity-50"
+                  disabled={ytBusy}
+                  onClick={() => void uploadToYoutube(finalState === "failed")}>
+                  {ytBusy ? `Uploading to YouTube (${ytPct ?? 0}%)…` : finalState === "uploading" ? "Resume YouTube upload" : "Upload final to YouTube"}
+                </button>
+              </>
+            )}
+            {links ? (
+              <>
+                {links.map((f) => <a key={f.name} href={f.url} className="inline-flex h-9 items-center rounded-pill bg-yang px-3 text-[12.5px] font-bold text-on-accent" download={f.name}>{label(f.name)}</a>)}
+                {p.thumb && !links.some((f) => /thumbnail/.test(f.name)) && <a href={p.thumb} className="inline-flex h-9 items-center rounded-pill border border-line px-3 text-[12.5px] font-semibold text-ink-2" download>Thumbnail</a>}
+              </>
+            ) : (
+              <button type="button" className="inline-flex h-9 items-center rounded-pill border border-line px-3 text-[12.5px] font-semibold text-ink" disabled={busy} onClick={() => void fetchLinks()}>{busy ? "Fetching…" : "Get the downloads"}</button>
+            )}
+          </div>
+          {finalNote && <p className="mt-1 text-ink-2" data-ay-skip="1">{finalNote}</p>}
+          <p className="mt-1 text-ink-3">
+            {finalUrl
+              ? "The mastered −14 LUFS release, custom Orbit v2 thumbnail, and WebVTT captions are published on YouTube."
+              : "Final episodes upload automatically to YouTube (with thumbnail and WebVTT captions) when Kaggle finishes, or with one click above."}
+          </p>
         </div>
       )}
       {err && <p className="text-yang">{err}</p>}

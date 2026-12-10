@@ -118,11 +118,12 @@ $check('aq_meets.agenda',$r['agenda'],true);
 $check('aq_meets.id',$r['id'],false);
 // aq_cast_requests (ArtaCast): the partner's link verifier, the address one spouse typed for the
 // other, and what the couple wrote for the host are masked; the facts the episode airs stay public.
-$r=Extra::redact_row('wp_aq_cast_requests',['invite_token'=>'h','b_email'=>'p@x.com','story'=>'we met','transcript'=>'hello','a_name'=>'A','a_born'=>'1951-05-09','meet_id'=>'3']);
+$r=Extra::redact_row('wp_aq_cast_requests',['invite_token'=>'h','b_email'=>'p@x.com','story'=>'we met','transcript'=>'hello','transcript_vtt'=>'WEBVTT','a_name'=>'A','a_born'=>'1951-05-09','meet_id'=>'3']);
 $check('aq_cast_requests.invite_token',$r['invite_token'],true);
 $check('aq_cast_requests.b_email',$r['b_email'],true);
 $check('aq_cast_requests.story',$r['story'],true);
 $check('aq_cast_requests.transcript',$r['transcript'],true);
+$check('aq_cast_requests.transcript_vtt',$r['transcript_vtt'],true);
 $check('aq_cast_requests.a_name',$r['a_name'],false);
 $check('aq_cast_requests.meet_id',$r['meet_id'],false);
 $r=Extra::redact_row('wp_aq_meet_records',['meet_id'=>'3','wpm_avg'=>'150','transcript'=>'private talk']);

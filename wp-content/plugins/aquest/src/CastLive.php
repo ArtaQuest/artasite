@@ -55,6 +55,10 @@ final class CastLive {
 	/** The host may press Go live from 30 minutes before the slot until 3 hours after it began. */
 	const EARLY_S = 1800;
 	const LATE_S  = 10800;
+	/** Once 30 minutes past the booked end with 0 active streams on the relay, complete an unended broadcast. */
+	const IDLE_END_S = 1800;
+	/** Resumable YouTube video upload chunk size: 8 MB (an exact multiple of YouTube's 256 KB quantum). */
+	const FINAL_CHUNK = 8388608;
 	/** A relay ticket is good for one evening. */
 	const TICKET_TTL_S = 6 * 3600;
 
@@ -108,18 +112,34 @@ final class CastLive {
 
 	// ── HTTP ────────────────────────────────────────────────────────────────
 
-	/** [ code, decoded-json-or-null, raw ] — never throws. */
-	public static function http( $method, $url, $args = [] ) {
+	/** [ code, decoded-json-or-null, raw, lowercase-headers ] — never throws. */
+	public static function http_full( $method, $url, $args = [] ) {
+		$hdrs = [];
 		if ( is_callable( self::$http ) ) {
-			[ $code, $raw ] = call_user_func( self::$http, $method, $url, $args );
+			$ans  = call_user_func( self::$http, $method, $url, $args );
+			$code = (int) ( $ans[0] ?? 0 );
+			$raw  = (string) ( $ans[1] ?? '' );
+			if ( isset( $ans[2] ) && is_array( $ans[2] ) ) {
+				foreach ( $ans[2] as $hk => $hv ) { $hdrs[ strtolower( (string) $hk ) ] = is_array( $hv ) ? (string) reset( $hv ) : (string) $hv; }
+			}
 		} else {
-			$res = wp_remote_request( $url, $args + [ 'method' => $method, 'timeout' => 20 ] );
-			if ( is_wp_error( $res ) ) { return [ 0, null, $res->get_error_message() ]; }
+			$res = wp_remote_request( $url, $args + [ 'method' => $method, 'timeout' => 45 ] );
+			if ( is_wp_error( $res ) ) { return [ 0, null, $res->get_error_message(), [] ]; }
 			$code = (int) wp_remote_retrieve_response_code( $res );
 			$raw  = (string) wp_remote_retrieve_body( $res );
+			$rh   = wp_remote_retrieve_headers( $res );
+			if ( is_array( $rh ) || $rh instanceof \Traversable ) {
+				foreach ( $rh as $hk => $hv ) { $hdrs[ strtolower( (string) $hk ) ] = is_array( $hv ) ? (string) reset( $hv ) : (string) $hv; }
+			}
 		}
 		$json = json_decode( (string) $raw, true );
-		return [ (int) $code, is_array( $json ) ? $json : null, (string) $raw ];
+		return [ (int) $code, is_array( $json ) ? $json : null, (string) $raw, $hdrs ];
+	}
+
+	/** [ code, decoded-json-or-null, raw ] — never throws. */
+	public static function http( $method, $url, $args = [] ) {
+		[ $code, $json, $raw ] = self::http_full( $method, $url, $args );
+		return [ $code, $json, $raw ];
 	}
 
 	/** A short access token from the refresh token. '' when not connected or Google refuses. */
@@ -311,20 +331,26 @@ final class CastLive {
 	public static function payload( $r, $role = '' ) {
 		$key = (string) ( $r['live_key'] ?? '' );
 		$bid = (string) ( $r['yt_broadcast'] ?? '' );
+		$fid = (string) ( $r['yt_final'] ?? '' );
 		$party = '' !== (string) $role;
 		return [
-			'key'       => $key,
-			'audience'  => '' !== $key ? '/artacast/live/' . $key . '/' : '',
-			'state'     => (string) ( $r['yt_state'] ?? '' ),
-			'privacy'   => self::row_privacy( $r ),
-			'note'      => $party ? (string) ( $r['yt_note'] ?? '' ) : '',
-			'video_id'  => $bid,
-			'watch_url' => '' !== $bid ? 'https://www.youtube.com/watch?v=' . rawurlencode( $bid ) : '',
-			'channel'   => self::CHANNEL_URL,
-			'live_at'   => (int) ( $r['live_at'] ?? 0 ),
-			'live_end'  => (int) ( $r['live_end'] ?? 0 ),
-			'wpm_avg'   => (int) ( $r['wpm_avg'] ?? 0 ),
-			'has_transcript' => '' !== trim( (string) ( $r['transcript'] ?? '' ) ),
+			'key'              => $key,
+			'audience'         => '' !== $key ? '/artacast/live/' . $key . '/' : '',
+			'state'            => (string) ( $r['yt_state'] ?? '' ),
+			'privacy'          => self::row_privacy( $r ),
+			'note'             => $party ? (string) ( $r['yt_note'] ?? '' ) : '',
+			'video_id'         => $bid,
+			'watch_url'        => '' !== $bid ? 'https://www.youtube.com/watch?v=' . rawurlencode( $bid ) : '',
+			'final_id'         => $fid,
+			'final_url'        => '' !== $fid ? 'https://www.youtube.com/watch?v=' . rawurlencode( $fid ) : '',
+			'final_studio_url' => '' !== $fid ? 'https://studio.youtube.com/video/' . rawurlencode( $fid ) . '/edit' : '',
+			'final_state'      => (string) ( $r['yt_final_state'] ?? '' ),
+			'final_note'       => $party ? (string) ( $r['yt_final_note'] ?? '' ) : '',
+			'channel'          => self::CHANNEL_URL,
+			'live_at'          => (int) ( $r['live_at'] ?? 0 ),
+			'live_end'         => (int) ( $r['live_end'] ?? 0 ),
+			'wpm_avg'          => (int) ( $r['wpm_avg'] ?? 0 ),
+			'has_transcript'   => '' !== trim( (string) ( $r['transcript'] ?? '' ) ),
 		];
 	}
 
@@ -427,19 +453,40 @@ final class CastLive {
 		}
 	}
 
+	/** Called when the host explicitly closes the meeting (Meetings::end): complete any active broadcast. */
+	public static function on_meeting_ended( $meet_id ) {
+		$mid = (int) $meet_id;
+		if ( $mid <= 0 ) { return; }
+		$r = Data::one( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . " WHERE meet_id = %d AND status <> 'cancelled' ORDER BY id DESC LIMIT 1", [ $mid ] );
+		if ( ! $r ) { return; }
+		$st = (string) ( $r['yt_state'] ?? '' );
+		if ( 'starting' === $st ) {
+			self::mark( $r, 'ready', 'The meeting closed before the live stream started.' );
+		} elseif ( 'live' === $st ) {
+			if ( self::connected() ) { self::transition( $r, 'complete' ); }
+			self::mark( $r, 'complete', 'Ended automatically when the host closed the meeting.', [ 'live_end' => Data::now() ] );
+		}
+	}
+
 	/** One row's step of the tick. Public for the tests. */
 	public static function reconcile( $r, $now ) {
 		$m  = self::meet_of( $r );
 		$st = (string) $r['yt_state'];
 		if ( ! $m || 'cancelled' === (string) $m['status'] || 'cancelled' === (string) $r['status'] ) { self::on_cancelled( $r ); return 'cancelled'; }
-		if ( 'starting' === $st && (int) $r['yt_at'] < $now - 600 ) {
+		if ( 'starting' === $st && ( (int) $r['yt_at'] < $now - 600 || 'ended' === (string) $m['status'] ) ) {
 			// The host pressed Go live and left before the picture arrived.
 			self::mark( $r, 'ready', 'Go live did not finish — press it again from the meeting room.' );
 			return 'reset';
 		}
 		if ( 'live' === $st ) {
-			// Forgotten: three hours past the booked end and still "live" — close it so the VOD saves.
-			if ( (int) $m['end_ts'] + self::LATE_S < $now ) { self::transition( $r, 'complete' ); self::mark( $r, 'complete', 'Ended automatically three hours after the booked end.', [ 'live_end' => $now ] ); return 'closed'; }
+			$hard = (int) $m['end_ts'] + self::LATE_S < $now;
+			$idle = ( 'ended' === (string) $m['status'] || (int) $m['end_ts'] + self::IDLE_END_S < $now )
+				&& ( ! class_exists( '\\AQ\\CastRelay' ) || ! CastRelay::has_active_stream() );
+			if ( $hard || $idle ) {
+				self::transition( $r, 'complete' );
+				self::mark( $r, 'complete', $hard ? 'Ended automatically three hours after the booked end.' : 'Ended automatically after the interview finished and the stream stopped.', [ 'live_end' => $now ] );
+				return 'closed';
+			}
 			return 'live';
 		}
 		if ( in_array( $st, [ 'off', 'pending', 'failed' ], true ) ) {
@@ -478,21 +525,16 @@ final class CastLive {
 		return [ false, self::api_error( $code, $j ) ];
 	}
 
-	/** Upload a 1280×720 PNG/JPEG data URL directly to YouTube thumbnails/set. */
-	public static function upload_thumbnail( $r, $data_url ) {
-		$bid = (string) ( $r['yt_broadcast'] ?? '' );
-		if ( '' === $bid ) { return [ false, 'no broadcast yet' ]; }
-		if ( ! preg_match( '#^data:(image/(?:png|jpeg|jpg));base64,([A-Za-z0-9+/=\s]+)$#', trim( (string) $data_url ), $m ) ) {
-			return [ false, 'invalid thumbnail data' ];
-		}
-		$mime  = 'image/jpg' === strtolower( $m[1] ) ? 'image/jpeg' : strtolower( $m[1] );
-		$bytes = base64_decode( preg_replace( '/\s+/', '', $m[2] ), true );
-		if ( false === $bytes || strlen( $bytes ) < 64 || strlen( $bytes ) > 4 * 1024 * 1024 ) {
+	/** Upload raw PNG/JPEG bytes directly to YouTube thumbnails/set for a given video id. */
+	public static function upload_thumbnail_bytes( $vid, $bytes, $mime = 'image/jpeg' ) {
+		$vid = trim( (string) $vid );
+		if ( '' === $vid ) { return [ false, 'no video id' ]; }
+		if ( ! is_string( $bytes ) || strlen( $bytes ) < 64 || strlen( $bytes ) > 4 * 1024 * 1024 ) {
 			return [ false, 'thumbnail must be between 64 B and 4 MB' ];
 		}
 		$tok = self::access_token();
 		if ( '' === $tok ) { return [ false, 'YouTube is not connected' ]; }
-		$url = self::UPLOAD_API . 'thumbnails/set?videoId=' . rawurlencode( $bid ) . '&uploadType=media';
+		$url = self::UPLOAD_API . 'thumbnails/set?videoId=' . rawurlencode( $vid ) . '&uploadType=media';
 		[ $code, $j ] = self::http( 'POST', $url, [
 			'headers' => [ 'Authorization' => 'Bearer ' . $tok, 'Content-Type' => $mime ],
 			'body'    => $bytes,
@@ -501,10 +543,61 @@ final class CastLive {
 		return [ false, self::api_error( $code, $j ) ];
 	}
 
-	/** Attach a WebVTT caption track to the episode's YouTube video. */
-	public static function upload_captions( $r, $vtt, $lang = 'en' ) {
-		$bid = (string) ( $r['yt_broadcast'] ?? '' );
+	/** Upload a 1280×720 PNG/JPEG data URL directly to YouTube thumbnails/set. */
+	public static function upload_thumbnail( $r, $data_url, $video_id = '' ) {
+		$bid = '' !== trim( (string) $video_id ) ? trim( (string) $video_id ) : (string) ( $r['yt_broadcast'] ?? '' );
 		if ( '' === $bid ) { return [ false, 'no broadcast yet' ]; }
+		if ( ! preg_match( '#^data:(image/(?:png|jpeg|jpg));base64,([A-Za-z0-9+/=\s]+)$#', trim( (string) $data_url ), $m ) ) {
+			return [ false, 'invalid thumbnail data' ];
+		}
+		$mime  = 'image/jpg' === strtolower( $m[1] ) ? 'image/jpeg' : strtolower( $m[1] );
+		$bytes = base64_decode( preg_replace( '/\s+/', '', $m[2] ), true );
+		if ( false === $bytes ) { return [ false, 'invalid thumbnail base64' ]; }
+		return self::upload_thumbnail_bytes( $bid, $bytes, $mime );
+	}
+
+	/** Synthesize a valid WebVTT caption track from plain "[MM:SS] Speaker: text" lines when needed. */
+	public static function vtt_from_transcript( $plain ) {
+		$plain = trim( str_replace( [ "\r\n", "\r" ], "\n", (string) $plain ) );
+		if ( '' === $plain ) { return ''; }
+		if ( str_starts_with( $plain, 'WEBVTT' ) ) { return $plain; }
+		$lines  = array_values( array_filter( array_map( 'trim', explode( "\n", $plain ) ), fn( $l ) => '' !== $l ) );
+		$parsed = [];
+		$cursor = 0;
+		foreach ( $lines as $line ) {
+			if ( preg_match( '/^\[(?:(\d+):)?(\d{1,2}):(\d{2})\]\s*(?:([^:]{1,40}):\s*)?(.+)$/u', $line, $m ) ) {
+				$sec = ( '' !== $m[1] ? (int) $m[1] * 3600 : 0 ) + (int) $m[2] * 60 + (int) $m[3];
+				$cursor = max( $cursor, $sec );
+				$parsed[] = [ $cursor, trim( (string) $m[4] ), trim( (string) $m[5] ) ];
+				$cursor += 4;
+			} else {
+				$parsed[] = [ $cursor, '', $line ];
+				$cursor += 4;
+			}
+		}
+		if ( ! $parsed ) { return ''; }
+		$fmt = function ( $s ) {
+			$s = max( 0, (int) $s );
+			return sprintf( '%02d:%02d:%02d.000', intdiv( $s, 3600 ), intdiv( $s % 3600, 60 ), $s % 60 );
+		};
+		$out = [ 'WEBVTT', '' ];
+		$cnt = count( $parsed );
+		for ( $i = 0; $i < $cnt; $i++ ) {
+			[ $st, $spk, $txt ] = $parsed[ $i ];
+			$end = ( $i + 1 < $cnt && $parsed[ $i + 1 ][0] > $st ) ? min( $st + 12, $parsed[ $i + 1 ][0] ) : ( $st + 5 );
+			$clean = str_replace( [ '-->', '<', '>' ], [ '→', '‹', '›' ], $txt );
+			$voice = '' !== $spk ? '<v ' . str_replace( [ '<', '>' ], '', $spk ) . '>' : '';
+			$out[] = $fmt( $st ) . ' --> ' . $fmt( max( $st + 1, $end ) );
+			$out[] = $voice . $clean;
+			$out[] = '';
+		}
+		return trim( implode( "\n", $out ) ) . "\n";
+	}
+
+	/** Attach a WebVTT caption track to any YouTube video id. */
+	public static function upload_captions_to_video( $vid, $vtt, $lang = 'en' ) {
+		$vid = trim( (string) $vid );
+		if ( '' === $vid ) { return [ false, 'no video id' ]; }
 		$vtt = trim( str_replace( [ "\r\n", "\r" ], "\n", (string) $vtt ) );
 		if ( ! str_starts_with( $vtt, 'WEBVTT' ) || strlen( $vtt ) < 12 || strlen( $vtt ) > 512000 ) {
 			return [ false, 'invalid WebVTT track' ];
@@ -515,7 +608,7 @@ final class CastLive {
 		$boundary = 'aq_vtt_' . bin2hex( random_bytes( 10 ) );
 		$meta = wp_json_encode( [
 			'snippet' => [
-				'videoId'  => $bid,
+				'videoId'  => $vid,
 				'language' => $lang,
 				'name'     => 'Auto-transcript',
 				'isDraft'  => false,
@@ -540,13 +633,278 @@ final class CastLive {
 		return [ false, self::api_error( $code, $j ) ];
 	}
 
-	/** Persist spoken transcript and/or average WPM onto a request row. */
-	private static function persist_transcript_row( $r, $transcript, $wpm_avg ) {
+	/** Attach a WebVTT caption track to the episode's YouTube live video. */
+	public static function upload_captions( $r, $vtt, $lang = 'en' ) {
+		$bid = (string) ( $r['yt_broadcast'] ?? '' );
+		if ( '' === $bid ) { return [ false, 'no broadcast yet' ]; }
+		return self::upload_captions_to_video( $bid, $vtt, $lang );
+	}
+
+	/** Persist spoken transcript, optional WebVTT track, and/or average WPM onto a request row. */
+	private static function persist_transcript_row( $r, $transcript, $wpm_avg, $vtt = '' ) {
 		if ( ! $r ) { return; }
 		$upd = [];
 		if ( '' !== $transcript ) { $upd['transcript'] = $transcript; }
+		$vtt_clean = trim( str_replace( [ "\r\n", "\r" ], "\n", (string) $vtt ) );
+		if ( str_starts_with( $vtt_clean, 'WEBVTT' ) && strlen( $vtt_clean ) <= 512000 ) {
+			$upd['transcript_vtt'] = $vtt_clean;
+		}
 		if ( (int) $wpm_avg > 0 ) { $upd['wpm_avg'] = min( 999, max( 1, (int) $wpm_avg ) ); }
 		if ( $upd ) { Data::update( 'aq_cast_requests', $upd, [ 'id' => (int) $r['id'] ] ); }
+	}
+
+	// ── Final mastered episode upload (videos.insert resumable) ─────────────
+
+	public static function final_video_body( $r, $privacy = '' ) {
+		$priv = in_array( $privacy, self::PRIVACIES, true ) ? $privacy : self::row_privacy( $r );
+		return [
+			'snippet' => [
+				'title'       => self::title_for( $r ),
+				'description' => self::description_for( $r ),
+				'categoryId'  => '27', // Education
+			],
+			'status' => [
+				'privacyStatus'           => $priv,
+				'selfDeclaredMadeForKids' => false,
+			],
+		];
+	}
+
+	/**
+	 * Mint a single-video YouTube Resumable Upload Session URI (valid for 7 days, carries NO OAuth
+	 * credential, and can only write bytes to this one video). Returns [ ok, upload_url_or_error ].
+	 */
+	public static function init_resumable_upload( $r, $mime = 'video/mp4', $total_bytes = 0, $privacy = '' ) {
+		$tok = self::access_token();
+		if ( '' === $tok ) { return [ false, 'YouTube is not connected' ]; }
+		$headers = [
+			'Authorization'         => 'Bearer ' . $tok,
+			'Content-Type'          => 'application/json; charset=UTF-8',
+			'Accept'                => 'application/json',
+			'X-Upload-Content-Type' => $mime ?: 'video/mp4',
+		];
+		if ( (int) $total_bytes > 0 ) {
+			$headers['X-Upload-Content-Length'] = (string) (int) $total_bytes;
+		}
+		$url = self::UPLOAD_API . 'videos?uploadType=resumable&part=snippet,status';
+		[ $code, $j, , $hdrs ] = self::http_full( 'POST', $url, [
+			'headers' => $headers,
+			'body'    => wp_json_encode( self::final_video_body( $r, $privacy ) ),
+		] );
+		$loc = trim( (string) ( $hdrs['location'] ?? ( is_array( $j ) ? ( $j['location'] ?? '' ) : '' ) ) );
+		if ( $code >= 200 && $code < 300 && '' !== $loc ) { return [ true, $loc ]; }
+		return [ false, self::api_error( $code, $j ) ];
+	}
+
+	/** After the final mastered video finishes uploading (from Kaggle or the chunk pump), record its
+	 *  video id and attach the 1280×720 Orbit v2 thumbnail + WebVTT captions. */
+	public static function finalize_uploaded_video( $r, $video_id, array $files = [] ) {
+		$vid = trim( (string) $video_id );
+		if ( ! $r || ! preg_match( '/^[A-Za-z0-9_-]{6,32}$/', $vid ) ) { return false; }
+		$rid = (int) $r['id'];
+		$notes = [ 'Final mastered episode uploaded to YouTube.' ];
+		if ( self::connected() ) {
+			$thumb_url = '';
+			foreach ( $files as $f ) {
+				$fn = (string) ( $f['name'] ?? '' );
+				if ( preg_match( '/thumbnail.*\.(png|jpe?g)$/i', $fn ) && ! empty( $f['url'] ) ) {
+					$thumb_url = (string) $f['url'];
+					break;
+				}
+			}
+			if ( '' === $thumb_url && ! empty( $r['thumb_url'] ) ) { $thumb_url = (string) $r['thumb_url']; }
+			if ( '' !== $thumb_url ) {
+				[ $tc, , $tbytes, $th ] = self::http_full( 'GET', $thumb_url );
+				if ( $tc >= 200 && $tc < 300 && strlen( $tbytes ) >= 64 ) {
+					$tmime = str_contains( strtolower( (string) ( $th['content-type'] ?? '' ) ), 'png' ) || str_ends_with( strtolower( strtok( $thumb_url, '?' ) ), '.png' ) ? 'image/png' : 'image/jpeg';
+					[ $tok_ok ] = self::upload_thumbnail_bytes( $vid, $tbytes, $tmime );
+					if ( $tok_ok ) { $notes[] = 'Thumbnail set.'; }
+				}
+			}
+			$vtt = trim( (string) ( $r['transcript_vtt'] ?? '' ) );
+			if ( '' === $vtt && '' !== trim( (string) ( $r['transcript'] ?? '' ) ) ) {
+				$vtt = self::vtt_from_transcript( (string) $r['transcript'] );
+			}
+			if ( '' !== $vtt ) {
+				[ $cap_ok ] = self::upload_captions_to_video( $vid, $vtt );
+				if ( $cap_ok ) { $notes[] = 'Captions attached.'; }
+			}
+		}
+		Data::update( 'aq_cast_requests', [
+			'yt_final'       => $vid,
+			'yt_final_state' => 'uploaded',
+			'yt_final_note'  => mb_substr( implode( ' ', $notes ), 0, 250 ),
+			'updated'        => Data::now(),
+		], [ 'id' => $rid ] );
+		set_transient( 'aq_cast_yt_up_' . $rid, '', 1 );
+		$h = Cast::host_of( $r );
+		if ( $h ) {
+			Notify::push( (int) $h->ID, 'artacast', 'ArtaCast · ' . Mailer::safe_var( Cast::label( $r ), 60 ) . ' final master is on YouTube', '', 'https://www.youtube.com/watch?v=' . rawurlencode( $vid ), 'castytfin' . $rid );
+		}
+		return true;
+	}
+
+	private static function upload_seal_key() {
+		$s = self::client_secret() . '|' . self::relay_secret() . '|' . ( function_exists( 'wp_salt' ) ? wp_salt( 'auth' ) : ABSPATH );
+		return hash( 'sha256', $s );
+	}
+
+	/** Pick the finished master video file from Kaggle's output listing (never an ISO-* camera track). */
+	public static function pick_final_video_file( array $files ) {
+		foreach ( $files as $f ) {
+			$name = (string) ( $f['name'] ?? '' );
+			$url  = (string) ( $f['url'] ?? '' );
+			if ( '' === $url || str_starts_with( $name, 'ISO-' ) ) { continue; }
+			if ( preg_match( '/\.(mp4|webm|mov|mkv)$/i', $name ) ) { return [ 'name' => $name, 'url' => $url ]; }
+		}
+		return null;
+	}
+
+	/**
+	 * Stream 8 MB byte-range slices from Kaggle's signed output URL into YouTube's Resumable Upload
+	 * Session URI. Safe across multiple HTTP requests or 5-minute cron ticks until 100% uploaded.
+	 */
+	public static function pump_final_upload( $r, array $files, $max_chunks = 1, $privacy = '' ) {
+		if ( ! $r ) { return [ 'ok' => false, 'error' => 'not_found', 'message' => 'No such episode.' ]; }
+		$rid = (int) $r['id'];
+		$existing = trim( (string) ( $r['yt_final'] ?? '' ) );
+		if ( '' !== $existing ) {
+			return [ 'ok' => true, 'state' => 'uploaded', 'video_id' => $existing, 'watch_url' => 'https://www.youtube.com/watch?v=' . rawurlencode( $existing ), 'frac' => 1.0 ];
+		}
+		if ( ! self::connected() ) {
+			return [ 'ok' => false, 'error' => 'not_connected', 'message' => 'YouTube is not connected.' ];
+		}
+		$vf = self::pick_final_video_file( $files );
+		if ( ! $vf ) {
+			Data::update( 'aq_cast_requests', [ 'yt_final_state' => 'failed', 'yt_final_note' => 'No finished video file was found in the Kaggle outputs.' ], [ 'id' => $rid ] );
+			return [ 'ok' => false, 'error' => 'no_video', 'message' => 'No finished video file was found in the Kaggle outputs.' ];
+		}
+		$mime = str_ends_with( strtolower( $vf['name'] ), '.webm' ) ? 'video/webm' : 'video/mp4';
+		$tkey = 'aq_cast_yt_up_' . $rid;
+		$key  = self::upload_seal_key();
+		$raw_sess = (string) ( get_transient( $tkey ) ?: '' );
+		$sess = '' !== $raw_sess ? self::open( $raw_sess, $key ) : null;
+		if ( ! is_array( $sess ) || empty( $sess['u'] ) || (int) ( $sess['total'] ?? 0 ) <= 0 ) {
+			// Probe total size via a 1-byte Range GET (works on every GCS/S3 signed URL even when HEAD is not signed).
+			[ $pc, , $pbody, $ph ] = self::http_full( 'GET', $vf['url'], [ 'headers' => [ 'Range' => 'bytes=0-0' ] ] );
+			$total = 0;
+			if ( ! empty( $ph['content-range'] ) && preg_match( '#/(\d+)\s*$#', (string) $ph['content-range'], $m ) ) {
+				$total = (int) $m[1];
+			} elseif ( $pc === 200 && strlen( $pbody ) > 0 ) {
+				$total = strlen( $pbody );
+			} elseif ( ! empty( $ph['content-length'] ) && $pc === 200 ) {
+				$total = (int) $ph['content-length'];
+			}
+			if ( $total <= 0 ) {
+				$msg = 'Could not read the finished file size from Kaggle (HTTP ' . $pc . ').';
+				Data::update( 'aq_cast_requests', [ 'yt_final_state' => 'failed', 'yt_final_note' => $msg ], [ 'id' => $rid ] );
+				return [ 'ok' => false, 'error' => 'kaggle_size', 'message' => $msg ];
+			}
+			[ $ok, $loc ] = self::init_resumable_upload( $r, $mime, $total, $privacy );
+			if ( ! $ok ) {
+				$msg = 'Could not start YouTube upload: ' . $loc;
+				Data::update( 'aq_cast_requests', [ 'yt_final_state' => 'failed', 'yt_final_note' => mb_substr( $msg, 0, 250 ) ], [ 'id' => $rid ] );
+				return [ 'ok' => false, 'error' => 'youtube', 'message' => $msg ];
+			}
+			$sess = [ 'u' => $loc, 'off' => 0, 'total' => $total, 'mime' => $mime ];
+		}
+
+		$total = (int) $sess['total'];
+		$off   = max( 0, (int) $sess['off'] );
+		$steps = max( 1, (int) $max_chunks );
+		for ( $step = 0; $step < $steps && $off < $total; $step++ ) {
+			$end = min( $total - 1, $off + self::FINAL_CHUNK - 1 );
+			[ $gc, , $chunk, $gh ] = self::http_full( 'GET', $vf['url'], [ 'headers' => [ 'Range' => "bytes={$off}-{$end}" ] ] );
+			$want = $end - $off + 1;
+			if ( ( 206 !== $gc && 200 !== $gc ) || strlen( $chunk ) < $want ) {
+				$msg = 'Could not fetch video slice from Kaggle (HTTP ' . $gc . ').';
+				Data::update( 'aq_cast_requests', [ 'yt_final_state' => 'failed', 'yt_final_note' => $msg ], [ 'id' => $rid ] );
+				return [ 'ok' => false, 'error' => 'kaggle_slice', 'message' => $msg ];
+			}
+			if ( strlen( $chunk ) > $want ) { $chunk = substr( $chunk, $off, $want ); }
+			[ $uc, $uj, , $uh ] = self::http_full( 'PUT', (string) $sess['u'], [
+				'headers' => [
+					'Content-Type'   => $mime,
+					'Content-Length' => (string) strlen( $chunk ),
+					'Content-Range'  => "bytes {$off}-{$end}/{$total}",
+				],
+				'body' => $chunk,
+			] );
+			if ( ( 200 === $uc || 201 === $uc ) && ! empty( $uj['id'] ) ) {
+				$vid = (string) $uj['id'];
+				self::finalize_uploaded_video( Cast::row( $rid ) ?: $r, $vid, $files );
+				return [
+					'ok'        => true,
+					'state'     => 'uploaded',
+					'video_id'  => $vid,
+					'watch_url' => 'https://www.youtube.com/watch?v=' . rawurlencode( $vid ),
+					'offset'    => $total,
+					'total'     => $total,
+					'frac'      => 1.0,
+				];
+			}
+			if ( 308 === $uc ) {
+				if ( ! empty( $uh['range'] ) && preg_match( '/bytes=0-(\d+)/i', (string) $uh['range'], $rm ) ) {
+					$off = (int) $rm[1] + 1;
+				} else {
+					$off = $end + 1;
+				}
+				$sess['off'] = $off;
+				set_transient( $tkey, self::seal( $sess, $key ), 6 * 3600 );
+				$pct = (int) round( ( $off / max( 1, $total ) ) * 100 );
+				Data::update( 'aq_cast_requests', [
+					'yt_final_state' => 'uploading',
+					'yt_final_note'  => "Uploading final mastered episode to YouTube ({$pct}%)…",
+				], [ 'id' => $rid ] );
+				continue;
+			}
+			set_transient( $tkey, '', 1 );
+			$msg = 'YouTube upload failed: ' . self::api_error( $uc, $uj );
+			Data::update( 'aq_cast_requests', [ 'yt_final_state' => 'failed', 'yt_final_note' => mb_substr( $msg, 0, 250 ) ], [ 'id' => $rid ] );
+			return [ 'ok' => false, 'error' => 'youtube', 'message' => $msg ];
+		}
+
+		$frac = min( 0.99, $off / max( 1, $total ) );
+		return [
+			'ok'     => true,
+			'state'  => 'uploading',
+			'offset' => $off,
+			'total'  => $total,
+			'frac'   => round( $frac, 4 ),
+			'note'   => (string) ( Cast::row( $rid )['yt_final_note'] ?? 'Uploading…' ),
+		];
+	}
+
+	/** POST artacast/final/youtube {id, privacy?, reset?} — upload (or advance) the finished Kaggle master onto YouTube. */
+	public static function final_youtube( $req ) {
+		if ( Rest::throttle( 'aq_cast_final_yt', 240, 3600 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
+		[ $r, $err ] = self::controlled( $req );
+		if ( $err ) { return $err; }
+		if ( 'done' !== (string) ( $r['pipe_state'] ?? '' ) ) {
+			return Rest::err( 'not_ready', 'Finish the episode on Kaggle first — YouTube final upload runs once the mastered file is ready.', 409 );
+		}
+		if ( ! self::connected() ) {
+			return Rest::err( 'not_connected', 'YouTube is not connected — connect the channel at wp-admin → AQ Security → ArtaCast Live.', 409 );
+		}
+		$priv = sanitize_key( (string) Rest::p( $req, 'privacy', '' ) );
+		if ( in_array( $priv, self::PRIVACIES, true ) && $priv !== self::row_privacy( $r ) ) {
+			Data::update( 'aq_cast_requests', [ 'yt_privacy' => $priv ], [ 'id' => (int) $r['id'] ] );
+			$r = Cast::row( (int) $r['id'] );
+		}
+		if ( Rest::pint( $req, 'reset', 0 ) === 1 ) {
+			set_transient( 'aq_cast_yt_up_' . (int) $r['id'], '', 1 );
+			Data::update( 'aq_cast_requests', [ 'yt_final' => '', 'yt_final_state' => '', 'yt_final_note' => '' ], [ 'id' => (int) $r['id'] ] );
+			$r = Cast::row( (int) $r['id'] );
+		}
+		[ $code, $files ] = Cast::kaggle_files_of( $r );
+		if ( $code < 200 || $code >= 300 || empty( $files ) ) {
+			return Rest::err( 'kaggle', 'Kaggle did not return the finished files (HTTP ' . $code . ') — try again in a moment.', 502 );
+		}
+		$res = self::pump_final_upload( $r, $files, 1, $priv );
+		if ( empty( $res['ok'] ) ) {
+			return Rest::err( (string) ( $res['error'] ?? 'youtube' ), (string) ( $res['message'] ?? 'Could not upload to YouTube.' ), 502 );
+		}
+		return $res + [ 'live' => self::payload( Cast::row( (int) $r['id'] ), 'host' ) ];
 	}
 
 	// ── The host's controls (REST) ──────────────────────────────────────────
@@ -684,14 +1042,14 @@ final class CastLive {
 		if ( $err ) { return $err; }
 		$txt = self::clean_transcript( Rest::p( $req, 'transcript', '' ) );
 		$wpm = Rest::pint( $req, 'wpm_avg', 0 );
-		self::persist_transcript_row( $r, $txt, $wpm );
+		$vtt = (string) Rest::p( $req, 'vtt', '' );
+		self::persist_transcript_row( $r, $txt, $wpm, $vtt );
 		$extra = [];
 		$thumb = (string) Rest::p( $req, 'thumb', '' );
 		if ( '' !== $thumb && self::connected() && '' !== (string) ( $r['yt_broadcast'] ?? '' ) ) {
 			[ $tok_ok ] = self::upload_thumbnail( $r, $thumb );
 			$extra['thumb_uploaded'] = $tok_ok;
 		}
-		$vtt = (string) Rest::p( $req, 'vtt', '' );
 		if ( '' !== $vtt && self::connected() && '' !== (string) ( $r['yt_broadcast'] ?? '' ) ) {
 			[ $cap_ok ] = self::upload_captions( $r, $vtt, (string) Rest::p( $req, 'lang', 'en' ) );
 			$extra['captions_uploaded'] = $cap_ok;
@@ -774,11 +1132,14 @@ final class CastLive {
 		}
 		if ( $r ) {
 			if ( ! Cast::can_moderate( $r, $uid ) ) { return Rest::err( 'forbidden', 'Only the host saves the episode transcript.', 403 ); }
-			self::persist_transcript_row( $r, $txt, $wpm );
-			$cap_ok = false;
 			$vtt = (string) Rest::p( $req, 'vtt', '' );
-			if ( '' !== $vtt && self::connected() && '' !== (string) ( $r['yt_broadcast'] ?? '' ) ) {
-				[ $cap_ok ] = self::upload_captions( $r, $vtt, (string) Rest::p( $req, 'lang', 'en' ) );
+			self::persist_transcript_row( $r, $txt, $wpm, $vtt );
+			$cap_ok = false;
+			if ( '' !== $vtt && self::connected() ) {
+				$target_vid = '' !== (string) ( $r['yt_final'] ?? '' ) ? (string) $r['yt_final'] : (string) ( $r['yt_broadcast'] ?? '' );
+				if ( '' !== $target_vid ) {
+					[ $cap_ok ] = self::upload_captions_to_video( $target_vid, $vtt, (string) Rest::p( $req, 'lang', 'en' ) );
+				}
 			}
 			return [ 'ok' => true, 'kind' => 'cast', 'wpm_avg' => $wpm, 'captions_uploaded' => $cap_ok ];
 		}

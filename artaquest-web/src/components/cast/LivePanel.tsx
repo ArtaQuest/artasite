@@ -32,7 +32,7 @@ function clock(s: number) {
   return (h ? `${h}:` : "") + `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`;
 }
 
-export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, onLiveState, makeThumb }: {
+export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, onLiveState, makeThumb, isRecording, onStartMaster, onStopMaster }: {
   requestId: number;
   liveKey: string;
   /** The episode recorder's canvas — the composed picture. */
@@ -45,9 +45,17 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   onLiveState?: (on: boolean, url?: string) => void;
   /** Generates the 1280×720 Orbit v2 custom thumbnail data URL for automatic YouTube upload. */
   makeThumb?: () => Promise<string>;
+  /** Whether the local 12 Mbit/s master EpisodeRecorder is currently recording. */
+  isRecording?: boolean;
+  /** Starts the local 12 Mbit/s master recording so Kaggle finishing + YouTube final upload run automatically. */
+  onStartMaster?: () => Promise<void> | void;
+  /** Stops & saves the local 12 Mbit/s master recording when End live is pressed. */
+  onStopMaster?: () => void;
 }) {
   const [host, setHost] = useState<CastLiveHost | null>(null);
   const [privacy, setPrivacy] = useState<"public" | "unlisted" | "private">("public");
+  const [autoMaster, setAutoMaster] = useState(true);
+  const startedMaster = useRef(false);
   const privacySynced = useRef(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState<"" | "start" | "stop">("");
@@ -153,6 +161,10 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
       if (h.relay) {
         const stream = buildStream();
         if (!stream) throw new Error("The episode picture isn’t ready — open the recorder panel.");
+        if (autoMaster && !isRecording && onStartMaster) {
+          startedMaster.current = true;
+          try { await onStartMaster(); } catch { /* live stream still proceeds */ }
+        }
         await sender.current!.start(stream, h.relay.url, h.relay.ticket);
       } else if (h.obs) {
         setObs(h.obs);
@@ -168,6 +180,10 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
     if (!window.confirm("End the live stream? YouTube keeps the recording; the stream cannot be restarted.")) return;
     setErr(""); setBusy("stop");
     sender.current?.stop();
+    if ((autoMaster || startedMaster.current) && isRecording && onStopMaster) {
+      startedMaster.current = false;
+      try { onStopMaster(); } catch { /* recorder closes independently */ }
+    }
     try {
       const snap = currentTranscriptSnapshot();
       const thumb = await makeThumb?.().catch(() => "") || "";
@@ -229,6 +245,17 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
           host.relay_check.state === "ready" ? "bg-emerald-600/10 text-emerald-700" : host.relay_check.state === "failed" ? "bg-red-600/10 text-red-700" : "bg-line/60 text-ink-2")}>
           {host.relay_check.label}
         </p>
+      )}
+      {onStartMaster && !isLive && st !== "complete" && (
+        <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-[12px] text-ink-2">
+          <input
+            type="checkbox"
+            checked={autoMaster}
+            onChange={(e) => setAutoMaster(e.target.checked)}
+            className="h-3.5 w-3.5 accent-yang"
+          />
+          <span>Also record 12 Mbit/s master &amp; upload final mastered episode to YouTube on End live</span>
+        </label>
       )}
       {host?.live.note && <p className="text-[12.5px] text-ink-2" data-ay-skip="1">{host.live.note}</p>}
       {send.phase !== "idle" && (

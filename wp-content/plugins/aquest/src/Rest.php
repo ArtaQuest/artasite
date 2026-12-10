@@ -581,6 +581,7 @@ final class Rest {
 		[ 'POST', 'artacast/recorded',             'Cast::recorded',      'user'   ], // host: the device finished writing an episode
 		[ 'POST', 'artacast/finish',               'Cast::finish',        'user'   ], // host: {meet, media_id, thumb?} the raw is on ArtaCloud — start finishing it (also = retry)
 		[ 'GET',  'artacast/final',                'Cast::final',         'user'   ], // host: ?id= → fresh download links for the finished episode
+		[ 'POST', 'artacast/final/youtube',        'CastLive::final_youtube', 'user' ], // host: {id, privacy?, reset?} upload (or advance) the finished Kaggle master onto YouTube
 		[ 'POST', 'artacast/iso',                  'Cast::iso',           'user'   ], // a guest: {meet, media_id} my own camera track — attach it to the episode
 		// YouTube Live on the ArtaFather channel (src/CastLive.php) — host/operator checks inside
 		[ 'GET',  'artacast/live/state',           'CastLive::state',           'user'   ], // ?id=<request> → broadcast state; advances starting → live

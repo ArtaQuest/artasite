@@ -920,10 +920,11 @@ final class Extra {
 		// the other, who may not be a member at all; and what the couple wrote for the host before
 		// the recording — their story is theirs to tell on air, not a row to be scraped beforehand.
 		'aq_cast_requests' => [
-			'invite_token' => 'partner invitation verifier',
-			'b_email'      => 'a partner\'s address, typed by their spouse',
-			'story'        => 'what the couple wrote for the host',
-			'transcript'   => 'the episode\'s spoken transcript',
+			'invite_token'   => 'partner invitation verifier',
+			'b_email'        => 'a partner\'s address, typed by their spouse',
+			'story'          => 'what the couple wrote for the host',
+			'transcript'     => 'the episode\'s spoken transcript',
+			'transcript_vtt' => 'the episode\'s WebVTT caption track',
 		],
 		'aq_meet_records' => [
 			'transcript'   => 'a private meeting\'s spoken transcript',

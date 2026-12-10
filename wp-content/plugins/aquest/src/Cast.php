@@ -1020,6 +1020,11 @@ final class Cast {
 			try { CastLive::on_scheduled( $r ); } catch ( \Throwable $e ) { CastLive::mark( $r, 'failed', 'YouTube: ' . $e->getMessage() ); }
 			$r = self::row( (int) $r['id'] );
 		}
+		// Short-notice booking inside the relay's 35-min warm-up window: wake the Azure VM right away
+		// (Azure answers 202 Accepted in < 0.5 s) rather than waiting up to 5 min for the next tick.
+		if ( $academic && class_exists( '\\AQ\\CastRelay' ) && (int) ( $r['start_ts'] ?? $start ) - Data::now() <= CastRelay::LEAD_S + 300 ) {
+			try { CastRelay::tick( true ); } catch ( \Throwable $e ) {}
+		}
 
 		return [ 'ok' => true, 'request' => self::payload( $r, $uid ), 'meet_url' => '/meet/' . $mid ];
 	}
@@ -1240,12 +1245,21 @@ final class Cast {
 		if ( ! $tpl ) { self::pipeline_fail( $r, 'the finishing script is missing from this build' ); return; }
 		$iso = [];
 		foreach ( self::iso_list( $r, 'host' ) as $t ) { $iso[] = [ 'name' => (string) $t['name'], 'url' => (string) $t['url'] ]; }
+		$yt_upload_url = '';
+		if ( self::is_academic( $r ) && class_exists( '\\AQ\\CastLive' ) && CastLive::connected() && '' === trim( (string) ( $r['yt_final'] ?? '' ) ) ) {
+			$mime = str_ends_with( strtolower( (string) ( $item['name'] ?? '' ) ), '.webm' ) ? 'video/webm' : 'video/mp4';
+			[ $yok, $yloc ] = CastLive::init_resumable_upload( $r, $mime );
+			if ( $yok && str_starts_with( (string) $yloc, 'https://www.googleapis.com/upload/youtube/v3/videos' ) ) {
+				$yt_upload_url = (string) $yloc;
+			}
+		}
 		$src = strtr( $tpl, [
-			'{{ISO_JSON}}'   => str_replace( [ '\\', '"' ], [ '\\\\', '\\"' ], (string) wp_json_encode( $iso ) ),
-			'{{RAW_URL}}'    => Media::url( (string) $item['store_key'] ),
-			'{{THUMB_URL}}'  => (string) $r['thumb_url'],
-			'{{OUT_BASE}}'   => self::out_base( $r ),
-			'{{REQUEST_ID}}' => (string) (int) $r['id'],
+			'{{ISO_JSON}}'      => str_replace( [ '\\', '"' ], [ '\\\\', '\\"' ], (string) wp_json_encode( $iso ) ),
+			'{{RAW_URL}}'       => Media::url( (string) $item['store_key'] ),
+			'{{THUMB_URL}}'     => (string) $r['thumb_url'],
+			'{{OUT_BASE}}'      => self::out_base( $r ),
+			'{{REQUEST_ID}}'    => (string) (int) $r['id'],
+			'{{YT_UPLOAD_URL}}' => str_replace( [ '\\', '"' ], [ '\\\\', '\\"' ], $yt_upload_url ),
 		] );
 		$slug  = self::kernel_slug( $r );
 		$title = 'artacast episode ' . (int) $r['id'];
@@ -1257,10 +1271,15 @@ final class Cast {
 		[ $ok, $why ] = is_array( $seam ) ? $seam : Kaggle::push_script( $slug, $title, $src, (bool) get_option( 'aq_artacast_kernel_private', 1 ) );
 		$tries = (int) ( $r['pipe_tries'] ?? 0 ) + 1;
 		if ( ! $ok ) { self::pipeline_fail( $r, 'Kaggle refused the kernel: ' . $why, $tries >= self::PIPE_TRIES, $tries ); return; }
-		Data::update( 'aq_cast_requests', [
+		$upd = [
 			'pipe_state' => 'running', 'pipe_kernel' => $slug, 'pipe_started' => $now, 'pipe_done' => 0,
 			'pipe_note' => '', 'final_files' => null, 'pipe_tries' => $tries, 'updated' => $now,
-		], [ 'id' => (int) $r['id'] ] );
+		];
+		if ( '' !== $yt_upload_url ) {
+			$upd['yt_final_state'] = 'uploading';
+			$upd['yt_final_note']  = 'Uploading finished master to YouTube at the end of the Kaggle run…';
+		}
+		Data::update( 'aq_cast_requests', $upd, [ 'id' => (int) $r['id'] ] );
 	}
 
 	/** A push is retried by the cron this many times (Kaggle's two-GPU-session cap, a 5xx, a queue
@@ -1280,7 +1299,7 @@ final class Cast {
 		}
 	}
 
-	private static function pipeline_done( $r, $files, $model ) {
+	private static function pipeline_done( $r, $files, $model, $done = null ) {
 		$now  = Data::now();
 		$keep = [];
 		foreach ( (array) $files as $f ) { $keep[] = [ 'name' => (string) $f['name'] ]; }
@@ -1288,6 +1307,16 @@ final class Cast {
 			'pipe_state' => 'done', 'pipe_done' => $now, 'pipe_note' => mb_substr( 'Voices cleaned with ' . ( $model ?: 'the fallback' ), 0, 250 ),
 			'final_files' => Data::enc( $keep ), 'updated' => $now,
 		], [ 'id' => (int) $r['id'] ] );
+		$yt_vid = is_array( $done ) ? trim( (string) ( $done['yt_video_id'] ?? '' ) ) : '';
+		if ( class_exists( '\\AQ\\CastLive' ) ) {
+			$fresh = self::row( (int) $r['id'] ) ?: $r;
+			if ( '' !== $yt_vid ) {
+				try { CastLive::finalize_uploaded_video( $fresh, $yt_vid, (array) $files ); } catch ( \Throwable $e ) {}
+			} elseif ( self::is_academic( $fresh ) && CastLive::connected() && '' === trim( (string) ( $fresh['yt_final'] ?? '' ) ) ) {
+				// Kaggle did not upload directly (e.g. session expired or transient error): start the chunked fallback pump.
+				try { CastLive::pump_final_upload( $fresh, (array) $files, 1 ); } catch ( \Throwable $e ) {}
+			}
+		}
 		// THE RAW LEAVES THE SHELF. The host has the file on their own computer and Kaggle now holds the
 		// finished one; five gigabytes an episode would fill even the host's grant in a season.
 		global $wpdb;
@@ -1373,7 +1402,7 @@ final class Cast {
 			[ $code, $files, $log ] = is_array( $seam ) ? [ $seam[2], $seam[3], $seam[4] ] : Kaggle::output( Kaggle::owner(), $slug );
 			if ( $code >= 200 && $code < 300 ) {
 				[ $verdict, $model ] = self::judge_output( $files, $log );
-				if ( 'done' === $verdict )   { self::pipeline_done( $r, $files, $model ); continue; }
+				if ( 'done' === $verdict )   { self::pipeline_done( $r, $files, $model, self::done_json( $log ) ); continue; }
 				if ( 'failed' === $verdict ) { self::pipeline_fail( $r, 'the finishing script could not read the recording' ); continue; }
 				if ( 'complete' === $st )    { self::pipeline_fail( $r, 'the run finished without its report — open the kernel log' ); continue; }
 			} elseif ( 'complete' === $st ) {
@@ -1382,6 +1411,24 @@ final class Cast {
 			}
 			if ( (int) $r['pipe_started'] < $now - self::PIPE_TIMEOUT_S ) { self::pipeline_fail( $r, 'no result after ten hours' ); }
 		}
+		// Advance any in-progress server-side YouTube final uploads (16 MB per 5-min tick when unattended).
+		if ( class_exists( '\\AQ\\CastLive' ) && CastLive::connected() ) {
+			$ups = Data::all( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . " WHERE pipe_state = 'done' AND yt_final = '' AND yt_final_state = 'uploading' ORDER BY updated ASC LIMIT 2" );
+			foreach ( (array) $ups as $ur ) {
+				[ $ucode, $ufiles ] = self::kaggle_files_of( $ur );
+				if ( $ucode >= 200 && $ucode < 300 && ! empty( $ufiles ) ) {
+					try { CastLive::pump_final_upload( $ur, $ufiles, 2 ); } catch ( \Throwable $e ) {}
+				}
+			}
+		}
+	}
+
+	/** Signed Kaggle output files + log for a finished (or running) request row. */
+	public static function kaggle_files_of( $r ) {
+		$slug = (string) ( $r['pipe_kernel'] ?? '' );
+		if ( '' === $slug ) { return [ 0, [], '' ]; }
+		$seam = apply_filters( 'aq_cast_kaggle_read', null, $slug );
+		return is_array( $seam ) ? [ (int) $seam[2], (array) $seam[3], (string) $seam[4] ] : Kaggle::output( Kaggle::owner(), $slug );
 	}
 
 	/** GET artacast/final?id= — fresh, signed download links for a finished episode. Host only. */
@@ -1395,8 +1442,7 @@ final class Cast {
 		$rh = $r ? self::host_of( $r ) : null;
 		if ( $r && ! current_user_can( 'manage_options' ) && ! ( $rh && (int) $rh->ID === $uid ) ) { return Rest::err( 'forbidden', 'Only this episode’s host.', 403 ); }
 		if ( ! $r || 'done' !== (string) $r['pipe_state'] ) { return Rest::err( 'not_ready', 'That episode is not finished yet.', 409 ); }
-		$seam = apply_filters( 'aq_cast_kaggle_read', null, (string) $r['pipe_kernel'] );
-		[ $code, $files, $log ] = is_array( $seam ) ? [ $seam[2], $seam[3], $seam[4] ] : Kaggle::output( Kaggle::owner(), (string) $r['pipe_kernel'] );
+		[ $code, $files, $log ] = self::kaggle_files_of( $r );
 		if ( $code < 200 || $code >= 300 ) { return Rest::err( 'kaggle', 'Kaggle did not answer (HTTP ' . $code . ') — try again in a moment.', 502 ); }
 		$out = [];
 		foreach ( $files as $f ) { $out[] = [ 'name' => (string) $f['name'], 'url' => (string) $f['url'] ]; }
