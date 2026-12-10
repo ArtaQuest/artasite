@@ -274,7 +274,7 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
    Per episode: thumbnail under the video's Details; the title is already
    `ArtaCast · <guest> — <topic>`.
 6. **1.25.59 / theme 1.8.245 / SW `aq-sw-v72` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`).
-7. **Push updated `tools/artacast-live-relay/` container to `artacast-relay` VM after `az login` refresh** — commits `b524988`+ added realtime broadcast audio postprocessing (`highpass` + `afftdn` + vocal EQ + compressor + −1 dBTP `alimiter`) and optional `faster-whisper` streaming ASR + WPM to `tools/artacast-live-relay/`. Run the 3-step `Updating the relay` snippet in `docs/ARTACAST.md` once `az login` is refreshed (always ending with `az vm deallocate`).
+7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`).
 8. Rotate the relay service principal's client secret before **2028-12-07**.
 
 ## 10. Gotchas

@@ -348,16 +348,18 @@ page (or `az vm start`), wait for the green badge and press Go live again.
 ### Updating the relay
 
 ```bash
-# 1. Make sure no episode is currently live, then start the VM:
+# 1. Run from the repo root, make sure no episode is live, then start the VM:
+cd /Users/arash/artasite
+git archive main tools/artacast-live-relay | gzip -9 | base64 | tr -d '\n' > /tmp/r.b64
+test -s /tmp/r.b64
 az vm start -g rg-artacast-relay -n artacast-relay
 
-# 2. Archive tools/artacast-live-relay (works on both macOS and Linux), keep relay.prev, rebuild & test:
-git archive main tools/artacast-live-relay | gzip | base64 | tr -d '\n' > /tmp/r.b64
+# 2. Extract first, verify server.mjs exists before rotating relay -> relay.prev, then rebuild:
 az vm run-command invoke -g rg-artacast-relay -n artacast-relay --command-id RunShellScript --scripts \
-  "set -e && cd /opt/artacast-relay && echo '$(cat /tmp/r.b64)' | base64 -d | tar -xz && rm -rf relay.prev && [ -d relay ] && mv relay relay.prev || true && mv tools/artacast-live-relay relay && rm -rf tools && docker compose up -d --build"
+  "set -e && cd /opt/artacast-relay && rm -rf tools && echo '$(cat /tmp/r.b64)' | base64 -d | tar -xz && test -f tools/artacast-live-relay/server.mjs && if [ -d relay ]; then rm -rf relay.prev && mv relay relay.prev; fi && mv tools/artacast-live-relay relay && chown -R relay:relay relay && rm -rf tools && docker compose up -d --build"
 rm -f /tmp/r.b64
 
-# 3. Confirm healthz reports postproc + ready, then ALWAYS deallocate so compute is not billed:
+# 3. Confirm healthz reports postproc + asr + ready, then ALWAYS deallocate so compute is not billed:
 curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz
 az vm deallocate -g rg-artacast-relay -n artacast-relay
 ```
