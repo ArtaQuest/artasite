@@ -55,9 +55,17 @@ export const VerifyApi = {
   // The date of birth — the whole sign-up step since 2026-10-08 — and, optionally, the full legal
   // name the blue check reads. An empty name leaves the one on record untouched, so sign-up sends
   // the date alone. Nationality is no longer asked for or accepted (operator 2026-10-08).
-  setIdentity: (full_name: string, birthday: string) =>
-    req<{ ok?: boolean; error?: string; message?: string; full_name?: string; birthday?: string; has_identity?: boolean }>(
-      "/identity", "POST", full_name ? { full_name, birthday } : { birthday }),
+  setIdentity: (full_name: string, birthday: string, extra?: { display_name?: string; handle?: string }) =>
+    req<{ ok?: boolean; error?: string; message?: string; full_name?: string; birthday?: string; has_identity?: boolean; name?: string; slug?: string }>(
+      "/identity", "POST", {
+        ...(full_name ? { full_name } : {}),
+        birthday,
+        ...(extra?.display_name ? { display_name: extra.display_name } : {}),
+        ...(extra?.handle ? { handle: extra.handle } : {}),
+      }),
+  checkHandle: (handle: string) =>
+    req<{ ok?: boolean; handle: string; available: boolean; suggestion?: string; reason?: string; error?: string }>(
+      `/identity/check-handle?handle=${encodeURIComponent(handle)}`, "GET"),
   // Save the "fine-tune" birth time (minutes past local midnight) that positions the member's long-term goal.
   setBirthTime: (min: number) => req<{ ok?: boolean; min?: number }>("/identity/birthtime", "POST", { min }),
   verify: (imgs: { profile_pic: string; id_front: string; id_back: string; selfie: string }) =>

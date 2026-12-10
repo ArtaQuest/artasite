@@ -313,6 +313,14 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-relay.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-relay.php failed"; mark; fi
 else skip "test-cast-relay.php missing"; fi
 
+# Sign-up handle cleaning and the birthday meta fallback (aq_birthday / _aq_birthday).
+step "Sign-up handle and birthday"
+if [ -f wp-content/plugins/aquest/tools/test-identity-handle.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-identity-handle.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-identity-handle.php failed"; mark; fi
+else skip "test-identity-handle.php missing"; fi
+
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
 # stream key never logged. Its one dependency (ws) is installed on first run.

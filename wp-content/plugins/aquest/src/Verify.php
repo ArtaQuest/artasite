@@ -51,7 +51,20 @@ final class Verify {
 
 	// ── public helpers (used by the gates elsewhere) ──────────────────────────
 	public static function full_name( $uid ) { return trim( (string) get_user_meta( (int) $uid, 'aq_full_name', true ) ); }
-	public static function birthday( $uid )  { return (string) get_user_meta( (int) $uid, 'aq_birthday', true ); }
+	public static function birthday( $uid )  {
+		$uid = (int) $uid;
+		// The live key is aq_birthday (this is what set_identity writes, and what Settings reads).
+		// _aq_birthday is the key named in the old public-profile comment. A row that only has the
+		// legacy key would show an empty date after sign-up, so a missing current value falls back.
+		$b = (string) get_user_meta( $uid, 'aq_birthday', true );
+		return $b !== '' ? $b : (string) get_user_meta( $uid, '_aq_birthday', true );
+	}
+
+	/** Write the date to both keys so a reader of either one sees the same day. */
+	private static function store_birthday( $uid, $bday ) {
+		update_user_meta( (int) $uid, 'aq_birthday', $bday );
+		update_user_meta( (int) $uid, '_aq_birthday', $bday );
+	}
 	/** The stored nationality claim, upper-cased, UNVALIDATED ('' when none). Prefer claimed_country()
 	 *  for anything shown or emitted — it refuses a value that is not an ISO 3166-1 alpha-2 code. */
 	public static function nationality( $uid ) { return strtoupper( trim( (string) get_user_meta( (int) $uid, 'aq_nationality', true ) ) ); }
@@ -239,11 +252,100 @@ final class Verify {
 		];
 	}
 
+	/**
+	 * A public handle: Turkish letters transliterated, +tags and digits removed, everything that
+	 * is not a letter collapsed to a hyphen. Dots cannot survive — the live username rule is
+	 * lowercase letters, digits, and hyphens — so "first.last" becomes "first-last", and an
+	 * address like "name.tag94+extra@…" becomes "name-tag" rather than "name-tag94extra".
+	 */
+	public static function clean_handle_base( $raw ) {
+		$s = trim( (string) $raw );
+		if ( false !== strpos( $s, '@' ) ) {
+			$s = explode( '@', $s, 2 )[0];
+		}
+		if ( false !== strpos( $s, '+' ) ) {
+			$s = explode( '+', $s, 2 )[0];
+		}
+		$s = strtr( $s, [
+			'ı' => 'i', 'İ' => 'i', 'I' => 'i',
+			'ş' => 's', 'Ş' => 's',
+			'ğ' => 'g', 'Ğ' => 'g',
+			'ü' => 'u', 'Ü' => 'u',
+			'ö' => 'o', 'Ö' => 'o',
+			'ç' => 'c', 'Ç' => 'c',
+		] );
+		$s = strtolower( remove_accents( $s ) );
+		$s = preg_replace( '/[0-9]+/', '', $s );
+		$s = preg_replace( '/[^a-z]+/', '-', (string) $s );
+		$s = trim( (string) $s, '-' );
+		if ( function_exists( 'mb_substr' ) ) {
+			$s = mb_substr( $s, 0, 30 );
+		} else {
+			$s = substr( $s, 0, 30 );
+		}
+		return trim( $s, '-' );
+	}
+
+	/** A free user_nicename starting from $base, skipping $ignore_uid. 3–30 chars, the live rule. */
+	public static function unique_handle( $base, $ignore_uid = 0 ) {
+		$base = self::clean_handle_base( $base );
+		if ( strlen( $base ) < 3 || self::handle_reserved( $base ) ) { $base = 'quester'; }
+		$base = rtrim( substr( $base, 0, 26 ), '-' );
+		if ( strlen( $base ) < 3 ) { $base = 'quester'; }
+		$cand = $base;
+		for ( $i = 2; $i <= 999; $i++ ) {
+			if ( self::handle_is_free( $cand, $ignore_uid ) ) { return $cand; }
+			$suffix = '-' . $i;
+			$cand   = rtrim( substr( $base, 0, 30 - strlen( $suffix ) ), '-' ) . $suffix;
+		}
+		$suffix = '-' . wp_rand( 1000, 9999 );
+		return rtrim( substr( $base, 0, 30 - strlen( $suffix ) ), '-' ) . $suffix;
+	}
+
+	private static function handle_reserved( $cand ) {
+		if ( class_exists( __NAMESPACE__ . '\\Auth' ) && method_exists( Auth::class, 'handle_problem' ) ) {
+			$p = Auth::handle_problem( $cand, 0 );
+			return is_array( $p ) && ( $p['code'] ?? '' ) === 'reserved';
+		}
+		return false;
+	}
+
+	private static function handle_is_free( $cand, $ignore_uid ) {
+		if ( class_exists( __NAMESPACE__ . '\\Auth' ) && method_exists( Auth::class, 'handle_problem' ) ) {
+			return Auth::handle_problem( $cand, (int) $ignore_uid ) === null;
+		}
+		$u = get_user_by( 'slug', $cand );
+		if ( $u && (int) $u->ID !== (int) $ignore_uid ) { return false; }
+		if ( function_exists( 'username_exists' ) ) {
+			$login = username_exists( $cand );
+			if ( $login && (int) $login !== (int) $ignore_uid ) { return false; }
+		}
+		return (bool) preg_match( '/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/', $cand );
+	}
+
+	/** GET /identity/check-handle?handle= — live availability. Handles are already public. */
+	public static function check_handle( $req ) {
+		$uid   = class_exists( Rest::class ) ? (int) Rest::uid() : 0;
+		$raw   = (string) Rest::p( $req, 'handle', '' );
+		$clean = self::clean_handle_base( $raw );
+		if ( strlen( $clean ) < 3 ) {
+			return [ 'ok' => true, 'handle' => $clean, 'available' => false, 'reason' => 'At least 3 letters.' ];
+		}
+		$free = self::handle_is_free( $clean, $uid );
+		return [
+			'ok'         => true,
+			'handle'     => $clean,
+			'available'  => $free,
+			'suggestion' => $free ? $clean : self::unique_handle( $clean, $uid ),
+			'reason'     => $free ? '' : 'That handle is already taken.',
+		];
+	}
+
 	// ── set identity (date of birth, and optionally the full name) — no cost, no proof ────────────
-	/** POST /identity {birthday, full_name?} — the exact date of birth that gates posting, and the
-	 *  full legal name the blue check reads (optional since 2026-10-08: sign-up asks for the date
-	 *  only). An omitted or empty full_name leaves the stored one untouched, so the sign-up step can
-	 *  send the date alone and the Account form can still edit the name.
+	/** POST /identity {birthday, full_name?, display_name?, handle?} — the exact date of birth that
+	 *  gates posting, the optional full legal name the blue check reads, and (since the sign-up
+	 *  step asks) the display name and public handle. An omitted or empty full_name leaves the
+	 *  stored legal name untouched, so the Account form can still edit it on its own.
 	 *
 	 *  `nationality` is IGNORED since 2026-10-08 (operator: "I want the nationality removed"). A
 	 *  stale shell that still sends one is not refused — it is simply not stored — and a value stated
@@ -254,19 +356,39 @@ final class Verify {
 	public static function set_identity( $req ) {
 		$uid = Rest::uid();
 		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
-		$name = trim( sanitize_text_field( (string) Rest::p( $req, 'full_name', '' ) ) );
-		$bday = self::norm_date( (string) Rest::p( $req, 'birthday', '' ) );
+		$name    = trim( sanitize_text_field( (string) Rest::p( $req, 'full_name', '' ) ) );
+		$display = trim( sanitize_text_field( (string) Rest::p( $req, 'display_name', '' ) ) );
+		$handle  = trim( (string) Rest::p( $req, 'handle', '' ) );
+		$bday    = self::norm_date( (string) Rest::p( $req, 'birthday', '' ) );
 		if ( $name !== '' && mb_strlen( $name ) < 2 ) { return Rest::err( 'bad_name', 'Enter your full name, or leave it empty.' ); }
 		if ( mb_strlen( $name ) > 80 ) { $name = mb_substr( $name, 0, 80 ); }
+		if ( $display !== '' && mb_strlen( $display ) < 2 ) { return Rest::err( 'bad_name', 'Display name must be at least 2 characters.' ); }
+		if ( mb_strlen( $display ) > 60 ) { $display = mb_substr( $display, 0, 60 ); }
 		if ( ! self::valid_birthday( $bday ) ) { return Rest::err( 'bad_birthday', 'Enter a valid date of birth (you must be at least ' . self::MIN_AGE . ').' ); }
-		if ( $name === '' ) { $name = self::full_name( $uid ); } // the date alone — keep whatever name is on record
+
+		$user_upd = [ 'ID' => $uid ];
+		if ( $display !== '' ) { $user_upd['display_name'] = $display; }
+		if ( $handle !== '' ) {
+			$clean = self::clean_handle_base( $handle );
+			if ( strlen( $clean ) < 3 ) { return Rest::err( 'bad_handle', 'Handle must be at least 3 letters.' ); }
+			if ( ! self::handle_is_free( $clean, $uid ) ) { return Rest::err( 'handle_taken', 'That handle is already taken.' ); }
+			$user_upd['user_nicename'] = $clean;
+		} elseif ( $display !== '' ) {
+			$user_upd['user_nicename'] = self::unique_handle( $display, $uid );
+		}
+		if ( count( $user_upd ) > 1 ) {
+			$updated = wp_update_user( $user_upd );
+			if ( is_wp_error( $updated ) ) { return Rest::err( 'bad_handle', $updated->get_error_message() ); }
+		}
+
+		if ( $name === '' ) { $name = self::full_name( $uid ); } // the date alone — keep whatever legal name is on record
 		// Editing identity after being verified invalidates the check (the verified facts changed).
 		if ( self::is_verified( $uid ) && ( $name !== self::full_name( $uid ) || $bday !== self::birthday( $uid ) ) ) {
 			delete_user_meta( $uid, 'aq_verified' );
 		}
 		if ( $name !== '' ) { update_user_meta( $uid, 'aq_full_name', $name ); }
 		if ( $bday !== self::birthday( $uid ) ) { self::stamp( $uid, 'aq_birthday' ); }
-		update_user_meta( $uid, 'aq_birthday', $bday );
+		self::store_birthday( $uid, $bday );
 		// Retired facets are DELETED here, not merely ignored: dropping a field while leaving its meta
 		// in place would keep publishing it, in a database served in full at /data/, with no surface
 		// left to take it back from. Place of birth (removed 2026-08-11) and gender (removed 2026-08-18,
@@ -275,7 +397,16 @@ final class Verify {
 		delete_user_meta( $uid, 'aq_birthplace_geo' );
 		delete_user_meta( $uid, 'aq_gender' );
 		delete_user_meta( $uid, 'aq_gender_at' );
-		return [ 'ok' => true, 'full_name' => self::full_name( $uid ), 'birthday' => $bday, 'has_identity' => self::has_identity( $uid ), 'verified' => self::is_verified( $uid ) ];
+		$u = get_userdata( $uid );
+		return [
+			'ok'           => true,
+			'name'         => $u ? $u->display_name : '',
+			'slug'         => $u ? $u->user_nicename : '',
+			'full_name'    => self::full_name( $uid ),
+			'birthday'     => $bday,
+			'has_identity' => self::has_identity( $uid ),
+			'verified'     => self::is_verified( $uid ),
+		];
 	}
 
 	/** Record WHEN a self-claimed identity facet last changed. The birthday (and, until 2026-10-08, the nationality) is freely
@@ -348,7 +479,7 @@ final class Verify {
 			$name = sanitize_text_field( (string) ( $verdict['name_on_id'] ?: self::full_name( $uid ) ) );
 			$dob  = self::norm_date( (string) ( $verdict['dob_on_id'] ?: self::birthday( $uid ) ) );
 			if ( $name !== '' ) { update_user_meta( $uid, 'aq_full_name', $name ); }
-			if ( self::valid_birthday( $dob ) ) { update_user_meta( $uid, 'aq_birthday', $dob ); }
+			if ( self::valid_birthday( $dob ) ) { self::store_birthday( $uid, $dob ); }
 			self::set_avatar( $uid, $profile_bytes, $profile_mime ); // the verified profile photo → public avatar
 			update_user_meta( $uid, 'aq_verified', time() );
 			update_user_meta( $uid, 'aq_verify_note', '' );

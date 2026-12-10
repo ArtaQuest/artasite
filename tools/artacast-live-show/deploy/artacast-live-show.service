@@ -1,0 +1,20 @@
+[Unit]
+Description=Artacast live show (audio-only CPU compositor)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=artacast
+Group=artacast
+WorkingDirectory=/opt/artacast
+EnvironmentFile=/etc/artacast/show.env
+ExecStart=/opt/artacast/venv/bin/python /opt/artacast/supervisor.py
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=20
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
