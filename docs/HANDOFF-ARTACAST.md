@@ -42,15 +42,15 @@ End live ─▶ broadcast completed ─▶ T-end+30 min CastRelay deallocates th
 
 | Piece | Files |
 |---|---|
-| Apply / confirm / book / inbox / recording / finishing | `wp-content/plugins/aquest/src/Cast.php` (routes `artacast/*` in `src/Rest.php`) |
+| Apply / confirm / book / inbox / recording / finishing | `wp-content/plugins/aquest/src/Cast.php`, `src/Record.php` (routes `artacast/*` and `meet/record/*` in `src/Rest.php`) |
 | Booking (the `artacast` rule, `Booking::take`) | `src/Booking.php`; rule defaults in `Cast.php` (60 min slot, 09:00–21:00, 30 min buffer, **`notice_h` 24**, 60-day horizon, 2 seats) |
-| YouTube broadcast/stream create, bind, go-live, complete, retries | `src/CastLive.php`, `src/YouTube.php` (OAuth, "Connect YouTube") |
+| YouTube broadcast/stream create, bind, go-live, complete, privacy, thumbnail, WebVTT captions, retries | `src/CastLive.php`, `src/YouTube.php` (OAuth, "Connect YouTube") |
 | Audience room (chat, ask, vote, moderate) | `src/CastQA.php`; front end `artaquest-web/src/pages/ArtaCastLive.tsx` |
 | Relay VM schedule, checks, alert email, admin panel | `src/CastRelay.php` (ticker route `POST artacast/relay/tick`) |
-| The relay itself | `tools/artacast-live-relay/` (`server.mjs`, `encode.mjs`, `ticket.mjs`, `selftest.mjs`, `bench.mjs`, `test.mjs`, `Dockerfile`) |
-| Apply / show page | `artaquest-web/src/pages/ArtaCast.tsx` |
-| Host room UI (recorder, Go live, badge) | `artaquest-web/src/components/cast/` — `EpisodeRecorder.tsx`, `LivePanel.tsx`, `episode-frame.ts` (the on-air picture), `cast-brand.ts` (palette/type/mark), `cast-live.ts` |
-| Tables (schema 1.91.0) | `aq_cast_requests` (+ `yt_*`, `live_*` columns), `aq_cast_chat`, `aq_cast_questions`, `aq_cast_votes` — private at `/data/` |
+| The relay itself | `tools/artacast-live-relay/` (`server.mjs`, `encode.mjs`, `wpm.mjs`, `asr_worker.py`, `ticket.mjs`, `selftest.mjs`, `bench.mjs`, `test.mjs`, `Dockerfile`) |
+| Apply / show page + saved transcript viewer | `artaquest-web/src/pages/ArtaCast.tsx`, `artaquest-web/src/pages/Meet.tsx` |
+| Host room UI (recorder, Go live, 150 WPM gauge, transcript, badge) | `artaquest-web/src/components/cast/` — `EpisodeRecorder.tsx`, `LivePanel.tsx`, `WpmSpeedometer.tsx`, `TranscriptPanel.tsx`, `episode-frame.ts`, `cast-brand.ts`, `cast-live.ts`, `live-transcript.ts`, `frame-clock.ts` |
+| Tables (schema 1.91.2) | `aq_cast_requests` (+ `yt_*`, `live_*`, `yt_privacy`, `wpm_avg`, `transcript`), `aq_meet_records` (+ `wpm_avg`, `transcript`), `aq_cast_chat`, `aq_cast_questions`, `aq_cast_votes` — private/masked at `/data/` |
 
 The relay **never composites, overlays or scales**: every overlay is drawn in the browser, so the
 design on air is exactly what `episode-frame.ts` draws. The relay only converts colour to BT.709
@@ -213,9 +213,11 @@ The independent Gemini **Task** links (Neon, one new Task per round, no history)
 | [#135](https://github.com/ArtaQuest/artasite/pull/135) | Relay VM starts 35 min before each episode, checked, deallocated after (`CastRelay`, Logic App ticker, admin panel, host badge) | `2955c50` | 1.25.51 | 2026-12-07 12:26 |
 | [#133](https://github.com/ArtaQuest/artasite/pull/133) | Orbit v2 channel art + live frame; orbit mark instead of a mascot (independent Gemini review rounds) | `cf9ba40` | 1.25.52 | 2026-12-07 14:12 |
 | [#136](https://github.com/ArtaQuest/artasite/pull/136) | Relay post-processing (detail below) | `0947fa1` | 1.25.53 | 2026-12-07 14:19 |
-| [#137](https://github.com/ArtaQuest/artasite/pull/137) | This document (`docs/HANDOFF-ARTACAST.md`) and the `veryfast` production-preset correction in `docs/ARTACAST.md` | _fill on merge_ | (docs only; stays 1.25.53) | |
+| [#137](https://github.com/ArtaQuest/artasite/pull/137) | This document (`docs/HANDOFF-ARTACAST.md`) and the `veryfast` production-preset correction in `docs/ARTACAST.md` | `fd7d0eb` | 1.25.53 | 2026-12-07 14:32 |
+| [#46](https://github.com/ArtaQuest/artasite/pull/46) | Booking availability bounds & fixed-window throttle merged into `main` | `2c9404b` | 1.25.55 | 2026-12-10 08:52 |
+| `96066b1`–`7325a1f` | Low-latency WebRTC + P2P DataChannel (`96066b1`), Azure relay realtime broadcast audio postprocessing + streaming ASR/WPM (`b524988`), 150 WPM car speedometer + live auto-transcript + YouTube thumbnail/privacy/WebVTT captions (`854fa22`), Health 14/14 pulse + SW `v72` cache bust | `7325a1f`+ | 1.25.59 | 2026-12-10 |
 
-Also open on GitHub, unrelated: #46 `fix/availability-bounds`. WIP branches (not PRs): §9.
+All 92 merged/superseded remote branches (including `#46` and the superseded Titan WIP branches) were deleted on 2026-12-10 so `main` is the sole branch on `origin`, and `delete_branch_on_merge` is enabled on GitHub.
 
 ### #136 — what changed, and the measured numbers
 
@@ -271,20 +273,9 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.
    Per episode: thumbnail under the video's Details; the title is already
    `ArtaCast · <guest> — <topic>`.
-6. **1.25.53 is live** (`https://artaquest.com/wp-json/aq/v1/version` reported
-   `{"plugin":"1.25.53","theme":"1.8.244"}` on 2026-12-07, evening Istanbul time, after #136).
-   This PR is docs-only and must not change the plugin version.
-7. **Titan mail WIP (ArtaMail, not ArtaCast)** — two stale local working copies were committed to WIP
-   branches so nothing is lost; see the box below. The feature already shipped on `main`
-   (commit `b6ea0a8`, `GET /aq/v1/secret/titan`), so these are most likely **safe to delete** after
-   Arta confirms; don't merge them (they are based on old commits and carry stale version numbers).
+6. **1.25.59 / theme 1.8.245 / SW `aq-sw-v72` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`).
+7. **Push updated `tools/artacast-live-relay/` container to `artacast-relay` VM after `az login` refresh** — commits `b524988`+ added realtime broadcast audio postprocessing (`highpass` + `afftdn` + vocal EQ + compressor + −1 dBTP `alimiter`) and optional `faster-whisper` streaming ASR + WPM to `tools/artacast-live-relay/`. Run the 3-step `Updating the relay` snippet in `docs/ARTACAST.md` once `az login` is refreshed (always ending with `az vm deallocate`).
 8. Rotate the relay service principal's client secret before **2028-12-07**.
-
-**Titan WIP branches** (pushed, never merged, CI red by design — stale version):
-`wip/titan-mail-2026-12-07` (from `/workspace/artasite`: `Rest.php`, `Vault.php`,
-`tools/test-secret-titan.php`) and `wip/titan-mail-2026-12-07-2` (from `/workspace/artasite-main`: the
-same three plus `docs/ARTAMAIL-ENDPOINT.md` and a stale 1.23.12 → 1.23.13 bump). No secret values in
-either (the test uses a dummy fixture password).
 
 ## 10. Gotchas
 

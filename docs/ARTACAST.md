@@ -110,14 +110,16 @@ four-point star in the gap.
   on the *encoded* file (AAC/Opus overshoot) and, if over −1 dBTP, the gain is trimmed and the audio
   re-muxed once; the video is copied, never re-encoded. The report carries `lufs_final` / `tp_final`.
 
-## Tables (Schema 1.91.0)
+## Tables (Schema 1.91.2)
 
-- `aq_cast_requests` — new columns `format`, `g_university`, `g_department`, `g_honor`, `g_level`,
+- `aq_cast_requests` — columns `format`, `g_university`, `g_department`, `g_honor`, `g_level`,
   `g_topic`, `live_key`, `yt_broadcast`, `yt_stream`, `yt_state`, `yt_note`, `yt_start`, `yt_tries`,
-  `yt_at`, `live_at`, `live_end`, `onair_q`. Rows with `format = ''` are the earlier couples format
-  and keep working.
-- `aq_cast_chat`, `aq_cast_questions`, `aq_cast_votes` — the audience room. All four are private
-  at `/data/` (`Extra::PRIVATE_TABLES`).
+  `yt_at`, `yt_privacy`, `live_at`, `live_end`, `onair_q`, `wpm_avg`, `transcript`. Rows with
+  `format = ''` are the earlier couples format and keep working; `transcript` is masked at `/data/`.
+- `aq_meet_records` — carries `wpm_avg` and `transcript` (masked at `/data/`) for standalone
+  ArtaMeet call recordings as well.
+- `aq_cast_chat`, `aq_cast_questions`, `aq_cast_votes` — the audience room. All four ArtaCast tables
+  are private at `/data/` (`Extra::PRIVATE_TABLES`).
 
 ## Secrets (vault — wp-admin → AQ Security)
 
@@ -346,7 +348,16 @@ page (or `az vm start`), wait for the green badge and press Go live again.
 ### Updating the relay
 
 ```bash
-git archive main tools/artacast-live-relay | gzip | base64 -w0 > /tmp/r.b64   # then, on the VM:
+# 1. Make sure no episode is currently live, then start the VM:
+az vm start -g rg-artacast-relay -n artacast-relay
+
+# 2. Archive tools/artacast-live-relay (works on both macOS and Linux), keep relay.prev, rebuild & test:
+git archive main tools/artacast-live-relay | gzip | base64 | tr -d '\n' > /tmp/r.b64
 az vm run-command invoke -g rg-artacast-relay -n artacast-relay --command-id RunShellScript --scripts \
-  "cd /opt/artacast-relay && echo '$(cat /tmp/r.b64)' | base64 -d | tar -xz && rm -rf relay && mv tools/artacast-live-relay relay && rm -rf tools && docker compose up -d --build"
+  "set -e && cd /opt/artacast-relay && echo '$(cat /tmp/r.b64)' | base64 -d | tar -xz && rm -rf relay.prev && [ -d relay ] && mv relay relay.prev || true && mv tools/artacast-live-relay relay && rm -rf tools && docker compose up -d --build"
+rm -f /tmp/r.b64
+
+# 3. Confirm healthz reports postproc + ready, then ALWAYS deallocate so compute is not billed:
+curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz
+az vm deallocate -g rg-artacast-relay -n artacast-relay
 ```
