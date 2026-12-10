@@ -17,6 +17,7 @@ import { openTicket, targetAllowed } from "./ticket.mjs";
 import { ffmpegArgs, webmColour } from "./encode.mjs";
 import { selfTest } from "./selftest.mjs";
 import { WpmTracker } from "./wpm.mjs";
+import { handleFinishRequest, hasActiveFinish, stopFinishJobs } from "./finish-job.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PYTHON = process.env.PYTHON || "python3";
@@ -51,9 +52,26 @@ const sessions = new Map();
 let selftesting = false;
 
 const server = http.createServer((req, res) => {
-  if (req.url === "/healthz") {
+  const pathOnly = String(req.url || "/").split("?")[0];
+  if (pathOnly === "/healthz") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ ok: true, streams: sessions.size, max: MAX_STREAMS, selftest: selftesting, postproc: POSTPROC_TAG, asr: ASR_AVAILABLE }));
+    res.end(JSON.stringify({
+      ok: true, streams: sessions.size, max: MAX_STREAMS, selftest: selftesting,
+      postproc: POSTPROC_TAG, asr: ASR_AVAILABLE, finishing: hasActiveFinish(),
+    }));
+    return;
+  }
+  // Post-show CPU finish: transcript, chapters, audiograms, YouTube metadata (finish-job.mjs).
+  if (pathOnly === "/finish" || pathOnly.startsWith("/finish/")) {
+    handleFinishRequest(req, res, { secret: SECRET, activeStreams: () => sessions.size }).catch((err) => {
+      log("finish:", err && err.message ? err.message : err);
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "finish_failed" }));
+      } else {
+        try { res.end(); } catch { /* closed */ }
+      }
+    });
     return;
   }
   res.writeHead(404); res.end();
@@ -209,6 +227,7 @@ server.listen(PORT, () => log(`ArtaCast live relay on :${server.address().port} 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     log(`${sig}: closing ${sessions.size} stream(s)`);
+    stopFinishJobs();
     for (const { ws } of sessions.values()) { try { ws.close(1001, "relay restarting"); } catch { /* gone */ } }
     setTimeout(() => process.exit(0), 1500);
   });

@@ -1,0 +1,41 @@
+{
+  "gemini_model": "gemini-3.5-flash-lite",
+  "asr_model": "gemini-3.5-flash-lite",
+  "editorial_model": "gemini-3.5-flash-lite",
+  "audio_only": true,
+  "render_audiograms": true,
+  "episode_target_s": 900.0,
+  "pace": {
+    "bin_s": 10.0,
+    "min_partial_bin_s": 3.0,
+    "target_mean_wpm": 148.0,
+    "target_mean_sd": 27.6,
+    "engaging_sd_band": [29.0, 39.0],
+    "ema_alpha": 0.25
+  },
+  "trim": {
+    "enabled": true,
+    "noise_db": -45.0,
+    "min_silence_s": 1.8,
+    "word_pad_pre_s": 0.25,
+    "word_pad_post_s": 0.30,
+    "lead_in_s": 0.50,
+    "tail_out_s": 1.00,
+    "trigger_gap_s": 2.00,
+    "min_gap_s": 0.85,
+    "fast_trigger_gap_s": 3.50,
+    "fast_min_gap_s": 1.40,
+    "max_internal_cut_frac": 0.12,
+    "max_internal_cut_s": 90.0,
+    "xfade_s": 0.04
+  },
+  "default_personas": {
+    "host_name": "Emre Karahan",
+    "host_department": "Bilkent EEE",
+    "host_honor": "High Honor",
+    "guest_name": "Selin Demirsoy",
+    "guest_department": "IAED",
+    "guest_honor": "Honor",
+    "university": "Bilkent University"
+  }
+}
