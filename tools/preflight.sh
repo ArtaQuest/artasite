@@ -325,6 +325,11 @@ if [ -f "$RELAY/test.mjs" ] && command -v node >/dev/null 2>&1; then
     else printf '%s\n' "$out" | grep -E '^FAIL|✗' | sed 's/^/    /'; fail "relay test failed"; mark; fi
   else skip "relay: npm ci failed (offline?)"; fi
 else skip "relay test or node missing"; fi
+if [ -f artaquest-web/src/features/golive/neonCStats.test.ts ] && command -v node >/dev/null 2>&1; then
+  pace=$(node --test artaquest-web/src/features/golive/neonCStats.test.ts 2>&1); prc=$?
+  if [ $prc -eq 0 ]; then ok "pace meters: $(printf '%s' "$pace" | tail -1)"
+  else printf '%s\n' "$pace" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "pace meter tests failed"; mark; fi
+fi
 
 # Secret names were simplified (Vault::ALIASES): old names must keep resolving, the vault migration
 # must move ciphertext without touching a value, and the audit log must never see one.
