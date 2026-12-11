@@ -158,8 +158,10 @@ final class CastQA {
 		}
 		$qs = array_slice( self::rank( $qs ), 0, self::FEED_QUESTIONS );
 		$q_out = array_map( function ( $q ) use ( $mine, $uid ) {
+			$card = Cast::card( (int) $q['user_id'] );
 			return [
 				'id' => (int) $q['id'], 'name' => (string) $q['name'], 'body' => (string) $q['body'],
+				'handle' => is_array( $card ) ? (string) ( $card['slug'] ?? '' ) : '',
 				'votes' => (int) $q['votes'], 'state' => (string) $q['state'], 'created' => (int) $q['created'],
 				'voted' => isset( $mine[ (int) $q['id'] ] ), 'mine' => $uid > 0 && (int) $q['user_id'] === $uid,
 			];

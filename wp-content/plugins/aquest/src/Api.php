@@ -129,6 +129,11 @@ final class Api {
 		// profile basics (identity documents / photos stay session-only)
 		'profile-update'                             => [ 'POST' => 'write' ],
 		'verify/status'                              => [ 'GET' => 'read' ],
+		// The automated show's audience accounts post as themselves with an API token.
+		// Session cookies still work; a token without `write` cannot.
+		'artacast/live/chat'                         => [ 'POST' => 'write' ],
+		'artacast/live/ask'                          => [ 'POST' => 'write' ],
+		'artacast/live/vote'                         => [ 'POST' => 'write' ],
 		// own reads
 		'feed'                                       => [ 'GET' => 'read' ],
 		'notifications'                              => [ 'GET' => 'read' ],

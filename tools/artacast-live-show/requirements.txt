@@ -1,0 +1,9 @@
+# CPU-only. No GPU wheels, no video-generation SDK.
+google-genai>=1.47.0
+numpy>=1.26
+scipy>=1.11
+requests>=2.31
+pyzmq>=26.0
+# Optional YouTube live-chat mirror (AQ_YT_TOKEN_PATH). The audience room does not need these.
+google-api-python-client>=2.140.0
+google-auth>=2.35.0
