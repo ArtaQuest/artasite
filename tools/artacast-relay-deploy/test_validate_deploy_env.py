@@ -23,6 +23,13 @@ DUMMY_CANER_TOKEN = "dummy_caner_token_1111"
 DUMMY_DURU_TOKEN = "dummy_duru_token_2222"
 DUMMY_MERT_TOKEN = "dummy_mert_token_3333"
 DUMMY_YT_STREAM_ID = "yt-stream-test-12345"
+PR142_UNITS = (
+    "artacast-show.service",
+    "artacast-stream.service",
+    "artacast-scheduler.timer",
+    "artacast-postprod@.service",
+    "artacast-healthcheck.timer",
+)
 
 ALL_DUMMIES = (
     DUMMY_GEMINI_KEY_1,
@@ -40,6 +47,15 @@ ALL_DUMMIES = (
 def _write_0600(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
     os.chmod(path, 0o600)
+
+
+def _write_pr142_units(systemd_dir: Path) -> None:
+    for unit in PR142_UNITS:
+        path = systemd_dir / unit
+        if path.exists():
+            continue
+        section = "[Timer]\nOnCalendar=hourly\n" if unit.endswith(".timer") else "[Service]\nExecStart=/usr/bin/true\n"
+        path.write_text(f"[Unit]\nDescription={unit}\n\n{section}", encoding="utf-8")
 
 
 def _make_valid_fixture(root: Path, existing_env_ref: Path) -> tuple[Path, Path, Path]:
@@ -89,6 +105,7 @@ def _make_valid_fixture(root: Path, existing_env_ref: Path) -> tuple[Path, Path,
         ]) + "\n",
         encoding="utf-8",
     )
+    _write_pr142_units(systemd_dir)
 
     return relay_env, keys_file, systemd_dir
 
@@ -247,6 +264,98 @@ class ValidateDeployEnvTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             payload = json.loads(proc.stdout)
             self.assertTrue(any("missing_BindsTo_artacast-show.service" in e for e in payload["errors"]))
+
+    def test_missing_pr142_unit_empty_unit_and_optional_audience(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref_env = root / "shared.env"
+            _write_0600(ref_env, "SHARED_FLAG=1\n")
+            relay_env, keys_file, systemd_dir = _make_valid_fixture(root, ref_env)
+            (systemd_dir / "artacast-healthcheck.timer").unlink()
+
+            proc_missing = _run_cli(
+                "--env-file", str(relay_env),
+                "--keys-file", str(keys_file),
+                "--systemd-dir", str(systemd_dir),
+                "--json",
+            )
+            _assert_no_secrets_leaked(proc_missing)
+            self.assertNotEqual(proc_missing.returncode, 0)
+            payload_missing = json.loads(proc_missing.stdout)
+            self.assertFalse(payload_missing["passed"])
+            self.assertTrue(any("systemd:artacast-healthcheck.timer:missing" in e for e in payload_missing["errors"]))
+
+            (systemd_dir / "artacast-healthcheck.timer").write_text(
+                "[Unit]\nDescription=Healthcheck\n\n[Timer]\nOnBootSec=30s\n",
+                encoding="utf-8",
+            )
+            (systemd_dir / "artacast-audience.service").unlink()
+            proc_without_aud = _run_cli(
+                "--env-file", str(relay_env),
+                "--keys-file", str(keys_file),
+                "--systemd-dir", str(systemd_dir),
+                "--json",
+            )
+            _assert_no_secrets_leaked(proc_without_aud)
+            self.assertEqual(proc_without_aud.returncode, 0, msg=proc_without_aud.stderr)
+            payload_without_aud = json.loads(proc_without_aud.stdout)
+            self.assertTrue(payload_without_aud["passed"], msg=payload_without_aud["errors"])
+
+            (systemd_dir / "artacast-healthcheck.timer").write_text("", encoding="utf-8")
+            proc_empty = _run_cli(
+                "--env-file", str(relay_env),
+                "--keys-file", str(keys_file),
+                "--systemd-dir", str(systemd_dir),
+                "--json",
+            )
+            _assert_no_secrets_leaked(proc_empty)
+            self.assertNotEqual(proc_empty.returncode, 0)
+            payload_empty = json.loads(proc_empty.stdout)
+            self.assertTrue(any("systemd:artacast-healthcheck.timer:empty" in e for e in payload_empty["errors"]))
+
+    def test_extra_env_file_supplies_youtube_stream_id_and_0644_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref_env = root / "shared.env"
+            _write_0600(ref_env, "SHARED_FLAG=1\n")
+            relay_env, keys_file, systemd_dir = _make_valid_fixture(root, ref_env)
+            _write_0600(
+                relay_env,
+                "\n".join([
+                    "ARTACAST_LIVE_MODEL=gemini-4-live",
+                    f"ARTACAST_RELAY_TOKEN={DUMMY_RELAY_TOKEN}",
+                    f"ARTACAST_TOKEN_CANER={DUMMY_CANER_TOKEN}",
+                    f"ARTACAST_TOKEN_DURU={DUMMY_DURU_TOKEN}",
+                    f"ARTACAST_TOKEN_MERT={DUMMY_MERT_TOKEN}",
+                ]) + "\n",
+            )
+            youtube_env = root / "youtube.env"
+            _write_0600(youtube_env, f"YOUTUBE_STREAM_ID={DUMMY_YT_STREAM_ID}\n")
+
+            proc_ok = _run_cli(
+                "--env-file", str(relay_env),
+                "--extra-env-file", str(youtube_env),
+                "--keys-file", str(keys_file),
+                "--systemd-dir", str(systemd_dir),
+                "--json",
+            )
+            _assert_no_secrets_leaked(proc_ok)
+            self.assertEqual(proc_ok.returncode, 0, msg=proc_ok.stderr)
+            self.assertTrue(json.loads(proc_ok.stdout)["passed"])
+
+            os.chmod(youtube_env, 0o644)
+            proc_perm = _run_cli(
+                "--env-file", str(relay_env),
+                "--extra-env-file", str(youtube_env),
+                "--keys-file", str(keys_file),
+                "--systemd-dir", str(systemd_dir),
+                "--json",
+            )
+            _assert_no_secrets_leaked(proc_perm)
+            self.assertNotEqual(proc_perm.returncode, 0)
+            payload_perm = json.loads(proc_perm.stdout)
+            self.assertFalse(payload_perm["passed"])
+            self.assertTrue(any("youtube.env" in e and "0o644" in e for e in payload_perm["errors"]))
 
 
 if __name__ == "__main__":

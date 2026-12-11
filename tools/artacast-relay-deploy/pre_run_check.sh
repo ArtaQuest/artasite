@@ -15,7 +15,9 @@ if [[ "$_script_dir" == "${BASH_SOURCE[0]}" || -z "$_script_dir" ]]; then
 fi
 SCRIPT_DIR="$(cd "$_script_dir" && pwd)"
 
-RELAY_ENV_FILE="${RELAY_ENV_FILE:-${E2E_ENV_FILE:-/etc/artacast/e2e.env}}"
+RUNTIME_ENV_FILE="${RUNTIME_ENV_FILE:-${RELAY_ENV_FILE:-/etc/artacast/runtime.env}}"
+YOUTUBE_ENV_FILE="${YOUTUBE_ENV_FILE:-/etc/artacast/youtube.env}"
+E2E_ENV_FILE="${E2E_ENV_FILE:-/etc/artacast/e2e.env}"
 GEMINI_KEYS_FILE="${GEMINI_KEYS_FILE:-${AI_ENV_FILE:-/etc/artacast/ai-keys.env}}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-$SCRIPT_DIR/systemd}"
 VALIDATOR_SCRIPT="${PRE_RUN_VALIDATOR_SCRIPT:-$SCRIPT_DIR/validate_deploy_env.py}"
@@ -41,10 +43,20 @@ if [[ ! -f "$VALIDATOR_SCRIPT" ]]; then
 fi
 
 VALIDATOR_ARGS=(
-  --env-file "$RELAY_ENV_FILE"
+  --env-file "$RUNTIME_ENV_FILE"
   --keys-file "$GEMINI_KEYS_FILE"
   --systemd-dir "$SYSTEMD_DIR"
 )
+if [[ -n "${YOUTUBE_ENV_FILE}" && "${YOUTUBE_ENV_FILE}" != "${RUNTIME_ENV_FILE}" ]]; then
+  if [[ -f "${YOUTUBE_ENV_FILE}" || "${YOUTUBE_ENV_FILE}" != "/etc/artacast/youtube.env" ]]; then
+    VALIDATOR_ARGS+=(--extra-env-file "$YOUTUBE_ENV_FILE")
+  elif [[ -f "/etc/artacast/youtube.env" ]]; then
+    VALIDATOR_ARGS+=(--extra-env-file "/etc/artacast/youtube.env")
+  fi
+fi
+if [[ -n "${E2E_ENV_FILE}" && -f "${E2E_ENV_FILE}" && "${E2E_ENV_FILE}" != "${RUNTIME_ENV_FILE}" ]]; then
+  VALIDATOR_ARGS+=(--extra-env-file "$E2E_ENV_FILE")
+fi
 if [[ "$SKIP_PERM_CHECK" == "1" ]]; then
   VALIDATOR_ARGS+=(--skip-perm-check)
 fi

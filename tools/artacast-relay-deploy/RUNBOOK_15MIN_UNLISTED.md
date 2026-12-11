@@ -15,7 +15,12 @@ Run the pre-run readiness gate before starting the automated 15-minute run. It c
 ```bash
 cd /opt/artacast
 set -a
-source /etc/artacast/e2e.env
+source /etc/artacast/runtime.env
+source /etc/artacast/youtube.env
+source /etc/artacast/ai-keys.env
+if [[ -f /etc/artacast/e2e.env ]]; then
+  source /etc/artacast/e2e.env
+fi
 set +a
 
 ./tools/artacast-relay-deploy/pre_run_check.sh
@@ -79,10 +84,10 @@ When `run_e2e_automated.sh` exits non-zero, triage by exit code before retrying:
 
 | Exit Code | Stage | Triage Actions |
 | --- | --- | --- |
-| `2` | Environment / config validation | Inspect missing or malformed required environment variables (`e2e.env` / `ai-keys.env`). Confirm non-empty values and no placeholder tokens (`REPLACE_ME`, `CHANGEME`, `TODO`, etc.) without printing secret values.
+| `2` | Environment / config validation | Inspect missing or malformed required environment variables (`/etc/artacast/runtime.env`, `/etc/artacast/youtube.env`, `/etc/artacast/ai-keys.env`, and optional `/etc/artacast/e2e.env`). Confirm non-empty values and no placeholder tokens (`REPLACE_ME`, `CHANGEME`, `TODO`, etc.) without printing secret values.
 
  |
-| `3` | Preflight / host gate | Re-run `./tools/artacast-relay-deploy/pre_run_check.sh` directly. Check `FAIL [binaries]`, `FAIL [deploy_env]` (including `0600` mode on secret files and `artacast-audience.service` `BindsTo`/`PartOf` directives), `FAIL [disk_space]` on `RECORDING_DIR`, or `FAIL [systemd_service]` for `artacast-stream.service`.
+| `3` | Preflight / host gate | Re-run `./tools/artacast-relay-deploy/pre_run_check.sh` directly. Check `FAIL [binaries]`, `FAIL [deploy_env]` (including `0600` mode on secret files and required systemd units: `artacast-show.service`, `artacast-stream.service`, `artacast-scheduler.timer`, `artacast-postprod@.service`, `artacast-healthcheck.timer`; when `artacast-audience.service` is present it must `BindsTo`/`PartOf` `artacast-show.service`), `FAIL [disk_space]` on `RECORDING_DIR`, or `FAIL [systemd_service]` for `artacast-stream.service`.
 
  |
 | `4` | Broadcast provisioning | Inspect provisioning logs and `<run_dir>/stream-url.txt` / harness logs for stream creation or unlisted broadcast setup failures. Confirm OAuth/stream configuration and retry only after clearing transient errors.

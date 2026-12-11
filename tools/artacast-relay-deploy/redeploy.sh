@@ -113,7 +113,9 @@ sync_artifacts
 systemctl enable artacast-scheduler.timer
 systemctl start artacast-scheduler.timer
 systemctl restart artacast-stream.service artacast-healthcheck.timer
-sleep 12
+# Give the RTMPS handshake and the first FFmpeg progress frame a head start.
+# healthcheck --post-deploy polls stream-status.json for up to 20s.
+sleep 5
 if ! "${BIN_DIR}/healthcheck.sh" --post-deploy; then
   rollback
 fi

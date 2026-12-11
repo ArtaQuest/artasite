@@ -23,6 +23,13 @@ DUMMY_CANER_TOKEN = "dummy_prerun_caner_token_1111"
 DUMMY_DURU_TOKEN = "dummy_prerun_duru_token_2222"
 DUMMY_MERT_TOKEN = "dummy_prerun_mert_token_3333"
 DUMMY_YT_STREAM_ID = "yt-prerun-stream-99999"
+PR142_UNITS = (
+    "artacast-show.service",
+    "artacast-stream.service",
+    "artacast-scheduler.timer",
+    "artacast-postprod@.service",
+    "artacast-healthcheck.timer",
+)
 
 ALL_SECRETS = (
     *DUMMY_GEMINI_KEYS,
@@ -36,6 +43,15 @@ ALL_SECRETS = (
 def _write_0600(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
     os.chmod(path, 0o600)
+
+
+def _write_pr142_units(systemd_dir: Path) -> None:
+    for unit in PR142_UNITS:
+        path = systemd_dir / unit
+        if path.exists():
+            continue
+        section = "[Timer]\nOnCalendar=hourly\n" if unit.endswith(".timer") else "[Service]\nExecStart=/usr/bin/true\n"
+        path.write_text(f"[Unit]\nDescription={unit}\n\n{section}", encoding="utf-8")
 
 
 def _make_stub_bin_dir(root: Path, *, omit: set[str] | None = None, systemctl_rc: int = 0) -> Path:
@@ -100,6 +116,7 @@ def _make_valid_env_fixture(root: Path) -> tuple[Path, Path, Path, Path]:
         ]) + "\n",
         encoding="utf-8",
     )
+    _write_pr142_units(systemd_dir)
 
     return relay_env, keys_file, systemd_dir, rec_dir
 
@@ -121,7 +138,11 @@ def _run_pre_run(
             "ARTACAST_TOKEN_DURU",
             "ARTACAST_TOKEN_MERT",
             "RELAY_ENV_FILE",
+            "RUNTIME_ENV_FILE",
+            "YOUTUBE_ENV_FILE",
+            "E2E_ENV_FILE",
             "GEMINI_KEYS_FILE",
+            "AI_ENV_FILE",
             "SYSTEMD_DIR",
             "RECORDING_DIR",
             "MIN_FREE_MB",
@@ -133,6 +154,8 @@ def _run_pre_run(
         clean_env["PATH"] = str(bin_dir)
     else:
         clean_env["PATH"] = f"{bin_dir}:{clean_env.get('PATH', '/usr/bin:/bin')}"
+    env_overrides = dict(env_overrides)
+    env_overrides.setdefault("E2E_ENV_FILE", str(bin_dir / "missing-e2e.env"))
     clean_env.update(env_overrides)
     # Absolute path so a strict PATH that hides ffmpeg still can launch the script.
     bash = "/bin/bash" if os.path.isfile("/bin/bash") else "/usr/bin/bash"
@@ -297,6 +320,41 @@ class PreRunCheckTests(unittest.TestCase):
             _assert_no_secrets_leaked(proc_svc)
             self.assertNotEqual(proc_svc.returncode, 0)
             self.assertIn("FAIL [systemd_service]", proc_svc.stderr)
+
+    def test_split_youtube_env_and_missing_e2e_passes_without_leaking_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = _make_stub_bin_dir(root, systemctl_rc=0)
+            relay_env, keys_file, systemd_dir, rec_dir = _make_valid_env_fixture(root)
+            youtube_env = root / "youtube.env"
+            _write_0600(
+                relay_env,
+                "\n".join([
+                    "ARTACAST_LIVE_MODEL=gemini-4-live",
+                    f"ARTACAST_RELAY_TOKEN={DUMMY_RELAY_TOKEN}",
+                    f"ARTACAST_TOKEN_CANER={DUMMY_CANER_TOKEN}",
+                    f"ARTACAST_TOKEN_DURU={DUMMY_DURU_TOKEN}",
+                    f"ARTACAST_TOKEN_MERT={DUMMY_MERT_TOKEN}",
+                ]) + "\n",
+            )
+            _write_0600(youtube_env, f"YOUTUBE_STREAM_ID={DUMMY_YT_STREAM_ID}\n")
+
+            proc = _run_pre_run(
+                {
+                    "RUNTIME_ENV_FILE": str(relay_env),
+                    "YOUTUBE_ENV_FILE": str(youtube_env),
+                    "E2E_ENV_FILE": str(root / "missing-e2e.env"),
+                    "GEMINI_KEYS_FILE": str(keys_file),
+                    "SYSTEMD_DIR": str(systemd_dir),
+                    "RECORDING_DIR": str(rec_dir),
+                    "MIN_FREE_MB": "1",
+                    "PRE_RUN_SKIP_SYSTEMCTL": "0",
+                },
+                bin_dir,
+            )
+            _assert_no_secrets_leaked(proc)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("PASS [pre_run_check]", proc.stdout)
 
 
 if __name__ == "__main__":
