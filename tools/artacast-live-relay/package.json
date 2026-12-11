@@ -8,7 +8,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test.mjs"
+    "test": "node --check server.mjs && node --check finish-job.mjs && node --check ticket.mjs && node finish-guard.test.mjs && python3 test-finish-config.py && node test.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"

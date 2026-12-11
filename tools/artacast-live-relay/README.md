@@ -68,6 +68,13 @@ live.artaquest.com {
 | `AUDIO_POSTPROC` | `1` | Realtime broadcast audio chain (`highpass` 70 Hz, `afftdn` denoiser, vocal EQ, 2.5:1 compressor, −1 dBTP `alimiter`) |
 | `ASR_ENABLED` | `1` | Stream live 16 kHz PCM into `asr_worker.py` (`faster-whisper`) when installed, returning `{"t":"transcript",…,"wpm",…}` |
 | `ASR_MODEL` | `base` | Whisper model size for live relay transcription (`tiny`, `base`, `small`) |
+| `GEMINI_API_KEY` | — | Google AI Studio key for post-show transcription and editorial. Relay env only; never committed |
+| `YOUTUBE_CHANNEL_URL` | `https://www.youtube.com/@artafather` | Public channel link written into descriptions when the episode context omits `channel_url` |
+| `GEMINI_MODEL` / `GEMINI_ASR_MODEL` / `GEMINI_EDITORIAL_MODEL` | `gemini-3.5-flash-lite` (from `finish-config.json`) | Override the Gemini model. CLI and context JSON win over these |
+| `FINISH_DIR` | `/var/lib/artacast-relay/finish` | Where finished episodes and the consumed-run ledger are written |
+| `FINISH_STATE_FILE` | `$FINISH_DIR/consumed-runs.json` | Atomic single-use `run` ledger (mode 600). Survives a relay restart |
+| `ARTACAST_FINISH_CONFIG` | `finish-config.json` beside the server | Pace, trim, and model defaults |
+| `PYTHON` | `python3` | Interpreter for `asr_worker.py` and `artacast-finish.py` |
 
 Sizing: one 1080p30 stream at 10 Mbit/s with preset `faster` needs about 3 CPU cores sustained —
 use **4 dedicated vCPUs and 2 GB RAM per concurrent stream** (`MAX_STREAMS` accordingly). The host's
@@ -97,6 +104,17 @@ episode frame with two moving cameras and three segment switches): 1.0× real ti
 dropped, encoder 45% of the 4 vCPUs (p95 51%) for H.264 input and 49% (p95 55%) for full-range
 VP8, latency p50 1.44 s including the 500 ms chunking. `faster` needed 64% (p95 70%) — over the
 60% headroom target, so the VM stays on `veryfast`.
+
+## Post-production
+
+After the show, `POST /finish` (Bearer ticket, op `finish_start`, single-use `run`, expiry ≤ 1 hour) runs `artacast-finish.py` on the CPU. The show is audio-first: the relay's recording is the audio plus the CPU-rendered picture already streamed to YouTube. The job writes a transcript, chapters, title, description (with the AI disclosure), a loudness-normalised master, and audiogram or audio highlights. No GPU.
+
+`finish-job.mjs` records each consumed `run` id with an atomic write (temp file, fsync, rename) so a restart cannot replay a ticket inside its TTL. `GEMINI_API_KEY` and `YOUTUBE_CHANNEL_URL` come from the environment — see `.env.example`. Nothing in this directory is a secret.
+
+```
+GEMINI_API_KEY='…' YOUTUBE_CHANNEL_URL='https://www.youtube.com/@artafather' \
+  python3 artacast-finish.py --raw /path/to/recording.mp4 --out-dir /tmp/artacast-out --out-base ArtaCast-episode
+```
 
 ## Test
 
