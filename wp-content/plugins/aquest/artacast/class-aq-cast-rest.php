@@ -124,7 +124,7 @@ class AQ_Cast_REST {
 			'guestName'  => 'Guest Voice',
 			'elapsedSec' => 0,
 			'episodeSec' => 900,
-			'wpmCurrent' => 148,
+			'wpmCurrent' => 148.0,
 			'wpmStd'     => 34.0,
 		];
 

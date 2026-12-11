@@ -31,6 +31,10 @@ if ( ! preg_match( "/'wpmCurrent'\\s*=>[^\\n]*\\(float\\)/", $src ) ) {
 	fwrite( STDERR, "FAIL wpmCurrent ingest does not keep a float\n" );
 	$fail++;
 }
+if ( ! preg_match( "/'wpmCurrent'\\s*=>\\s*148\\.0\\s*,/", $src ) ) {
+	fwrite( STDERR, "FAIL idle wpmCurrent fallback is not a float\n" );
+	$fail++;
+}
 
 if ( $fail ) {
 	exit( 1 );
