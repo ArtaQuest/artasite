@@ -2,6 +2,7 @@
 Description=ArtaCast Unattended 15-Minute Live Interview Episode
 After=network-online.target artacast-stream.service
 Requires=artacast-stream.service
+Wants=artacast-audience.service
 
 [Service]
 Type=notify
@@ -25,4 +26,3 @@ ReadWritePaths=/var/log/artacast /run/artacast /var/lib/artacast
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=artacast-show
-

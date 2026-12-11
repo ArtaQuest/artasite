@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Idempotent Ubuntu 24.04 bootstrap for Azure VM artacast-relay (CPU-only, 24/7).
-# Bootstrap the artacast-relay Ubuntu VM.
 # Usage, on the VM, from a checkout of this repo:
 #   sudo bash tools/artacast-relay-deploy/bootstrap.sh [github_repo_url] [branch]
 # Then copy the *.env.example files to /etc/artacast/*.env, fill them, chmod 600,
@@ -58,12 +57,12 @@ else
 fi
 chown -R artacast:artacast "$REPO_DIR"
 
-# Python virtualenv (CPU-only: numpy, matplotlib, scipy for live-show + pace charts)
+# Python virtualenv (CPU-only: numpy, matplotlib, scipy, aiohttp for live-show, rehearsal & pace charts)
 if [[ ! -x "${VENV_DIR}/bin/python3" ]]; then
   python3 -m venv --system-site-packages "$VENV_DIR"
 fi
 "${VENV_DIR}/bin/pip" install --quiet --upgrade pip
-"${VENV_DIR}/bin/pip" install --quiet numpy matplotlib scipy
+"${VENV_DIR}/bin/pip" install --quiet numpy matplotlib scipy aiohttp
 if [[ -f "${REPO_DIR}/tools/artacast-live-show/requirements.txt" ]]; then
   "${VENV_DIR}/bin/pip" install --quiet -r "${REPO_DIR}/tools/artacast-live-show/requirements.txt"
 fi
@@ -81,7 +80,7 @@ install -m 0755 -o root -g root "${DEPLOY_DIR}/bin/healthcheck.sh" "${BIN_DIR}/h
 install -m 0755 -o root -g root "${DEPLOY_DIR}/redeploy.sh" /usr/local/bin/artacast-redeploy
 
 # Seed /etc/artacast/*.env templates without overwriting populated secrets, enforcing chmod 600
-for name in ai-keys.env youtube.env runtime.env; do
+for name in ai-keys.env youtube.env runtime.env audience.env; do
   target="${ENV_DIR}/${name}"
   if [[ ! -f "$target" ]]; then
     install -m 0600 -o root -g root "${DEPLOY_DIR}/etc/${name}.example" "$target"
@@ -104,6 +103,7 @@ systemctl restart polkit || true
 for unit in \
   artacast-stream.service \
   artacast-show.service \
+  artacast-audience.service \
   artacast-postprod@.service \
   artacast-scheduler.service \
   artacast-scheduler.timer \
@@ -115,12 +115,11 @@ done
 systemctl daemon-reload
 systemctl enable artacast-stream.service artacast-scheduler.timer artacast-healthcheck.timer
 
-if grep -q 'REPLACE_ME' "${ENV_DIR}/youtube.env" "${ENV_DIR}/ai-keys.env"; then
-  echo "[bootstrap] DONE. Populate /etc/artacast/ai-keys.env and /etc/artacast/youtube.env (chmod 600), then run:"
+if grep -q 'REPLACE_ME' "${ENV_DIR}/youtube.env" "${ENV_DIR}/ai-keys.env" "${ENV_DIR}/audience.env"; then
+  echo "[bootstrap] DONE. Populate /etc/artacast/ai-keys.env, /etc/artacast/youtube.env, and /etc/artacast/audience.env (chmod 600), then run:"
   echo "  sudo systemctl start artacast-stream.service artacast-scheduler.timer artacast-healthcheck.timer"
 else
   systemctl restart artacast-stream.service artacast-scheduler.timer artacast-healthcheck.timer
   sleep 10
   "${BIN_DIR}/healthcheck.sh" --post-deploy
 fi
-

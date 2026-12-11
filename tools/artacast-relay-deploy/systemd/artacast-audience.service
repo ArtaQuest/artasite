@@ -1,0 +1,32 @@
+[Unit]
+Description=ArtaCast Live Audience Agents Sidecar (Caner, Duru, Mert)
+After=network-online.target artacast-stream.service artacast-show.service
+Wants=network-online.target
+BindsTo=artacast-show.service
+PartOf=artacast-show.service
+
+[Service]
+Type=notify
+User=artacast
+Group=artacast
+WorkingDirectory=/opt/artacast/repo
+EnvironmentFile=/etc/artacast/runtime.env
+EnvironmentFile=/etc/artacast/ai-keys.env
+EnvironmentFile=/etc/artacast/audience.env
+ExecStart=/opt/artacast/venv/bin/python3 /opt/artacast/repo/tools/artacast-live-show/audience_agents.py
+Restart=no
+WatchdogSec=45s
+RuntimeMaxSec=1020s
+TimeoutStopSec=15s
+Nice=5
+CPUQuota=50%
+MemoryMax=384M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=/var/log/artacast /run/artacast
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=artacast-audience

@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Automated E2E runner (v4, reconciled with PR #142):
-# - Pauses artacast-scheduler.timer and restores it on exit via trap
-# - Uses canonical /wp-json/aquest/v1/cast/... routes and preflights all 4 routes (fail-fast on 404/000)
-# - Mints a FRESH unlisted YouTube broadcast on EVERY retry attempt (requires YOUTUBE_STREAM_ID)
-# - Exports canonical ARTACAST_LIVE_MODEL (from live_model.py default gemini-4-live)
-# - Never puts secrets on command lines or in URLs (uses curl --config - via stdin)
+# Automated E2E runner (v5, hardened for 15-min unlisted Artacast runs):
+# - Distinct fail-fast exit codes:
+#     2 = missing required env vars
+#     3 = CastLive 4-route preflight failure
+#     4 = YouTube broadcast provisioning failure
+#     5 = post-run E2E harness or media_checks.py verification failure
+# - Uses canonical /wp-json/aquest/v1/cast/... routes with numeric question_id=1 on vote preflight
+# - Traps EXIT INT TERM to cleanly terminate spawned subprocesses, flush/preserve run artifacts
+#   (telemetry JSONL, keypool status JSON, relay/ffmpeg logs, recording path), and restore scheduler
+# - Wires tools/rehearsal/media_checks.py into post-run verification
+# - Never logs or places secrets in URLs or process argv (uses curl --config - via stdin)
+
+readonly EXIT_MISSING_ENV=2
+readonly EXIT_PREFLIGHT_FAIL=3
+readonly EXIT_PROVISION_FAIL=4
+readonly EXIT_POST_CHECKS_FAIL=5
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
 ENV_FILES=(
   "${E2E_ENV_FILE:-/etc/artacast/e2e.env}"
   "${AI_ENV_FILE:-/etc/artacast/ai-keys.env}"
@@ -41,15 +53,37 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Canonical model env var (matches tools/artacast-live-show/live_model.py)
+# Canonical model & paths (overridable for offline/mock testing)
 export ARTACAST_LIVE_MODEL="${ARTACAST_LIVE_MODEL:-${GEMINI_LIVE_MODEL:-gemini-4-live}}"
 export ARTAQUEST_BASE="${ARTAQUEST_BASE:-https://artaquest.com/wp-json/aquest/v1}"
 ARTAQUEST_BASE="${ARTAQUEST_BASE%/}"
 
+export E2E_REPORT_DIR="${E2E_REPORT_DIR:-/var/lib/artacast/e2e-reports}"
+export RECORDING_DIR="${RECORDING_DIR:-/var/lib/artacast/recordings}"
+ARTACAST_LOG_DIR="${ARTACAST_LOG_DIR:-/var/log/artacast}"
+KEYPOOL_STATUS_FILE="${ARTACAST_KEYPOOL_STATUS:-/run/artacast/keypool_status.json}"
+TELEMETRY_JSONL_FILE="${ARTACAST_TELEMETRY_JSONL:-}"
+SKIP_SYSTEMCTL="${E2E_SKIP_SYSTEMCTL:-0}"
+
+PROVISION_SCRIPT="${E2E_PROVISION_SCRIPT:-$SCRIPT_DIR/provision_broadcast.py}"
+HARNESS_SCRIPT="${E2E_HARNESS_SCRIPT:-$SCRIPT_DIR/e2e_harness.py}"
+MEDIA_CHECKS_SCRIPT="${E2E_MEDIA_CHECKS_SCRIPT:-$REPO_ROOT/tools/rehearsal/media_checks.py}"
+SUMMARIZE_SCRIPT="${E2E_SUMMARIZE_SCRIPT:-$SCRIPT_DIR/summarize_10_checks.py}"
+AUX_SPAWN_CMD="${E2E_AUX_SPAWN_CMD:-}"
+
+# Fail fast on missing required env vars
 if [[ -z "${YOUTUBE_STREAM_ID:-}" ]]; then
   echo "ERROR: YOUTUBE_STREAM_ID must be set in /etc/artacast/youtube.env or e2e.env" >&2
-  exit 2
+  exit "$EXIT_MISSING_ENV"
 fi
+
+mkdir -p "$E2E_REPORT_DIR"
+
+SPAWNED_PIDS=()
+CURRENT_RUN_DIR=""
+ARTIFACTS_FLUSHED=0
+SCHEDULER_WAS_ACTIVE=0
+CLEANUP_DONE=0
 
 curl_http_code() {
   local method="$1"
@@ -68,7 +102,7 @@ preflight_cast_routes() {
     "GET|${ARTAQUEST_BASE}/cast/rooms/${room}"
     "GET|${ARTAQUEST_BASE}/cast/rooms/${room}/questions?sort=votes_desc"
     "OPTIONS|${ARTAQUEST_BASE}/cast/rooms/${room}/chat"
-    "OPTIONS|${ARTAQUEST_BASE}/cast/rooms/${room}/questions/preflight-check/vote"
+    "OPTIONS|${ARTAQUEST_BASE}/cast/rooms/${room}/questions/1/vote"
   )
   local entry method url code
   for entry in "${routes[@]}"; do
@@ -77,65 +111,233 @@ preflight_cast_routes() {
     code="$(curl_http_code "$method" "$url")"
     if [[ "$code" == "404" || "$code" == "000" ]]; then
       echo "ERROR: CastLive preflight failed (${method} ${url} -> HTTP ${code})" >&2
-      exit 3
+      exit "$EXIT_PREFLIGHT_FAIL"
     fi
   done
 }
 
-SCHEDULER_WAS_ACTIVE=0
-if systemctl is-active --quiet artacast-scheduler.timer 2>/dev/null; then
-  SCHEDULER_WAS_ACTIVE=1
-  systemctl stop artacast-scheduler.timer
-fi
+terminate_spawned_processes() {
+  local pid
+  if [[ "${#SPAWNED_PIDS[@]}" -eq 0 ]]; then
+    return 0
+  fi
+  for pid in "${SPAWNED_PIDS[@]}"; do
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+  local waited=0
+  while [[ "$waited" -lt 20 ]]; do
+    local any_alive=0
+    for pid in "${SPAWNED_PIDS[@]}"; do
+      if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+        any_alive=1
+        break
+      fi
+    done
+    [[ "$any_alive" -eq 0 ]] && break
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  for pid in "${SPAWNED_PIDS[@]}"; do
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+    if [[ -n "$pid" ]]; then
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  SPAWNED_PIDS=()
+}
+
+preserve_run_artifacts() {
+  local run_dir="$1"
+  [[ -z "$run_dir" ]] && return 0
+  mkdir -p "$run_dir"
+
+  # 1. E2E report
+  if [[ -f "$E2E_REPORT_DIR/e2e-report.json" ]]; then
+    cp "$E2E_REPORT_DIR/e2e-report.json" "$run_dir/" 2>/dev/null || true
+  fi
+
+  # 2. Relay & ffmpeg logs
+  local lf
+  for lf in show.log stream.log postprod.log relay.log ffmpeg.log; do
+    if [[ -f "$ARTACAST_LOG_DIR/$lf" ]]; then
+      cp "$ARTACAST_LOG_DIR/$lf" "$run_dir/" 2>/dev/null || true
+    fi
+  done
+
+  # 3. Keypool status JSON
+  if [[ -f "$KEYPOOL_STATUS_FILE" ]]; then
+    cp "$KEYPOOL_STATUS_FILE" "$run_dir/keypool_status.json" 2>/dev/null || true
+  fi
+
+  # 4. Telemetry / transcript JSONL
+  if [[ -n "$TELEMETRY_JSONL_FILE" && -f "$TELEMETRY_JSONL_FILE" ]]; then
+    cp "$TELEMETRY_JSONL_FILE" "$run_dir/transcript.jsonl" 2>/dev/null || true
+  elif [[ -d "$RECORDING_DIR" ]]; then
+    local latest_jsonl
+    latest_jsonl="$(ls -t "$RECORDING_DIR"/*.jsonl 2>/dev/null | head -n1 || true)"
+    if [[ -n "$latest_jsonl" && -f "$latest_jsonl" ]]; then
+      cp "$latest_jsonl" "$run_dir/transcript.jsonl" 2>/dev/null || true
+    fi
+  fi
+
+  # 5. Latest recording path + captions VTT (for media_checks.py)
+  if [[ -d "$RECORDING_DIR" ]]; then
+    local latest_rec latest_vtt
+    latest_rec="$(find "$RECORDING_DIR" -maxdepth 1 -type f \( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' -o -name '*.m4a' -o -name '*.wav' \) -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
+    if [[ -z "$latest_rec" ]]; then
+      # macOS/BSD find fallback without -printf
+      latest_rec="$(ls -t "$RECORDING_DIR"/*.mp4 "$RECORDING_DIR"/*.mkv "$RECORDING_DIR"/*.webm "$RECORDING_DIR"/*.m4a "$RECORDING_DIR"/*.wav 2>/dev/null | head -n1 || true)"
+    fi
+    if [[ -n "$latest_rec" && -f "$latest_rec" ]]; then
+      printf '%s\n' "$latest_rec" > "$run_dir/recording-path.txt"
+      ln -sf "$latest_rec" "$run_dir/$(basename "$latest_rec")" 2>/dev/null || cp "$latest_rec" "$run_dir/" 2>/dev/null || true
+    fi
+    latest_vtt="$(ls -t "$RECORDING_DIR"/*.vtt 2>/dev/null | head -n1 || true)"
+    if [[ -n "$latest_vtt" && -f "$latest_vtt" ]]; then
+      cp "$latest_vtt" "$run_dir/" 2>/dev/null || true
+    fi
+  fi
+
+  # 6. Stream URL & CastLive Q&A snapshot
+  if [[ -n "${YOUTUBE_BROADCAST_ID:-}" ]]; then
+    printf 'https://youtu.be/%s\n' "$YOUTUBE_BROADCAST_ID" > "$run_dir/stream-url.txt"
+  fi
+  if [[ -n "${ROOM_ID:-}" ]]; then
+    if [[ -n "${ARTAQUEST_API_TOKEN:-}" ]]; then
+      printf 'header = "Authorization: Bearer %s"\n' "$ARTAQUEST_API_TOKEN" \
+        | curl -sS --max-time 15 --config - "${ARTAQUEST_BASE}/cast/rooms/${ROOM_ID}/questions?sort=votes_desc" \
+        > "$run_dir/castlive-questions.json" 2>/dev/null || true
+    else
+      curl -sS --max-time 15 "${ARTAQUEST_BASE}/cast/rooms/${ROOM_ID}/questions?sort=votes_desc" \
+        > "$run_dir/castlive-questions.json" 2>/dev/null || true
+    fi
+  fi
+
+  ARTIFACTS_FLUSHED=1
+}
 
 cleanup() {
-  if [[ "$SCHEDULER_WAS_ACTIVE" -eq 1 ]]; then
+  local exit_code=$?
+  if [[ "$CLEANUP_DONE" -eq 1 ]]; then
+    return
+  fi
+  CLEANUP_DONE=1
+
+  terminate_spawned_processes
+
+  if [[ -n "$CURRENT_RUN_DIR" && "$ARTIFACTS_FLUSHED" -eq 0 ]]; then
+    preserve_run_artifacts "$CURRENT_RUN_DIR"
+  fi
+
+  if [[ "$SKIP_SYSTEMCTL" != "1" && "$SCHEDULER_WAS_ACTIVE" -eq 1 ]]; then
     systemctl start artacast-scheduler.timer || true
   fi
-}
-trap cleanup EXIT
 
-systemctl is-active --quiet artacast-stream.service
+  exit "$exit_code"
+}
+
+on_signal() {
+  local sig="$1"
+  echo "INFO: Received ${sig}; terminating subprocesses and preserving artifacts..." >&2
+  terminate_spawned_processes
+  if [[ -n "$CURRENT_RUN_DIR" && "$ARTIFACTS_FLUSHED" -eq 0 ]]; then
+    preserve_run_artifacts "$CURRENT_RUN_DIR"
+  fi
+  exit 143
+}
+
+trap cleanup EXIT
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+
+if [[ "$SKIP_SYSTEMCTL" != "1" ]]; then
+  if systemctl is-active --quiet artacast-scheduler.timer 2>/dev/null; then
+    SCHEDULER_WAS_ACTIVE=1
+    systemctl stop artacast-scheduler.timer
+  fi
+  systemctl is-active --quiet artacast-stream.service
+fi
 
 ATTEMPT=0
-LAST_RC=1
 
 while true; do
   ATTEMPT=$((ATTEMPT + 1))
   export ROOM_ID="artacast-e2e-$(date -u +%Y%m%dT%H%M%SZ)-a${ATTEMPT}"
+  CURRENT_RUN_DIR="${E2E_REPORT_DIR}/run-$(date -u +%Y%m%dT%H%M%SZ)-a${ATTEMPT}"
+  ARTIFACTS_FLUSHED=0
 
+  # 1. Preflight all 4 CastLive routes
   preflight_cast_routes "$ROOM_ID"
 
-  MINTED_JSON="$(python3 "$SCRIPT_DIR/provision_broadcast.py")"
-  export YOUTUBE_BROADCAST_ID="$(jq -r '.broadcast_id' <<< "$MINTED_JSON")"
-  export YOUTUBE_LIVE_CHAT_ID="$(jq -r '.live_chat_id' <<< "$MINTED_JSON")"
+  # 2. Mint & bind fresh unlisted YouTube broadcast
+  MINTED_JSON=""
+  if ! MINTED_JSON="$(python3 "$PROVISION_SCRIPT")"; then
+    echo "ERROR: Broadcast provisioning failed" >&2
+    exit "$EXIT_PROVISION_FAIL"
+  fi
 
-  LAST_RC=0
-  python3 "$SCRIPT_DIR/e2e_harness.py" \
+  YOUTUBE_BROADCAST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("broadcast_id","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
+  YOUTUBE_LIVE_CHAT_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("live_chat_id","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
+  if [[ -z "$YOUTUBE_BROADCAST_ID" || -z "$YOUTUBE_LIVE_CHAT_ID" ]]; then
+    echo "ERROR: Broadcast provisioning returned incomplete JSON" >&2
+    exit "$EXIT_PROVISION_FAIL"
+  fi
+  export YOUTUBE_BROADCAST_ID YOUTUBE_LIVE_CHAT_ID
+
+  mkdir -p "$CURRENT_RUN_DIR"
+
+  # Optional auxiliary audience/relay subprocess hook (tracked for trap cleanup)
+  if [[ -n "$AUX_SPAWN_CMD" ]]; then
+    bash -c "$AUX_SPAWN_CMD" &
+    SPAWNED_PIDS+=("$!")
+  fi
+
+  # 3. Run E2E harness in background so INT/TERM traps fire immediately
+  HARNESS_RC=0
+  python3 "$HARNESS_SCRIPT" \
     --max-attempts 1 \
     --show-timeout "$SHOW_TIMEOUT" \
-    "${EXTRA_ARGS[@]}" || LAST_RC=$?
+    "${EXTRA_ARGS[@]}" &
+  HARNESS_PID=$!
+  SPAWNED_PIDS+=("$HARNESS_PID")
+  wait "$HARNESS_PID" || HARNESS_RC=$?
 
-  RUN_DIR="/var/lib/artacast/e2e-reports/run-$(date -u +%Y%m%dT%H%M%SZ)-a${ATTEMPT}"
-  mkdir -p "$RUN_DIR"
-  cp /var/lib/artacast/e2e-reports/e2e-report.json "$RUN_DIR/" 2>/dev/null || true
-  cp /var/log/artacast/{show,stream,postprod}.log "$RUN_DIR/" 2>/dev/null || true
-  printf 'https://youtu.be/%s\n' "$YOUTUBE_BROADCAST_ID" > "$RUN_DIR/stream-url.txt"
+  # Stop any remaining auxiliary subprocesses and flush artifacts before post-run checks
+  terminate_spawned_processes
+  preserve_run_artifacts "$CURRENT_RUN_DIR"
 
-  if [[ -n "${ARTAQUEST_API_TOKEN:-}" ]]; then
-    printf 'header = "Authorization: Bearer %s"\n' "$ARTAQUEST_API_TOKEN" \
-      | curl -sS --config - "${ARTAQUEST_BASE}/cast/rooms/${ROOM_ID}/questions?sort=votes_desc" \
-      > "$RUN_DIR/castlive-questions.json" || true
+  # 4. Run offline media & browser verification gate (Checks 2, 8, 9 incl. tail-silence, 10)
+  MEDIA_RC=0
+  if [[ -f "$MEDIA_CHECKS_SCRIPT" ]]; then
+    python3 "$MEDIA_CHECKS_SCRIPT" \
+      "$CURRENT_RUN_DIR" \
+      --repo-dir "$REPO_ROOT" \
+      > "$CURRENT_RUN_DIR/media-checks.json" || MEDIA_RC=$?
   else
-    curl -sS "${ARTAQUEST_BASE}/cast/rooms/${ROOM_ID}/questions?sort=votes_desc" \
-      > "$RUN_DIR/castlive-questions.json" || true
+    echo "ERROR: Missing post-run media checks script: $MEDIA_CHECKS_SCRIPT" >&2
+    MEDIA_RC=1
   fi
 
-  if [[ "$LAST_RC" -eq 0 ]]; then
+  # 5. Aggregate all 10 checks into 10-check-summary.json (always runs, even on non-zero HARNESS_RC/MEDIA_RC)
+  SUMMARY_RC=0
+  if [[ -f "$SUMMARIZE_SCRIPT" ]]; then
+    python3 "$SUMMARIZE_SCRIPT" "$CURRENT_RUN_DIR" || SUMMARY_RC=$?
+  else
+    echo "ERROR: Missing 10-check summary script: $SUMMARIZE_SCRIPT" >&2
+    SUMMARY_RC=1
+  fi
+
+  if [[ "$HARNESS_RC" -eq 0 && "$MEDIA_RC" -eq 0 && "$SUMMARY_RC" -eq 0 ]]; then
     exit 0
   fi
+
   if [[ "$LOOP" -eq 0 ]] || { [[ "$MAX_ATTEMPTS" -gt 0 ]] && [[ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]]; }; then
-    exit "$LAST_RC"
+    exit "$EXIT_POST_CHECKS_FAIL"
   fi
+
   sleep "$RETRY_DELAY"
 done

@@ -67,6 +67,7 @@ sync_artifacts() {
   for unit in \
     artacast-stream.service \
     artacast-show.service \
+    artacast-audience.service \
     artacast-postprod@.service \
     artacast-scheduler.service \
     artacast-scheduler.timer \
@@ -75,11 +76,15 @@ sync_artifacts() {
     install -m 0644 -o root -g root "${deploy_dir}/systemd/${unit}" "/etc/systemd/system/${unit}"
   done
 
+  if [[ ! -f /etc/artacast/audience.env && -f "${deploy_dir}/etc/audience.env.example" ]]; then
+    install -m 0600 -o root -g root "${deploy_dir}/etc/audience.env.example" /etc/artacast/audience.env
+  fi
+
   for f in /etc/artacast/*.env; do
     [[ -f "$f" ]] && chown root:root "$f" && chmod 0600 "$f"
   done
 
-  "${VENV_DIR}/bin/pip" install --quiet numpy matplotlib scipy
+  "${VENV_DIR}/bin/pip" install --quiet numpy matplotlib scipy aiohttp
   if [[ -f "${REPO_DIR}/tools/artacast-live-show/requirements.txt" ]]; then
     "${VENV_DIR}/bin/pip" install --quiet -r "${REPO_DIR}/tools/artacast-live-show/requirements.txt"
   fi
@@ -114,4 +119,3 @@ if ! "${BIN_DIR}/healthcheck.sh" --post-deploy; then
 fi
 
 echo "[redeploy] SUCCESS: deployed ${NEW_SHA} (previous ${PREV_SHA})"
-
