@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Button } from "./ui";
+import { useEffect, useRef, useState } from "react";
+import { Button, Input } from "./ui";
 import { currentUser, isLoggedIn } from "../lib/wp";
 import { BIRTHDAY_REQUIRED_EVENT } from "../lib/api";
 import { VerifyApi } from "../lib/verify";
@@ -29,26 +29,42 @@ function exactDate(ymd: string): boolean {
   return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d && ymd >= MIN_DOB && ymd <= MAX_DOB;
 }
 
+/** Same cleaning the server applies: drop a +tag and digits, transliterate Turkish, hyphens for the rest. */
+function slugifyName(raw: string): string {
+  const tr: Record<string, string> = {
+    ı: "i", İ: "i", I: "i", ş: "s", Ş: "s", ğ: "g", Ğ: "g",
+    ü: "u", Ü: "u", ö: "o", Ö: "o", ç: "c", Ç: "c",
+  };
+  return raw
+    .split("@")[0]
+    .split("+")[0]
+    .replace(/[ıİIşŞğĞüÜöÖçÇ]/g, (c) => tr[c] || c)
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[0-9]+/g, "")
+    .replace(/[^a-z]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 30);
+}
+
 /**
- * The sign-up step. ONE field: the exact date of birth (operator 2026-10-08: "I want the nationality
- * removed and the sign up is done smoothly and efficiently with just date of birth").
+ * The sign-up step, right after the 6-digit code (or Google). Display name and handle, then the
+ * exact date of birth. The code entry itself is unchanged.
  *
  * WHAT LEFT, AND WHY IT IS SAFE TO LEAVE.
  *   - NATIONALITY is gone from the platform (see AQ\Verify's class doc). Not asked, not stored, not
  *     shown; values stated earlier stay in the database for ArtaCredits and are not displayed.
- *   - THE FULL NAME is no longer asked here. A member is already called something the moment the
- *     account exists — Google's name for a Google sign-in, their chosen display name otherwise — and
- *     that is what their posts are signed with. The full LEGAL name is only needed for the blue check,
- *     so it is asked where the blue check is (Account → Identity), by the people who want one.
+ *   - THE DISPLAY NAME and the public handle are asked here, suggested from the name (or, until
+ *     then, from the address with the +tag and digits removed). The full LEGAL name is only needed
+ *     for the blue check, so it stays on Account → Identity.
  *   - THE OPTIONAL EXTRAS (city, relationship, languages) folded behind a link here until today. A
  *     link at the door still reads as "there is more to do"; they live in Settings, one tap from the
  *     profile, for whoever wants to say more.
  *
- * MOBILE FIRST. Below `sm` the step is a bottom sheet — the control and the button sit where the
- * thumb already is — and the three wheels are native selects, so a phone opens its own full-height
- * picker and no on-screen keyboard ever covers the button. From `sm` up it is a centred card. The
- * hint line under the date is reserved even when empty, so the error appearing never moves the
- * button out from under a finger.
+ * MOBILE FIRST. Below `sm` the step is a bottom sheet — the fields and the button sit where the
+ * thumb already is. The date is three numeric fields so the order does not depend on the locale.
+ * From `sm` up it is a centred card. The hint line under the date is reserved even when empty, so
+ * the error appearing never moves the button out from under a finger.
  *
  * The RULE lives on the server (Rest::birthday_gate), which refuses every mutation from an account
  * with no exact date of birth — so it holds for API tokens, scripts and stale shells that never
@@ -61,10 +77,16 @@ function exactDate(ymd: string): boolean {
  */
 export function IdentityGate() {
   const u = currentUser();
+  const [displayName, setDisplayName] = useState(u?.name || "");
+  const [handle, setHandle] = useState(() => slugifyName(u?.name || u?.slug || ""));
+  const [handleEdited, setHandleEdited] = useState(false);
+  const [handleStatus, setHandleStatus] = useState<"idle" | "checking" | "available" | "taken" | "invalid">("idle");
+  const [handleSuggestion, setHandleSuggestion] = useState("");
   const [bday, setBday] = useState(u?.birthday || "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [refused, setRefused] = useState(false); // the server said birthday_required
+  const checkSeq = useRef(0);
 
   // The backend is the authority: any refusal opens the step, whatever the shell believed.
   useEffect(() => {
@@ -72,6 +94,37 @@ export function IdentityGate() {
     window.addEventListener(BIRTHDAY_REQUIRED_EVENT, open);
     return () => window.removeEventListener(BIRTHDAY_REQUIRED_EVENT, open);
   }, []);
+
+  useEffect(() => {
+    if (!handle || handle.length < 3) {
+      setHandleStatus(handle ? "invalid" : "idle");
+      setHandleSuggestion("");
+      return;
+    }
+    const seq = ++checkSeq.current;
+    setHandleStatus("checking");
+    const t = window.setTimeout(() => {
+      VerifyApi.checkHandle(handle)
+        .then((r) => {
+          if (seq !== checkSeq.current) return;
+          if (r.error) { setHandleStatus("idle"); return; }
+          if (r.handle && r.handle !== handle && !handleEdited) setHandle(r.handle);
+          if (r.available) {
+            setHandleStatus("available");
+            setHandleSuggestion("");
+          } else if (!handleEdited && r.suggestion && r.suggestion !== handle) {
+            setHandle(r.suggestion);
+            setHandleStatus("available");
+            setHandleSuggestion("");
+          } else {
+            setHandleStatus("taken");
+            setHandleSuggestion(r.suggestion || "");
+          }
+        })
+        .catch(() => { if (seq === checkSeq.current) setHandleStatus("idle"); });
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [handle, handleEdited]);
 
   // Open for a signed-in member whose date of birth is missing or not exact. `has_identity === false`
   // stays fail-open on an undefined flag: a stale shell must never lock anyone out, because the
@@ -81,8 +134,10 @@ export function IdentityGate() {
   if (!open) return null;
 
   const dobOk = exactDate(bday);
-  const wrong = bday !== "" && !dobOk; // all three wheels set, and the date is out of range
-  const ready = dobOk && !busy;
+  const wrong = bday !== "" && !dobOk; // all three fields set, and the date is out of range
+  const nameOk = displayName.trim().length >= 2;
+  const handleOk = handle.length >= 3 && handleStatus !== "taken" && handleStatus !== "checking" && handleStatus !== "invalid";
+  const ready = dobOk && nameOk && handleOk && !busy;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -90,8 +145,10 @@ export function IdentityGate() {
     setBusy(true);
     setErr("");
     try {
-      // The date ALONE: an empty name leaves whatever name the account has untouched (AQ\Verify).
-      const r = await VerifyApi.setIdentity("", bday);
+      const r = await VerifyApi.setIdentity("", bday, {
+        display_name: displayName.trim(),
+        handle,
+      });
       // STAY WHERE THEY WERE. A full navigation is still wanted — it refetches AQ_USER, so the gate
       // clears rather than lingering on stale flags — but to THIS page, not the front page: someone
       // halfway through booking a time met this step and must land back on their work. `replace` so
@@ -115,12 +172,60 @@ export function IdentityGate() {
         className="w-full rounded-t-[1.5rem] border border-b-0 border-line bg-space-1 px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl sm:max-w-[26rem] sm:rounded-card sm:border-b sm:p-7">
         {/* The sheet's grab bar — the shape a phone user reads as "this is a sheet", decorative only. */}
         <div aria-hidden className="mx-auto mb-4 h-1 w-10 rounded-full bg-veil/20 sm:hidden" />
-        <h2 id="aq-gate-title" className="text-[22px] font-bold leading-tight tracking-tight text-ink sm:text-[24px]">When were you born?</h2>
+        <h2 id="aq-gate-title" className="text-[22px] font-bold leading-tight tracking-tight text-ink sm:text-[24px]">Finish setting up</h2>
         <p id="aq-gate-sub" className="mt-1.5 text-[14px] leading-snug text-ink-3">
-          The last step. Your date of birth is shown on your profile.
+          Choose your display name, handle, and date of birth.
         </p>
 
-        <fieldset className="mt-5">
+        <div className="mt-4 flex flex-col gap-3">
+          <label className="flex flex-col gap-1 text-[13px] font-medium text-ink-2">
+            Display name
+            <Input
+              value={displayName}
+              maxLength={60}
+              placeholder="Your name"
+              autoComplete="name"
+              onChange={(e) => {
+                const v = e.target.value;
+                setDisplayName(v);
+                setErr("");
+                if (!handleEdited) setHandle(slugifyName(v));
+              }}
+            />
+          </label>
+
+          <div className="flex flex-col gap-1 text-[13px] font-medium text-ink-2">
+            <label htmlFor="aq-gate-handle">Handle</label>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[14px] text-ink-3">@</span>
+              <Input
+                id="aq-gate-handle"
+                value={handle}
+                maxLength={30}
+                placeholder="your-name"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  setHandleEdited(true);
+                  setHandle(slugifyName(e.target.value));
+                }}
+              />
+            </div>
+            <p className="min-h-[1.1rem] text-[12px] font-normal text-ink-3" role="status">
+              {handleStatus === "checking" && "Checking availability…"}
+              {handleStatus === "available" && <span className="text-yang">Available</span>}
+              {handleStatus === "taken" && (
+                <span className="text-rose-300">
+                  Already taken{handleSuggestion ? <> — try <button type="button" className="underline" onClick={() => { setHandleEdited(true); setHandle(handleSuggestion); }}>@{handleSuggestion}</button></> : "."}
+                </span>
+              )}
+              {handleStatus === "invalid" && <span className="text-rose-300">Use at least 3 letters.</span>}
+            </p>
+          </div>
+        </div>
+
+        <fieldset className="mt-4">
           <legend className="mb-1.5 block text-[13px] font-medium text-ink-2">Date of birth</legend>
           {/* Three wheels, not a date input. A native date picker opens on the CURRENT month, so
               someone born in 1994 starts ~380 taps away; day/month/year is one flick each. */}

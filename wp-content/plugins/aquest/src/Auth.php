@@ -889,6 +889,11 @@ final class Auth {
 		return array( 'username' => $u, 'available' => true );
 	}
 
+	/** Same verdict as the settings rename, so sign-up cannot mint a handle Settings would refuse. */
+	public static function handle_problem( $username, $uid ) {
+		return self::username_problem( (string) $username, (int) $uid );
+	}
+
 	// Handles that must never be claimable — operator/bot identities and impersonation magnets.
 	// (Real users' handles are already protected by the taken-checks below; this covers names
 	// that don't exist as accounts.)
@@ -1090,12 +1095,19 @@ final class Auth {
 		$user = get_user_by( 'email', $email );
 		if ( $user ) { return $user; }
 		$login = self::unique_login( $email );
-		$uid   = wp_insert_user( [
-			'user_login'   => $login,
-			'user_email'   => $email,
-			'user_pass'    => wp_generate_password( 32, true, true ), // random; never used (passwordless)
-			'display_name' => $name ?: ucwords( str_replace( [ '.', '_', '-' ], ' ', strstr( $email, '@', true ) ) ),
-			'role'         => 'subscriber',
+		// The public handle is user_nicename. Deriving it from the raw local-part turned
+		// "name.tag+extra" into "name-tagextra" (dots to hyphens, the +tag glued on). The seed
+		// drops the +tag and digits first; the member then confirms it on the display-name step.
+		// user_login stays an internal id — passwordless auth never shows it.
+		$seed = trim( (string) $name ) !== '' ? $name : $email;
+		$nice = Verify::unique_handle( $seed );
+		$uid  = wp_insert_user( [
+			'user_login'    => $login,
+			'user_nicename' => $nice,
+			'user_email'    => $email,
+			'user_pass'     => wp_generate_password( 32, true, true ), // random; never used (passwordless)
+			'display_name'  => $name ?: ucwords( str_replace( [ '.', '_', '-' ], ' ', strstr( $email, '@', true ) ) ),
+			'role'          => 'subscriber',
 		] );
 		// WHY IT REFUSED, kept. "Could not sign you in." told the member nothing and told us less:
 		// a sign-up that fails here is a door that does not open, and every hour it stays unexplained

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { DobWheel } from "../components/DobWheel";
-import { checkUsername, getDashboard, getCourseCards, isLoggedIn, localePath, LANGS_MAX, postProfileUpdate, CATEGORY_MAX, type CourseCard, type Dashboard, type Social, type UsernameCheck } from "../lib/wp";
+import { checkUsername, currentUser, getDashboard, getCourseCards, isLoggedIn, localePath, LANGS_MAX, postProfileUpdate, CATEGORY_MAX, type CourseCard, type Dashboard, type Social, type UsernameCheck } from "../lib/wp";
 import { SOCIAL_FIELDS, WEBSITE_FIELD } from "../lib/socials";
 import { SocialIcon } from "../components/SocialLinks";
 import { SocialOrder, PROFILE_SHOW } from "../components/SocialOrder";
@@ -1302,7 +1302,9 @@ function PalmBackPhoto({ user, onChange }: { user: Dashboard["user"]; onChange: 
 function IdentityVerification() {
   const [st, setSt] = useState<VerifyStatus | null>(null);
   const [name, setName] = useState("");
-  const [bday, setBday] = useState("");
+  // Seed from the shell so a birthday already saved is on screen before /verify/status returns.
+  // The wheel also adopts a complete value that arrives later (see DobWheel).
+  const [bday, setBday] = useState(() => currentUser()?.birthday || "");
   const [idSaving, setIdSaving] = useState(false);
   const [idMsg, setIdMsg] = useState("");
   const [imgs, setImgs] = useState<{ profile_pic?: string; id_front?: string; id_back?: string; selfie?: string }>({});
