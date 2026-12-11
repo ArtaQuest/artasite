@@ -18,6 +18,7 @@ import { WebSocketServer } from "ws";
 import { openTicket, targetAllowed } from "./ticket.mjs";
 import { ffmpegArgs, webmColour, withNeonCOverlay } from "./encode.mjs";
 import { selfTest } from "./selftest.mjs";
+// This process serves the live encode, the optional pace-meter PNG overlay, and the post-show finish job.
 import { countWords, WpmTracker } from "./wpm.mjs";
 import { SpeakerStatsTracker } from "./neonCStats.mjs";
 import {
