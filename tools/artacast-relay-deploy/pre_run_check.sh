@@ -6,7 +6,14 @@ set -euo pipefail
 # on RECORDING_DIR, and artacast-stream.service liveness before run_e2e_automated.sh.
 # Never prints secret values or performs live network calls.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Bash only. dirname is not on PATH when the missing-binary test strips PATH
+# to a stub directory, and a failed cd here would exit before FAIL [binaries].
+_script_dir="${BASH_SOURCE[0]}"
+_script_dir="${_script_dir%/*}"
+if [[ "$_script_dir" == "${BASH_SOURCE[0]}" || -z "$_script_dir" ]]; then
+  _script_dir="."
+fi
+SCRIPT_DIR="$(cd "$_script_dir" && pwd)"
 
 RELAY_ENV_FILE="${RELAY_ENV_FILE:-${E2E_ENV_FILE:-/etc/artacast/e2e.env}}"
 GEMINI_KEYS_FILE="${GEMINI_KEYS_FILE:-${AI_ENV_FILE:-/etc/artacast/ai-keys.env}}"
@@ -58,7 +65,13 @@ fi
 
 CHECK_PATH="$RECORDING_DIR"
 while [[ ! -e "$CHECK_PATH" && "$CHECK_PATH" != "/" ]]; do
-  CHECK_PATH="$(dirname "$CHECK_PATH")"
+  _trimmed="${CHECK_PATH%/}"
+  _parent="${_trimmed%/*}"
+  if [[ -z "$_parent" || "$_parent" == "$_trimmed" ]]; then
+    CHECK_PATH="/"
+  else
+    CHECK_PATH="$_parent"
+  fi
 done
 
 if [[ ! -e "$CHECK_PATH" ]]; then
