@@ -4,10 +4,10 @@
 
 ## Actor-Critic Protocol
 
-Mandatory ([PROTOCOL.md](PROTOCOL.md)). The actor is a builder. The critic is a
+Mandatory ([PROTOCOL.md](https://github.com/ArtaQuest/artasite/blob/main/PROTOCOL.md)). The actor is a builder. The critic is a
 different critic-manager, who does not build. Nothing merges, deploys, or
 publishes until the critic approves and every MUST is fixed. The same critic
-re-verifies the fix round.
+re-verifies the fix round. Leave no field blank. CI rejects an empty one, and it rejects a critic who is the actor.
 
 - **Actor:**
 - **Critic:**

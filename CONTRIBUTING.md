@@ -55,7 +55,8 @@ The short version of the conventions:
 Pull requests start from
 [.github/pull_request_template.md](.github/pull_request_template.md). Name the
 actor and the critic (they are different people or agents), the critic's verdict
-and score, and confirm every MUST is fixed. [PROTOCOL.md](PROTOCOL.md) is the rule.
+and score, and confirm every MUST is fixed. CI rejects a body that leaves any of
+those blank. [PROTOCOL.md](PROTOCOL.md) is the rule.
 
 ## Before you push
 

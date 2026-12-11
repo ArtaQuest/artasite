@@ -1,0 +1,34 @@
+# Actor-critic fields on the pull request body.
+#
+# This is its own workflow on purpose. `branches.yml` runs on push, and a push
+# event has no pull-request body — editing the description would not re-run it.
+# `main.yml` stays push-to-main only: WordPress.com binds to that file, and a
+# pull_request trigger there is what broke deployment. This workflow only reads
+# the body. It does not build, deploy, or receive secrets.
+#
+# A fork can change this file in its own PR. The check is a gate for honest
+# descriptions, not a defence against someone deleting the gate.
+
+name: pr-protocol
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  actor-critic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Exit 0 for Dependabot, rather than skipping the job. A skipped required
+      # check stays pending and blocks the PR it was meant to leave alone.
+      - name: Actor, critic, verdict, MUSTs
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: python3 tools/pr-protocol-check.py
