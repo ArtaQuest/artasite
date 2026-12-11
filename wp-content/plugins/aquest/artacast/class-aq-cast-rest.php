@@ -28,7 +28,7 @@ class AQ_Cast_REST {
 				'hostName'   => [ 'required' => false, 'type' => 'string' ],
 				'guestName'  => [ 'required' => false, 'type' => 'string' ],
 				'elapsedSec' => [ 'required' => false, 'type' => 'integer' ],
-				'wpmCurrent' => [ 'required' => false, 'type' => 'integer' ],
+				'wpmCurrent' => [ 'required' => false, 'type' => 'number' ],
 				'wpmStd'     => [ 'required' => false, 'type' => 'number' ],
 			],
 		] );
@@ -85,7 +85,7 @@ class AQ_Cast_REST {
 			'hostName'   => sanitize_text_field( (string) ( $request->get_param( 'hostName' ) ?: 'Host Voice' ) ),
 			'guestName'  => sanitize_text_field( (string) ( $request->get_param( 'guestName' ) ?: 'Guest Voice' ) ),
 			'elapsedSec' => min( 900, max( 0, (int) ( $request->get_param( 'elapsedSec' ) ?? 0 ) ) ),
-			'wpmCurrent' => min( 300, max( 0, (int) ( $request->get_param( 'wpmCurrent' ) ?? 148 ) ) ),
+			'wpmCurrent' => round( min( 300.0, max( 0.0, (float) ( $request->get_param( 'wpmCurrent' ) ?? 148 ) ) ), 1 ),
 			'wpmStd'     => round( min( 120.0, max( 0.0, (float) ( $request->get_param( 'wpmStd' ) ?? 34.0 ) ) ), 1 ),
 			'updatedAt'  => $now,
 		];
@@ -114,7 +114,7 @@ class AQ_Cast_REST {
 			'guestName'  => (string) ( $raw_live['guestName'] ?? 'Guest Voice' ),
 			'elapsedSec' => (int) ( $raw_live['elapsedSec'] ?? 0 ),
 			'episodeSec' => 900,
-			'wpmCurrent' => (int) ( $raw_live['wpmCurrent'] ?? 148 ),
+			'wpmCurrent' => (float) ( $raw_live['wpmCurrent'] ?? 148 ),
 			'wpmStd'     => (float) ( $raw_live['wpmStd'] ?? 34.0 ),
 		] : [
 			'active'     => false,

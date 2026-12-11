@@ -1,0 +1,88 @@
+{
+  "model_env": "ARTACAST_LIVE_MODEL",
+  "default_model": "gemini-4-live",
+  "text_model_env": "GEMINI_TEXT_MODEL",
+  "default_text_model": "gemini-3.5-flash-lite",
+  "api_key_env_prefix": "GEMINI_API_KEY_",
+  "api_key_slots": 5,
+  "audio": {
+    "input_sample_rate_hz": 16000,
+    "output_sample_rate_hz": 24000,
+    "silence_switch_window_s": [2.0, 3.2],
+    "target_silence_switch_s": 2.5,
+    "crossfade_window_ms": [600, 800],
+    "target_crossfade_ms": 700,
+    "standby_keeps_rtmps_open": true
+  },
+  "qa_handoff_s": 665,
+  "schedule_s": {
+    "intro": [0, 60],
+    "background": [60, 210],
+    "studies": [210, 450],
+    "plans": [450, 675],
+    "qa": [675, 840],
+    "outro": [840, 900]
+  },
+  "pace_target": {
+    "mean_wpm": 148,
+    "green_zone_wpm": [120, 176],
+    "engaging_sd_wpm": [29, 39],
+    "rolling_window_s": 30
+  },
+  "session_resilience": {
+    "session_resumption": { "transparent": true },
+    "context_window_compression": {
+      "trigger_tokens": 10000,
+      "sliding_window": { "target_tokens": 2048 }
+    },
+    "max_reconnects_per_episode": 3
+  },
+  "host": {
+    "name": "Emre Karahan",
+    "handle": "@emrekarahan",
+    "prompt_file": "prompts/host_emre.txt",
+    "generation_config": {
+      "temperature": 0.65,
+      "top_p": 0.9,
+      "max_output_tokens": 260,
+      "response_modalities": ["AUDIO"],
+      "input_audio_transcription": {},
+      "output_audio_transcription": {},
+      "speech_config": {
+        "voice_config": {
+          "prebuilt_voice_config": { "voice_name": "Puck" }
+        }
+      }
+    },
+    "realtime_input_config": {
+      "automatic_activity_detection": {
+        "disabled": false,
+        "silence_duration_ms": 700
+      }
+    }
+  },
+  "guest": {
+    "name": "Selin Demirsoy",
+    "handle": "@quester",
+    "prompt_file": "prompts/guest_selin.txt",
+    "generation_config": {
+      "temperature": 0.75,
+      "top_p": 0.92,
+      "max_output_tokens": 520,
+      "response_modalities": ["AUDIO"],
+      "input_audio_transcription": {},
+      "output_audio_transcription": {},
+      "speech_config": {
+        "voice_config": {
+          "prebuilt_voice_config": { "voice_name": "Aoede" }
+        }
+      }
+    },
+    "realtime_input_config": {
+      "automatic_activity_detection": {
+        "disabled": false,
+        "silence_duration_ms": 800
+      }
+    }
+  }
+}
