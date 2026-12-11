@@ -13,6 +13,12 @@ const require = createRequire(import.meta.url);
 export const OVERLAY_WIDTH = 1280;
 export const OVERLAY_HEIGHT = 148;
 
+/** Pace meters are on unless NEON_C_OVERLAY is 0, false, off, or no. */
+export function paceOverlayEnabled(env = process.env) {
+  const v = String(env.NEON_C_OVERLAY ?? "").trim().toLowerCase();
+  return v !== "0" && v !== "false" && v !== "off" && v !== "no";
+}
+
 const YIN_BLUE = "#42A6FF";
 const YANG_ORANGE = "#FFA642";
 const RARE_PURPLE = "#A642FF";

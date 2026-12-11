@@ -1,0 +1,28 @@
+[Unit]
+Description=ArtaCast Unattended 15-Minute Live Interview Episode
+After=network-online.target artacast-stream.service
+Requires=artacast-stream.service
+
+[Service]
+Type=notify
+User=artacast
+Group=artacast
+WorkingDirectory=/opt/artacast/repo
+EnvironmentFile=/etc/artacast/runtime.env
+EnvironmentFile=/etc/artacast/ai-keys.env
+ExecStart=/opt/artacast/venv/bin/python3 /opt/artacast/bin/artacast-show-runner.py
+# Timer retries on the next 20-min slot; never tight-loop against AI Studio quotas
+Restart=no
+WatchdogSec=45s
+RuntimeMaxSec=1200s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=/var/log/artacast /run/artacast /var/lib/artacast
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=artacast-show
+

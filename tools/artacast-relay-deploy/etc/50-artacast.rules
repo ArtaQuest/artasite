@@ -1,0 +1,11 @@
+// Allow unprivileged user 'artacast' to start instanced post-production units over D-Bus
+// while keeping NoNewPrivileges=yes on all systemd services.
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        subject.user === "artacast" &&
+        action.lookup("verb") === "start" &&
+        /^artacast-postprod@[0-9]{8}-[0-9]{6}\.service$/.test(action.lookup("unit"))) {
+        return polkit.Result.YES;
+    }
+});
+

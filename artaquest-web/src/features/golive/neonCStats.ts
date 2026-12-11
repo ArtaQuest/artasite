@@ -42,7 +42,7 @@ export interface SpeakerMetricsSnapshot {
   paceInZonePct: number;
   // Steadiness (SD of 10s WPM bins)
   cumulativeStdWpm: number; // Welford over all committed bins (for "Talk" readout)
-  rollingStdWpm: number; // Sample SD over rolling window of last 6 completed bins (60s)
+  rollingStdWpm: number; // Sample SD over rolling window of last 3 completed bins (30s)
   emaStdWpm: number; // EMA of rollingStdWpm for smooth live needle
   steadinessZoneState: SteadinessZoneState;
   steadinessInZone: boolean; // True strictly for ENGAGING (29-39 WPM)
@@ -53,7 +53,7 @@ export interface SpeakerMetricsSnapshot {
 export const NEON_C_TARGETS = {
   binDurationMs: 10_000,
   minActiveBinMs: 5_000,
-  rollingWindowBins: 6, // 6 x 10s = 60s rolling window for steadiness SD
+  rollingWindowBins: 3, // 3 x 10s = 30s rolling window for steadiness SD
   emaTauMs: 60_000,
   pace: {
     min: 70,

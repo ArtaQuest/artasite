@@ -24,6 +24,7 @@ import { SpeakerStatsTracker } from "./neonCStats.mjs";
 import {
   ensureOverlayFifo,
   openOverlayFifoWriter,
+  paceOverlayEnabled,
   startOverlayPump,
 } from "./neonCOverlayGenerator.mjs";
 import { handleFinishRequest, hasActiveFinish, stopFinishJobs } from "./finish-job.mjs";
@@ -212,7 +213,7 @@ wss.on("connection", (ws, req) => {
         }
       }
       const useAsrPipe = !!asr;
-      const overlayOn = process.env.NEON_C_OVERLAY === "1";
+      const overlayOn = paceOverlayEnabled(process.env);
       let ffArgs = ffmpegArgs(target, process.env, colour, { asrPipe: useAsrPipe });
       if (overlayOn) {
         const dir = process.env.NEON_C_OVERLAY_DIR || (fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir());

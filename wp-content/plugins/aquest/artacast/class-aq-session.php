@@ -1,0 +1,136 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class AQ_Session {
+	public const SESSION_TTL      = 365 * DAY_IN_SECONDS;
+	public const RENEW_BEFORE_TTL = 30 * DAY_IN_SECONDS;
+	public const DEVICE_COOKIE    = 'aq_device_trust';
+
+	public static function init(): void {
+		// Do not filter auth_cookie_expiration. AQ\Auth already sets the member and admin
+		// lifetimes; a second filter here would rewrite every session on the site.
+		add_action( 'init', [ self::class, 'restore_from_device_cookie' ], 5 );
+		add_action( 'init', [ self::class, 'maybe_renew_session' ], 20 );
+		add_action( 'wp_logout', [ self::class, 'clear_device_cookie' ] );
+		add_action( 'send_headers', [ self::class, 'send_cache_headers' ] );
+	}
+
+	public static function filter_cookie_expiration( int $expiration, int $user_id, bool $remember ): int {
+		return $remember ? self::SESSION_TTL : $expiration;
+	}
+
+	public static function issue_session( int $user_id, bool $keep_signed_in = true ): void {
+		wp_set_current_user( $user_id );
+		wp_set_auth_cookie( $user_id, $keep_signed_in );
+		update_user_meta( $user_id, '_aq_cookie_issued_at', time() );
+
+		if ( $keep_signed_in ) {
+			self::set_device_cookie( $user_id );
+		} else {
+			self::clear_device_cookie();
+		}
+	}
+
+	public static function restore_from_device_cookie(): void {
+		if ( is_user_logged_in() || empty( $_COOKIE[ self::DEVICE_COOKIE ] ) ) {
+			return;
+		}
+
+		$raw   = (string) wp_unslash( $_COOKIE[ self::DEVICE_COOKIE ] );
+		$parts = explode( '.', $raw, 2 );
+		if ( count( $parts ) !== 2 ) {
+			return;
+		}
+
+		[ $b64, $sig ] = $parts;
+		$payload_json = base64_decode( $b64, true );
+		if ( $payload_json === false ) {
+			return;
+		}
+
+		$expected_sig = hash_hmac( 'sha256', $payload_json, wp_salt( 'auth' ) );
+		if ( ! hash_equals( $expected_sig, $sig ) ) {
+			return;
+		}
+
+		$data = json_decode( $payload_json, true );
+		if ( ! is_array( $data ) || empty( $data['uid'] ) || empty( $data['exp'] ) ) {
+			return;
+		}
+
+		if ( time() > (int) $data['exp'] ) {
+			self::clear_device_cookie();
+			return;
+		}
+
+		$uid  = (int) $data['uid'];
+		$user = get_userdata( $uid );
+		if ( $user instanceof \WP_User ) {
+			wp_set_current_user( $uid );
+			wp_set_auth_cookie( $uid, true );
+			update_user_meta( $uid, '_aq_cookie_issued_at', time() );
+		}
+	}
+
+	public static function maybe_renew_session(): void {
+		if ( ! is_user_logged_in() || wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+			return;
+		}
+
+		$user_id   = get_current_user_id();
+		$issued_at = (int) get_user_meta( $user_id, '_aq_cookie_issued_at', true );
+		$age       = $issued_at > 0 ? ( time() - $issued_at ) : self::SESSION_TTL;
+
+		if ( $age >= ( self::SESSION_TTL - self::RENEW_BEFORE_TTL ) ) {
+			$last_check = (int) get_user_meta( $user_id, '_aq_renew_check', true );
+			if ( ( time() - $last_check ) < DAY_IN_SECONDS ) {
+				return;
+			}
+			update_user_meta( $user_id, '_aq_renew_check', time() );
+			wp_set_auth_cookie( $user_id, true );
+			update_user_meta( $user_id, '_aq_cookie_issued_at', time() );
+			if ( ! empty( $_COOKIE[ self::DEVICE_COOKIE ] ) ) {
+				self::set_device_cookie( $user_id );
+			}
+		}
+	}
+
+	private static function set_device_cookie( int $user_id ): void {
+		$payload = wp_json_encode( [
+			'uid' => $user_id,
+			'exp' => time() + self::SESSION_TTL,
+		] );
+		$sig   = hash_hmac( 'sha256', (string) $payload, wp_salt( 'auth' ) );
+		$token = base64_encode( (string) $payload ) . '.' . $sig;
+
+		setcookie( self::DEVICE_COOKIE, $token, [
+			'expires'  => time() + self::SESSION_TTL,
+			'path'     => defined( 'COOKIEPATH' ) ? COOKIEPATH : '/',
+			'domain'   => defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
+			'secure'   => is_ssl(),
+			'httponly' => true,
+			'samesite' => 'Lax',
+		] );
+	}
+
+	public static function clear_device_cookie(): void {
+		setcookie( self::DEVICE_COOKIE, '', [
+			'expires'  => time() - HOUR_IN_SECONDS,
+			'path'     => defined( 'COOKIEPATH' ) ? COOKIEPATH : '/',
+			'domain'   => defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
+			'secure'   => is_ssl(),
+			'httponly' => true,
+			'samesite' => 'Lax',
+		] );
+	}
+
+	public static function send_cache_headers(): void {
+		if ( is_user_logged_in() || is_page( [ 'sign-up', 'sign-in', 'guest-dashboard', 'apply' ] ) ) {
+			nocache_headers();
+			header( 'Cache-Control: private, no-store, no-cache, must-revalidate', true );
+		}
+	}
+}
+

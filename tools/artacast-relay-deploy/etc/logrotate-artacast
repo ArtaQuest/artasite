@@ -1,0 +1,12 @@
+/var/log/artacast/*.log {
+    daily
+    rotate 14
+    maxsize 100M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    create 0640 artacast artacast
+}
+

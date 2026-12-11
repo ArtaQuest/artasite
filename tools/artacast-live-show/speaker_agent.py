@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Autonomous Host or Guest via Gemini Live API (gemini-3.8-live).
+Autonomous Host or Guest via the Gemini Live API.
 - Loads persona, handle, token path, voice, and ports from PERSONAS_PATH
 - Explicit per-agent GEMINI_API_KEY (separate Google Cloud 'artacast' project per account)
 - Zero synchronous I/O on the asyncio loop (FIFO runs in a dedicated OS thread; HTTP via to_thread)
@@ -19,10 +19,8 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from aquest_auth import login_artaquest, moderate_path, feed_path
+from live_model import live_model
 
-# Verified against the Gemini API model list on 2026-12-10: gemini-3.8-live is a
-# current Live model (gemini-4-live is newer and was not substituted).
-LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-3.8-live")
 PERSONAS_PATH = os.environ.get("PERSONAS_PATH", "/etc/artacast/personas.json")
 
 
@@ -224,8 +222,9 @@ async def run_speaker(role: str):
             )
 
             try:
-                async with ai_client.aio.live.connect(model=LIVE_MODEL, config=live_cfg) as session:
-                    print(f"[{role.upper()}] Connected to {LIVE_MODEL}")
+                model = live_model()
+                async with ai_client.aio.live.connect(model=model, config=live_cfg) as session:
+                    print(f"[{role.upper()}] Connected to {model}")
                     if role == "host" and not memory:
                         await session.send_client_content(
                             turns=types.Content(role="user", parts=[types.Part.from_text(text="[CLOCK: 00:00] Start the show and welcome the guest.")]),
@@ -295,6 +294,7 @@ async def run_speaker(role: str):
                                     await publish({
                                         "type": "transcript",
                                         "speaker": cfg["handle"],
+                                        "role": role,
                                         "text": text,
                                         "duration_sec": round(dur, 2),
                                     })

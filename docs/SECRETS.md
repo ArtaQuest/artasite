@@ -56,6 +56,7 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `CALLS_TURN_PASSWORD` | Calls | standard | annual | optional | `AQ_TURN_PASS` |
 | `CAST_LIVE_RELAY_URL` | Calls | none | — | optional | — |
 | `CAST_LIVE_RELAY_SECRET` | Calls | standard | annual | optional | — |
+| `ARTACAST_RELAY_TOKEN` | Calls | standard | annual | optional | — |
 | `CAST_RELAY_AZ_TENANT` | Calls | none | — | optional | — |
 | `CAST_RELAY_AZ_CLIENT_ID` | Calls | none | — | optional | — |
 | `CAST_RELAY_AZ_CLIENT_SECRET` | Calls | standard | annual | optional | — |
@@ -348,6 +349,15 @@ Relay for room video calls when a direct connection fails. A Cloudflare TURN key
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
 - **If missing:** As CAST_LIVE_RELAY_URL.
+
+### `ARTACAST_RELAY_TOKEN`
+
+- **Purpose:** Bearer token the artacast-relay VM sends to the post-production queue and the live telemetry route.
+- **Used by:** CastPostQueue.php · POST /aquest/v1/cast/post/* · AQ_Cast_REST telemetry
+- **Get / rotate:** Generate: openssl rand -base64 32. Set the same value as ARTACAST_RELAY_TOKEN on the relay. It is never logged.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** Finished episodes stay queued and the portal does not show live pace.
 
 ### `CAST_RELAY_AZ_TENANT`
 

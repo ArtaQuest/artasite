@@ -1240,46 +1240,23 @@ final class Cast {
 	}
 
 	private static function pipeline_start( $r, $item ) {
-		$now = Data::now();
-		$tpl = @file_get_contents( AQ_DIR . '/data/artacast-finish.py' );
-		if ( ! $tpl ) { self::pipeline_fail( $r, 'the finishing script is missing from this build' ); return; }
-		$iso = [];
-		foreach ( self::iso_list( $r, 'host' ) as $t ) { $iso[] = [ 'name' => (string) $t['name'], 'url' => (string) $t['url'] ]; }
-		$yt_upload_url = '';
-		if ( self::is_academic( $r ) && class_exists( '\\AQ\\CastLive' ) && CastLive::connected() && '' === trim( (string) ( $r['yt_final'] ?? '' ) ) ) {
-			$mime = str_ends_with( strtolower( (string) ( $item['name'] ?? '' ) ), '.webm' ) ? 'video/webm' : 'video/mp4';
-			[ $yok, $yloc ] = CastLive::init_resumable_upload( $r, $mime );
-			if ( $yok && str_starts_with( (string) $yloc, 'https://www.googleapis.com/upload/youtube/v3/videos' ) ) {
-				$yt_upload_url = (string) $yloc;
-			}
+		// The relay VM's CPU worker claims this row. Kaggle is no longer the finisher.
+		$rid = (int) $r['id'];
+		$raw = '';
+		if ( class_exists( Media::class ) && method_exists( Media::class, 'url' ) ) {
+			$raw = (string) Media::url( (string) ( $item['store_key'] ?? '' ) );
 		}
-		$src = strtr( $tpl, [
-			'{{ISO_JSON}}'      => str_replace( [ '\\', '"' ], [ '\\\\', '\\"' ], (string) wp_json_encode( $iso ) ),
-			'{{RAW_URL}}'       => Media::url( (string) $item['store_key'] ),
-			'{{THUMB_URL}}'     => (string) $r['thumb_url'],
-			'{{OUT_BASE}}'      => self::out_base( $r ),
-			'{{REQUEST_ID}}'    => (string) (int) $r['id'],
-			'{{YT_UPLOAD_URL}}' => str_replace( [ '\\', '"' ], [ '\\\\', '\\"' ], $yt_upload_url ),
+		$res = CastPostQueue::enqueue( $rid, (int) ( $r['meet_id'] ?? 0 ), [
+			'guest_name'      => (string) ( $r['a_name'] ?? '' ),
+			'university'      => (string) ( $r['g_university'] ?? '' ),
+			'department'      => (string) ( $r['g_department'] ?? '' ),
+			'honor'           => (string) ( $r['g_honor'] ?? '' ),
+			'topic'           => (string) ( $r['g_topic'] ?? '' ),
+			'recording_file'  => basename( (string) ( $item['name'] ?? "ep-{$rid}.mp4" ) ),
+			'transcript_file' => 'ep-' . $rid . '.jsonl',
+			'raw_url'         => $raw,
 		] );
-		$slug  = self::kernel_slug( $r );
-		$title = 'artacast episode ' . (int) $r['id'];
-		// Test seam: a local site has no Kaggle credential, and the state machine still has to be
-		// exercised. Never consulted on production unless somebody adds the filter there on purpose.
-		$seam = apply_filters( 'aq_cast_kaggle_push', null, $slug, $title, $src );
-		// PRIVATE by default now that the Vault holds a key pair: our own private kernel's outputs read
-		// back over Basic, and a couple's raw episode is not a public artefact before its release.
-		[ $ok, $why ] = is_array( $seam ) ? $seam : Kaggle::push_script( $slug, $title, $src, (bool) get_option( 'aq_artacast_kernel_private', 1 ) );
-		$tries = (int) ( $r['pipe_tries'] ?? 0 ) + 1;
-		if ( ! $ok ) { self::pipeline_fail( $r, 'Kaggle refused the kernel: ' . $why, $tries >= self::PIPE_TRIES, $tries ); return; }
-		$upd = [
-			'pipe_state' => 'running', 'pipe_kernel' => $slug, 'pipe_started' => $now, 'pipe_done' => 0,
-			'pipe_note' => '', 'final_files' => null, 'pipe_tries' => $tries, 'updated' => $now,
-		];
-		if ( '' !== $yt_upload_url ) {
-			$upd['yt_final_state'] = 'uploading';
-			$upd['yt_final_note']  = 'Uploading finished master to YouTube at the end of the Kaggle run…';
-		}
-		Data::update( 'aq_cast_requests', $upd, [ 'id' => (int) $r['id'] ] );
+		if ( is_wp_error( $res ) ) { self::pipeline_fail( $r, $res->get_error_message() ); }
 	}
 
 	/** A push is retried by the cron this many times (Kaggle's two-GPU-session cap, a 5xx, a queue
@@ -1394,6 +1371,7 @@ final class Cast {
 		}
 		$rows = Data::all( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . " WHERE pipe_state = 'running' ORDER BY pipe_started ASC LIMIT 10" );
 		foreach ( $rows as $r ) {
+			if ( 'cpu-relay' === (string) ( $r['pipe_kernel'] ?? '' ) ) { continue; }
 			$slug = (string) $r['pipe_kernel'];
 			if ( '' === $slug ) { self::pipeline_fail( $r, 'no kernel recorded' ); continue; }
 			$seam = apply_filters( 'aq_cast_kaggle_read', null, $slug );
@@ -1442,6 +1420,16 @@ final class Cast {
 		$rh = $r ? self::host_of( $r ) : null;
 		if ( $r && ! current_user_can( 'manage_options' ) && ! ( $rh && (int) $rh->ID === $uid ) ) { return Rest::err( 'forbidden', 'Only this episode’s host.', 403 ); }
 		if ( ! $r || 'done' !== (string) $r['pipe_state'] ) { return Rest::err( 'not_ready', 'That episode is not finished yet.', 409 ); }
+		if ( 'cpu-relay' === (string) ( $r['pipe_kernel'] ?? '' ) ) {
+			$vid = (string) ( $r['yt_final'] ?? '' );
+			if ( '' === $vid ) { return Rest::err( 'not_ready', 'That episode is still being finished.', 409 ); }
+			return [
+				'ok'      => true,
+				'files'   => [ [ 'name' => 'youtube', 'url' => 'https://youtu.be/' . $vid ] ],
+				'summary' => (string) ( $r['pipe_note'] ?? '' ),
+				'kernel'  => 'cpu-relay',
+			];
+		}
 		[ $code, $files, $log ] = self::kaggle_files_of( $r );
 		if ( $code < 200 || $code >= 300 ) { return Rest::err( 'kaggle', 'Kaggle did not answer (HTTP ' . $code . ') — try again in a moment.', 502 ); }
 		$out = [];
