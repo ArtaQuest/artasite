@@ -68,6 +68,7 @@ live.artaquest.com {
 | `AUDIO_POSTPROC` | `1` | Realtime broadcast audio chain (`highpass` 70 Hz, `afftdn` denoiser, vocal EQ, 2.5:1 compressor, −1 dBTP `alimiter`) |
 | `ASR_ENABLED` | `1` | Stream live 16 kHz PCM into `asr_worker.py` (`faster-whisper`) when installed, returning `{"t":"transcript",…,"wpm",…}` |
 | `ASR_MODEL` | `base` | Whisper model size for live relay transcription (`tiny`, `base`, `small`) |
+| `NEON_C_OVERLAY` | off | `1` burns the pace/steadiness PNG strip into the 1080p picture. Default leaves the browser canvas untouched |
 | `GEMINI_API_KEY` | — | Google AI Studio key for post-show transcription and editorial. Relay env only; never committed |
 | `YOUTUBE_CHANNEL_URL` | `https://www.youtube.com/@artafather` | Public channel link written into descriptions when the episode context omits `channel_url` |
 | `GEMINI_MODEL` / `GEMINI_ASR_MODEL` / `GEMINI_EDITORIAL_MODEL` | `gemini-3.5-flash-lite` (from `finish-config.json`) | Override the Gemini model. CLI and context JSON win over these |
@@ -84,12 +85,20 @@ H.264 High@4.2, 2 s GOP, B-frames, plus AAC-LC 320 kbit/s 48 kHz stereo.
 
 ## What the relay does to the picture
 
-Nothing creative: every overlay is already in the browser's canvas. ffmpeg decodes the WebM,
-normalises colour to **BT.709 limited range** (Chrome sends limited range from a GPU canvas but full
-range from a software-rendered one; the range is read from the WebM header in the first chunk, since
-a VP8 bitstream cannot say it), holds 30 fps constant, fills gaps in the audio timestamps
-(`aresample=async=1`) and encodes. One filter chain, one scale (a pass-through for a limited-range
-input), no overlay or resize.
+Nothing creative on the default path: every overlay is already in the browser's canvas. ffmpeg
+decodes the WebM, normalises colour to **BT.709 limited range** (Chrome sends limited range from a
+GPU canvas but full range from a software-rendered one; the range is read from the WebM header in
+the first chunk, since a VP8 bitstream cannot say it), holds 30 fps constant, fills gaps in the
+audio timestamps (`aresample=async=1`) and encodes. One filter chain, one scale (a pass-through for
+a limited-range input), no overlay or resize.
+
+`NEON_C_OVERLAY=1` is the pace-meter exception. The relay draws a 1280×148 PNG (host and guest pace
++ steadiness) about once a second and ffmpeg centers it on the 1080p frame (`x=320`, `y=932`) from
+a per-stream fifo. The pipe honours `write()` backpressure: while ffmpeg is behind, only the newest
+frame is kept and written on `drain`. The mixed live transcript feeds the host meter; the guest
+meter on this PNG rests on target because the relay transcript is not diarized. The in-room meters
+(the go-live room) split host and guest from browser captions. Leave the flag off unless that strip
+should be burned into the YouTube picture — the default encode still does not composite.
 
 ## Measure it (on the VM)
 

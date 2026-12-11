@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "node ../tools/gen-contrast-ramp.mjs --check && node scripts/gen-topic-art-index.mjs && node scripts/check-chart-layout.mjs && node scripts/check-alumni-format.mjs && node scripts/check-artacast-frame.mjs && tsc -b && node scripts/copy-espeak.mjs && vite build && node scripts/gen-precache.mjs",
     "lint": "eslint .",
+    "test": "node --test src/features/golive/neonCStats.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

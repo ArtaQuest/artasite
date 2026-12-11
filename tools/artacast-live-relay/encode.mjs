@@ -4,9 +4,11 @@
 //
 // WHERE THE PICTURE IS MADE. The overlays (wordmark, lower-thirds, the topic/question card and its
 // one-time accent glow) are drawn by the HOST'S BROWSER on the episode canvas, together with the
-// cameras (artaquest-web src/lib/episode-frame.ts). The relay never composites: it gets one finished
-// 1920×1080 picture and does exactly three things to it — normalise its colour to BT.709 limited
-// range (below), hold 30 fps constant, and encode H.264 for YouTube. No scaling, no overlay pass.
+// cameras (artaquest-web src/lib/episode-frame.ts). The default relay never composites: it gets one
+// finished 1920×1080 picture and does exactly three things to it — normalise its colour to BT.709
+// limited range (below), hold 30 fps constant, and encode H.264 for YouTube. No scaling, no overlay
+// pass. NEON_C_OVERLAY=1 is the exception: withNeonCOverlay adds the pace-meter PNG as a second
+// input and centers that 1280×148 strip on the existing 1080p frame. The default args stay bare.
 export const VIDEO_KBPS = Number(process.env.VIDEO_KBPS || 10000);
 export const AUDIO_KBPS = Number(process.env.AUDIO_KBPS || 320);
 export const FPS = Number(process.env.FPS || 30);
@@ -109,4 +111,31 @@ export function ffmpegArgs(target, env = process.env, colour = {}, opts = {}) {
     "-c:a", "aac", "-b:a", `${AUDIO_KBPS}k`, "-ar", "48000", "-ac", "2",
     "-f", "flv", "-flvflags", "no_duration_filesize", target,
   ];
+}
+
+/**
+ * Opt-in pace-meter PNG on the existing 1920×1080 encode.
+ *
+ * The reviewed audio-card graph scaled the show to 1280×720 and set shortest=1. This keeps the
+ * shipping 1080p colour chain, centers the 1280×148 strip (x=320, y=932), and does not use
+ * shortest=1 — a stalled meter pipe must not end the YouTube output. eof_action=repeat holds the
+ * last frame ffmpeg has already decoded.
+ */
+export function withNeonCOverlay(args, pipePath) {
+  const out = args.slice();
+  const inputAt = out.indexOf("pipe:0");
+  if (inputAt < 0) throw new Error("pace overlay expects the WebM input on pipe:0");
+  out.splice(inputAt + 1, 0, "-f", "image2pipe", "-vcodec", "png", "-r", "1", "-i", pipePath);
+  const vfAt = out.indexOf("-vf");
+  if (vfAt < 0) throw new Error("pace overlay expects a -vf chain");
+  const chain = out[vfAt + 1];
+  const graph = `[0:v]${chain}[base];[1:v]format=rgba[hud];[base][hud]overlay=x=320:y=932:eof_action=repeat[outv]`;
+  out.splice(vfAt, 2, "-filter_complex", graph, "-map", "[outv]");
+  for (let i = 0; i < out.length - 1; i++) {
+    if (out[i] === "-map" && out[i + 1] === "0:v:0") {
+      out.splice(i, 2);
+      break;
+    }
+  }
+  return out;
 }

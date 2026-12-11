@@ -10,7 +10,7 @@ RUN python3 -c "from faster_whisper import WhisperModel; WhisperModel('base', de
   && chown -R node:node /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.mjs ticket.mjs encode.mjs selftest.mjs wpm.mjs asr_worker.py finish-job.mjs artacast-finish.py finish-config.json ./
+COPY server.mjs ticket.mjs encode.mjs selftest.mjs wpm.mjs neonCStats.mjs neonCOverlayGenerator.mjs asr_worker.py finish-job.mjs artacast-finish.py finish-config.json ./
 USER node
 ENV PORT=8790
 EXPOSE 8790

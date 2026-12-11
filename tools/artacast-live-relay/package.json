@@ -5,12 +5,15 @@
   "description": "ArtaCast Live relay: WebM over WebSocket from the host's browser → ffmpeg → RTMPS to YouTube Live.",
   "type": "module",
   "main": "server.mjs",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.mjs",
     "test": "node --check server.mjs && node --check finish-job.mjs && node --check ticket.mjs && node finish-guard.test.mjs && python3 test-finish-config.py && node test.mjs"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "ws": "^8.18.0"
   },
   "license": "AGPL-3.0-only"

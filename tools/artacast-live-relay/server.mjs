@@ -9,14 +9,23 @@
 // short synthetic 1080p30 encode to a local RTMP listener — and answers {"t":"selftest",ok,…}.
 // WordPress asks for it before every episode. Refused while a real stream is on.
 import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { openTicket, targetAllowed } from "./ticket.mjs";
-import { ffmpegArgs, webmColour } from "./encode.mjs";
+import { ffmpegArgs, webmColour, withNeonCOverlay } from "./encode.mjs";
 import { selfTest } from "./selftest.mjs";
-import { WpmTracker } from "./wpm.mjs";
+// This process serves the live encode, the optional pace-meter PNG overlay, and the post-show finish job.
+import { countWords, WpmTracker } from "./wpm.mjs";
+import { SpeakerStatsTracker } from "./neonCStats.mjs";
+import {
+  ensureOverlayFifo,
+  openOverlayFifoWriter,
+  startOverlayPump,
+} from "./neonCOverlayGenerator.mjs";
 import { handleFinishRequest, hasActiveFinish, stopFinishJobs } from "./finish-job.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -90,6 +99,11 @@ wss.on("connection", (ws, req) => {
   let target = ""; // the ingest, once the ticket is accepted
   let bytes = 0, lastBytes = 0, lastAt = Date.now();
   let statsTimer = null;
+  let overlayStop = null;
+  let overlayPath = "";
+  let overlayHost = null;
+  const overlayT0 = { at: 0 };
+  const overlayNow = () => Date.now() - overlayT0.at;
   const wpm = new WpmTracker();
   const say = (o) => { try { ws.send(JSON.stringify(o)); } catch { /* closed */ } };
   const bail = (message) => { say({ t: "error", message }); try { ws.close(1011, message.slice(0, 120)); } catch { /* closed */ } };
@@ -98,6 +112,8 @@ wss.on("connection", (ws, req) => {
   const end = () => {
     clearTimeout(hello);
     if (statsTimer) clearInterval(statsTimer);
+    if (overlayStop) { overlayStop(); overlayStop = null; }
+    else if (overlayPath) { try { fs.unlinkSync(overlayPath); } catch { /* already gone */ } overlayPath = ""; }
     if (asr) { try { asr.stdin.end(); } catch { /* gone */ } const a = asr; setTimeout(() => { try { a.kill("SIGTERM"); } catch { /* gone */ } }, 1500); asr = null; }
     if (ff) { try { ff.stdin.end(); } catch { /* gone */ } const p = ff; setTimeout(() => { try { p.kill("SIGINT"); } catch { /* gone */ } }, 4000); ff = null; }
     if (rid && sessions.get(rid)?.ws === ws) sessions.delete(rid);
@@ -178,6 +194,12 @@ wss.on("connection", (ws, req) => {
                 if (typeof ev.text === "string" && ev.text.trim()) {
                   const spanMs = Math.max(800, Math.round(((Number(ev.end_s) || 0) - (Number(ev.start_s) || 0)) * 1000));
                   const snap = wpm.ingest(ev.text, !!ev.final, Date.now(), spanMs);
+                  if (overlayHost && ev.final) {
+                    const words = countWords(ev.text);
+                    // Arrival time on the relay's monotonic clock. start_s is behind that clock
+                    // once the 1 Hz pump has ticked, and the tracker would drop it as out of order.
+                    if (words > 0) overlayHost.pushWord(overlayNow(), words);
+                  }
                   say({ t: "transcript", text: ev.text, final: !!ev.final, start_s: ev.start_s, end_s: ev.end_s, wpm: snap.wpm, wpm_avg: snap.wpm_avg });
                 }
               } catch { /* ignore malformed line */ }
@@ -190,9 +212,46 @@ wss.on("connection", (ws, req) => {
         }
       }
       const useAsrPipe = !!asr;
-      ff = spawn(FFMPEG, ffmpegArgs(target, process.env, colour, { asrPipe: useAsrPipe }), {
+      const overlayOn = process.env.NEON_C_OVERLAY === "1";
+      let ffArgs = ffmpegArgs(target, process.env, colour, { asrPipe: useAsrPipe });
+      if (overlayOn) {
+        const dir = process.env.NEON_C_OVERLAY_DIR || (fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir());
+        const candidate = path.join(dir, `neon_c_overlay_${rid}.pipe`);
+        try {
+          ensureOverlayFifo(candidate);
+          ffArgs = withNeonCOverlay(ffArgs, candidate);
+          overlayPath = candidate;
+        } catch (err) {
+          log(`request ${rid}: pace overlay off (${err instanceof Error ? err.message : err})`);
+          overlayPath = "";
+        }
+      }
+      ff = spawn(FFMPEG, ffArgs, {
         stdio: useAsrPipe ? ["pipe", "ignore", "pipe", "pipe"] : ["pipe", "ignore", "pipe"],
       });
+      if (overlayPath) {
+        const hostTracker = new SpeakerStatsTracker("host");
+        const guestTracker = new SpeakerStatsTracker("guest");
+        overlayHost = hostTracker;
+        overlayT0.at = Date.now();
+        const pipe = overlayPath;
+        const mineOverlay = ff;
+        openOverlayFifoWriter(pipe).then((stream) => {
+          if (ff !== mineOverlay) {
+            try { stream.end(); } catch { /* replaced */ }
+            return;
+          }
+          const stopPump = startOverlayPump(stream, hostTracker, guestTracker, overlayNow);
+          overlayStop = () => {
+            stopPump();
+            try { stream.end(); } catch { /* closed */ }
+            try { fs.unlinkSync(pipe); } catch { /* already gone */ }
+            if (overlayPath === pipe) overlayPath = "";
+          };
+        }).catch((err) => {
+          log(`request ${rid}: pace overlay pipe (${err instanceof Error ? err.message : err})`);
+        });
+      }
       if (useAsrPipe && ff.stdio[3]) {
         // Always drain pipe:3 inside Node so an ASR worker exit can never backpressure or EPIPE ffmpeg.
         ff.stdio[3].on("data", (pcm) => {
