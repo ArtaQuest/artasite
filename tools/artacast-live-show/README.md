@@ -36,12 +36,7 @@ The stream-key URL is passed only to the compositor. The other processes do not 
 
 ## Models
 
-Checked against the Gemini API model list on 10 December 2026:
-
-- Live speech defaults to `gemini-3.8-live`. That id is current. `gemini-4-live` is newer; this show stays on 3.8 because that is the model the approved package names and it still exists.
-- Audience decisions default to `gemini-3.5-flash-lite`. `gemini-2.5-flash` is deprecated and is not used.
-
-Override with `GEMINI_LIVE_MODEL` / `GEMINI_TEXT_MODEL` only if you have checked the id in the current docs.
+Live speech reads `ARTACAST_LIVE_MODEL`. When that variable is unset, `live_model.py` supplies the default. Audience text reads `GEMINI_TEXT_MODEL` (default `gemini-3.5-flash-lite`).
 
 ## What the picture does
 

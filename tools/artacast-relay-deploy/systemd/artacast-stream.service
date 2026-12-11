@@ -1,0 +1,36 @@
+[Unit]
+Description=ArtaCast 24/7 CPU FFmpeg RTMPS Streamer
+After=network-online.target time-sync.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=artacast
+Group=artacast
+WorkingDirectory=/opt/artacast/repo
+RuntimeDirectory=artacast
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+EnvironmentFile=/etc/artacast/runtime.env
+EnvironmentFile=/etc/artacast/youtube.env
+ExecStart=/opt/artacast/venv/bin/python3 /opt/artacast/bin/artacast-stream-runner.py
+Restart=always
+RestartSec=5s
+WatchdogSec=30s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
+Nice=-5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=/var/log/artacast /run/artacast /var/lib/artacast
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=artacast-stream
+
+[Install]
+WantedBy=multi-user.target
+

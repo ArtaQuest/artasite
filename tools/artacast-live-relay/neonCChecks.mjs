@@ -3,7 +3,7 @@ import { Writable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ffmpegArgs, withNeonCOverlay } from "./encode.mjs";
-import { writePngBufferToStream, writeOverlayPngToStream, OVERLAY_WIDTH, OVERLAY_HEIGHT } from "./neonCOverlayGenerator.mjs";
+import { writePngBufferToStream, writeOverlayPngToStream, OVERLAY_WIDTH, OVERLAY_HEIGHT, paceOverlayEnabled } from "./neonCOverlayGenerator.mjs";
 import {
   SpeakerStatsTracker as JsTracker,
   classifySteadiness as jsClassify,
@@ -89,7 +89,8 @@ export async function runNeonCChecks(ok) {
   // ── the opt-in graph does not change the default encode ──
   {
     const plain = ffmpegArgs("rtmps://a.rtmps.youtube.com/live2/k", {}).join(" ");
-    ok(!plain.includes("image2pipe") && !plain.includes("filter_complex"), "overlay: the default encode still has no PNG input");
+    ok(paceOverlayEnabled({}) === true && paceOverlayEnabled({ NEON_C_OVERLAY: "0" }) === false, "overlay: meters are on unless NEON_C_OVERLAY is 0");
+    ok(!plain.includes("image2pipe") && !plain.includes("filter_complex"), "overlay: ffmpegArgs() stays bare until the server adds the PNG");
     const over = withNeonCOverlay(ffmpegArgs("rtmps://a.rtmps.youtube.com/live2/k", {}), "/dev/shm/neon_c_overlay_7.pipe");
     const joined = over.join(" ");
     ok(joined.includes("-f image2pipe -vcodec png -r 1 -i /dev/shm/neon_c_overlay_7.pipe"), "overlay: image2pipe reads the meter fifo at 1 fps");

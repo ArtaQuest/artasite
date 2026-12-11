@@ -1,0 +1,28 @@
+[Unit]
+Description=ArtaCast Asynchronous CPU Post-Production for Episode %i
+After=network-online.target
+
+[Service]
+Type=notify
+User=artacast
+Group=artacast
+WorkingDirectory=/opt/artacast/repo
+EnvironmentFile=/etc/artacast/runtime.env
+EnvironmentFile=/etc/artacast/ai-keys.env
+ExecStart=/opt/artacast/venv/bin/python3 /opt/artacast/bin/artacast-postprod-runner.py %i
+Restart=no
+WatchdogSec=60s
+RuntimeMaxSec=420s
+TimeoutStopSec=20s
+Nice=10
+CPUQuota=150%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=/var/log/artacast /var/lib/artacast
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=artacast-postprod
+

@@ -16,7 +16,9 @@ import os
 import signal
 import statistics
 import textwrap
+import threading
 import time
+from pathlib import Path
 import zmq
 import zmq.asyncio
 
@@ -89,10 +91,17 @@ def choose_scene(
 
 
 def pace_readout(wpm_window: list[float], wpm: float) -> tuple[str, bool]:
-    """STD of the recent WPM window. 29–39 is ENGAGING; below is FLAT, above is VARIED."""
+    """STD of the recent WPM window. Engaging is 29–39; Monotone is below 26; Erratic is above 47."""
     std = statistics.pstdev(wpm_window) if len(wpm_window) >= 2 else 0.0
-    in_zone = 29.0 <= std <= 39.0
-    zone = "ENGAGING" if in_zone else ("FLAT" if std < 29.0 else "VARIED")
+    if std < 26.0:
+        zone = "MONOTONE"
+    elif std > 47.0:
+        zone = "ERRATIC"
+    elif 29.0 <= std <= 39.0:
+        zone = "ENGAGING"
+    else:
+        zone = "ACCEPTABLE"
+    in_zone = zone == "ENGAGING"
     label = f"PACE {int(round(wpm))} WPM  •  STD {std:.1f}  [{zone}]"
     return label, in_zone
 
@@ -131,7 +140,9 @@ def write_atomic(path: str, text: str):
     os.replace(tmp, path)
 
 
-def build_ffmpeg_cmd(personas: dict, rtmps_url: str, *, limit_sec: float | None = None) -> list[str]:
+def build_ffmpeg_cmd(personas: dict, sink: str, *, limit_sec: float | None = None) -> list[str]:
+    if str(sink).startswith("rtmp"):
+        raise ValueError("ffmpeg sink must be a local file; the ingest URL belongs in a mode-600 file")
     host = personas["speakers"]["host"]
     guest = personas["speakers"]["guest"]
 
@@ -175,14 +186,14 @@ def build_ffmpeg_cmd(personas: dict, rtmps_url: str, *, limit_sec: float | None 
         f"[bg_sb1][gw2]overlay=x=720:y=342[scene_split];"
         f"[scene_host][scene_guest][scene_split]mix@switcher=inputs=3:weights=0\\ 0\\ 1:duration=longest,"
         f"zmq=b=tcp\\\\://127.0.0.1\\\\:5555,"
-        f"drawtext=textfile={PACE_INZONE_FILE}:reload=1:fontfile={FONT_HEAD}:"
+        f"drawtext=textfile={PACE_INZONE_FILE}:reload=1:expansion=none:fontfile={FONT_HEAD}:"
         f"fontsize=16:fontcolor=0x42A6FF:box=1:boxcolor=0x161619@0.90:boxborderw=9:x=w-tw-36:y=26,"
-        f"drawtext=textfile={PACE_OUTZONE_FILE}:reload=1:fontfile={FONT_HEAD}:"
+        f"drawtext=textfile={PACE_OUTZONE_FILE}:reload=1:expansion=none:fontfile={FONT_HEAD}:"
         f"fontsize=16:fontcolor=0xA1A1AA:box=1:boxcolor=0x161619@0.90:boxborderw=9:x=w-tw-36:y=26,"
-        f"drawtext=textfile={QA_OVERLAY_FILE}:reload=1:fontfile={FONT_BODY}:"
+        f"drawtext=textfile={QA_OVERLAY_FILE}:reload=1:expansion=none:fontfile={FONT_BODY}:"
         f"fontsize=19:fontcolor=0xF5F5F7:line_spacing=6:box=1:boxcolor=0x161619@0.94:boxborderw=14:x=80:y=464,"
         f"drawbox=x=80:y=464:w=5:h=52:color=0xA642FF@0.95:t=fill:enable='gt(t,715)*lt(t,900)',"
-        f"drawtext=textfile={CAPTIONS_FILE}:reload=1:fontfile={FONT_BODY}:"
+        f"drawtext=textfile={CAPTIONS_FILE}:reload=1:expansion=none:fontfile={FONT_BODY}:"
         f"fontsize=21:fontcolor=0xF5F5F7:line_spacing=6:box=1:boxcolor=0x101014@0.88:boxborderw=12:x=(w-tw)/2:y=h-th-28[vout]"
     )
 
@@ -202,7 +213,7 @@ def build_ffmpeg_cmd(personas: dict, rtmps_url: str, *, limit_sec: float | None 
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
         "-max_interleave_delta", "0",
         *(["-t", str(limit_sec)] if limit_sec else []),
-        "-f", "mp4" if limit_sec else "flv", rtmps_url,
+        "-f", "mp4" if limit_sec else "flv", sink,
     ]
 
 
@@ -228,6 +239,16 @@ class AudioVisualCompositor:
         self.speech_start = {"host": 0.0, "guest": 0.0}
         self.silent_since = {"host": now, "guest": now}
         self.wpm_window: list[float] = []
+        self._push_stop: threading.Event | None = None
+        self._word_seq = 0
+        self._episode_t0 = time.monotonic()
+        from neon_c_overlay import DualSpeakerOverlayController, OverlaySidecarLoop
+        side = Path(os.environ.get("NEON_C_SIDECAR_DIR", "/tmp/artacast-meters"))
+        side.mkdir(parents=True, exist_ok=True)
+        self.meters = DualSpeakerOverlayController(side)
+        self.meters.reset_episode("live")
+        self.meter_loop = OverlaySidecarLoop(self.meters)
+        self.meter_loop.start()
 
         for path in (CAPTIONS_FILE, PACE_INZONE_FILE, QA_OVERLAY_FILE):
             write_atomic(path, "")
@@ -323,11 +344,12 @@ class AudioVisualCompositor:
                         wrapped = "\n".join(textwrap.wrap(f"{speaker}: {text}", width=76)[:2])
                         await asyncio.to_thread(write_atomic, CAPTIONS_FILE, wrapped)
 
-                        words = len(text.split())
-                        dur = max(float(ev.get("duration_sec", words / 2.46)), 0.5)
-                        wpm = round((words / dur) * 60.0)
+                        words = text.split()
+                        dur = max(float(ev.get("duration_sec", len(words) / 2.46)), 0.5)
+                        wpm = round((len(words) / dur) * 60.0)
                         self.wpm_window.append(wpm)
                         self.wpm_window = self.wpm_window[-10:]
+                        self._ingest_words(ev, words, dur)
                         label, in_zone = pace_readout(self.wpm_window, wpm)
                         if in_zone:
                             await asyncio.to_thread(write_atomic, PACE_INZONE_FILE, label)
@@ -352,8 +374,55 @@ class AudioVisualCompositor:
                 print(f"[Compositor] EventBus reconnect ({e})...")
                 await asyncio.sleep(1.0)
 
+    def _ingest_words(self, ev: dict, words: list[str], dur: float) -> None:
+        """Per-speaker word timestamps on the episode clock the 1 Hz meter loop uses."""
+        from neon_c_overlay import SpeakerWordEvent
+        role = ev.get("role")
+        if role not in ("host", "guest"):
+            handle = str(ev.get("speaker", ""))
+            host_handle = str(self.personas.get("speakers", {}).get("host", {}).get("handle", ""))
+            role = "host" if handle and handle == host_handle else "guest"
+        elapsed = (time.monotonic() - self._episode_t0) * 1000.0
+        dur_ms = max(dur, 0.05) * 1000.0
+        start = max(0.0, elapsed - dur_ms)
+        step = dur_ms / max(len(words), 1)
+        for i, word in enumerate(words):
+            self._word_seq += 1
+            self.meters.ingest_event(
+                SpeakerWordEvent(role, word, start + i * step, self.meters.episode_id, self.meters.nonce, self._word_seq)
+            )
+
+    def _local_sink(self) -> str:
+        """FLV path ffmpeg may open. An ingest URL is written to a mode-600 file instead."""
+        sink = self.rtmps_url
+        if not str(sink).startswith("rtmp"):
+            return sink
+        from rtmps_push import push_flv, read_url_file, write_url_file
+        run_dir = Path(os.environ.get("ARTACAST_RUN_DIR", "/tmp/artacast-run"))
+        run_dir.mkdir(parents=True, exist_ok=True)
+        url_file = run_dir / "show-rtmps.url"
+        write_url_file(sink, url_file)
+        fifo = run_dir / "show.flv"
+        if fifo.exists() and not fifo.is_fifo():
+            fifo.unlink()
+        if not fifo.exists():
+            os.mkfifo(fifo, 0o600)
+        self._push_stop = threading.Event()
+
+        def _push() -> None:
+            try:
+                url = read_url_file(url_file)
+                fd = os.open(fifo, os.O_RDWR)
+                with os.fdopen(fd, "rb", buffering=0) as flv:
+                    push_flv(url, flv, self._push_stop)
+            except Exception as exc:
+                print(f"[Compositor] RTMPS push stopped ({type(exc).__name__})")
+
+        threading.Thread(target=_push, name="rtmps-push", daemon=True).start()
+        return str(fifo)
+
     async def ffmpeg_loop(self):
-        cmd = build_ffmpeg_cmd(self.personas, self.rtmps_url)
+        cmd = build_ffmpeg_cmd(self.personas, self._local_sink())
         while not self.stop_ev.is_set():
             print("[Compositor] Starting CPU ffmpeg (720p30 1500k + AAC 160k 48kHz -14 LUFS)...")
             self.ffmpeg_proc = await asyncio.create_subprocess_exec(
@@ -397,6 +466,9 @@ class AudioVisualCompositor:
             asyncio.create_task(self.evaluate_loop()),
         ]
         await self.stop_ev.wait()
+        if self._push_stop is not None:
+            self._push_stop.set()
+        self.meter_loop.stop()
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

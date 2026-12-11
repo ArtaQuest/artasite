@@ -1,0 +1,10 @@
+[Unit]
+Description=ArtaCast Relay Health Check & Auto-Remediation
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/artacast/runtime.env
+ExecStart=/opt/artacast/bin/healthcheck.sh
+SyslogIdentifier=artacast-healthcheck
+

@@ -57,7 +57,7 @@ export function paceSpeakerId(uid        , hostUid        )                   {
 export const NEON_C_TARGETS = {
   binDurationMs: 10_000,
   minActiveBinMs: 5_000,
-  rollingWindowBins: 6, // 6 x 10s = 60s rolling window for steadiness SD
+  rollingWindowBins: 3, // 3 x 10s = 30s rolling window for steadiness SD
   emaTauMs: 60_000,
   pace: {
     min: 70,

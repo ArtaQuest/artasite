@@ -1,0 +1,12 @@
+[Unit]
+Description=ArtaCast Relay 1-Minute Health Check Timer
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=artacast-healthcheck.service
+
+[Install]
+WantedBy=timers.target
+

@@ -1,0 +1,10 @@
+[Unit]
+Description=ArtaCast Episode Scheduler Trigger
+After=network-online.target artacast-stream.service
+Wants=artacast-stream.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start --no-block artacast-show.service
+SyslogIdentifier=artacast-scheduler
+

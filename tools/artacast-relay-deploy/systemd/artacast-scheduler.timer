@@ -1,0 +1,14 @@
+[Unit]
+Description=ArtaCast 24/7 Unattended 15-Min Episode Schedule (Every 20 Minutes)
+
+[Timer]
+OnBootSec=45s
+OnCalendar=*:00,20,40:00
+RandomizedDelaySec=0
+AccuracySec=2s
+Persistent=false
+Unit=artacast-scheduler.service
+
+[Install]
+WantedBy=timers.target
+

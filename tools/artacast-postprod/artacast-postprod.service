@@ -1,0 +1,20 @@
+[Unit]
+Description=ArtaCast 24/7 CPU + AI Studio Post-Production Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=artacast
+Group=artacast
+EnvironmentFile=/etc/artacast/postprod.env
+ExecStart=/usr/bin/python3 /opt/artacast/tools/artacast-postprod/worker.py
+Restart=always
+RestartSec=10
+Nice=10
+CPUQuota=80%
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target
+

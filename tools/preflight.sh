@@ -339,6 +339,21 @@ if [ -f artaquest-web/src/features/golive/neonCStats.test.ts ] && command -v nod
   else printf '%s\n' "$pace" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "pace meter tests failed"; mark; fi
 fi
 
+# Fractional WPM is a REST number (integer rejects 148.3 with 400). The ship
+# gate must fail closed when it has no freshness epoch, and the live cue
+# builder must keep viewer text inside the injection boundary.
+step "ArtaCast telemetry schema and ship gate"
+if [ -f wp-content/plugins/aquest/tools/test-cast-telemetry-schema.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-telemetry-schema.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "telemetry schema test failed"; mark; fi
+else fail "test-cast-telemetry-schema.php missing"; mark; fi
+if [ -f tools/test_cast_ship_gate.py ]; then
+  out=$(python3 tools/test_cast_ship_gate.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "ship-gate test failed"; mark; fi
+else fail "test_cast_ship_gate.py missing"; mark; fi
+
 # Secret names were simplified (Vault::ALIASES): old names must keep resolving, the vault migration
 # must move ciphertext without touching a value, and the audit log must never see one.
 step "Secret names — aliases, migration, rotation tiers"

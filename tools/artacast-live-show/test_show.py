@@ -83,19 +83,20 @@ def test_switch_and_pace():
     label, in_zone = pace_readout([10, 80, 10, 80], 40)
     check(in_zone and "ENGAGING" in label, "std inside 29–39 is ENGAGING")
     label, in_zone = pace_readout([30, 31, 30, 31], 30)
-    check(not in_zone and "FLAT" in label, "a tight window is FLAT, not ENGAGING")
-    label, in_zone = pace_readout([10, 90, 10, 90, 10, 90], 50)
-    check(not in_zone and "VARIED" in label, "a wide window is VARIED")
+    check(not in_zone and "MONOTONE" in label, "a tight window is MONOTONE, not ENGAGING")
+    label, in_zone = pace_readout([10, 120, 10, 120, 10, 120], 65)
+    check(not in_zone and "ERRATIC" in label, "a wide window is ERRATIC")
     check(esc_drawtext("A: B") == "A\\: B", "drawtext escapes colons")
 
 
 def test_graph_is_cpu_only():
     personas = json.loads((HERE / "personas.json").read_text())
-    cmd = build_ffmpeg_cmd(personas, "rtmps://a.rtmps.youtube.com/live2/EXAMPLE")
+    cmd = build_ffmpeg_cmd(personas, os.path.join(tempfile.gettempdir(), "artacast-test.flv"))
     text = " ".join(cmd)
     check("libx264" in cmd and "h264_nvenc" not in text and "cuda" not in text and "veo" not in text.lower(), "encoder is CPU libx264, no GPU and no Veo")
     check("AI VOICES" in text and "loudnorm=I=-14" in text, "badge and -14 LUFS loudnorm are in the graph")
-    check(cmd[-2] == "flv", "the live sink is FLV for RTMPS")
+    check("expansion=none" in text, "dynamic drawtext does not expand percent tokens")
+    check(cmd[-2] == "flv" and "rtmps://" not in text and "EXAMPLE" not in text, "the live sink is a local FLV path, not the ingest URL")
     for token in ("chat", "ask", "vote"):
         path = {"chat": chat_path, "ask": ask_path, "vote": vote_path}[token]()
         check(path.endswith(f"/artacast/live/{token}"), f"audience {token} uses the CastQA route")
