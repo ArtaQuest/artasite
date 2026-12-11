@@ -10,6 +10,7 @@
 import { chromium } from "playwright";
 
 const BASE_URL = (process.env.ARTAQUEST_SITE_URL || "https://artaquest.com").replace(/\/$/, "");
+const PORTAL_PATH = (process.env.ARTAQUEST_PORTAL_PATH || "/artacast/portal/").replace(/\/?$/, "/");
 const TEST_EMAIL = (process.env.E2E_AUTH_EMAIL || "").trim();
 const OTP_FETCH_URL = (process.env.E2E_OTP_FETCH_URL || "").trim();
 const OTP_FETCH_TOKEN = (process.env.E2E_OTP_FETCH_TOKEN || "").trim();
@@ -67,9 +68,9 @@ async function enterOtpAndSubmit(page, code) {
 }
 
 async function fillDobIfPresent(page) {
-  const day = page.getByLabel(/day of birth|^day$/i).first();
-  const month = page.getByLabel(/month of birth|^month$/i).first();
-  const year = page.getByLabel(/year of birth|^year$/i).first();
+  const day = page.getByLabel("Birth day").first();
+  const month = page.getByLabel("Birth month").first();
+  const year = page.getByLabel("Birth year").first();
 
   if (await day.isVisible({ timeout: 2_000 }).catch(() => false)) {
     const tag = await day.evaluate((el) => el.tagName.toLowerCase());
@@ -98,7 +99,7 @@ async function run() {
   try {
     // ── 1. Sign-Up (Unique Alias -> OTP -> Identity + DOB Step) ───────────────
     const t0 = Date.now();
-    await page.goto(`${BASE_URL}/artacast/`, { waitUntil: "networkidle" });
+    await page.goto(`${BASE_URL}${PORTAL_PATH}`, { waitUntil: "networkidle" });
     await page.getByRole("button", { name: /sign in|apply|create/i }).first().click();
 
     const emailInput = page.locator('input[type="email"]').first();

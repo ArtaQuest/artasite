@@ -13,7 +13,7 @@ class AQ_Session {
 		// lifetimes; a second filter here would rewrite every session on the site.
 		add_action( 'init', [ self::class, 'restore_from_device_cookie' ], 5 );
 		add_action( 'init', [ self::class, 'maybe_renew_session' ], 20 );
-		add_action( 'wp_logout', [ self::class, 'clear_device_cookie' ] );
+		add_action( 'wp_logout', [ self::class, 'on_logout' ] );
 		add_action( 'send_headers', [ self::class, 'send_cache_headers' ] );
 	}
 
@@ -67,11 +67,43 @@ class AQ_Session {
 
 		$uid  = (int) $data['uid'];
 		$user = get_userdata( $uid );
-		if ( $user instanceof \WP_User ) {
-			wp_set_current_user( $uid );
-			wp_set_auth_cookie( $uid, true );
-			update_user_meta( $uid, '_aq_cookie_issued_at', time() );
+		if ( ! ( $user instanceof \WP_User ) ) {
+			return;
 		}
+		$gen    = isset( $data['gen'] ) ? (string) $data['gen'] : '';
+		$stored = (string) get_user_meta( $uid, '_aq_device_gen', true );
+		if ( $gen === '' || $stored === '' || strlen( $gen ) !== strlen( $stored ) || ! hash_equals( $stored, $gen ) ) {
+			self::clear_device_cookie();
+			return;
+		}
+		wp_set_current_user( $uid );
+		wp_set_auth_cookie( $uid, true );
+		update_user_meta( $uid, '_aq_cookie_issued_at', time() );
+	}
+
+	/** New random generation. Old device cookies fail hash_equals and cannot sign the member back in. */
+	public static function rotate_device_gen( int $user_id ): void {
+		if ( $user_id <= 0 ) {
+			return;
+		}
+		update_user_meta( $user_id, '_aq_device_gen', bin2hex( random_bytes( 16 ) ) );
+	}
+
+	private static function device_gen( int $user_id ): string {
+		$gen = (string) get_user_meta( $user_id, '_aq_device_gen', true );
+		if ( $gen === '' ) {
+			$gen = bin2hex( random_bytes( 16 ) );
+			update_user_meta( $user_id, '_aq_device_gen', $gen );
+		}
+		return $gen;
+	}
+
+	public static function on_logout(): void {
+		$uid = (int) get_current_user_id();
+		if ( $uid > 0 ) {
+			self::rotate_device_gen( $uid );
+		}
+		self::clear_device_cookie();
 	}
 
 	public static function maybe_renew_session(): void {
@@ -101,6 +133,7 @@ class AQ_Session {
 		$payload = wp_json_encode( [
 			'uid' => $user_id,
 			'exp' => time() + self::SESSION_TTL,
+			'gen' => self::device_gen( $user_id ),
 		] );
 		$sig   = hash_hmac( 'sha256', (string) $payload, wp_salt( 'auth' ) );
 		$token = base64_encode( (string) $payload ) . '.' . $sig;
@@ -127,7 +160,7 @@ class AQ_Session {
 	}
 
 	public static function send_cache_headers(): void {
-		if ( is_user_logged_in() || is_page( [ 'sign-up', 'sign-in', 'guest-dashboard', 'apply' ] ) ) {
+		if ( is_user_logged_in() || ! empty( $GLOBALS['aq_artacast_view'] ) ) {
 			nocache_headers();
 			header( 'Cache-Control: private, no-store, no-cache, must-revalidate', true );
 		}

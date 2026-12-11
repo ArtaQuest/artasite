@@ -87,6 +87,7 @@ add_action( 'wp_enqueue_scripts', static function (): void {
 			'dashboard' => esc_url_raw( home_url( '/artacast/portal/dashboard/' ) ),
 			'signup'    => esc_url_raw( home_url( '/artacast/portal/sign-up/' ) ),
 			'signin'    => esc_url_raw( home_url( '/artacast/portal/sign-in/' ) ),
+			'live'      => esc_url_raw( home_url( '/artacast/live/' ) ),
 		],
 		'paceConfig' => [
 			'episodeSeconds' => 900,

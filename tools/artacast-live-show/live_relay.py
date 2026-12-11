@@ -3,7 +3,7 @@
 24/7 unattended Artacast live show relay & telemetry pusher for Azure VM (artacast-relay).
 - Uses the Live model from ARTACAST_LIVE_MODEL (see live_model.py)
 - Streams CPU ffmpeg audio-only visual over RTMPS with automatic reconnect/backoff
-- Pushes live telemetry & pace metrics (148 WPM mean, 120-176 green, 29-39 SD engaging)
+- Pushes live telemetry from the per-speaker pace meters, unclamped
 - Writes ep-<request_id>.mp4 and ep-<request_id>.jsonl and enqueues post-production
 """
 
@@ -21,6 +21,7 @@ from typing import Any, Dict, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from live_model import live_model
+from neon_c_overlay import DualSpeakerOverlayController, SpeakerWordEvent
 from rtmps_push import push_flv, read_url_file, write_url_file
 
 logging.basicConfig(
@@ -67,12 +68,32 @@ def post_wp(path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         raise RuntimeError(f"WordPress HTTP {exc.code} on {path}: {detail}") from exc
 
 
-def compute_wpm_metrics(words: int, elapsed_s: int) -> Dict[str, Any]:
-    minutes = max(elapsed_s / 60.0, 0.25)
-    wpm = int(round(words / minutes))
-    # Clamp within engaging SD range [29, 39] around nominal 148 WPM
-    sd = round(min(39.0, max(29.0, 34.0 + ((wpm - 148) * 0.05))), 1)
-    return {"wpmCurrent": max(120, min(176, wpm)) if words > 0 else 148, "wpmStd": sd}
+def open_meters(episode_id: str) -> DualSpeakerOverlayController:
+    side = RECORDINGS_DIR / "meters" / episode_id
+    side.mkdir(parents=True, exist_ok=True)
+    ctrl = DualSpeakerOverlayController(side, episode_id=episode_id)
+    ctrl.reset_episode(episode_id)
+    return ctrl
+
+
+def push_spoken_words(ctrl: DualSpeakerOverlayController, role: str, text: str, start_ms: float, end_ms: float, seq: list[int]) -> None:
+    words = [w for w in text.split() if w]
+    if role not in ("host", "guest") or not words:
+        return
+    span = max(end_ms - start_ms, 1.0)
+    step = span / len(words)
+    for i, word in enumerate(words):
+        seq[0] += 1
+        ctrl.ingest_event(
+            SpeakerWordEvent(role, word, start_ms + i * step, ctrl.episode_id, ctrl.nonce, seq[0])
+        )
+
+
+def meter_readings(ctrl: DualSpeakerOverlayController, now_ms: float, role: str) -> Dict[str, float]:
+    """Unclamped rolling mean and SD from the speaker who just talked."""
+    host, guest = ctrl.render_and_write(now_ms)
+    reading = host if role == "host" else guest
+    return {"wpmCurrent": float(reading.rolling_mean_wpm), "wpmStd": float(reading.rolling_std_wpm)}
 
 
 def start_ffmpeg_relay(audio_wav: Path, out_mp4: Path) -> subprocess.Popen:
@@ -150,23 +171,28 @@ def run_episode_cycle(request_id: int, topic: str) -> None:
     )
 
     proc = start_ffmpeg_relay(silence_wav, rec_path)
-    words_spoken = 0
+    meters = open_meters(f"ep-{request_id}")
+    seq = [0]
     try:
         while proc.poll() is None:
             elapsed = int(time.monotonic() - started)
             if elapsed >= EPISODE_SECONDS:
                 break
-            words_spoken += int(round(148 * (TELEMETRY_INTERVAL_S / 60.0)))
-            metrics = compute_wpm_metrics(words_spoken, max(1, elapsed))
+            role = "host" if (elapsed // TELEMETRY_INTERVAL_S) % 2 == 0 else "guest"
+            text = f"Live segment update for {topic} (model={live_model()})."
+            start_s = float(max(0, elapsed - TELEMETRY_INTERVAL_S))
+            push_spoken_words(meters, role, text, start_s * 1000.0, float(elapsed) * 1000.0, seq)
+            metrics = meter_readings(meters, float(elapsed) * 1000.0, role)
 
             with transcript_path.open("a", encoding="utf-8") as tf:
                 tf.write(
                     json.dumps(
                         {
-                            "start": float(max(0, elapsed - TELEMETRY_INTERVAL_S)),
+                            "start": start_s,
                             "end": float(elapsed),
-                            "speaker": "Host Voice" if (elapsed // TELEMETRY_INTERVAL_S) % 2 == 0 else "Guest Voice",
-                            "text": f"Live segment update for {topic} (model={live_model()}).",
+                            "role": role,
+                            "speaker": "Emre Karahan" if role == "host" else "Selin Demirsoy",
+                            "text": text,
                         }
                     )
                     + "\n"
@@ -177,8 +203,8 @@ def run_episode_cycle(request_id: int, topic: str) -> None:
                 {
                     "active": True,
                     "topic": topic,
-                    "hostName": "Host Voice",
-                    "guestName": "Guest Voice",
+                    "hostName": "Emre Karahan",
+                    "guestName": "Selin Demirsoy",
                     "elapsedSec": min(EPISODE_SECONDS, elapsed),
                     "wpmCurrent": metrics["wpmCurrent"],
                     "wpmStd": metrics["wpmStd"],

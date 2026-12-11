@@ -41,7 +41,8 @@ def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
-ARTAQUEST_BASE = env("ARTAQUEST_BASE", "https://artaquest.com/wp-json/aq/v1")
+ARTAQUEST_BASE = env("ARTAQUEST_BASE", "https://artaquest.com/wp-json/aquest/v1")
+HOST_HANDLE = env("ARTACAST_HOST_HANDLE", "@emrekarahan")
 ROOM_ID = env("ROOM_ID", "artacast-live-01")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "artacast-live-show"))
 from live_model import live_model as _live_model  # noqa: E402
@@ -183,11 +184,18 @@ def check_1_stream_live(observed_live_ok: bool, live_details: dict[str, Any]) ->
     }
 
 
+def _is_host_turn(turn: dict[str, Any]) -> bool:
+    """Host is the fictional Emre Karahan, matched by role or ARTACAST_HOST_HANDLE."""
+    role = str(turn.get("role", "")).strip().lower()
+    if role == "host":
+        return True
+    speaker = str(turn.get("speaker", "")).lower()
+    handle = HOST_HANDLE.lower().lstrip("@")
+    return bool(handle) and (handle in speaker or f"@{handle}" in speaker)
+
+
 def check_2_real_audio_both_voices(obs: ShowObserver, recording_path: Path | None) -> dict[str, Any]:
-    host_utts = [
-        t for t in obs.transcripts
-        if "host" in str(t.get("speaker", "")).lower() or "@arash" in str(t.get("speaker", "")).lower()
-    ]
+    host_utts = [t for t in obs.transcripts if _is_host_turn(t)]
     guest_utts = [t for t in obs.transcripts if t not in host_utts]
     host_words = sum(len(str(t.get("text", "")).split()) for t in host_utts)
     guest_words = sum(len(str(t.get("text", "")).split()) for t in guest_utts)
@@ -275,7 +283,7 @@ def check_5_caner_top_voted() -> dict[str, Any]:
     headers = {"Accept": "application/json"}
     if AQ_API_TOKEN:
         headers["Authorization"] = f"Bearer {AQ_API_TOKEN}"
-    url = f"{ARTAQUEST_BASE}/castlive/rooms/{urllib.parse.quote(ROOM_ID)}/questions?sort=votes_desc"
+    url = f"{ARTAQUEST_BASE}/cast/rooms/{urllib.parse.quote(ROOM_ID)}/questions?sort=votes_desc"
     code, data = http_json("GET", url, headers=headers)
     if code != 200 or not isinstance(data, list) or not data:
         return {"pass": False, "detail": {"http_code": code, "questions_count": len(data) if isinstance(data, list) else 0}}

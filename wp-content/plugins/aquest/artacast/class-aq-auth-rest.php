@@ -105,7 +105,7 @@ class AQ_Auth_REST {
 		$rate_key = 'aq_otp_send_rl_' . md5( self::client_ip() . '|' . strtolower( $email ) );
 		$attempts = (int) get_transient( $rate_key );
 		if ( $attempts >= 5 ) {
-			return new \WP_Error( 'rate_limited', 'Too many code requests. Try again in a few minutes.', [ 'status' => 400 ] );
+			return new \WP_Error( 'rate_limited', 'Too many code requests. Try again in a few minutes.', [ 'status' => 429 ] );
 		}
 		set_transient( $rate_key, $attempts + 1, 15 * MINUTE_IN_SECONDS );
 
@@ -120,8 +120,10 @@ class AQ_Auth_REST {
 			'keepSignedIn' => $keep_signed_in,
 			'tries'        => 0,
 		], self::OTP_TTL );
+		delete_transient( self::otp_tries_key( $email ) );
 
-		$from_email = getenv( 'AQUEST_AUTH_FROM_EMAIL' ) ?: get_option( 'admin_email' );
+		$from_env   = getenv( 'AQUEST_AUTH_FROM_EMAIL' );
+		$from_email = ( is_string( $from_env ) && $from_env !== '' ) ? $from_env : 'support@artaquest.org';
 		$from_name  = getenv( 'AQUEST_AUTH_FROM_NAME' ) ?: 'ArtaQuest';
 		$headers    = [
 			'Content-Type: text/plain; charset=UTF-8',
@@ -158,7 +160,7 @@ class AQ_Auth_REST {
 		$verify_rl_key = 'aq_otp_ver_rl_' . md5( self::client_ip() . '|' . strtolower( $email ) );
 		$v_attempts    = (int) get_transient( $verify_rl_key );
 		if ( $v_attempts >= 10 ) {
-			return new \WP_Error( 'rate_limited', 'Too many verification attempts. Try again later.', [ 'status' => 400 ] );
+			return new \WP_Error( 'rate_limited', 'Too many verification attempts. Try again later.', [ 'status' => 429 ] );
 		}
 		set_transient( $verify_rl_key, $v_attempts + 1, 15 * MINUTE_IN_SECONDS );
 
@@ -183,6 +185,7 @@ class AQ_Auth_REST {
 		}
 
 		delete_transient( $otp_key );
+		delete_transient( self::otp_tries_key( $email ) );
 
 		$user          = get_user_by( 'email', $email );
 		$needs_profile = false;
@@ -273,6 +276,10 @@ class AQ_Auth_REST {
 	}
 
 	public static function sign_out( \WP_REST_Request $request ): \WP_REST_Response {
+		$uid = (int) get_current_user_id();
+		if ( $uid > 0 ) {
+			AQ_Session::rotate_device_gen( $uid );
+		}
 		wp_destroy_current_session();
 		wp_clear_auth_cookie();
 		AQ_Session::clear_device_cookie();

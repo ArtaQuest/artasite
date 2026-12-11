@@ -33,6 +33,12 @@ class AQ_Cast_REST {
 			],
 		] );
 
+		register_rest_route( 'aquest/v1', '/cast/rooms/(?P<room_id>[A-Za-z0-9_-]+)/questions', [
+			'methods'             => 'GET',
+			'permission_callback' => '__return_true',
+			'callback'            => [ self::class, 'room_questions' ],
+		] );
+
 		register_rest_route( 'aquest/v1', '/cast/apply', [
 			'methods'             => 'POST',
 			'permission_callback' => static function ( \WP_REST_Request $request ) {
@@ -99,8 +105,10 @@ class AQ_Cast_REST {
 		$raw_live    = get_transient( self::TELEMETRY_TRANSIENT );
 		$is_fresh    = is_array( $raw_live ) && ! empty( $raw_live['updatedAt'] ) && ( $now - (int) $raw_live['updatedAt'] ) <= self::STALE_AFTER_S;
 
+		$room_url  = self::live_room_url();
 		$live_show = ( $is_fresh && ! empty( $raw_live['active'] ) ) ? [
 			'active'     => true,
+			'roomUrl'    => (string) ( $raw_live['roomUrl'] ?? $room_url ),
 			'topic'      => (string) ( $raw_live['topic'] ?? 'Scheduled Audio-Only Episode' ),
 			'hostName'   => (string) ( $raw_live['hostName'] ?? 'Host Voice' ),
 			'guestName'  => (string) ( $raw_live['guestName'] ?? 'Guest Voice' ),
@@ -110,6 +118,7 @@ class AQ_Cast_REST {
 			'wpmStd'     => (float) ( $raw_live['wpmStd'] ?? 34.0 ),
 		] : [
 			'active'     => false,
+			'roomUrl'    => $room_url,
 			'topic'      => (string) get_option( 'artacast_next_topic', 'Scheduled Audio-Only Episode' ),
 			'hostName'   => 'Host Voice',
 			'guestName'  => 'Guest Voice',
@@ -131,6 +140,56 @@ class AQ_Cast_REST {
 			'liveShow'    => $live_show,
 			'application' => is_array( $application ) ? $application : null,
 		], 200 );
+	}
+
+	/** Ranked audience questions for one room. room_id is the episode live_key. */
+	public static function room_questions( \WP_REST_Request $request ): \WP_REST_Response {
+		$room = preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $request->get_param( 'room_id' ) );
+		$out  = [];
+		if ( $room !== '' && class_exists( '\\AQ\\Data' ) && class_exists( '\\AQ\\Cast' ) ) {
+			$row = \AQ\Data::one(
+				'SELECT id FROM ' . \AQ\Data::t( 'aq_cast_requests' ) . " WHERE live_key = %s AND status <> 'cancelled' LIMIT 1",
+				[ $room ]
+			);
+			if ( is_array( $row ) ) {
+				$qs = \AQ\Data::all(
+					'SELECT id, user_id, name, body, votes FROM ' . \AQ\Data::t( 'aq_cast_questions' ) . " WHERE request_id = %d AND state <> 'hidden' ORDER BY votes DESC, id ASC LIMIT 50",
+					[ (int) $row['id'] ]
+				);
+				foreach ( (array) $qs as $q ) {
+					$card   = \AQ\Cast::card( (int) $q['user_id'] );
+					$handle = is_array( $card ) ? (string) ( $card['slug'] ?? '' ) : '';
+					$votes  = (int) $q['votes'];
+					$out[]  = [
+						'id'            => (int) $q['id'],
+						'votes'         => $votes,
+						'votes_count'   => $votes,
+						'author_handle' => $handle,
+						'author_name'   => (string) $q['name'],
+						'asker_name'    => (string) $q['name'],
+						'question_text' => (string) $q['body'],
+					];
+				}
+			}
+		}
+		$res = new \WP_REST_Response( $out, 200 );
+		$res->header( 'Cache-Control', 'no-store' );
+		return $res;
+	}
+
+	private static function live_room_url(): string {
+		$fallback = home_url( '/artacast/live/' );
+		if ( ! class_exists( '\\AQ\\Data' ) ) {
+			return $fallback;
+		}
+		$row = \AQ\Data::one(
+			'SELECT live_key FROM ' . \AQ\Data::t( 'aq_cast_requests' ) . " WHERE live_key <> '' AND status <> 'cancelled' ORDER BY id DESC LIMIT 1"
+		);
+		if ( ! is_array( $row ) ) {
+			return $fallback;
+		}
+		$key = preg_replace( '/[^A-Za-z0-9]/', '', (string) ( $row['live_key'] ?? '' ) );
+		return $key !== '' ? home_url( '/artacast/live/' . $key . '/' ) : $fallback;
 	}
 
 	public static function submit_application( \WP_REST_Request $request ) {

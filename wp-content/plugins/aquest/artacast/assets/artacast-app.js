@@ -179,7 +179,7 @@
         </p>
         ${
           isLive
-            ? `<a class="aq-btn-blue-outline" href="${esc(safeUrl(boot.urls.home, "/artacast/"))}?room=live">Join Live Q&amp;A</a>`
+            ? `<a class="aq-btn-blue-outline" href="${esc(safeUrl(live.roomUrl || (boot.urls && boot.urls.live), "/artacast/live/"))}">Join Live Q&amp;A</a>`
             : `<button type="button" class="aq-btn-muted-disabled" disabled aria-disabled="true">Live room opens when stream is active</button>`
         }
       </section>
