@@ -359,6 +359,19 @@ if [ -x tools/vendor-names-gate.sh ]; then
   else printf '%s\n' "$out" | sed 's/^/  /'; fail "vendor names found — rename them, or add a reasoned entry to tools/vendor-names-allow.txt"; mark; fi
 else skip "tools/vendor-names-gate.sh missing"; fi
 
+# The pull-request body is not in this clone, so the real gate lives in
+# .github/workflows/pr-protocol.yml and runs this same script on the body.
+# What CAN rot here is the parser. The self-test is a blank template, a
+# self-review, SHIP / Approve / FIX-THEN-SHIP with yes, Reject, pending, any
+# MUSTs value other than yes, the bold and plain label forms, and the
+# Dependabot exemption — if any of those flips, the workflow would wave
+# through the thing it exists to stop.
+step "Actor-critic PR fields"
+if [ -f tools/pr-protocol-check.py ]; then
+  if out=$(python3 tools/pr-protocol-check.py --self-test 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "actor-critic field check broke"; mark; fi
+else fail "tools/pr-protocol-check.py missing"; mark; fi
+
 # ── 6. Typecheck, lint, build ──────────────────────────────────────────────────────────────────
 step "Typecheck, lint, build"
 if [ ! -d artaquest-web/node_modules ]; then
