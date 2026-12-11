@@ -27,7 +27,7 @@ for _p in (str(_SHOW_DIR), str(_REPO_ROOT)):
         sys.path.insert(0, _p)
 
 from live_model import live_model as _canonical_live_model
-from relay.keypool import AllKeysExhaustedError, GeminiKeyPool, is_quota_exhausted_error
+from keypool import AllKeysExhaustedError, GeminiKeyPool, is_quota_exhausted_error
 
 QA_HANDOFF_S = 665.0
 QA_START_S = 675.0
@@ -191,10 +191,8 @@ class GeminiLiveSessionRunner:
 
     def _quarantine_duplicate_slots(self, failed_api_key: str, error_code: str) -> None:
         """Quarantine every padded slot that still holds the same raw key."""
-        now = self.key_pool._clock()
-        for slot in self.key_pool._slots:
-            if slot.key == failed_api_key and slot.is_healthy(now):
-                self.key_pool.quarantine_key(slot.index, error_code=error_code)
+        for idx in self.key_pool.indices_holding_secret(failed_api_key, healthy_only=True):
+            self.key_pool.quarantine_key(idx, error_code=error_code)
 
     async def run(
         self,

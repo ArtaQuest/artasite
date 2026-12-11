@@ -314,17 +314,41 @@ class GeminiKeyPool:
 
                 raise AllKeysExhaustedError("All 5 Gemini API keys are currently in cooldown")
 
+    def _validate_slot_index(self, index: int) -> None:
+        if isinstance(index, bool) or not isinstance(index, int) or not (0 <= index < len(self._slots)):
+            raise IndexError(f"Key slot index {index!r} out of range (expected 0..{len(self._slots) - 1})")
+
+    def redact_secrets(self, add_secret: Callable[[str], None]) -> None:
+        """Hand each raw key to add_secret. Callers never read ``_slots``."""
+        with self._thread_lock:
+            keys = [slot.key for slot in self._slots]
+        for key in keys:
+            add_secret(key)
+
+    def indices_holding_secret(self, api_key: str, *, healthy_only: bool = False) -> List[int]:
+        """Return slot indices that hold ``api_key``. The secret itself is not returned."""
+        with self._thread_lock:
+            now = self._clock()
+            found: List[int] = []
+            for slot in self._slots:
+                if slot.key != api_key:
+                    continue
+                if healthy_only and not slot.is_healthy(now):
+                    continue
+                found.append(slot.index)
+            return found
+
     def mark_success(self, index: int) -> None:
+        self._validate_slot_index(index)
         with self._thread_lock:
             lock_ctx = _locked_file(self._lock_file) if self._lock_file is not None else _nullcontext()
             with lock_ctx:
                 now = self._clock()
                 self._sync_from_disk_unlocked(now)
-                if 0 <= index < len(self._slots):
-                    slot = self._slots[index]
-                    slot.consecutive_failures = 0
-                    slot.quarantined_until = 0.0
-                    self._write_state_unlocked(now)
+                slot = self._slots[index]
+                slot.consecutive_failures = 0
+                slot.quarantined_until = 0.0
+                self._write_state_unlocked(now)
 
     def quarantine_key(
         self,
@@ -334,6 +358,7 @@ class GeminiKeyPool:
         cooldown_s: Optional[float] = None,
     ) -> float:
         """Quarantine a key with exponential backoff plus jitter and share across processes."""
+        self._validate_slot_index(index)
         with self._thread_lock:
             lock_ctx = _locked_file(self._lock_file) if self._lock_file is not None else _nullcontext()
             with lock_ctx:

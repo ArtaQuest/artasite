@@ -1,21 +1,49 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import random
 import stat
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import List, Optional
 
 import pytest
 
-from relay.keypool import (
-    AllKeysExhaustedError,
-    GeminiKeyPool,
-    KeySlot,
-    _key_fingerprint,
-)
+_THIS_DIR = Path(__file__).resolve().parent
+
+
+def _load_keypool_module() -> ModuleType:
+    """Load relay/keypool.py by path.
+
+    Works from the repo root and when this directory is on sys.path. The
+    module name is private so it does not collide with the show-directory
+    ``keypool`` shim that audience workers import.
+    """
+    path = _THIS_DIR / "keypool.py"
+    name = "_relay_keypool_file"
+    loaded = sys.modules.get(name)
+    if loaded is not None and Path(getattr(loaded, "__file__", "")).resolve() == path.resolve():
+        return loaded
+    repo = _THIS_DIR.parent
+    if str(repo) not in sys.path:
+        sys.path.insert(0, str(repo))
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_kp = _load_keypool_module()
+AllKeysExhaustedError = _kp.AllKeysExhaustedError
+GeminiKeyPool = _kp.GeminiKeyPool
+KeySlot = _kp.KeySlot
+_key_fingerprint = _kp._key_fingerprint
 
 
 class FakeQuotaError(Exception):
@@ -45,6 +73,16 @@ def _write_key_file(tmp_path: Path, lines: List[str], mode: int = 0o600) -> Path
     p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.chmod(p, mode)
     return p
+
+
+def test_invalid_slot_index_raises_index_error() -> None:
+    keys = [f"AIzaBoundsKey_{i}_Secret" for i in range(5)]
+    pool = GeminiKeyPool(keys)
+    for bad_idx in (-1, 5, 99, True):
+        with pytest.raises(IndexError, match="out of range"):
+            pool.quarantine_key(bad_idx)  # type: ignore[arg-type]
+        with pytest.raises(IndexError, match="out of range"):
+            pool.mark_success(bad_idx)  # type: ignore[arg-type]
 
 
 def test_keyslot_repr_hides_raw_key() -> None:

@@ -15,6 +15,7 @@ from tools.rehearsal.runner import (
     EPISODE_DURATION_S,
     StubAudienceAgent,
     compute_pace_and_switches,
+    query_param_is_secret,
     run_rehearsal,
     score_question_merit,
     verify_rehearsal_result,
@@ -31,6 +32,18 @@ def test_default_dialogue_word_count_pace_and_turn_variation() -> None:
     assert len(metrics["turn_switches"]) >= 20
 
 
+def test_secret_query_check_ignores_benign_substrings() -> None:
+    assert query_param_is_secret("nextPageToken", "abc") is False
+    assert query_param_is_secret("secretary", "notes") is False
+    assert query_param_is_secret("part", "snippet") is False
+    assert query_param_is_secret("pageToken", "CAEQAA") is False
+    assert query_param_is_secret("access_token", "x") is True
+    assert query_param_is_secret("stream_key", "abc") is True
+    assert query_param_is_secret("page", "tok-host-emre") is True
+    assert query_param_is_secret("page", "yt-tok-host") is True
+    assert query_param_is_secret("key", "AIza" + ("a" * 16)) is True
+
+
 def test_mock_castlive_endpoints_and_url_secret_guard() -> None:
     async def _run() -> None:
         srv = MockCastLiveServer()
@@ -44,6 +57,11 @@ def test_mock_castlive_endpoints_and_url_secret_guard() -> None:
             async with aiohttp.ClientSession() as s:
                 async with s.get(f"{api}/rooms/r1?token=tok-aud-caner") as r_bad:
                     assert r_bad.status == 400
+                async with s.get(
+                    f"{api}/rooms/r1?nextPageToken=cursor&secretary=notes",
+                    headers=host_h,
+                ) as r_benign:
+                    assert r_benign.status == 200
 
                 async with s.post(f"{api}/rooms/r1/state", headers=host_h, json={"status": "live", "elapsed_s": 310.0}) as r_st:
                     assert r_st.status == 200
@@ -94,6 +112,11 @@ def test_mock_youtube_endpoints_and_url_secret_guard() -> None:
             async with aiohttp.ClientSession() as s:
                 async with s.get(f"{api}/liveBroadcasts?access_token=yt-tok-host") as r_bad:
                     assert r_bad.status == 400
+                async with s.get(
+                    f"{api}/liveBroadcasts?nextPageToken=cursor&part=snippet",
+                    headers=host_h,
+                ) as r_benign:
+                    assert r_benign.status == 200
 
                 async with s.post(f"{api}/liveStreams?part=snippet,cdn", headers=host_h, json={"snippet": {"title": "s1"}}) as r_s:
                     assert r_s.status == 200

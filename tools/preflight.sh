@@ -407,7 +407,8 @@ if [ -n "$PY" ]; then
   out=$("$PY" -m pytest -q --tb=short --rootdir=. \
     relay/test_keypool.py \
     tools/rehearsal/test_rehearsal.py \
-    tools/rehearsal/test_media_checks.py 2>&1); rc=$?
+    tools/rehearsal/test_media_checks.py \
+    tools/artacast-live-show/test_visual_v5.py 2>&1); rc=$?
   if [ $rc -eq 0 ]; then ok "rehearsal: $(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | tail -50 | sed 's/^/    /'; fail "artacast rehearsal pytest failed"; mark; fi
   out=$("$PY" tools/artacast-live-show/test_live_cues.py 2>&1); rc=$?

@@ -25,7 +25,7 @@ from live_cues import (
     record_turn_switch,
     resolve_live_model,
 )
-from relay.keypool import GeminiKeyPool
+from keypool import GeminiKeyPool
 
 
 class FakeQuotaError(Exception):
