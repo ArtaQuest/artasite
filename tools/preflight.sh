@@ -378,6 +378,11 @@ if [ -f tools/artacast-relay-deploy/test_pre_run_check.py ]; then
   if [ $rc -eq 0 ]; then ok "relay pre-run readiness check tests ok"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "relay pre-run readiness check test failed"; mark; fi
 else fail "test_pre_run_check.py missing"; mark; fi
+if [ -f tools/artacast-relay-deploy/test_stream_url_file.py ]; then
+  out=$(python3 -m unittest tools/artacast-relay-deploy/test_stream_url_file.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "relay RTMPS url mode tests ok"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "relay RTMPS url mode test failed"; mark; fi
+else fail "test_stream_url_file.py missing"; mark; fi
 
 # The 5-key pool, the audience sidecar, and the offline rehearsal harness (including
 # the recording check that fails when audio goes silent and stays silent until the

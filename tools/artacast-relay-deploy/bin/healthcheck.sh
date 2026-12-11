@@ -53,6 +53,11 @@ if [[ -f "${ENV_DIR}/ai-keys.env" ]]; then
   [[ -n "$lm" ]] && live_model="$lm"
   [[ -n "$pm" ]] && post_model="$pm"
 fi
+# The live model is pinned in runtime.env (gemini-4-live). ai-keys.env must not duplicate it.
+if [[ -z "$live_model" && -f "${ENV_DIR}/runtime.env" ]]; then
+  lm="$(grep -E '^ARTACAST_LIVE_MODEL=' "${ENV_DIR}/runtime.env" | head -n1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+  [[ -n "$lm" ]] && live_model="$lm"
+fi
 if [[ -z "$live_model" && -f "${REPO_DIR:-/opt/artacast/repo}/tools/artacast-live-show/live_model.py" ]]; then
   live_model="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from live_model import live_model; print(live_model())' "${REPO_DIR:-/opt/artacast/repo}/tools/artacast-live-show" || true)"
 fi
@@ -82,10 +87,15 @@ timer_active="$(systemctl is-active artacast-scheduler.timer 2>/dev/null || true
 [[ "$timer_active" == "active" ]] || errors+=("scheduler_timer:${timer_active}")
 [[ -S "$AUDIO_SOCK" ]] || errors+=("missing_audio_sock")
 
-# Check FFmpeg stream heartbeat freshness (< 25 s)
-stream_age=9999
-stream_ok="false"
-if [[ -f "$STATUS_FILE" ]]; then
+# Check FFmpeg stream heartbeat freshness (ok=true and age <= 25s).
+# --post-deploy polls for up to 20s so the first RTMPS handshake is not a false stall.
+read_stream_heartbeat() {
+  stream_ok="false"
+  stream_age=9999
+  if [[ ! -f "$STATUS_FILE" ]]; then
+    return 1
+  fi
+  local status_ts now_s
   read -r stream_ok status_ts < <(python3 -c '
 import json, sys
 try:
@@ -94,8 +104,26 @@ try:
 except Exception:
     print("false", 0)
 ' "$STATUS_FILE")
-  stream_age=$((NOW - status_ts))
+  now_s="$(date +%s)"
+  stream_age=$((now_s - status_ts))
+  [[ "$stream_ok" == "true" && "$stream_age" -le 25 ]]
+}
+
+if [[ "$MODE" == "--post-deploy" ]]; then
+  MAX_WAIT_S=20
+else
+  MAX_WAIT_S=0
 fi
+deadline=$(( $(date +%s) + MAX_WAIT_S ))
+while true; do
+  if read_stream_heartbeat; then
+    break
+  fi
+  if [[ "$(date +%s)" -ge "$deadline" ]]; then
+    break
+  fi
+  sleep 2
+done
 if [[ "$stream_ok" != "true" || "$stream_age" -gt 25 ]]; then
   errors+=("stream_stalled:ok=${stream_ok}:age=${stream_age}s")
   if [[ "$MODE" != "--post-deploy" && "$yt_key_ok" == "1" ]]; then
@@ -109,8 +137,9 @@ models_verified="false"
 if ! timeout 5 bash -c 'exec 3<>/dev/tcp/generativelanguage.googleapis.com/443' 2>/dev/null; then
   errors+=("net_gemini_unreachable")
 elif [[ -n "$first_ai_key" ]]; then
-  live_meta="$(curl -sS --max-time 8 -H "x-goog-api-key: ${first_ai_key}" "https://generativelanguage.googleapis.com/v1beta/models/${live_model}" 2>/dev/null || true)"
-  post_meta="$(curl -sS --max-time 8 -H "x-goog-api-key: ${first_ai_key}" "https://generativelanguage.googleapis.com/v1beta/models/${post_model}" 2>/dev/null || true)"
+  # Key travels on curl's stdin config, not in curl's argv. printf is a shell builtin.
+  live_meta="$(printf 'header = "x-goog-api-key: %s"\n' "${first_ai_key}" | curl -sS --max-time 8 --config - "https://generativelanguage.googleapis.com/v1beta/models/${live_model}" 2>/dev/null || true)"
+  post_meta="$(printf 'header = "x-goog-api-key: %s"\n' "${first_ai_key}" | curl -sS --max-time 8 --config - "https://generativelanguage.googleapis.com/v1beta/models/${post_model}" 2>/dev/null || true)"
   if echo "$live_meta" | grep -q '"bidiGenerateContent"' && echo "$post_meta" | grep -q '"generateContent"'; then
     models_verified="true"
   else

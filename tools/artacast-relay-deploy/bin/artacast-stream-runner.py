@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 SAMPLE_RATE = 48000
 CHANNELS = 2
@@ -54,6 +55,33 @@ def atomic_write_text(path: str, text: str) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(tmp, path)
+
+
+def write_url_file(url_path: Path, rtmps_target: str) -> None:
+    """Publish the RTMPS ingest URL atomically as mode 0600.
+
+    The URL contains YT_STREAM_KEY. It is written to a temp file opened with
+    0600, then renamed into place, so a crash cannot leave a world-readable key.
+    """
+    url = rtmps_target.strip()
+    if not url.startswith("rtmp"):
+        raise ValueError("refusing a non-rtmp ingest URL")
+    url_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = url_path.with_suffix(".url.tmp")
+    fd = os.open(
+        str(tmp),
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(url + "\n")
+        os.chmod(tmp, 0o600)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.replace(tmp, url_path)
+    os.chmod(url_path, 0o600)
 
 
 class AudioBus:
@@ -236,8 +264,8 @@ def main() -> int:
     for candidate in (show_dir, repo_show, os.path.join(os.environ.get("ARTACAST_REPO", "/opt/artacast/repo"), "tools", "artacast-live-show")):
         if candidate and candidate not in sys.path and os.path.isdir(candidate):
             sys.path.insert(0, candidate)
-    from rtmps_push import push_flv, write_url_file
-    write_url_file(rtmps_target, __import__("pathlib").Path(url_path))
+    from rtmps_push import push_flv
+    write_url_file(Path(url_path), rtmps_target)
     if os.path.exists(fifo_path) and not stat.S_ISFIFO(os.stat(fifo_path).st_mode):
         os.remove(fifo_path)
     if not os.path.exists(fifo_path):

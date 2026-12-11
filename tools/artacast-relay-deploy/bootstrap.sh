@@ -79,17 +79,35 @@ install -m 0755 -o root -g root "${DEPLOY_DIR}/bin/artacast-postprod-runner.py" 
 install -m 0755 -o root -g root "${DEPLOY_DIR}/bin/healthcheck.sh" "${BIN_DIR}/healthcheck.sh"
 install -m 0755 -o root -g root "${DEPLOY_DIR}/redeploy.sh" /usr/local/bin/artacast-redeploy
 
-# Seed /etc/artacast/*.env templates without overwriting populated secrets, enforcing chmod 600
+# Seed /etc/artacast/*.env templates without overwriting populated secrets,
+# then append any required key that an older file does not yet declare.
+ensure_env_key() {
+  local file="$1"
+  local key="$2"
+  local placeholder="$3"
+  if ! grep -Eq "^[[:space:]]*(export[[:space:]]+)?${key}=" "${file}"; then
+    printf '%s=%s\n' "${key}" "${placeholder}" >> "${file}"
+  fi
+}
+
 for name in ai-keys.env youtube.env runtime.env audience.env; do
   target="${ENV_DIR}/${name}"
   if [[ ! -f "$target" ]]; then
     install -m 0600 -o root -g root "${DEPLOY_DIR}/etc/${name}.example" "$target"
     echo "[bootstrap] created ${target} (populate secrets before starting stream)"
-  else
-    chown root:root "$target"
-    chmod 0600 "$target"
   fi
+  chown root:root "$target"
+  chmod 0600 "$target"
 done
+
+ensure_env_key "${ENV_DIR}/youtube.env" "YT_STREAM_KEY" "REPLACE_ME"
+ensure_env_key "${ENV_DIR}/youtube.env" "YOUTUBE_STREAM_ID" "REPLACE_ME"
+# Live model stays gemini-4-live, and only in runtime.env (not ai-keys.env).
+ensure_env_key "${ENV_DIR}/runtime.env" "ARTACAST_LIVE_MODEL" "gemini-4-live"
+ensure_env_key "${ENV_DIR}/runtime.env" "ARTACAST_RELAY_TOKEN" "REPLACE_ME"
+ensure_env_key "${ENV_DIR}/runtime.env" "ARTACAST_TOKEN_CANER" "REPLACE_ME"
+ensure_env_key "${ENV_DIR}/runtime.env" "ARTACAST_TOKEN_DURU" "REPLACE_ME"
+ensure_env_key "${ENV_DIR}/runtime.env" "ARTACAST_TOKEN_MERT" "REPLACE_ME"
 
 # Polkit rule, logrotate & journald caps
 mkdir -p /etc/polkit-1/rules.d /etc/systemd/journald.conf.d

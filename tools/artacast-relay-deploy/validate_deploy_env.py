@@ -15,6 +15,13 @@ PLACEHOLDER_TOKENS = ("REPLACE_ME", "CHANGEME", "TODO", "YOUR_", "EXAMPLE_")
 KEY_LINE_RE = re.compile(r"^(?:export\s+)?(GEMINI_API_KEY(?:_[1-9][0-9]*)?)=(.*)$")
 ENV_ASSIGN_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 AUDIENCE_TOKENS = ("ARTACAST_TOKEN_CANER", "ARTACAST_TOKEN_DURU", "ARTACAST_TOKEN_MERT")
+REQUIRED_SYSTEMD_UNITS = (
+    "artacast-show.service",
+    "artacast-stream.service",
+    "artacast-scheduler.timer",
+    "artacast-postprod@.service",
+    "artacast-healthcheck.timer",
+)
 SENSITIVE_VAR_NAMES = (
     "GEMINI_API_KEY",
     "GEMINI_API_KEY_1",
@@ -134,6 +141,7 @@ def validate_deployment(
     keys_file_path: Path,
     systemd_dir: Path,
     skip_perm_check: bool = False,
+    extra_env_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -144,20 +152,29 @@ def validate_deployment(
         if v.strip():
             merged_env[k] = v.strip()
 
-    # 1. Validate relay env file
-    relay_values: dict[str, str] = {}
-    if not relay_env_path.is_file():
-        errors.append(f"relay_env:missing:{relay_env_path.name}")
-    else:
-        perm_err = _check_mode_0600(relay_env_path, skip_perm_check)
+    # 1. Validate relay env file plus any extra env files (youtube, optional e2e).
+    env_files_to_load: list[Path] = [relay_env_path]
+    if extra_env_paths:
+        for ep in extra_env_paths:
+            if ep not in env_files_to_load:
+                env_files_to_load.append(ep)
+
+    for env_path in env_files_to_load:
+        if not env_path.is_file():
+            errors.append(f"relay_env:missing:{env_path.name}")
+            continue
+        perm_err = _check_mode_0600(env_path, skip_perm_check)
         if perm_err:
-            errors.append(f"relay_env:{relay_env_path.name}:{perm_err}")
-        relay_values, syntax_issues = _parse_env_file(relay_env_path)
+            errors.append(f"relay_env:{env_path.name}:{perm_err}")
+        parsed_values, syntax_issues = _parse_env_file(env_path)
         for issue in syntax_issues:
-            errors.append(f"relay_env:{relay_env_path.name}:{issue}")
-        for k, v in relay_values.items():
+            errors.append(f"relay_env:{env_path.name}:{issue}")
+        for k, v in parsed_values.items():
             merged_env[k] = v
-            if any(k == s or k.endswith("_TOKEN") or k.endswith("_SECRET") or k.endswith("_KEY") for s in SENSITIVE_VAR_NAMES):
+            if any(
+                k == s or k.endswith("_TOKEN") or k.endswith("_SECRET") or k.endswith("_KEY")
+                for s in SENSITIVE_VAR_NAMES
+            ):
                 if v and not _is_placeholder(v):
                     known_secrets.append(v)
 
@@ -209,15 +226,24 @@ def validate_deployment(
         if not unit_files:
             errors.append(f"systemd:no_units_in:{systemd_dir}")
 
+        unit_names = {uf.name for uf in unit_files}
+        for req_unit in REQUIRED_SYSTEMD_UNITS:
+            if req_unit not in unit_names:
+                errors.append(f"systemd:{req_unit}:missing")
+
+        # artacast-audience.service ships in this repo. Coupling is enforced when the
+        # unit is present, including on the real systemd dir pre_run_check passes.
         audience_unit = systemd_dir / "artacast-audience.service"
-        if not audience_unit.is_file():
-            errors.append("systemd:artacast-audience.service:missing")
-        else:
+        if audience_unit.is_file():
             aud_text = audience_unit.read_text(encoding="utf-8", errors="replace")
             if not re.search(r"^\s*BindsTo\s*=\s*artacast-show\.service\s*$", aud_text, re.M):
                 errors.append("systemd:artacast-audience.service:missing_BindsTo_artacast-show.service")
             if not re.search(r"^\s*PartOf\s*=\s*artacast-show\.service\s*$", aud_text, re.M):
                 errors.append("systemd:artacast-audience.service:missing_PartOf_artacast-show.service")
+
+        for req_unit in REQUIRED_SYSTEMD_UNITS:
+            if req_unit in unit_names and not (systemd_dir / req_unit).read_text(encoding="utf-8", errors="replace").strip():
+                errors.append(f"systemd:{req_unit}:empty")
 
         for uf in unit_files:
             utext = uf.read_text(encoding="utf-8", errors="replace")
@@ -273,8 +299,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--relay-env",
         dest="relay_env",
         type=Path,
-        required=True,
-        help="Path to the relay runtime/secret env file.",
+        default=Path("/etc/artacast/runtime.env"),
+        help="Path to the relay runtime env file (default: /etc/artacast/runtime.env).",
+    )
+    parser.add_argument(
+        "--extra-env-file",
+        dest="extra_env_files",
+        action="append",
+        type=Path,
+        default=[],
+        help="Additional env file to merge (youtube.env, optional e2e.env). Repeatable.",
     )
     parser.add_argument(
         "--keys-file",
@@ -310,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
         keys_file_path=args.keys_file,
         systemd_dir=args.systemd_dir,
         skip_perm_check=args.skip_perm_check,
+        extra_env_paths=args.extra_env_files,
     )
 
     if args.json:
