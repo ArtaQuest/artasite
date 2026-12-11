@@ -26,7 +26,7 @@ This is not the reading-experiment write-up
 
 **5.** Managers assign actor and critic tasks in parallel so no worker sits idle, and record who acted and who critiqued in the PR description.
 
-**6.** The PR template gets fields for Actor, Critic, Critic verdict/score, and confirmation that all MUSTs are fixed. That template is [.github/pull_request_template.md](.github/pull_request_template.md). CI fails a pull request whose body leaves any of them blank, or whose critic is the same party as its actor. Dependabot is exempt.
+**6.** The PR template gets fields for Actor, Critic, Critic verdict/score, and confirmation that all MUSTs are fixed. That template is [.github/pull_request_template.md](.github/pull_request_template.md). CI passes a pull request only when the critic is a different party from the actor, the verdict is SHIP, Approve, or FIX-THEN-SHIP, and All MUSTs fixed is yes. FIX-THEN-SHIP passes only with that yes. Reject, pending, a blank verdict, and any other MUSTs value fail. Dependabot is exempt.
 
 **7.** Emergency hotfix: a production-down fix may ship with an expedited critic review by any available critic-manager, plus a mandatory post-hoc full critic review within 24 hours, and still never self-review.
 

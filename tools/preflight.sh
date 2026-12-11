@@ -362,8 +362,10 @@ else skip "tools/vendor-names-gate.sh missing"; fi
 # The pull-request body is not in this clone, so the real gate lives in
 # .github/workflows/pr-protocol.yml and runs this same script on the body.
 # What CAN rot here is the parser. The self-test is a blank template, a
-# self-review, a filled body, and the Dependabot exemption — if any of those
-# flips, the workflow would wave through the thing it exists to stop.
+# self-review, SHIP / Approve / FIX-THEN-SHIP with yes, Reject, pending, any
+# MUSTs value other than yes, the bold and plain label forms, and the
+# Dependabot exemption — if any of those flips, the workflow would wave
+# through the thing it exists to stop.
 step "Actor-critic PR fields"
 if [ -f tools/pr-protocol-check.py ]; then
   if out=$(python3 tools/pr-protocol-check.py --self-test 2>&1); then ok "$(printf '%s' "$out" | tail -1)"

@@ -7,12 +7,12 @@
 Mandatory ([PROTOCOL.md](https://github.com/ArtaQuest/artasite/blob/main/PROTOCOL.md)). The actor is a builder. The critic is a
 different critic-manager, who does not build. Nothing merges, deploys, or
 publishes until the critic approves and every MUST is fixed. The same critic
-re-verifies the fix round. Leave no field blank. CI rejects an empty one, and it rejects a critic who is the actor.
+re-verifies the fix round. Leave no field blank. CI passes SHIP, Approve, or FIX-THEN-SHIP only when All MUSTs fixed is yes. Reject, pending, a blank verdict, any other MUSTs value, and a critic who is the actor fail.
 
 - **Actor:**
 - **Critic:**
-- **Critic verdict / score:** <!-- Approve, Approve with fixes, or Reject — n/10 -->
-- **All MUSTs fixed:** <!-- yes or no -->
+- **Critic verdict / score:** <!-- SHIP, Approve, or FIX-THEN-SHIP, then the score. Reject and pending fail. -->
+- **All MUSTs fixed:** <!-- yes -->
 
 ## How this was checked
 
