@@ -26,7 +26,7 @@ from audience_agents import (
     sanitize_for_live_cue,
     segment_for_elapsed,
 )
-from relay.keypool import AllKeysExhaustedError, GeminiKeyPool
+from keypool import AllKeysExhaustedError, GeminiKeyPool
 
 
 class MockDualRoomServer:
@@ -330,12 +330,12 @@ class TestAudienceAgentsV3(unittest.IsolatedAsyncioTestCase):
                 await ag.maybe_vote(sim_clock["t"])
 
             if not orch.qa_handed_off and sim_clock["t"] >= orch.qa_handoff_s:
-                # The 15s grid jumps 660 → 675 and skips 665. A live poll fires at
-                # qa_handoff_s, which is before the 675s Q&A window.
+                # Step is 5s so 665.0 is visited before 675.0. If a tick still
+                # lands past the handoff, fire at qa_handoff_s itself.
                 fired_at = orch.qa_handoff_s if sim_clock["t"] > orch.qa_handoff_s else sim_clock["t"]
                 handoff_event = await orch.emit_qa_handoff(fired_at)
 
-            sim_clock["t"] += 15.0
+            sim_clock["t"] += 5.0
 
         cast_commenters = {c["handle"] for c in server.cast_chat}
         yt_commenters = {c["handle"] for c in server.yt_chat}

@@ -13,9 +13,15 @@ Supports:
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Dict, List, Optional
 from aiohttp import web
+
+_SECRET_PARAM_RE = re.compile(
+    r"(?:^|_)(?:token|access_token|api_key|apikey|secret|password|key)$",
+    re.IGNORECASE,
+)
 
 DEFAULT_YT_TOKENS: Dict[str, Dict[str, str]] = {
     "yt-tok-host": {"handle": "emrekarahan", "displayName": "ArtaCast Live", "channelId": "UC_ARTACAST_HOST"},
@@ -39,8 +45,8 @@ class MockYouTubeServer:
         self.base_url: str = ""
 
     def _auth_actor(self, request: web.Request) -> Optional[Dict[str, str]]:
-        for k in request.query:
-            if k.lower() in ("key", "access_token", "token", "secret", "stream_key"):
+        for k, v in request.query.items():
+            if _SECRET_PARAM_RE.search(k) or str(v).startswith(("tok-", "yt-tok-")):
                 raise web.HTTPBadRequest(text="Secrets must not be passed in URL query strings")
         auth = request.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):

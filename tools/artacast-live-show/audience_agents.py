@@ -49,7 +49,7 @@ for _p in (str(_SHOW_DIR), str(_REPO_ROOT)):
         sys.path.insert(0, _p)
 
 from live_model import live_model as _canonical_live_model
-from relay.keypool import AllKeysExhaustedError, GeminiKeyPool
+from keypool import AllKeysExhaustedError, GeminiKeyPool
 
 EPISODE_DURATION_S = 900.0
 DEFAULT_QA_HANDOFF_S = 665.0  # 10s before T=675s (11:15) Q&A start
@@ -831,8 +831,9 @@ class GeminiAudienceBrain:
             self.key_pool = key_pool
         else:
             self.key_pool = _pool_from_keys(api_keys or [])
-        for slot in self.key_pool._slots:
-            _REDACTOR.add_secret(slot.key)
+        for key_val in (api_keys or []):
+            _REDACTOR.add_secret(key_val)
+        self.key_pool.redact_secrets(_REDACTOR.add_secret)
         self.model = model
         self.transport = transport
         self.status_path = status_path
@@ -869,10 +870,12 @@ class GeminiAudienceBrain:
         return cls(model=model, transport=transport, key_pool=pool, status_path=status_path)
 
     def _quarantine_matching_key(self, key_idx: int, api_key: str, error_code: str) -> None:
+        _REDACTOR.add_secret(api_key)
+        seen = {key_idx}
         self.key_pool.quarantine_key(key_idx, error_code=error_code)
-        for slot in self.key_pool._slots:
-            if slot.index != key_idx and slot.key == api_key:
-                self.key_pool.quarantine_key(slot.index, error_code=error_code)
+        for idx in self.key_pool.indices_holding_secret(api_key):
+            if idx not in seen:
+                self.key_pool.quarantine_key(idx, error_code=error_code)
         self._sync_status()
 
     def _sync_status(self) -> None:
@@ -903,9 +906,11 @@ class GeminiAudienceBrain:
         }
         body = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
 
-        max_attempts = max(5, len(self.key_pool._slots) * 2)
+        pool_size = int((self.key_pool.status_snapshot() or {}).get("pool_size") or 5)
+        max_attempts = max(5, pool_size * 2)
         for attempt in range(max_attempts):
             key_idx, api_key = self.key_pool.acquire_key()
+            _REDACTOR.add_secret(api_key)
             headers = {
                 "Content-Type": "application/json",
                 "x-goog-api-key": api_key,

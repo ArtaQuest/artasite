@@ -48,6 +48,17 @@ SHOW_SEGMENTS: Tuple[Tuple[str, float, float], ...] = (
     ("outro", 840.0, 900.0),
 )
 
+_SECRET_QUERY_KEY_RE = re.compile(
+    r"(?:^|_)(?:token|access_token|refresh_token|api_key|apikey|secret|client_secret|password|key)$",
+    re.IGNORECASE,
+)
+_SECRET_QUERY_VAL_RE = re.compile(r"^(?:tok-|yt-tok-|AIza[0-9A-Za-z_-]{16,})", re.IGNORECASE)
+
+
+def query_param_is_secret(key: object, value: object) -> bool:
+    """True for a real token/key parameter, not for substrings such as nextPageToken or secretary."""
+    return bool(_SECRET_QUERY_KEY_RE.search(str(key)) or _SECRET_QUERY_VAL_RE.search(str(value)))
+
 
 def _require(condition: bool, message: str) -> None:
     """Explicit runtime invariant check (preserved under python3 -O)."""
@@ -914,7 +925,7 @@ def verify_rehearsal_result(result: Dict[str, Any]) -> None:
     # 6. Zero secrets in any recorded request query string
     for entry in result.get("cast_request_log", []) + result.get("yt_request_log", []):
         for k, v in entry.get("query", {}).items():
-            _require("tok-" not in str(v) and "secret" not in k.lower(), f"Secret leaked in query param {k}")
+            _require(not query_param_is_secret(k, v), f"Secret leaked in query param {k}")
 
 
 def main() -> int:

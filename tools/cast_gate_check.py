@@ -188,6 +188,22 @@ def resolve_since_epoch(explicit_since: float, e2e_report: dict[str, Any]) -> tu
         return None, "invalid_started_at"
 
 
+def _journal_since_arg(since_epoch: float | None, fallback: str = "-25 min") -> str:
+    """Format a journalctl --since value from since_epoch when available."""
+    if since_epoch is None:
+        return fallback
+    return datetime.fromtimestamp(since_epoch, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _resolve_repo_file(repo_dir: Path, *candidates: str) -> Path:
+    """Return the first existing candidate path under repo_dir, or the primary candidate."""
+    for rel in candidates:
+        p = repo_dir / rel
+        if p.is_file():
+            return p
+    return repo_dir / candidates[0]
+
+
 def run_cmd(cmd: list[str], timeout: int = 30, input_bytes: bytes | None = None) -> tuple[int, str, str]:
     try:
         r = subprocess.run(cmd, input=input_bytes, capture_output=True, timeout=timeout)
@@ -223,27 +239,38 @@ def _resolve_gemini_api_key() -> tuple[str, str]:
 
 
 def _resolve_live_model(repo_dir: Path) -> str:
-    show_dir = repo_dir / "tools/artacast-live-show"
-    if (show_dir / "live_model.py").is_file():
-        if str(show_dir) not in sys.path:
-            sys.path.insert(0, str(show_dir))
+    show_py = _resolve_repo_file(
+        repo_dir,
+        "tools/artacast-live-show/live_model.py",
+        "artacast-live-show/live_model.py",
+    )
+    if show_py.is_file():
+        show_dir = str(show_py.parent)
+        if show_dir not in sys.path:
+            sys.path.insert(0, show_dir)
         from live_model import live_model
         return live_model()
     return env("ARTACAST_LIVE_MODEL") or env("GEMINI_LIVE_MODEL", "gemini-4-live")
 
 
 def gate_1_models_and_resilience(repo_dir: Path) -> dict[str, Any]:
-    cfg_path = repo_dir / "tools/artacast-live-show/cast_config.json"
+    cfg_path = _resolve_repo_file(
+        repo_dir,
+        "tools/artacast-live-show/cast_config.json",
+        "artacast-live-show/cast_config.json",
+        "cast_config.json",
+    )
     cfg = load_json_file(cfg_path)
     if not cfg:
         return {"pass": False, "detail": f"Missing or invalid {cfg_path}"}
 
     default_model = cfg.get("default_model")
+    live_model = _resolve_live_model(repo_dir)
     resil = cfg.get("session_resilience") or {}
     host_gen = (cfg.get("host") or {}).get("generation_config") or {}
     guest_gen = (cfg.get("guest") or {}).get("generation_config") or {}
     cfg_ok = all([
-        default_model == "gemini-4-live",
+        bool(default_model) and default_model in (live_model, "gemini-4-live"),
         bool(resil.get("context_window_compression")),
         bool(resil.get("session_resumption")),
         "input_audio_transcription" in host_gen and "output_audio_transcription" in host_gen,
@@ -253,7 +280,6 @@ def gate_1_models_and_resilience(repo_dir: Path) -> dict[str, Any]:
     ])
 
     api_key, key_source = _resolve_gemini_api_key()
-    live_model = _resolve_live_model(repo_dir)
     text_model = env("GEMINI_TEXT_MODEL") or env("ARTACAST_AUDIENCE_MODEL", "gemini-3.5-flash-lite")
 
     if not api_key:
@@ -268,6 +294,7 @@ def gate_1_models_and_resilience(repo_dir: Path) -> dict[str, Any]:
     return {
         "pass": bool(cfg_ok and live_check["ok"] and text_check["ok"]),
         "detail": {
+            "config_path": str(cfg_path.relative_to(repo_dir)),
             "config_ok": cfg_ok,
             "key_source": key_source,
             "live_model_check": live_check,
@@ -287,8 +314,9 @@ def gate_2_visual_pipeline(repo_dir: Path, rec_dir: Path, since_epoch: float | N
     rc_st, out_st, _ = run_cmd(["systemctl", "is-active", "artacast-stream.service"], timeout=10)
     stream_active = rc_st == 0 and out_st.strip() == "active"
 
+    journal_since = _journal_since_arg(since_epoch, fallback="-25 min")
     rc_j, out_j, _ = run_cmd(
-        ["journalctl", "-u", "artacast-stream.service", "-u", "artacast-show.service", "--since", "-25 min", "--no-pager"],
+        ["journalctl", "-u", "artacast-stream.service", "-u", "artacast-show.service", "--since", journal_since, "--no-pager"],
         timeout=15,
     )
     bad_map = "Stream map '1:a' matches no streams" in out_j if rc_j == 0 else False
@@ -323,13 +351,24 @@ def gate_2_visual_pipeline(repo_dir: Path, rec_dir: Path, since_epoch: float | N
             else:
                 container_detail = {"file": recs[0].name, "ffprobe_rc": rc_p, "stderr": scrub(err_p[-200:])}
 
-    overlay_module = (repo_dir / "tools/artacast-live-show/neon_c_overlay.py").is_file()
+    overlay_module = _resolve_repo_file(
+        repo_dir,
+        "tools/artacast-live-show/neon_c_overlay.py",
+        "artacast-live-show/neon_c_overlay.py",
+    ).is_file()
+    relay_script = _resolve_repo_file(
+        repo_dir,
+        "tools/artacast-live-show/live_visual_relay.py",
+        "artacast-live-show/live_visual_relay.py",
+    ).is_file()
     ok = stream_active and overlay_module and not bad_map and not bad_font and container_ok
     return {
         "pass": ok,
         "detail": {
             "stream_service_active": stream_active,
+            "journal_since": journal_since,
             "neon_c_overlay_present": overlay_module,
+            "live_visual_relay_present": relay_script,
             "bad_stream_map": bad_map,
             "bad_font": bad_font,
             "recording_container": container_detail,
@@ -401,7 +440,11 @@ def gate_4_secret_hygiene(repo_dir: Path, log_dir: Path) -> dict[str, Any]:
                 leaks.append("ps:ffmpeg_argv")
                 break
 
-    agents_py = repo_dir / "tools/artacast-live-show/audience_agents.py"
+    agents_py = _resolve_repo_file(
+        repo_dir,
+        "tools/artacast-live-show/audience_agents.py",
+        "artacast-live-show/audience_agents.py",
+    )
     silent_swallow = False
     if agents_py.is_file():
         src = agents_py.read_text(encoding="utf-8", errors="replace")
@@ -456,18 +499,25 @@ def gate_7_live_comments_3_agents(yt_token: str, e2e_report: dict[str, Any]) -> 
 
 def gate_8_dynamic_qa_and_caner_top(repo_dir: Path, e2e_report: dict[str, Any]) -> dict[str, Any]:
     hardcoded_hits: list[str] = []
-    for rel in ("tools/artacast-live-show/prompts/host_emre.txt", "tools/artacast-live-show/text_state.py"):
-        p = repo_dir / rel
+    for candidates in (
+        ("tools/artacast-live-show/prompts/host_emre.txt", "artacast-live-show/prompts/host_emre.txt"),
+        ("tools/artacast-live-show/text_state.py", "artacast-live-show/text_state.py"),
+    ):
+        p = _resolve_repo_file(repo_dir, *candidates)
         if p.is_file() and re.search(r"\bcaner\b", p.read_text(encoding="utf-8", errors="replace"), re.I):
-            hardcoded_hits.append(rel)
+            hardcoded_hits.append(str(p.relative_to(repo_dir)))
 
-    agents_py = repo_dir / "tools/artacast-live-show/audience_agents.py"
+    agents_py = _resolve_repo_file(
+        repo_dir,
+        "tools/artacast-live-show/audience_agents.py",
+        "artacast-live-show/audience_agents.py",
+    )
     agents_static_ok = True
     agents_static_detail: dict[str, Any] = {}
     if agents_py.is_file():
         src = agents_py.read_text(encoding="utf-8", errors="replace")
         has_one_vote = bool(re.search(r"max_peer_votes\s*(?::\s*int)?\s*=\s*1\b", src))
-        m_handoff = re.search(r"DEFAULT_QA_HANDOFF_S\s*=\s*([0-9]+(?:\.[0-9]+)?)", src)
+        m_handoff = re.search(r"(?:DEFAULT_)?QA_HANDOFF_S\s*=\s*([0-9]+(?:\.[0-9]+)?)", src)
         handoff_val = float(m_handoff.group(1)) if m_handoff else 9999.0
         handoff_ok = handoff_val < 675.0
         agents_static_ok = has_one_vote and handoff_ok
@@ -481,14 +531,20 @@ def gate_8_dynamic_qa_and_caner_top(repo_dir: Path, e2e_report: dict[str, Any]) 
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
 
-    code, data = http_json("GET", f"{base}{qa_path}", headers=headers)
-    if code != 200:
-        alt_base = re.sub(r"/aquest/v1$", "/aq/v1", base)
-        code, data = http_json(
-            "GET",
-            f"{alt_base}/castlive/rooms/{urllib.parse.quote(room_id)}/questions?sort=votes_desc",
-            headers=headers,
-        )
+    alt_base = re.sub(r"/aquest/v1$", "/aq/v1", base)
+    room_q = urllib.parse.quote(room_id)
+    candidate_urls = [
+        f"{base}{qa_path}",
+        f"{base}/castlive/rooms/{room_q}/questions?sort=votes_desc",
+        f"{alt_base}/castlive/rooms/{room_q}/questions?sort=votes_desc",
+        f"{alt_base}/cast/rooms/{room_q}/questions?sort=votes_desc",
+    ]
+    code, data, matched_url = 0, {}, ""
+    for url in dict.fromkeys(candidate_urls):
+        code, data = http_json("GET", url, headers=headers)
+        if code == 200:
+            matched_url = url
+            break
 
     qa_ok = False
     qa_detail: Any = {}
@@ -500,7 +556,13 @@ def gate_8_dynamic_qa_and_caner_top(repo_dir: Path, e2e_report: dict[str, Any]) 
         sec_votes = int(ranked[1].get("votes_count", ranked[1].get("upvotes", ranked[1].get("votes", 0)))) if len(ranked) > 1 else -1
         blob = f"{top.get('author_handle', '')} {top.get('asker_name', '')} {top.get('author_name', '')}".lower()
         qa_ok = "caner" in blob and top_votes >= 2 and top_votes > sec_votes
-        qa_detail = {"top_author": blob.strip(), "top_votes": top_votes, "second_votes": sec_votes, "source": "castlive_api"}
+        qa_detail = {
+            "top_author": blob.strip(),
+            "top_votes": top_votes,
+            "second_votes": sec_votes,
+            "source": "castlive_api",
+            "endpoint": matched_url,
+        }
     else:
         chk = (e2e_report.get("checks") or {}).get("5_caner_top_voted") or {}
         qa_ok = bool(chk.get("pass"))
