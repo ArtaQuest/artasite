@@ -47,12 +47,14 @@ wp-content/plugins/aquest/     the whole backend — one dependency-free plugin
   src/Kaggle.php               the read client the checklist runs on
   src/{Social,Economy,Auth,I18n,…}.php   one domain class each (65)
 wp-content/themes/artaquest-theme/   serves the SPA shell + SEO; app/ = the built SPA
+PROTOCOL.md                    standing management protocol (mandatory)
 ARCHITECTURE.md                the scaling design
 CUTOVER.md                     historical: the old LMS/Woo stack retirement (complete)
 ```
 
 **Start at `src/Rest.php`** — every endpoint, its method, auth level, and handler is one
-readable table. Then `ARCHITECTURE.md` for the why.
+readable table. Then `ARCHITECTURE.md` for the why. Managers and agents follow
+[PROTOCOL.md](PROTOCOL.md) before assigning work or shipping it.
 
 ## Scaling principles (enforced in code)
 

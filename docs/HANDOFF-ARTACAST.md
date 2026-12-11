@@ -15,6 +15,7 @@ This page is the map. The detail lives in the files it links to — **read those
 | [`docs/SECRETS.md`](SECRETS.md) | the AQ Security vault (how secrets are stored, rotated, audited) |
 | [`DEPLOYING.md`](../DEPLOYING.md) | deploy = push to `main`; the CI gates; how a deploy is confirmed |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | commit and PR rules (no machine attribution, explicit paths, preflight) |
+| [`PROTOCOL.md`](../PROTOCOL.md) | standing management protocol (mandatory): builders do the work; a different critic-manager gates the ship |
 
 ## 1. The goal
 
