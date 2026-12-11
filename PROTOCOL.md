@@ -1,0 +1,29 @@
+# Standing management protocol
+
+Mandatory for every current and future manager of this repository, human or AI,
+including coding agents, and for every worker they assign. Commit and pull-request
+mechanics live in [CONTRIBUTING.md](CONTRIBUTING.md). This file is who does the
+work, and who is allowed to say it ships.
+
+Workers are split into fixed roles. Dedicated builders (actors) only do the work.
+Separate, dedicated, independent critic-managers only judge and gate everything,
+and never build.
+
+This is not the reading-experiment write-up
+([analysis/reading-experiment/PROTOCOL.md](analysis/reading-experiment/PROTOCOL.md)).
+
+## Actor-Critic Protocol (mandatory)
+
+**1.** Every assignment has two independent tasks: an ACTOR task that does the work and a CRITIC task that reviews and gates it.
+
+**2.** The actor and the critic must be different agents or people. No one critiques their own work.
+
+**2b.** Roles are fixed: builders never act as critics on the same assignment, and critic-managers never build. Critic-managers own the ship/no-ship decision.
+
+**3.** The critic reviews adversarially: MUST and SHOULD findings with exact fixes, then a verdict (Approve, Approve with fixes, or Reject) and a score out of 10.
+
+**4.** Nothing ships (no merge, deploy or publish) until the critic approves and every MUST is fixed. The fix round is re-verified by the same critic.
+
+**5.** Managers assign actor and critic tasks in parallel so no worker sits idle, and record who acted and who critiqued in the PR description.
+
+**6.** The PR template gets fields for Actor, Critic, Critic verdict/score, and confirmation that all MUSTs are fixed. That template is [.github/pull_request_template.md](.github/pull_request_template.md).

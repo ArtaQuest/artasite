@@ -13,6 +13,9 @@ point when a ticket you opened is resolved.
 
 Read these first — they are short and they are the real rules:
 
+- **[PROTOCOL.md](PROTOCOL.md)** — standing management protocol. Mandatory for
+  every manager and worker, human or AI. Dedicated builders only do the work.
+  A separate critic-manager judges it and owns the ship decision.
 - **[README.md](README.md)** — what the platform is, and where every part of it lives. -
 **[ARCHITECTURE.md](ARCHITECTURE.md)** — project shape, conventions, and why it is shaped this way.
 - **tools/ticket-agent/COORDINATION.md** — how
@@ -48,6 +51,11 @@ The short version of the conventions:
     deliberately so: an earlier version grepped the whole message, rejected the very
     commits that documented it, and taught people to reword honest prose to appease a
     pattern. A check that punishes writing about itself is one people route around.
+
+Pull requests start from
+[.github/pull_request_template.md](.github/pull_request_template.md). Name the
+actor and the critic (they are different people or agents), the critic's verdict
+and score, and confirm every MUST is fixed. [PROTOCOL.md](PROTOCOL.md) is the rule.
 
 ## Before you push
 
