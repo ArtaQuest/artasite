@@ -53,14 +53,13 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   onStopMaster?: () => void;
 }) {
   const [host, setHost] = useState<CastLiveHost | null>(null);
-  const [privacy, setPrivacy] = useState<"public" | "unlisted" | "private">("public");
+  const [privacy, setPrivacy] = useState<"public" | "unlisted" | "private">("unlisted");
   const [autoMaster, setAutoMaster] = useState(true);
   const startedMaster = useRef(false);
   const privacySynced = useRef(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState<"" | "start" | "stop">("");
   const [send, setSend] = useState<LiveStatus>({ phase: "idle", note: "", kbps: 0, seconds: 0, sentBytes: 0 });
-  const [obs, setObs] = useState<{ server: string; key: string } | null>(null);
   const [qs, setQs] = useState<CastQuestion[]>([]);
   const [showHidden, setShowHidden] = useState(false);
   const sender = useRef<LiveSender | null>(null);
@@ -153,7 +152,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   }
 
   async function goLive() {
-    setErr(""); setBusy("start"); setObs(null);
+    setErr(""); setBusy("start");
     try {
       const thumb = await makeThumb?.().catch(() => "") || "";
       const h = await castLiveStart(requestId, { privacy, ...(thumb ? { thumb } : {}) });
@@ -166,10 +165,8 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
           try { await onStartMaster(); } catch { /* live stream still proceeds */ }
         }
         await sender.current!.start(stream, h.relay.url, h.relay.ticket);
-      } else if (h.obs) {
-        setObs(h.obs);
       } else {
-        setErr("The live relay isn’t set up yet, so this browser can’t send the picture. An operator can stream it from OBS, or set CAST_LIVE_RELAY_URL.");
+        setErr("The live relay isn’t set up yet, so this browser can’t send the picture. Set CAST_LIVE_RELAY_URL and CAST_LIVE_RELAY_SECRET.");
       }
     } catch (e) {
       setErr(e instanceof Error && !(e instanceof ApiError) ? e.message : errText(e, "Couldn’t go live."));
@@ -265,13 +262,6 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
         </p>
       )}
       {!canStream && <p className="text-[12.5px] text-yang">This browser cannot stream. Use Chrome or Edge on a laptop.</p>}
-      {obs && (
-        <div className="rounded-card border border-yang/40 bg-yang/[0.06] p-2 text-[12.5px] text-ink">
-          <p className="font-semibold">Stream from OBS (operators only — keep the key private)</p>
-          <p className="mt-1 break-all">Server: <code data-ay-skip="1">{obs.server}</code></p>
-          <p className="break-all">Stream key: <code data-ay-skip="1">{obs.key}</code></p>
-        </div>
-      )}
       {err && <p className="text-[12.5px] text-yang" role="alert">{err}</p>}
       <p className="text-[12px] text-ink-3">
         {host?.live.watch_url && <><a className="underline" href={host.live.watch_url} target="_blank" rel="noreferrer">Open on YouTube</a> · </>}

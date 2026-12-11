@@ -2,7 +2,7 @@
 
 ## 1. Automated Execution (Zero Manual Steps)
 
-Run as root on `artacast-relay` (Ubuntu 24.04) with `/etc/artacast/{e2e,ai-keys,youtube,runtime}.env` at mode `0600` (`root:root`). `YOUTUBE_STREAM_ID` (bound to `artacast-stream.service`'s `YT_STREAM_KEY`) **must** be set; `provision_broadcast.py` fails fast if it is missing. Never use `sudo -E` and never pass tokens on command lines or in URLs.
+Run as root on `artacast-relay` (Ubuntu 24.04) with `/etc/artacast/{e2e,ai-keys,youtube,runtime}.env` at mode `0600` (`root:root`). `YOUTUBE_STREAM_ID` and `YOUTUBE_STREAM_KEY` must **not** be set — WordPress provisions the broadcast. `AQ_GUEST_COOKIE`, `AQ_GUEST_NONCE`, `AQ_HOST_COOKIE`, `AQ_HOST_NONCE`, and `CAST_LIVE_RELAY_SECRET` must be set in `e2e.env`. Never use `sudo -E` and never pass tokens on command lines or in URLs.
 
 ```bash
 # Single diagnostic pass:
@@ -15,15 +15,14 @@ sudo bash /opt/artacast/repo/tools/artacast-e2e/run_e2e_automated.sh --loop --ma
 `run_e2e_automated.sh` automatically:
 
 1. Pauses `artacast-scheduler.timer` and restores it via `trap ... EXIT`.
-2. Exports canonical `ARTACAST_LIVE_MODEL` (default `gemini-4-live` via `tools/artacast-live-show/live_model.py`) and `ARTAQUEST_BASE=https://artaquest.com/wp-json/aquest/v1`.
-3. Preflights all four canonical CastLive REST routes for the attempt's `ROOM_ID` and **fails fast** (exit `3`) if any returns HTTP `404` or `000`:
-   * `GET /wp-json/aquest/v1/cast/rooms/{room_id}`
-   * `GET /wp-json/aquest/v1/cast/rooms/{room_id}/questions?sort=votes_desc`
-   * `OPTIONS /wp-json/aquest/v1/cast/rooms/{room_id}/chat`
-   * `OPTIONS /wp-json/aquest/v1/cast/rooms/{room_id}/questions/{question_id}/vote`
-4. On **each** attempt, mints and binds a fresh **unlisted** YouTube broadcast to `YOUTUBE_STREAM_ID` (`provision_broadcast.py`) with a fresh `ROOM_ID`.
+2. Exports canonical `ARTACAST_LIVE_MODEL` (default `gemini-4-live` via `tools/artacast-live-show/live_model.py`) and `ARTAQUEST_BASE=https://artaquest.com/wp-json/aq/v1`.
+3. Preflights the ArtaCast routes for the attempt's room key and **fails fast** (exit `3`) if any returns HTTP `404` or `000`:
+   * `GET /wp-json/aq/v1/artacast/page`
+   * `GET /wp-json/aq/v1/artacast/live/room?key={room}`
+   * `GET /wp-json/aq/v1/artacast/live/feed?key={room}`
+4. On **each** attempt, books an episode through WordPress (`provision_broadcast.py`). WordPress creates the unlisted YouTube broadcast. There is no manual stream id.
 5. Confirms `artacast-stream.service` is active (between shows the relay stays in standby with RTMPS open; silence in standby is expected).
-6. Runs `e2e_harness.py --max-attempts 1` and archives logs, report, stream URL, and the CastLive Q&A snapshot from `${ARTAQUEST_BASE}/cast/rooms/${ROOM_ID}/questions?sort=votes_desc` (passing Bearer auth to `curl` strictly via stdin `--config -`).
+6. Runs `e2e_harness.py --max-attempts 1` and archives logs, report, stream URL, and the CastLive Q&A snapshot from `${ARTAQUEST_BASE}/artacast/live/feed?key=${ROOM_ID}` (passing Bearer auth to `curl` strictly via stdin `--config -`).
 
 ## 2. Show Timeline (900 Seconds Exact — Aligned with Audience Agents)
 
@@ -42,7 +41,7 @@ sudo bash /opt/artacast/repo/tools/artacast-e2e/run_e2e_automated.sh --loop --ma
 2. **`2_real_audio_both_voices`:** Both host and guest ≥ 40 words from Live API transcription and recording loudness > −45.0 LUFS.
 3. **`3_show_order_followed`:** All 6 beats in strictly ascending order; Q&A duration ∈ `[150.0, 180.0]` s.
 4. **`4_live_comments_3_agents`:** ≥ 3 distinct `authorDetails.channelId` commenters in YouTube Live Chat.
-5. **`5_caner_top_voted`:** Top CastLive question from `/wp-json/aquest/v1/cast/rooms/{room_id}/questions?sort=votes_desc` is Caner's with `votes_count >= 2` and strictly `> #2` (earned organically by question quality; Duru & Mert vote by independent judgment).
+5. **`5_caner_top_voted`:** Top question on `GET /wp-json/aq/v1/artacast/live/feed?key={room}` is Caner's with `votes >= 2` and strictly `> #2` (earned organically by question quality; Duru & Mert vote by independent judgment).
 6. **`6_host_guest_autoswitch`:** ≥ 1 `speaker_switch` (`host → guest`) with **real measured** inter-turn silence ∈ `[2.0, 3.2]` s and real mixer crossfade ∈ `[600, 800]` ms (`record_turn_switch()`).
 7. **`7_pace_mean_std_in_range`:** Fresh (`mtime >= run_start`) pace report or live telemetry has `mean_wpm` ∈ `[120.0, 176.0]` and `std_wpm` ∈ `[29.0, 39.0]`.
 8. **`8_captions`:** Fresh `-captions.vtt` starting with `WEBVTT` and ≥ 10 cues (or ≥ 20 live transcript events).

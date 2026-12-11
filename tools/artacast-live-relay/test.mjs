@@ -10,6 +10,7 @@ import net from "node:net";
 import http from "node:http";
 import WebSocket from "ws";
 import { openTicket, sealTicket, targetAllowed } from "./ticket.mjs";
+import { fetchIngestUrl, hasValidBearerAuth } from "./server.mjs";
 import { audioFilter, ffmpegArgs, videoFilter, webmColour } from "./encode.mjs";
 import { TARGET_WPM, WpmTracker, countWords, paceZone } from "./wpm.mjs";
 import { runNeonCChecks } from "./neonCChecks.mjs";
@@ -26,6 +27,36 @@ ok(JSON.stringify(openTicket(t, SECRET)) === JSON.stringify(payload), "a sealed 
 ok(openTicket(t, SECRET + "x") === null, "the wrong secret is refused");
 ok(openTicket(t.slice(0, -4) + (t.at(-4) === "A" ? "B" : "A") + t.slice(-3), SECRET) === null, "a tampered ticket is refused");
 ok(openTicket("junk", SECRET) === null, "junk is refused");
+
+// ── relay auth and the WordPress ingest fetch (no port is bound by importing server.mjs) ──
+{
+  const secret = "a".repeat(40);
+  ok(hasValidBearerAuth(undefined, secret) === false, "bearer auth rejects a missing header");
+  ok(hasValidBearerAuth("Basic abc", secret) === false, "bearer auth rejects a non-bearer header");
+  ok(hasValidBearerAuth(`Bearer ${"b".repeat(40)}`, secret) === false, "bearer auth rejects the wrong secret");
+  ok(hasValidBearerAuth(`Bearer ${secret}`, secret) === true, "bearer auth accepts the relay secret");
+  let seenMethod = "", seenAuth = "", seenBody = "";
+  const mockFetch = async (url, opts) => {
+    seenMethod = opts.method;
+    seenAuth = opts.headers.Authorization;
+    seenBody = opts.body;
+    ok(/\/artacast\/live\/ingest$/.test(url), "ingest fetch posts to artacast/live/ingest");
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        request_id: 42,
+        broadcast_id: "yt_b1",
+        stream_id: "yt_s1",
+        rtmps_url: "rtmps://a.rtmps.youtube.com/live2/ephemeral-key",
+      }),
+    };
+  };
+  const fetched = await fetchIngestUrl({ requestId: 42, wpApiBase: "https://artaquest.com/wp-json/aq/v1", secret, fetchImpl: mockFetch });
+  ok(seenMethod === "POST" && seenAuth === `Bearer ${secret}` && JSON.stringify(JSON.parse(seenBody)) === JSON.stringify({ id: 42 }), "ingest fetch is POST with the bearer secret and the request id");
+  ok(fetched.rtmpsUrl === "rtmps://a.rtmps.youtube.com/live2/ephemeral-key", "ingest fetch returns the RTMPS URL");
+}
 
 // Sealed by the real PHP code (CastLive::seal), opened here — the two sides agree on the format.
 const php = spawnSync("php", ["-r", `
@@ -100,6 +131,8 @@ ok(!targetAllowed("https://a.youtube.com/x", ["youtube.com"]), "a non-RTMP schem
 // ── end to end, when ffmpeg exists ─────────────────────────────────────────────────────────
 await runNeonCChecks(ok);
 
+await wsAuthChecks();
+
 const have = spawnSync("ffmpeg", ["-version"]).status === 0;
 if (!have) {
   console.log("SKIP  end-to-end (ffmpeg not installed)");
@@ -114,10 +147,88 @@ function finish() {
   process.exit(fails ? 1 : 0);
 }
 
+function startIngestMock(ingest) {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    const pathOnly = String(req.url || "").split("?")[0];
+    if (req.method !== "POST" || pathOnly !== "/wp-json/aq/v1/artacast/live/ingest") {
+      res.writeHead(404); res.end("{}"); return;
+    }
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const auth = req.headers.authorization || "";
+      const raw = Buffer.concat(chunks).toString("utf8");
+      hits.push({ auth, raw });
+      if (auth !== `Bearer ${SECRET}`) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized", message: "bad bearer" }));
+        return;
+      }
+      let body = {};
+      try { body = JSON.parse(raw || "{}"); } catch { /* not json */ }
+      const id = Number(body.id || 0);
+      const url = ingest.get(id);
+      if (!url) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "not_found", message: "no ingest" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify({ ok: true, request_id: id, broadcast_id: "yt_b", stream_id: "yt_s", rtmps_url: url }));
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({
+        port,
+        hits,
+        base: `http://127.0.0.1:${port}/wp-json/aq/v1`,
+        close: () => new Promise((r) => server.close(() => r())),
+      });
+    });
+  });
+}
+
+/** Bare request ids and expired tickets never fetch an ingest URL. Runs without ffmpeg. */
+async function wsAuthChecks() {
+  const PORT = await freePort();
+  const ingest = new Map();
+  const wp = await startIngestMock(ingest);
+  const relay = spawn(process.execPath, [path.join(here, "server.mjs")], {
+    env: { ...process.env, PORT: String(PORT), CAST_LIVE_RELAY_SECRET: SECRET, WP_API_BASE: wp.base, ALLOWED_TARGET_HOSTS: "127.0.0.1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let relayLog = "";
+  relay.stdout.on("data", (d) => { relayLog += String(d); });
+  relay.stderr.on("data", (d) => { relayLog += String(d); });
+  const up = await waitHealthy(PORT, 20000);
+  ok(up, "the relay answers /healthz for the auth checks");
+  if (!up) { console.log(relayLog.slice(-800)); relay.kill("SIGKILL"); await wp.close(); return; }
+  const once = (payload, headers) => new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ingest`, headers ? { headers } : undefined);
+    const got = [];
+    ws.on("open", () => ws.send(JSON.stringify(payload)));
+    ws.on("message", (d) => { try { got.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+    ws.on("close", () => resolve(got));
+    ws.on("error", () => resolve(got));
+  });
+  const before = wp.hits.length;
+  const bare = await once({ t: "hello", request_id: 42 });
+  ok(bare.some((m) => m.t === "error") && wp.hits.length === before, "a bare request id without a ticket or bearer is rejected before any ingest fetch");
+  const expired = await once({ t: "hello", ticket: sealTicket({ r: 42, e: Math.floor(Date.now() / 1000) - 60 }, SECRET) });
+  ok(expired.some((m) => m.t === "error" && /expired/.test(m.message)) && wp.hits.length === before, "an expired ticket is rejected before fetchIngestUrl is called");
+  relay.kill("SIGTERM");
+  await wp.close();
+}
+
 async function e2e() {
   // Free ports from the OS, never fixed ones: another run of this test (another worker, a build)
   // may be on the same machine at the same time.
   const PORT = await freePort(), RTMP = await freePort(), SELFTEST_RTMP = await freePort();
+  const ingest = new Map();
+  const wp = await startIngestMock(ingest);
   // 1. a WebM like MediaRecorder writes: VP8 + Opus, 3 seconds.
   const webm = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
     "-t", "4", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "8M", "-c:a", "libopus", "-ac", "2", "-b:a", "256k", "-f", "webm", "pipe:1"], { maxBuffer: 64 * 1024 * 1024 });
@@ -128,7 +239,7 @@ async function e2e() {
   sink.stderr.on("data", (d) => { sinkLog += String(d); });
   // 3. the relay, allowed to forward to 127.0.0.1 for the test.
   const relay = spawn(process.execPath, [path.join(here, "server.mjs")], {
-    env: { ...process.env, PORT: String(PORT), SELFTEST_RTMP_PORT: String(SELFTEST_RTMP), CAST_LIVE_RELAY_SECRET: SECRET, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PORT: String(PORT), SELFTEST_RTMP_PORT: String(SELFTEST_RTMP), CAST_LIVE_RELAY_SECRET: SECRET, WP_API_BASE: wp.base, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"],
   });
   let relayLog = "";
   relay.stdout.on("data", (d) => { relayLog += String(d); });
@@ -159,11 +270,15 @@ async function e2e() {
 
   const bad = await send("not-a-ticket");
   ok(bad.some((m) => m.t === "error"), "a bad ticket is refused with a reason");
-  const foreign = await send(sealTicket({ u: "rtmps://evil.example/live2/k", r: 2, e: 2000000000 }, SECRET));
+  ingest.set(2, "rtmps://evil.example/live2/k");
+  const foreign = await send(sealTicket({ r: 2, e: 2000000000 }, SECRET));
   ok(foreign.some((m) => m.t === "error" && /does not forward/.test(m.message)), "a foreign ingest is refused");
-  const expired = await send(sealTicket({ u: `rtmp://127.0.0.1:${RTMP}/live2/secret-key`, r: 3, e: 1000 }, SECRET));
+  const hitsBefore = wp.hits.length;
+  const expired = await send(sealTicket({ r: 3, e: 1000 }, SECRET));
   ok(expired.some((m) => m.t === "error" && /expired/.test(m.message)), "an expired ticket is refused");
-  const good = await send(sealTicket({ u: `rtmp://127.0.0.1:${RTMP}/live2/secret-key`, r: 1, e: Math.floor(Date.now() / 1000) + 600 }, SECRET));
+  ok(wp.hits.length === hitsBefore, "an expired ticket never asks WordPress for the ingest URL");
+  ingest.set(1, `rtmp://127.0.0.1:${RTMP}/live2/secret-key`);
+  const good = await send(sealTicket({ r: 1, e: Math.floor(Date.now() / 1000) + 600 }, SECRET));
   ok(good.some((m) => m.t === "ready"), "a valid ticket is accepted");
   await new Promise((r) => { const t = setTimeout(r, 12000); sink.on("exit", () => { clearTimeout(t); r(); }); });
   const frames = Number((sinkLog.match(/frame=\s*(\d+)/g) || []).pop()?.replace(/\D/g, "") || 0);
@@ -196,8 +311,9 @@ async function e2e() {
   // The brand's colours through the whole relay, pixel for pixel: a picture of patches in every
   // palette colour (src/lib/cast-brand.ts C), sent the way each kind of host machine sends it, must
   // reach the stand-in for YouTube as BT.709 limited range with every patch within 4 levels.
-  for (const [codec, range] of [["libvpx", "pc"], ["libvpx", "tv"], ["libx264", "pc"]]) await colourCase(PORT, codec, range);
+  for (const [codec, range] of [["libvpx", "pc"], ["libvpx", "tv"], ["libx264", "pc"]]) await colourCase(PORT, codec, range, ingest);
   relay.kill("SIGTERM"); try { sink.kill("SIGKILL"); } catch { /* gone */ }
+  await wp.close();
 }
 
 /** The palette the frame is drawn in — read from the app's brand module, so a palette change is
@@ -212,7 +328,7 @@ function brandPalette() {
   return ["0D0D0F", "161619", "202024", "2A2A31", "F4F4F5", "A6A8B0", "8B8E98", "FFA642", "42A6FF", "A642FF"];
 }
 
-async function colourCase(PORT, codec, range) {
+async function colourCase(PORT, codec, range, ingest) {
   const pal = ["000000", "FFFFFF", ...brandPalette()];
   const W = 1920, H = 1080, cols = 6, cell = 300, rows = Math.ceil(pal.length / cols);
   const rgb = Buffer.alloc(W * H * 3, 0x0d);
@@ -232,13 +348,15 @@ async function colourCase(PORT, codec, range) {
   if (webm.status !== 0) { ok(false, `colour (${label}): test WebM generated — ${String(webm.stderr).slice(0, 200)}`); return; }
   ok(webmColour(webm.stdout.subarray(0, 65536)).range === range, `colour (${label}): the relay reads the range from the WebM header`);
   const RTMP = await freePort();
+  const rid = 50 + (RTMP % 1000);
+  ingest.set(rid, `rtmp://127.0.0.1:${RTMP}/live2/c`);
   const file = path.join(os.tmpdir(), `relay-colour-${process.pid}-${RTMP}.flv`);
   const sink = spawn("ffmpeg", ["-hide_banner", "-loglevel", "info", "-listen", "1", "-timeout", "20", "-i", `rtmp://127.0.0.1:${RTMP}/live2/c`, "-c", "copy", "-y", file], { stdio: ["ignore", "ignore", "pipe"] });
   let log = ""; sink.stderr.on("data", (d) => { log += String(d); });
   await new Promise((r) => setTimeout(r, 400));
   await new Promise((resolve) => {
     const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ingest`);
-    ws.on("open", () => ws.send(JSON.stringify({ t: "hello", ticket: sealTicket({ u: `rtmp://127.0.0.1:${RTMP}/live2/c`, r: 50 + RTMP % 1000, e: Math.floor(Date.now() / 1000) + 600 }, SECRET), mime: "video/webm" })));
+    ws.on("open", () => ws.send(JSON.stringify({ t: "hello", ticket: sealTicket({ r: rid, e: Math.floor(Date.now() / 1000) + 600 }, SECRET), mime: "video/webm" })));
     ws.on("message", (d) => {
       if (JSON.parse(String(d)).t !== "ready") return;
       const buf = webm.stdout; let i = 0;

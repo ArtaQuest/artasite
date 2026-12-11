@@ -563,7 +563,7 @@ final class CastRelay {
 		$body = 'The ArtaCast live relay did not pass its pre-show checks, even after an automatic restart.'
 			. ( $next ? "\n\nNext episode: " . wp_date( 'D j M, H:i', (int) $next[0], new \DateTimeZone( 'Europe/Istanbul' ) ) . ' (Istanbul).' : '' )
 			. "\n\nWhat failed:\n" . self::summary( (array) ( $s['test']['checks'] ?? [] ) )
-			. "\n\nThe interview itself (the video call) does not need the relay — only the YouTube stream does. Options: press Start relay / Run checks on the admin page, or stream from OBS (the operator view of the meeting room shows the address)."
+			. "\n\nThe interview itself (the video call) does not need the relay — only the YouTube stream does. Press Start relay / Run checks on the admin page. Go live has no manual stream key."
 			. "\n\nThe checks keep running every 5 minutes; the badge in the meeting room turns green when the relay passes.";
 		$sent = [];
 		foreach ( $to as $addr ) {

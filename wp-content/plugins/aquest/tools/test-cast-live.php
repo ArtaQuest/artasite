@@ -128,10 +128,14 @@ namespace {
 	t_ok( strpos( $desc, 'https://artaquest.com/artacast/live/abcDEF123xyz/' ) !== false, 'description links the audience room' );
 	t_ok( strpos( $desc, 'Mathematics, High Honor student, Bilkent University' ) !== false, 'description says who the guest is' );
 	t_ok( strpos( $desc, 'https://www.youtube.com/@artafather' ) !== false, 'description links the channel' );
+	t_ok( CastLive::privacy() === 'unlisted', 'default channel privacy is unlisted' );
 	$b = CastLive::broadcast_body( $r, 1798761600, 'nonsense' );
-	t_ok( $b['status']['privacyStatus'] === 'public' && $b['snippet']['scheduledStartTime'] === '2027-01-01T00:00:00Z', 'broadcast: unknown privacy falls back to public; ISO start time' );
+	t_ok( $b['status']['privacyStatus'] === 'unlisted' && $b['snippet']['scheduledStartTime'] === '2027-01-01T00:00:00Z', 'broadcast: unknown privacy falls back to unlisted; ISO start time' );
 	t_ok( false === $b['contentDetails']['enableAutoStart'] && false === $b['contentDetails']['enableAutoStop'] && false === $b['contentDetails']['monitorStream']['enableMonitorStream'], 'broadcast: the host starts and stops it; no monitor stream' );
 	t_ok( CastLive::broadcast_body( $r, 0, 'unlisted' )['status']['privacyStatus'] === 'unlisted', 'broadcast: unlisted is honoured' );
+	t_ok( CastLive::broadcast_body( $r, time() + 600 )['status']['privacyStatus'] === 'unlisted', 'broadcast_body defaults to unlisted' );
+	$fb = CastLive::final_video_body( $r, 'unlisted' );
+	t_ok( ( $fb['status']['containsSyntheticMedia'] ?? false ) === true && $fb['status']['privacyStatus'] === 'unlisted', 'final upload declares synthetic media and keeps the chosen privacy' );
 	t_ok( 'normal' === $b['contentDetails']['latencyPreference'] && true === $b['contentDetails']['enableEmbed'] && true === $b['contentDetails']['recordFromStart'], 'broadcast: normal latency (full quality), embeddable for the audience room, recorded' );
 	$sb = CastLive::stream_body( $r );
 	t_ok( 'variable' === $sb['cdn']['resolution'] && 'variable' === $sb['cdn']['frameRate'], 'stream: variable resolution/frame rate (YouTube takes the 1080p30 the relay sends)' );
@@ -213,6 +217,7 @@ namespace {
 	t_ok( CastLive::reconcile( $row(), $now ) === 'created', 'the next tick finishes the job' );
 	t_ok( $count( 'POST liveBroadcasts' ) === 1, 'no second broadcast is created' );
 	t_ok( $count( 'POST liveBroadcasts/bind' ) === 1 && $row()['yt_stream'] === 'SID1' && $row()['yt_state'] === 'ready' && (int) $row()['yt_tries'] === 0, 'bound, ready, retries reset' );
+	t_ok( $count( 'PUT videos' ) >= 1, 'creating a broadcast sets the YouTube AI disclosure' );
 	t_ok( $count( 'POST token' ) === 1, 'the access token is fetched once per request' );
 	t_ok( count( $GLOBALS['T_NOTIFY'] ) === 1 && $GLOBALS['T_NOTIFY'][0]['uid'] === $HOST, 'the host is notified once it is scheduled' );
 	t_ok( CastLive::reconcile( $row(), $now ) === 'ok', 'a ready, unmoved broadcast needs nothing' );
@@ -229,13 +234,52 @@ namespace {
 	t_ok( ( CastLive::start( [ 'id' => 1 ] )['error'] ?? '' ) === 'too_early', 'Go live opens 30 minutes before' );
 	$pdo->exec( 'UPDATE wp_aq_meets SET start_ts = ' . ( $now + 600 ) . ', end_ts = ' . ( $now + 4200 ) . ' WHERE id = 1' );
 	$out = CastLive::start( [ 'id' => 1 ] );
-	t_ok( empty( $out['relay'] ) && empty( $out['obs'] ) && $row()['yt_state'] === 'starting', 'no relay and not an operator: no stream address handed out' );
+	t_ok( ( $out['error'] ?? '' ) === 'relay_not_configured' && empty( $out['relay'] ) && empty( $out['obs'] ) && $row()['yt_state'] === 'ready', 'no relay: Go live is refused and no stream address is handed out' );
 	$GLOBALS['T_SECRETS']['CAST_LIVE_RELAY_URL'] = 'wss://relay.example/ingest';
 	$GLOBALS['T_SECRETS']['CAST_LIVE_RELAY_SECRET'] = $secret;
 	$out = CastLive::start( [ 'id' => 1 ] );
 	$opened = CastLive::open( $out['relay']['ticket'] ?? '', $secret );
-	t_ok( ( $out['relay']['url'] ?? '' ) === 'wss://relay.example/ingest' && ( $opened['u'] ?? '' ) === 'rtmps://a.rtmps.youtube.com/live2/abcd-efgh-ijkl' && (int) $opened['r'] === 1, 'the relay ticket carries the RTMPS target, sealed' );
-	t_ok( strpos( json_encode( $out ), 'abcd-efgh-ijkl' ) === false, 'the stream key never appears in the host\'s answer' );
+	t_ok( ( $out['relay']['url'] ?? '' ) === 'wss://relay.example/ingest' && isset( $opened['r'], $opened['e'] ) && ! array_key_exists( 'u', $opened ) && (int) $opened['r'] === 1 && ! array_key_exists( 'obs', $out ), 'the relay ticket names only the request and expiry' );
+	t_ok( strpos( json_encode( $out ), 'abcd-efgh-ijkl' ) === false && strpos( json_encode( $opened ), 'rtmps://' ) === false, 'the stream key and ingest URL never appear in the host\'s answer' );
+	$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $secret;
+	t_ok( CastLive::relay_auth() === true, 'relay bearer secret is accepted' );
+	$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . str_repeat( 'x', strlen( $secret ) );
+	t_ok( CastLive::relay_auth() === false, 'a wrong relay bearer of the same length is refused' );
+	$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer short';
+	t_ok( CastLive::relay_auth() === false, 'a short relay bearer is refused without throwing' );
+	$_SERVER['HTTP_AUTHORIZATION'] = 'Basic ' . $secret;
+	t_ok( CastLive::relay_auth() === false, 'a non-bearer relay header is refused' );
+	unset( $_SERVER['HTTP_AUTHORIZATION'] );
+	$ingest = CastLive::relay_ingest( [ 'id' => 1 ] );
+	t_ok( $ingest instanceof \WP_REST_Response && $ingest->status === 200, 'relay ingest of a starting episode returns the RTMPS URL' );
+	t_ok( str_contains( (string) ( $ingest->headers['Cache-Control'] ?? '' ), 'no-store' ) && str_contains( (string) ( $ingest->headers['Cache-Control'] ?? '' ), 'private' ) && ( $ingest->headers['Pragma'] ?? '' ) === 'no-cache', 'relay ingest is not cached' );
+	t_ok( is_string( $ingest->data['rtmps_url'] ?? null ) && str_starts_with( $ingest->data['rtmps_url'], 'rtmps://' ), 'relay ingest URL is RTMPS' );
+	$saved_http = CastLive::$http;
+	CastLive::$http = function ( $method, $url ) {
+		if ( str_contains( $url, 'oauth2.googleapis.com/token' ) ) { return [ 200, json_encode( [ 'access_token' => 'tok' ] ) ]; }
+		return [ 200, json_encode( [ 'items' => [ [ 'cdn' => [ 'ingestionInfo' => [
+			'ingestionAddress' => 'rtmp://a.rtmp.youtube.com/live2',
+			'streamName'       => 'secret-key',
+		] ] ] ] ] ) ];
+	};
+	CastLive::reset_token();
+	[ $rtmp_ok, $rtmp_err ] = CastLive::stream_rtmps_url( [ 'yt_stream' => 's1' ] );
+	t_ok( $rtmp_ok === false && str_contains( $rtmp_err, 'RTMPS' ), 'stream_rtmps_url rejects a non-RTMPS ingestion address' );
+	CastLive::$http = $saved_http;
+	CastLive::reset_token();
+	$far = $now + 7 * 86400;
+	$pdo->exec( "INSERT INTO wp_aq_meets (host_id, start_ts, end_ts, status) VALUES ($HOST, $far, " . ( $far + 3600 ) . ", 'scheduled')" );
+	$meet_far = (int) $pdo->lastInsertId();
+	$pdo->exec( "INSERT INTO wp_aq_cast_requests (requester_id, host_id, status, format, meet_id, live_key, yt_broadcast, yt_stream, yt_state) VALUES ($GUEST, $HOST, 'scheduled', 'academic', $meet_far, 'far-future-key', 'BID-FAR', 'SID-FAR', 'ready')" );
+	$far_id = (int) $pdo->lastInsertId();
+	$far_res = CastLive::relay_ingest( [ 'id' => $far_id ] );
+	t_ok( ( $far_res['status'] ?? 0 ) === 409 && ( $far_res['error'] ?? '' ) === 'outside_window', 'relay ingest refuses an episode outside its live window' );
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET yt_state = 'complete' WHERE id = $far_id" );
+	$done = CastLive::relay_ingest( [ 'id' => $far_id ] );
+	t_ok( ( $done['status'] ?? 0 ) === 409 && ( $done['error'] ?? '' ) === 'invalid_state', 'relay ingest refuses a completed broadcast' );
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET yt_state = 'deleted' WHERE id = $far_id" );
+	$deleted = CastLive::relay_ingest( [ 'id' => $far_id ] );
+	t_ok( ( $deleted['status'] ?? 0 ) === 409 && ( $deleted['error'] ?? '' ) === 'invalid_state', 'relay ingest refuses a deleted broadcast' );
 	t_ok( CastLive::advance_start( $row() ) === 'waiting', 'starting: waits until YouTube sees the picture' );
 	$yt['GET liveStreams'] = [ 200, [ 'items' => [ [ 'status' => [ 'streamStatus' => 'active' ] ] ] ] ];
 	$yt['POST liveBroadcasts/transition'] = [ 200, [ 'id' => 'BID1' ] ];
@@ -249,6 +293,18 @@ namespace {
 	$tinyPng = 'data:image/png;base64,' . base64_encode( str_repeat( 'P', 120 ) );
 	$vttSample = "WEBVTT\n\n00:00:01.000 --> 00:00:05.000\n<v Host>Welcome to ArtaCast at 150 words per minute.\n";
 	t_ok( CastLive::set_privacy( $row(), 'unlisted' )[0] && $row()['yt_privacy'] === 'unlisted', 'host can set per-episode YouTube privacy to unlisted' );
+	$ai_called = false;
+	$privacy_http = CastLive::$http;
+	CastLive::$http = function ( $method, $url ) use ( &$ai_called ) {
+		if ( str_contains( $url, 'oauth2.googleapis.com/token' ) ) { return [ 200, json_encode( [ 'access_token' => 'tok' ] ) ]; }
+		if ( str_contains( $url, 'videos?part=status' ) ) { $ai_called = true; return [ 200, '{}' ]; }
+		return [ 500, json_encode( [ 'error' => [ 'message' => 'boom' ] ] ) ];
+	};
+	CastLive::reset_token();
+	[ $p_ok ] = CastLive::set_privacy( $row(), 'unlisted' );
+	t_ok( $p_ok === false && $ai_called === false, 'apply_ai_disclosure must not run if the liveBroadcasts update fails' );
+	CastLive::$http = $privacy_http;
+	CastLive::reset_token();
 	t_ok( ! empty( CastLive::thumb( [ 'id' => 1, 'thumb' => $tinyPng ] )['ok'] ) && $count( 'POST thumbnails/set' ) === 1, 'custom 1280x720 thumbnail uploads to YouTube thumbnails/set' );
 	$stopOut = CastLive::stop( [ 'id' => 1, 'wpm_avg' => 152, 'transcript' => '[00:01] Host: Welcome to ArtaCast.', 'vtt' => $vttSample ] );
 	t_ok( $row()['yt_state'] === 'complete' && (int) $row()['live_end'] > 0, 'End live completes the broadcast' );

@@ -136,7 +136,7 @@ final class SecretRegistry {
 			'ArtaCast live relay address (wss://…) — the host\'s browser streams the composed interview here and the relay forwards it to YouTube.',
 			'CastLive.php · POST /aq/v1/artacast/live/start',
 			'Where tools/artacast-live-relay is deployed (see its README), behind TLS.',
-			'"Go live" falls back to OBS (operators only); the YouTube broadcast is still created.' ],
+			'Go live requires the relay. Booking still creates the YouTube broadcast.' ],
 		'CAST_LIVE_RELAY_SECRET' => [ 'Calls', 'standard', 'optional',
 			'Shared secret (32+ characters) sealing the one-time stream tickets the relay accepts — the same value is set on the relay.',
 			'CastLive.php · POST /aq/v1/artacast/live/start',

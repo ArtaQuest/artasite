@@ -3,13 +3,15 @@
 // The host's browser opens a WebSocket here, sends {"t":"hello","ticket":…,"mime":…}, waits for
 // {"t":"ready"}, then streams WebM chunks (MediaRecorder output). Each connection gets one ffmpeg
 // that re-encodes to H.264/AAC (constant keyframe interval, as YouTube requires) and pushes FLV
-// over RTMPS to the ingest address sealed inside the ticket. The stream key is never logged.
+// over RTMPS to the ingest address WordPress returns for this episode. The stream key is never
+// logged and never sealed into the browser ticket.
 //
 // {"t":"selftest","ticket":…} (ticket payload {s:"selftest",e}) instead runs selftest.mjs — a
 // short synthetic 1080p30 encode to a local RTMP listener — and answers {"t":"selftest",ok,…}.
 // WordPress asks for it before every episode. Refused while a real stream is on.
 import http from "node:http";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
@@ -41,6 +43,8 @@ const POSTPROC_TAG = String(process.env.AUDIO_POSTPROC || "1") === "0"
 const PORT = Number(process.env.PORT || 8790);
 const SECRET = process.env.CAST_LIVE_RELAY_SECRET || "";
 const FFMPEG = process.env.FFMPEG || "ffmpeg";
+const WP_API_BASE = (process.env.WP_API_BASE || "https://artaquest.com/wp-json/aq/v1").replace(/\/+$/, "");
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const MAX_STREAMS = Number(process.env.MAX_STREAMS || 3);
 const ORIGINS = (process.env.ALLOWED_ORIGINS || "https://artaquest.com,https://www.artaquest.com").split(",").map((s) => s.trim()).filter(Boolean);
 const TARGETS = (process.env.ALLOWED_TARGET_HOSTS || "youtube.com").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -48,7 +52,7 @@ const MAX_CHUNK = 8 * 1024 * 1024;
 // The self-test's local RTMP listener (127.0.0.1 only). Tests pass a free port so parallel runs never collide.
 const SELFTEST_PORT = Number(process.env.SELFTEST_RTMP_PORT || 19351);
 
-if (SECRET.length < 32) {
+if (isDirectRun && SECRET.length < 32) {
   console.error("CAST_LIVE_RELAY_SECRET must be set (32+ characters, the same value as in the WordPress vault).");
   process.exit(1);
 }
@@ -56,6 +60,36 @@ if (SECRET.length < 32) {
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 /** Never print a stream key: rtmps://host/app/<key> → rtmps://host/app/••• */
 const redact = (url) => String(url).replace(/(rtmps?:\/\/[^/]+\/[^/]+\/).+$/i, "$1•••");
+
+/** Constant-time check for Authorization: Bearer <CAST_LIVE_RELAY_SECRET> on WS upgrade headers. */
+export function hasValidBearerAuth(authHeader, secret = SECRET) {
+  if (!secret || secret.length < 32 || typeof authHeader !== "string") return false;
+  const m = authHeader.trim().match(/^Bearer\s+(.+)$/i);
+  if (!m) return false;
+  const a = Buffer.from(m[1].trim(), "utf8");
+  const b = Buffer.from(secret, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/** Fetch the RTMPS ingest URL from WordPress using the relay secret (no stream key in browser tickets). */
+export async function fetchIngestUrl({ requestId, meetId, wpApiBase = WP_API_BASE, secret = SECRET, fetchImpl = fetch }) {
+  if (!secret || secret.length < 32) throw new Error("CAST_LIVE_RELAY_SECRET not configured");
+  const payload = requestId ? { id: Number(requestId) } : { meet: Number(meetId) };
+  const res = await fetchImpl(`${wpApiBase}/artacast/live/ingest`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body?.rtmps_url) {
+    throw new Error(`WP ingest fetch failed (${res.status}): ${body?.message || body?.error || "unknown"}`);
+  }
+  return { rtmpsUrl: String(body.rtmps_url), requestId: Number(body.request_id) || 0, broadcastId: String(body.broadcast_id || ""), streamId: String(body.stream_id || "") };
+}
 
 /** request id → the live session, so a reconnect for the same episode replaces the old one. */
 const sessions = new Map();
@@ -94,10 +128,12 @@ const wss = new WebSocketServer({
 
 wss.on("connection", (ws, req) => {
   const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
+  const bearerAuthed = hasValidBearerAuth(req.headers.authorization, SECRET);
   let ff = null;
   let asr = null;
   let rid = 0;
-  let target = ""; // the ingest, once the ticket is accepted
+  let target = ""; // the ingest, once WordPress has handed it over
+  let handshaking = false;
   let bytes = 0, lastBytes = 0, lastAt = Date.now();
   let statsTimer = null;
   let overlayStop = null;
@@ -120,9 +156,9 @@ wss.on("connection", (ws, req) => {
     if (rid && sessions.get(rid)?.ws === ws) sessions.delete(rid);
   };
 
-  ws.on("message", (data, isBinary) => {
+  ws.on("message", async (data, isBinary) => {
     if (!isBinary) {
-      if (ff || target) return; // one hello per connection
+      if (ff || target || handshaking) return; // one hello per connection
       let m;
       try { m = JSON.parse(String(data)); } catch { bail("Bad hello."); return; }
       if (m?.t === "selftest") {
@@ -143,20 +179,41 @@ wss.on("connection", (ws, req) => {
         return;
       }
       if (m?.t !== "hello") { bail("Bad hello."); return; }
-      const tk = openTicket(m.ticket, SECRET);
-      if (!tk || typeof tk.u !== "string") { bail("This ticket is not valid — press Go live again."); return; }
-      if (!(Number(tk.e) > Date.now() / 1000)) { bail("This ticket has expired — press Go live again."); return; }
-      if (!targetAllowed(tk.u, TARGETS)) { bail("This ticket names an ingest the relay does not forward to."); return; }
-      rid = Number(tk.r) || 0;
+      let reqId = 0;
+      let meetId = 0;
+      if (m.ticket) {
+        const tk = openTicket(m.ticket, SECRET);
+        if (!tk || !(Number(tk.r) > 0)) { bail("This ticket is not valid — press Go live again."); return; }
+        if (!(Number(tk.e) > Date.now() / 1000)) { bail("This ticket has expired — press Go live again."); return; }
+        reqId = Number(tk.r);
+      } else if (bearerAuthed && (Number(m.request_id) > 0 || Number(m.meet_id) > 0)) {
+        reqId = Number(m.request_id) || 0;
+        meetId = Number(m.meet_id) || 0;
+      } else {
+        bail("Valid ticket or Bearer relay secret required.");
+        return;
+      }
+      handshaking = true;
+      let resolved;
+      try {
+        resolved = await fetchIngestUrl({ requestId: reqId, meetId });
+      } catch {
+        handshaking = false;
+        bail("Could not fetch YouTube ingest URL from WordPress.");
+        return;
+      }
+      if (ws.readyState !== ws.OPEN) { handshaking = false; return; }
+      if (!targetAllowed(resolved.rtmpsUrl, TARGETS)) { handshaking = false; bail("WordPress returned an ingest the relay does not forward to."); return; }
+      rid = resolved.requestId || reqId;
       const prev = sessions.get(rid);
       if (prev) { log(`request ${rid}: replaced by a new connection`); try { prev.ws.close(1000, "replaced"); } catch { /* gone */ } }
-      if (!prev && sessions.size >= MAX_STREAMS) { bail("The relay is at capacity — try again in a minute."); return; }
+      if (!prev && sessions.size >= MAX_STREAMS) { handshaking = false; bail("The relay is at capacity — try again in a minute."); return; }
       clearTimeout(hello);
-      log(`request ${rid}: start from ${ip} → ${redact(tk.u)} (${String(m.mime || "").slice(0, 40)})`);
+      log(`request ${rid}: start from ${ip} → ${redact(resolved.rtmpsUrl)} (${String(m.mime || "").slice(0, 40)})`);
       // ffmpeg starts on the FIRST chunk, not now: that chunk carries the WebM header, whose Colour
       // element says the picture's range (encode.mjs webmColour) — the one thing ffmpeg's VP8
       // decoder cannot tell. MediaRecorder sends it within 500 ms of "ready".
-      target = tk.u;
+      target = resolved.rtmpsUrl;
       sessions.set(rid, { ws, ff: null, at: Date.now() });
       statsTimer = setInterval(() => {
         const now = Date.now();
@@ -282,13 +339,20 @@ wss.on("connection", (ws, req) => {
   ws.on("error", () => end());
 });
 
-server.listen(PORT, () => log(`ArtaCast live relay on :${server.address().port} (origins: ${ORIGINS.join(", ")}; targets: ${TARGETS.join(", ")})`));
+if (!isDirectRun) {
+  // Importers (the relay's own unit tests) must not bind a port or hold the event loop open.
+  server.unref();
+}
 
-for (const sig of ["SIGINT", "SIGTERM"]) {
-  process.on(sig, () => {
-    log(`${sig}: closing ${sessions.size} stream(s)`);
-    stopFinishJobs();
-    for (const { ws } of sessions.values()) { try { ws.close(1001, "relay restarting"); } catch { /* gone */ } }
-    setTimeout(() => process.exit(0), 1500);
-  });
+if (isDirectRun) {
+  server.listen(PORT, () => log(`ArtaCast live relay on :${server.address().port} (origins: ${ORIGINS.join(", ")}; targets: ${TARGETS.join(", ")})`));
+
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      log(`${sig}: closing ${sessions.size} stream(s)`);
+      stopFinishJobs();
+      for (const { ws } of sessions.values()) { try { ws.close(1001, "relay restarting"); } catch { /* gone */ } }
+      setTimeout(() => process.exit(0), 1500);
+    });
+  }
 }

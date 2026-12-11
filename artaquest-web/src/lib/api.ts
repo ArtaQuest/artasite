@@ -3437,10 +3437,8 @@ export type CastLiveHost = {
   /** The relay VM's pre-show checks (AQ\\CastRelay): started 35 min before, tested by ~T-25. */
   relay_check?: { state: "ready" | "checking" | "off" | "failed" | "unmanaged"; label: string; at: number } | null;
   start_ts: number; end_ts: number; window: [number, number];
-  /** Go live: the relay address and a sealed one-time ticket (the stream key never reaches the browser). */
+  /** Go live: the relay address and a sealed ticket naming only the episode and its expiry. */
   relay?: { url: string; ticket: string };
-  /** Operators without a relay: stream from OBS instead. */
-  obs?: { server: string; key: string };
   already?: boolean;
 };
 export function castLiveState(id: number) {
