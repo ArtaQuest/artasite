@@ -33,10 +33,47 @@ class AQ_Cast_REST {
 			],
 		] );
 
-		register_rest_route( 'aquest/v1', '/cast/rooms/(?P<room_id>[A-Za-z0-9_-]+)/questions', [
+		register_rest_route( 'aquest/v1', '/cast/rooms/(?P<room_id>[A-Za-z0-9_.-]+)', [
 			'methods'             => 'GET',
 			'permission_callback' => '__return_true',
-			'callback'            => [ self::class, 'room_questions' ],
+			'callback'            => [ self::class, 'get_room_state' ],
+		] );
+
+		register_rest_route( 'aquest/v1', '/cast/rooms/(?P<room_id>[A-Za-z0-9_.-]+)/questions', [
+			[
+				'methods'             => 'GET',
+				'permission_callback' => '__return_true',
+				'callback'            => [ self::class, 'room_questions' ],
+			],
+			[
+				'methods'             => 'POST',
+				'permission_callback' => [ self::class, 'room_participant_authorized' ],
+				'callback'            => [ self::class, 'post_room_question' ],
+				'args'                => [
+					'question' => [ 'required' => false, 'type' => 'string' ],
+					'text'     => [ 'required' => false, 'type' => 'string' ],
+					'key'      => [ 'required' => false, 'type' => 'string' ],
+				],
+			],
+		] );
+
+		register_rest_route( 'aquest/v1', '/cast/rooms/(?P<room_id>[A-Za-z0-9_.-]+)/chat', [
+			'methods'             => 'POST',
+			'permission_callback' => [ self::class, 'room_participant_authorized' ],
+			'callback'            => [ self::class, 'post_room_chat' ],
+			'args'                => [
+				'text' => [ 'required' => true, 'type' => 'string' ],
+				'key'  => [ 'required' => false, 'type' => 'string' ],
+			],
+		] );
+
+		register_rest_route( 'aquest/v1', '/cast/rooms/(?P<room_id>[A-Za-z0-9_.-]+)/questions/(?P<question_id>[0-9]+)/vote', [
+			'methods'             => 'POST',
+			'permission_callback' => [ self::class, 'room_participant_authorized' ],
+			'callback'            => [ self::class, 'vote_room_question' ],
+			'args'                => [
+				'key' => [ 'required' => false, 'type' => 'string' ],
+			],
 		] );
 
 		register_rest_route( 'aquest/v1', '/cast/apply', [
@@ -75,6 +112,68 @@ class AQ_Cast_REST {
 		return true;
 	}
 
+	/**
+	 * Authorize live-room writes via either a logged-in WordPress session (with REST nonce)
+	 * or a valid per-agent/relay Bearer token (resolving the corresponding WP user).
+	 */
+	public static function room_participant_authorized( \WP_REST_Request $request ) {
+		if ( is_user_logged_in() ) {
+			return AQ_Auth_REST::verify_rest_nonce( $request );
+		}
+		$auth = (string) $request->get_header( 'authorization' );
+		if ( stripos( $auth, 'Bearer ' ) !== 0 ) {
+			return new \WP_Error( 'rest_forbidden', 'Authentication required.', [ 'status' => 401 ] );
+		}
+		$token = trim( substr( $auth, 7 ) );
+		if ( $token === '' ) {
+			return new \WP_Error( 'rest_forbidden', 'Bearer token required.', [ 'status' => 401 ] );
+		}
+		$agent_user_id = self::resolve_bearer_user_id( $token );
+		if ( $agent_user_id > 0 ) {
+			wp_set_current_user( $agent_user_id );
+			return true;
+		}
+		if ( self::relay_authorized( $request ) === true ) {
+			return true;
+		}
+		return new \WP_Error( 'forbidden', 'Invalid room participant token.', [ 'status' => 403 ] );
+	}
+
+	private static function resolve_bearer_user_id( string $token ): int {
+		$agent_envs = [
+			'ARTACAST_TOKEN_CANER' => 'canerylmz',
+			'ARTACAST_TOKEN_DURU'  => 'duruaksoy',
+			'ARTACAST_TOKEN_MERT'  => 'mertozdemir',
+		];
+		foreach ( $agent_envs as $secret_key => $handle ) {
+			$expected = class_exists( '\\AQ\\Secrets' )
+				? (string) \AQ\Secrets::get( $secret_key )
+				: (string) ( getenv( $secret_key ) ?: '' );
+			if ( $expected !== '' && hash_equals( $expected, $token ) ) {
+				$users = get_users( [
+					'meta_key'   => 'aq_handle',
+					'meta_value' => '@' . $handle,
+					'number'     => 1,
+					'fields'     => 'ID',
+				] );
+				if ( ! empty( $users ) ) {
+					return (int) $users[0];
+				}
+				$by_login = get_user_by( 'login', $handle );
+				return ( $by_login instanceof \WP_User ) ? (int) $by_login->ID : 0;
+			}
+		}
+		return 0;
+	}
+
+	private static function room_live_key( \WP_REST_Request $request ): string {
+		$room = preg_replace( '/[^A-Za-z0-9_.-]/', '', (string) $request->get_param( 'room_id' ) );
+		if ( $room === '' ) {
+			$room = preg_replace( '/[^A-Za-z0-9_.-]/', '', (string) $request->get_param( 'key' ) );
+		}
+		return $room;
+	}
+
 	public static function ingest_telemetry( \WP_REST_Request $request ): \WP_REST_Response {
 		$now     = time();
 		$active  = (bool) $request->get_param( 'active' );
@@ -85,7 +184,7 @@ class AQ_Cast_REST {
 			'hostName'   => sanitize_text_field( (string) ( $request->get_param( 'hostName' ) ?: 'Host Voice' ) ),
 			'guestName'  => sanitize_text_field( (string) ( $request->get_param( 'guestName' ) ?: 'Guest Voice' ) ),
 			'elapsedSec' => min( 900, max( 0, (int) ( $request->get_param( 'elapsedSec' ) ?? 0 ) ) ),
-			'wpmCurrent' => round( min( 300.0, max( 0.0, (float) ( $request->get_param( 'wpmCurrent' ) ?? 148 ) ) ), 1 ),
+			'wpmCurrent' => round( min( 300.0, max( 0.0, (float) ( $request->get_param( 'wpmCurrent' ) ?? 148.0 ) ) ), 1 ),
 			'wpmStd'     => round( min( 120.0, max( 0.0, (float) ( $request->get_param( 'wpmStd' ) ?? 34.0 ) ) ), 1 ),
 			'updatedAt'  => $now,
 		];
@@ -114,7 +213,7 @@ class AQ_Cast_REST {
 			'guestName'  => (string) ( $raw_live['guestName'] ?? 'Guest Voice' ),
 			'elapsedSec' => (int) ( $raw_live['elapsedSec'] ?? 0 ),
 			'episodeSec' => 900,
-			'wpmCurrent' => (float) ( $raw_live['wpmCurrent'] ?? 148 ),
+			'wpmCurrent' => (float) ( $raw_live['wpmCurrent'] ?? 148.0 ),
 			'wpmStd'     => (float) ( $raw_live['wpmStd'] ?? 34.0 ),
 		] : [
 			'active'     => false,
@@ -142,10 +241,43 @@ class AQ_Cast_REST {
 		], 200 );
 	}
 
+	/** Room state and ranked questions snapshot for GET /aquest/v1/cast/rooms/{room_id}. */
+	public static function get_room_state( \WP_REST_Request $request ): \WP_REST_Response {
+		$room      = self::room_live_key( $request );
+		$questions = self::fetch_ranked_questions( $room );
+		$status    = 'standby';
+
+		if ( $room !== '' && class_exists( '\\AQ\\Data' ) ) {
+			$row = \AQ\Data::one(
+				'SELECT status FROM ' . \AQ\Data::t( 'aq_cast_requests' ) . " WHERE live_key = %s AND status <> 'cancelled' LIMIT 1",
+				[ $room ]
+			);
+			if ( is_array( $row ) && ! empty( $row['status'] ) ) {
+				$status = (string) $row['status'];
+			}
+		}
+
+		$res = new \WP_REST_Response( [
+			'ok'        => true,
+			'room_id'   => $room,
+			'status'    => $status,
+			'questions' => $questions,
+		], 200 );
+		$res->header( 'Cache-Control', 'no-store' );
+		return $res;
+	}
+
 	/** Ranked audience questions for one room. room_id is the episode live_key. */
 	public static function room_questions( \WP_REST_Request $request ): \WP_REST_Response {
-		$room = preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $request->get_param( 'room_id' ) );
-		$out  = [];
+		$room = self::room_live_key( $request );
+		$out  = self::fetch_ranked_questions( $room );
+		$res  = new \WP_REST_Response( $out, 200 );
+		$res->header( 'Cache-Control', 'no-store' );
+		return $res;
+	}
+
+	private static function fetch_ranked_questions( string $room ): array {
+		$out = [];
 		if ( $room !== '' && class_exists( '\\AQ\\Data' ) && class_exists( '\\AQ\\Cast' ) ) {
 			$row = \AQ\Data::one(
 				'SELECT id FROM ' . \AQ\Data::t( 'aq_cast_requests' ) . " WHERE live_key = %s AND status <> 'cancelled' LIMIT 1",
@@ -167,14 +299,55 @@ class AQ_Cast_REST {
 						'author_handle' => $handle,
 						'author_name'   => (string) $q['name'],
 						'asker_name'    => (string) $q['name'],
+						'question'      => (string) $q['body'],
 						'question_text' => (string) $q['body'],
 					];
 				}
 			}
 		}
-		$res = new \WP_REST_Response( $out, 200 );
-		$res->header( 'Cache-Control', 'no-store' );
-		return $res;
+		return $out;
+	}
+
+	public static function post_room_chat( \WP_REST_Request $request ) {
+		if ( ! class_exists( '\\AQ\\CastQA' ) ) {
+			return new \WP_Error( 'cast_qa_unavailable', 'Live Q&A module unavailable.', [ 'status' => 503 ] );
+		}
+		// CastQA::chat reads `body`. The audience sidecar posts `text`.
+		$chat_body = (string) ( $request->get_param( 'body' ) ?: $request->get_param( 'text' ) );
+		$sub       = new \WP_REST_Request( 'POST', '/aq/v1/artacast/live/chat' );
+		$sub->set_body_params( [
+			'key'  => self::room_live_key( $request ),
+			'body' => $chat_body,
+		] );
+		$result = \AQ\CastQA::chat( $sub );
+		return is_wp_error( $result ) ? $result : new \WP_REST_Response( $result, 200 );
+	}
+
+	public static function post_room_question( \WP_REST_Request $request ) {
+		if ( ! class_exists( '\\AQ\\CastQA' ) ) {
+			return new \WP_Error( 'cast_qa_unavailable', 'Live Q&A module unavailable.', [ 'status' => 503 ] );
+		}
+		$body_text = (string) ( $request->get_param( 'question' ) ?: $request->get_param( 'text' ) );
+		$sub       = new \WP_REST_Request( 'POST', '/aq/v1/artacast/live/ask' );
+		$sub->set_body_params( [
+			'key'  => self::room_live_key( $request ),
+			'body' => $body_text,
+		] );
+		$result = \AQ\CastQA::ask( $sub );
+		return is_wp_error( $result ) ? $result : new \WP_REST_Response( $result, 200 );
+	}
+
+	public static function vote_room_question( \WP_REST_Request $request ) {
+		if ( ! class_exists( '\\AQ\\CastQA' ) ) {
+			return new \WP_Error( 'cast_qa_unavailable', 'Live Q&A module unavailable.', [ 'status' => 503 ] );
+		}
+		$sub = new \WP_REST_Request( 'POST', '/aq/v1/artacast/live/vote' );
+		$sub->set_body_params( [
+			'key' => self::room_live_key( $request ),
+			'id'  => (int) $request->get_param( 'question_id' ),
+		] );
+		$result = \AQ\CastQA::vote( $sub );
+		return is_wp_error( $result ) ? $result : new \WP_REST_Response( $result, 200 );
 	}
 
 	private static function live_room_url(): string {
@@ -229,4 +402,3 @@ class AQ_Cast_REST {
 		return new \WP_REST_Response( [ 'ok' => true, 'application' => $record ], 200 );
 	}
 }
-

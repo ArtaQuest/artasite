@@ -353,6 +353,70 @@ if [ -f tools/test_cast_ship_gate.py ]; then
   if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "ship-gate test failed"; mark; fi
 else fail "test_cast_ship_gate.py missing"; mark; fi
+if [ -f tools/artacast-e2e/test_run_e2e_harness.py ]; then
+  out=$(python3 tools/artacast-e2e/test_run_e2e_harness.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "e2e harness test failed"; mark; fi
+else fail "test_run_e2e_harness.py missing"; mark; fi
+if [ -f tools/artacast-e2e/test_summarize_10_checks.py ]; then
+  out=$(python3 tools/artacast-e2e/test_summarize_10_checks.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "10-check summary test failed"; mark; fi
+else fail "test_summarize_10_checks.py missing"; mark; fi
+if [ -f tools/artacast-live-show/test_live_show_15min_sim.py ]; then
+  out=$(python3 -m unittest tools/artacast-live-show/test_live_show_15min_sim.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "artacast live-show 15min simulation tests ok"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "live-show 15min simulation test failed"; mark; fi
+else fail "test_live_show_15min_sim.py missing"; mark; fi
+if [ -f tools/artacast-relay-deploy/test_validate_deploy_env.py ]; then
+  out=$(python3 -m unittest tools/artacast-relay-deploy/test_validate_deploy_env.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "relay deploy dry-run validator tests ok"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "relay deploy dry-run validator test failed"; mark; fi
+else fail "test_validate_deploy_env.py missing"; mark; fi
+if [ -f tools/artacast-relay-deploy/test_pre_run_check.py ]; then
+  out=$(python3 -m unittest tools/artacast-relay-deploy/test_pre_run_check.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "relay pre-run readiness check tests ok"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "relay pre-run readiness check test failed"; mark; fi
+else fail "test_pre_run_check.py missing"; mark; fi
+
+# The 5-key pool, the audience sidecar, and the offline rehearsal harness (including
+# the recording check that fails when audio goes silent and stays silent until the
+# end). pytest and aiohttp are the harness's only extra dependencies. A laptop that
+# already has them is used as-is; otherwise they go in a throwaway venv so CI and a
+# checkout without them run the same suite, and the system Python stays untouched.
+step "Artacast key pool, audience sidecar, rehearsal, and media checks"
+PY=python3
+if ! "$PY" -c "import pytest, aiohttp" >/dev/null 2>&1; then
+  VENV="${TMPDIR:-/tmp}/aq-artacast-test-venv"
+  if [ -x "$VENV/bin/python" ] && "$VENV/bin/python" -c "import pytest, aiohttp" >/dev/null 2>&1; then
+    PY="$VENV/bin/python"
+  elif "$PY" -m venv "$VENV" >/dev/null 2>&1 \
+    && "$VENV/bin/pip" install --quiet --disable-pip-version-check pytest aiohttp >/dev/null 2>&1 \
+    && "$VENV/bin/python" -c "import pytest, aiohttp" >/dev/null 2>&1; then
+    PY="$VENV/bin/python"
+  elif "$PY" -m pip install --quiet --disable-pip-version-check --break-system-packages pytest aiohttp >/dev/null 2>&1 \
+    && python3 -c "import pytest, aiohttp" >/dev/null 2>&1; then
+    PY=python3
+  else
+    fail "could not install pytest and aiohttp for the artacast rehearsal tests"
+    mark
+    PY=""
+  fi
+fi
+if [ -n "$PY" ]; then
+  out=$("$PY" -m pytest -q --tb=short --rootdir=. \
+    relay/test_keypool.py \
+    tools/rehearsal/test_rehearsal.py \
+    tools/rehearsal/test_media_checks.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "rehearsal: $(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | tail -50 | sed 's/^/    /'; fail "artacast rehearsal pytest failed"; mark; fi
+  out=$("$PY" tools/artacast-live-show/test_live_cues.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "live cues: $(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | tail -40 | sed 's/^/    /'; fail "test_live_cues.py failed"; mark; fi
+  out=$("$PY" tools/artacast-live-show/test_audience_agents.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "audience agents: $(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | tail -40 | sed 's/^/    /'; fail "test_audience_agents.py failed"; mark; fi
+fi
 
 # Secret names were simplified (Vault::ALIASES): old names must keep resolving, the vault migration
 # must move ciphertext without touching a value, and the audit log must never see one.
