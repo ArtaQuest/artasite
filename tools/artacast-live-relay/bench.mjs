@@ -16,6 +16,7 @@
 // run it on the relay's VM after changing encode.mjs or the VM size — see docs/ARTACAST.md.
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
+import http from "node:http";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -47,6 +48,16 @@ const childFfmpeg = (ppid) => {
 };
 
 const [PORT, RTMP] = [await freePort(), await freePort()];
+const wp = http.createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify({ ok: true, request_id: 1, broadcast_id: "bench", stream_id: "bench", rtmps_url: `rtmp://127.0.0.1:${RTMP}/live2/bench` }));
+  });
+});
+await new Promise((r) => wp.listen(0, "127.0.0.1", r));
+const WP_API_BASE = `http://127.0.0.1:${wp.address().port}/wp-json/aq/v1`;
 const frames = Number(execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", ...(secs ? ["-read_intervals", `%+${secs}`] : []), src], { encoding: "utf8" }).trim().split("\n")[0]) || 0;
 
 // the stand-in for YouTube: one line per frame (showinfo), stamped on arrival
@@ -60,7 +71,7 @@ sink.stderr.on("data", (d) => {
     if (m) arrivals.push([now, Number(m[1])]); else if (sinkHead.length < 8000) sinkHead += l + "\n";
   }
 });
-const relay = spawn(process.execPath, [path.join(here, "server.mjs")], { env: { ...process.env, PORT: String(PORT), CAST_LIVE_RELAY_SECRET: SECRET, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"] });
+const relay = spawn(process.execPath, [path.join(here, "server.mjs")], { env: { ...process.env, PORT: String(PORT), CAST_LIVE_RELAY_SECRET: SECRET, WP_API_BASE, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"] });
 let relayLog = ""; relay.stdout.on("data", (d) => { relayLog += d; }); relay.stderr.on("data", (d) => { relayLog += d; });
 for (let i = 0; i < 50 && !/live relay on/.test(relayLog); i++) await sleep(100);
 
@@ -69,7 +80,7 @@ const pace = spawn(FF, ["-hide_banner", "-loglevel", "error", "-re", "-i", src, 
   "-f", "matroska", "-live", "1", "-cluster_time_limit", "500", "-flush_packets", "1", "pipe:1"], { stdio: ["ignore", "pipe", "inherit"] });
 const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ingest`);
 await new Promise((r) => ws.on("open", r));
-ws.send(JSON.stringify({ t: "hello", ticket: sealTicket({ u: `rtmp://127.0.0.1:${RTMP}/live2/bench`, r: 1, e: Math.floor(Date.now() / 1000) + 3600 }, SECRET), mime: "video/webm;codecs=h264,opus" }));
+ws.send(JSON.stringify({ t: "hello", ticket: sealTicket({ r: 1, e: Math.floor(Date.now() / 1000) + 3600 }, SECRET), mime: "video/webm;codecs=h264,opus" }));
 await new Promise((r) => ws.on("message", (d) => { if (JSON.parse(String(d)).t === "ready") r(); }));
 let t0 = 0; let pending = [];
 pace.stdout.on("data", (d) => { if (!t0) t0 = performance.now(); pending.push(d); });

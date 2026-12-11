@@ -3,11 +3,11 @@
 Deterministic offline/mock test suite for tools/artacast-e2e/run_e2e_automated.sh.
 
 Verifies without hitting live YouTube or Gemini:
-  1. Numeric question_id (1) on OPTIONS /cast/rooms/{room}/questions/1/vote preflight
+  1. Preflight GETs /artacast/page, /artacast/live/room and /artacast/live/feed
   2. Distinct fail-fast exit codes:
-       - 2: missing required env var (YOUTUBE_STREAM_ID)
-       - 3: CastLive route preflight 404 failure
-       - 4: broadcast provisioning failure
+       - 2: missing WordPress/relay auth, or a manual YOUTUBE_STREAM_ID / YOUTUBE_STREAM_KEY
+       - 3: ArtaCast route preflight 404 failure
+       - 4: broadcast provisioning failure (including JSON without a relay ticket)
        - 5: post-run check failure (e2e_harness.py or media_checks.py)
   3. Trap cleanup of spawned background subprocesses on SIGTERM
   4. Artifact preservation (telemetry JSONL, keypool_status.json, relay/ffmpeg logs,
@@ -33,24 +33,24 @@ RUNNER = REPO_ROOT / "tools" / "artacast-e2e" / "run_e2e_automated.sh"
 
 
 class _MockCastServer:
-    def __init__(self, *, fail_vote_404: bool = False) -> None:
+    def __init__(self, *, fail_feed_404: bool = False) -> None:
         self.requests: List[Tuple[str, str, str]] = []
-        self.fail_vote_404 = fail_vote_404
+        self.fail_feed_404 = fail_feed_404
         parent = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def _handle(self, method: str) -> None:
                 auth = self.headers.get("Authorization", "")
                 parent.requests.append((method, self.path, auth))
-                if parent.fail_vote_404 and "/questions/" in self.path and self.path.endswith("/vote"):
+                if parent.fail_feed_404 and self.path.split("?", 1)[0].endswith("/artacast/live/feed"):
                     self.send_response(404)
                     self.end_headers()
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                if self.path.endswith("/questions?sort=votes_desc"):
-                    self.wfile.write(b"[]")
+                if "/artacast/live/feed" in self.path:
+                    self.wfile.write(b'{"ok":true,"chat":[],"questions":[]}')
                 else:
                     self.wfile.write(b'{"ok":true}')
 
@@ -106,7 +106,11 @@ def _base_env(tmp: Path, port: int, *, token: str = "aq-secret-token-sentinel") 
             "YT_ENV_FILE": str(tmp / "nonexistent-yt.env"),
             "RUNTIME_ENV_FILE": str(tmp / "nonexistent-rt.env"),
             "E2E_SKIP_SYSTEMCTL": "1",
-            "YOUTUBE_STREAM_ID": "mock-stream-id-123",
+            "AQ_GUEST_COOKIE": "guest-cookie",
+            "AQ_GUEST_NONCE": "guest-nonce",
+            "AQ_HOST_COOKIE": "host-cookie",
+            "AQ_HOST_NONCE": "host-nonce",
+            "CAST_LIVE_RELAY_SECRET": "r" * 40,
             "ARTAQUEST_BASE": f"http://127.0.0.1:{port}",
             "ARTAQUEST_API_TOKEN": token,
             "E2E_REPORT_DIR": str(report_dir),
@@ -115,6 +119,8 @@ def _base_env(tmp: Path, port: int, *, token: str = "aq-secret-token-sentinel") 
             "ARTACAST_KEYPOOL_STATUS": str(keypool_status),
         }
     )
+    env.pop("YOUTUBE_STREAM_ID", None)
+    env.pop("YOUTUBE_STREAM_KEY", None)
     return env
 
 
@@ -124,7 +130,7 @@ def test_preflight_numeric_vote_and_happy_path() -> None:
         env = _base_env(tmp, srv.port)
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"broadcast_id":"vid123","live_chat_id":"chat123"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket"}))\n',
         )
         harness = _write_script(
             tmp / "harness.py",
@@ -152,17 +158,17 @@ def test_preflight_numeric_vote_and_happy_path() -> None:
         res = subprocess.run(["bash", str(RUNNER), "--max-attempts", "1"], env=env, capture_output=True, text=True)
         assert res.returncode == 0, f"expected rc=0, got {res.returncode}: {res.stderr}"
 
-        preflight = srv.requests[:4]
-        assert len(preflight) == 4, f"expected 4 preflight requests, got {preflight}"
-        assert preflight[0][0] == "GET" and preflight[0][1].startswith("/cast/rooms/")
-        assert preflight[1][0] == "GET" and preflight[1][1].endswith("/questions?sort=votes_desc")
-        assert preflight[2][0] == "OPTIONS" and preflight[2][1].endswith("/chat")
-        assert preflight[3][0] == "OPTIONS" and preflight[3][1].endswith("/questions/1/vote"), preflight[3]
-        assert "preflight-check" not in preflight[3][1]
+        preflight = srv.requests[:3]
+        assert len(preflight) == 3, f"expected 3 preflight requests, got {preflight}"
+        assert preflight[0][0] == "GET" and preflight[0][1] == "/artacast/page", preflight[0]
+        assert preflight[1][0] == "GET" and preflight[1][1].startswith("/artacast/live/room?key="), preflight[1]
+        assert preflight[2][0] == "GET" and "/artacast/live/feed?key=" in preflight[2][1], preflight[2]
         assert preflight[0][2] == "Bearer aq-secret-token-sentinel"
+        assert any("/artacast/live/feed?key=" in path for _method, path, _auth in srv.requests[3:]), srv.requests
 
-        # Secret hygiene: token must never appear in stdout/stderr
+        # Secret hygiene: token and relay secret must never appear in stdout/stderr
         assert "aq-secret-token-sentinel" not in (res.stdout + res.stderr)
+        assert "r" * 40 not in (res.stdout + res.stderr)
 
         run_dirs = list((tmp / "reports").glob("run-*"))
         assert len(run_dirs) == 1
@@ -183,16 +189,31 @@ def test_preflight_numeric_vote_and_happy_path() -> None:
 
 
 def test_distinct_failure_exit_codes() -> None:
-    # Exit 2: missing YOUTUBE_STREAM_ID
+    # Exit 2: missing relay secret, and a manual stream id or key is refused
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
         tmp = Path(td)
         env = _base_env(tmp, srv.port)
-        env.pop("YOUTUBE_STREAM_ID", None)
+        env.pop("CAST_LIVE_RELAY_SECRET", None)
         res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
-        assert res.returncode == 2, f"expected exit 2 for missing env, got {res.returncode}"
+        assert res.returncode == 2, f"expected exit 2 for missing env, got {res.returncode}: {res.stderr}"
 
-    # Exit 3: CastLive route preflight 404
-    with tempfile.TemporaryDirectory() as td, _MockCastServer(fail_vote_404=True) as srv:
+    with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+        tmp = Path(td)
+        env = _base_env(tmp, srv.port)
+        env["YOUTUBE_STREAM_ID"] = "mock-stream-id-123"
+        res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
+        assert res.returncode == 2, f"expected exit 2 when YOUTUBE_STREAM_ID is set, got {res.returncode}: {res.stderr}"
+
+    with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+        tmp = Path(td)
+        env = _base_env(tmp, srv.port)
+        env["YOUTUBE_STREAM_KEY"] = "manual-key"
+        res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
+        assert res.returncode == 2, f"expected exit 2 when YOUTUBE_STREAM_KEY is set, got {res.returncode}: {res.stderr}"
+        assert "manual-key" not in (res.stdout + res.stderr)
+
+    # Exit 3: ArtaCast live feed preflight 404
+    with tempfile.TemporaryDirectory() as td, _MockCastServer(fail_feed_404=True) as srv:
         tmp = Path(td)
         env = _base_env(tmp, srv.port)
         res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
@@ -207,13 +228,25 @@ def test_distinct_failure_exit_codes() -> None:
         res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
         assert res.returncode == 4, f"expected exit 4 for provision fail, got {res.returncode}"
 
+    # Exit 4: old broadcast JSON has no sealed relay ticket
+    with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+        tmp = Path(td)
+        env = _base_env(tmp, srv.port)
+        prov = _write_script(
+            tmp / "prov_old.py",
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"broadcast_id":"vid123","live_chat_id":"chat123"}))\n',
+        )
+        env["E2E_PROVISION_SCRIPT"] = str(prov)
+        res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
+        assert res.returncode == 4, f"expected exit 4 for JSON without a relay ticket, got {res.returncode}: {res.stderr}"
+
     # Exit 5: post-run media_checks.py failure (e.g. Check 9 tail-silence fail)
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
         tmp = Path(td)
         env = _base_env(tmp, srv.port)
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"broadcast_id":"vid123","live_chat_id":"chat123"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket"}))\n',
         )
         harness = _write_script(
             tmp / "harness.py",
@@ -242,7 +275,7 @@ def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
 
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"broadcast_id":"vid999","live_chat_id":"chat999"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":99,"broadcast_id":"vid999","relay_ticket":"sealed-999"}))\n',
         )
         harness = _write_script(
             tmp / "slow_harness.py",
@@ -363,7 +396,7 @@ def test_e2e_runner_with_real_summarize_10_checks() -> None:
 
             prov = _write_script(
                 tmp / "prov.py",
-                '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"broadcast_id":"vidReal123","live_chat_id":"chatReal123"}))\n',
+                '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":7,"broadcast_id":"vidReal123","relay_ticket":"sealed-real"}))\n',
             )
             harness = _write_script(
                 tmp / "harness.py",

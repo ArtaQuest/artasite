@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
 """
-Mint and bind a fresh UNLISTED YouTube Live broadcast unattended (v3, PR #142).
-- Requires YOUTUBE_STREAM_ID (fails fast; never silently creates an unbound stream).
-- Reads OAuth2 refresh credentials strictly from env vars; never puts secrets in URLs or logs.
-- Outputs JSON: {"broadcast_id": "...", "live_chat_id": "..."}
+Book an ArtaCast episode via WordPress API (aq/v1) and verify WordPress provisions
+an UNLISTED YouTube broadcast by default, issues a sealed relay ticket, and serves
+an rtmps:// ingest URL to the relay via Bearer CAST_LIVE_RELAY_SECRET.
+
+The host must confirm before a slot can be booked (Cast::schedule). The save body
+matches Cast::save (guest fields + bio) and a portrait is uploaded so the
+application is complete. Privacy is omitted on artacast/schedule so the channel
+default is what gets asserted.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+import struct
 import sys
+import time
+import zlib
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 def env(name: str) -> str:
@@ -32,53 +40,130 @@ def http_json(method: str, url: str, headers: dict[str, str], body: bytes | None
         raise RuntimeError(f"HTTP {e.code} on {urllib.parse.urlsplit(url).path}") from None
 
 
-def get_access_token() -> str:
-    data = urllib.parse.urlencode({
-        "client_id": env("YOUTUBE_LIVE_CLIENT_ID"),
-        "client_secret": env("YOUTUBE_LIVE_CLIENT_SECRET"),
-        "refresh_token": env("YOUTUBE_LIVE_REFRESH_TOKEN"),
-        "grant_type": "refresh_token",
-    }).encode("utf-8")
-    resp = http_json(
-        "POST",
-        "https://oauth2.googleapis.com/token",
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        body=data,
-    )
-    return str(resp["access_token"])
+def wp_req(
+    base: str,
+    method: str,
+    path: str,
+    *,
+    cookie: str = "",
+    nonce: str = "",
+    bearer: str = "",
+    payload: dict | None = None,
+) -> dict:
+    headers = {"Accept": "application/json"}
+    if cookie:
+        headers["Cookie"] = cookie
+    if nonce:
+        headers["X-WP-Nonce"] = nonce
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json; charset=UTF-8"
+        body = json.dumps(payload).encode("utf-8")
+    return http_json(method, f"{base.rstrip('/')}/{path.lstrip('/')}", headers=headers, body=body)
+
+
+def portrait_data_url() -> str:
+    """A 64×64 PNG. Cast::photo refuses anything smaller, and a face is required to book."""
+    w = h = 64
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + (b"\xff\x80\x40" * w) for _ in range(h))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
 def main() -> int:
-    stream_id = env("YOUTUBE_STREAM_ID")
-    token = get_access_token()
-    hdrs = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"}
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    title = os.environ.get("E2E_BROADCAST_TITLE", f"ArtaCast Live Test {now_iso}")[:100]
+    if os.environ.get("YOUTUBE_STREAM_ID", "").strip() or os.environ.get("YOUTUBE_STREAM_KEY", "").strip():
+        raise RuntimeError("YOUTUBE_STREAM_ID and YOUTUBE_STREAM_KEY must not be set")
 
-    broadcast = http_json(
-        "POST",
-        "https://www.googleapis.com/youtube/v3/liveBroadcasts?part=snippet,status,contentDetails",
-        headers=hdrs,
-        body=json.dumps({
-            "snippet": {
-                "title": title,
-                "description": "Automated ArtaCast 15-minute unlisted interview.",
-                "scheduledStartTime": now_iso,
+    wp_base = os.environ.get("ARTAQUEST_BASE", "https://artaquest.com/wp-json/aq/v1").rstrip("/")
+    guest_cookie = env("AQ_GUEST_COOKIE")
+    guest_nonce = env("AQ_GUEST_NONCE")
+    host_cookie = env("AQ_HOST_COOKIE")
+    host_nonce = env("AQ_HOST_NONCE")
+    relay_secret = env("CAST_LIVE_RELAY_SECRET")
+
+    # 1. Guest saves ArtaCast application (Cast::save field names).
+    saved = wp_req(
+        wp_base, "POST", "artacast/save",
+        cookie=guest_cookie, nonce=guest_nonce,
+        payload={
+            "a": {"name": "E2E Honor Guest"},
+            "guest": {
+                "university": "Bilkent University",
+                "department": "Computer Engineering",
+                "honor": "high_honor",
+                "topic": "Automated YouTube E2E Verification",
             },
-            "status": {"privacyStatus": "unlisted", "selfDeclaredMadeForKids": False},
-            "contentDetails": {"enableAutoStart": True, "enableAutoStop": True},
-        }).encode("utf-8"),
+            "bio": "Automated end-to-end test episode.",
+        },
     )
-    bid = str(broadcast["id"])
-    chat_id = str(broadcast["snippet"]["liveChatId"])
+    request = saved.get("request") if isinstance(saved.get("request"), dict) else {}
+    request_id = int(saved.get("id") or request.get("id") or 0)
+    if request_id <= 0:
+        raise RuntimeError("artacast/save did not return a request id")
 
-    http_json(
-        "POST",
-        f"https://www.googleapis.com/youtube/v3/liveBroadcasts/bind?part=id,contentDetails&id={urllib.parse.quote(bid)}&streamId={urllib.parse.quote(stream_id)}",
-        headers=hdrs,
-        body=b"",
+    # A portrait is required before a time can be booked.
+    wp_req(
+        wp_base, "POST", "artacast/photo",
+        cookie=guest_cookie, nonce=guest_nonce,
+        payload={"side": "a", "image": portrait_data_url()},
     )
-    print(json.dumps({"broadcast_id": bid, "live_chat_id": chat_id}))
+
+    # 2. Host confirms the episode. A slot cannot be taken before this.
+    wp_req(
+        wp_base, "POST", "artacast/confirm",
+        cookie=host_cookie, nonce=host_nonce,
+        payload={"id": request_id, "ok": 1},
+    )
+
+    # 3. Guest schedules the slot. Privacy is omitted so WordPress must default to unlisted.
+    start_ts = int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp())
+    wp_req(
+        wp_base, "POST", "artacast/schedule",
+        cookie=guest_cookie, nonce=guest_nonce,
+        payload={"id": request_id, "start": start_ts},
+    )
+
+    # 4. Poll live/state until ready and assert default unlisted privacy
+    live: dict = {}
+    for _ in range(15):
+        state = wp_req(wp_base, "GET", f"artacast/live/state?id={request_id}", cookie=host_cookie, nonce=host_nonce)
+        live = state.get("live", {})
+        if live.get("state") == "ready" and live.get("video_id"):
+            break
+        time.sleep(2)
+    if live.get("state") != "ready" or not live.get("video_id"):
+        raise RuntimeError(f"Broadcast not ready: {live.get('state')}")
+    if live.get("privacy") != "unlisted":
+        raise RuntimeError(f"Expected default privacy 'unlisted', got {live.get('privacy')!r}")
+
+    # 5. Host calls live/start to mint sealed relay ticket ({r, e})
+    started = wp_req(
+        wp_base, "POST", "artacast/live/start",
+        cookie=host_cookie, nonce=host_nonce,
+        payload={"id": request_id},
+    )
+    relay_info = started.get("relay") or {}
+    relay_ticket = str(relay_info.get("ticket") or "")
+    if not relay_ticket:
+        raise RuntimeError("artacast/live/start did not return a sealed relay ticket")
+
+    # 6. Verify relay ingest endpoint returns strict rtmps:// URL (never print the URL/key)
+    ingest = wp_req(wp_base, "POST", "artacast/live/ingest", bearer=relay_secret, payload={"id": request_id})
+    if not ingest.get("ok") or not str(ingest.get("rtmps_url", "")).startswith("rtmps://"):
+        raise RuntimeError("artacast/live/ingest did not return an rtmps:// URL")
+
+    print(json.dumps({
+        "request_id": request_id,
+        "broadcast_id": str(live["video_id"]),
+        "stream_id": str(ingest.get("stream_id", "")),
+        "privacy": str(live["privacy"]),
+        "relay_ticket": relay_ticket,
+    }))
     return 0
 
 

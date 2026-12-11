@@ -27,14 +27,14 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * process. The call is end-to-end encrypted, so no server sees the guests' video unless a
  * participant's browser hands it over — the host's browser already composites the call for the
  * recorder, so it composites it for the stream too and sends ONE finished picture. The relay sees
- * exactly what YouTube is about to publish, nothing more. Without a relay configured, an operator
- * can stream the same broadcast from OBS: the panel shows the ingestion address to operators only.
+ * exactly what YouTube is about to publish, nothing more.
  *
  * SECRETS. The channel is authorised by OAuth2 (scope youtube) through the admin page
  * wp-admin → AQ Security → ArtaCast Live → Connect YouTube. The refresh token goes into the Vault
  * (YOUTUBE_LIVE_REFRESH_TOKEN) and never the database, which is public; access tokens are minted
- * per request and held only in memory. The stream key never reaches a browser: the relay gets it
- * inside a ticket sealed with CAST_LIVE_RELAY_SECRET (AES-256-GCM) that only the relay can open.
+ * per request and held only in memory. The stream key never reaches a browser: the browser sends
+ * a ticket sealed with CAST_LIVE_RELAY_SECRET (AES-256-GCM) naming only the request id and expiry,
+ * and the relay fetches the RTMPS ingest URL server-to-server from WordPress using its relay secret.
  */
 final class CastLive {
 
@@ -82,8 +82,8 @@ final class CastLive {
 	public static function redirect_uri() { return admin_url( 'admin-post.php?action=aq_cast_yt_oauth' ); }
 
 	public static function privacy() {
-		$p = (string) get_option( self::PRIVACY_OPTION, 'public' );
-		return in_array( $p, self::PRIVACIES, true ) ? $p : 'public';
+		$p = (string) get_option( self::PRIVACY_OPTION, 'unlisted' );
+		return in_array( $p, self::PRIVACIES, true ) ? $p : 'unlisted';
 	}
 
 	/** Effective privacy for one request row (per-episode override if set, else the channel default). */
@@ -247,7 +247,7 @@ final class CastLive {
 
 	/** liveBroadcasts.insert body. Monitor stream off, so the broadcast can go ready → live directly
 	 *  when the host presses Go live; auto-start/stop off, so the HOST decides both moments. */
-	public static function broadcast_body( $r, $start_ts, $privacy = 'public' ) {
+	public static function broadcast_body( $r, $start_ts, $privacy = 'unlisted' ) {
 		return [
 			'snippet' => [
 				'title'              => self::title_for( $r ),
@@ -255,7 +255,7 @@ final class CastLive {
 				'scheduledStartTime' => self::iso( $start_ts ),
 			],
 			'status' => [
-				'privacyStatus'           => in_array( $privacy, self::PRIVACIES, true ) ? $privacy : 'public',
+				'privacyStatus'           => in_array( $privacy, self::PRIVACIES, true ) ? $privacy : 'unlisted',
 				'selfDeclaredMadeForKids' => false,
 			],
 			'contentDetails' => [
@@ -368,6 +368,23 @@ final class CastLive {
 		self::create( $r );
 	}
 
+	/** Set YouTube's altered/synthetic media (AI) disclosure on a broadcast or uploaded video. */
+	public static function apply_ai_disclosure( $video_id, $privacy = 'unlisted' ) {
+		$vid = trim( (string) $video_id );
+		if ( '' === $vid ) { return [ false, 'no video id' ]; }
+		$priv = in_array( $privacy, self::PRIVACIES, true ) ? $privacy : 'unlisted';
+		[ $code, $j ] = self::api( 'PUT', 'videos', [ 'part' => 'status' ], [
+			'id'     => $vid,
+			'status' => [
+				'privacyStatus'           => $priv,
+				'selfDeclaredMadeForKids' => false,
+				'containsSyntheticMedia'  => true,
+			],
+		] );
+		if ( $code >= 200 && $code < 300 ) { return [ true, '' ]; }
+		return [ false, self::api_error( $code, $j ) ];
+	}
+
 	/**
 	 * Create (or finish creating) the broadcast + stream + binding. Idempotent across partial
 	 * failures: a row that already has a broadcast only gets the stream, a row with both only the bind.
@@ -379,14 +396,20 @@ final class CastLive {
 		$tries = (int) ( $r['yt_tries'] ?? 0 ) + 1;
 		$bid = (string) ( $r['yt_broadcast'] ?? '' );
 		$sid = (string) ( $r['yt_stream'] ?? '' );
+		$priv = self::row_privacy( $r );
 		if ( '' === $bid ) {
-			[ $code, $j ] = self::api( 'POST', 'liveBroadcasts', [ 'part' => 'snippet,status,contentDetails' ], self::broadcast_body( $r, $start, self::row_privacy( $r ) ) );
+			[ $code, $j ] = self::api( 'POST', 'liveBroadcasts', [ 'part' => 'snippet,status,contentDetails' ], self::broadcast_body( $r, $start, $priv ) );
 			if ( $code < 200 || $code >= 300 || empty( $j['id'] ) ) {
 				self::mark( $r, 'failed', 'Could not create the YouTube broadcast: ' . self::api_error( $code, $j ), [ 'yt_tries' => min( 255, $tries ) ] );
 				return false;
 			}
 			$bid = (string) $j['id'];
 			Data::update( 'aq_cast_requests', [ 'yt_broadcast' => $bid, 'yt_start' => $start ], [ 'id' => (int) $r['id'] ] );
+		}
+		[ $ai_ok, $ai_err ] = self::apply_ai_disclosure( $bid, $priv );
+		if ( ! $ai_ok ) {
+			self::mark( $r, 'failed', 'Could not set YouTube AI disclosure: ' . $ai_err, [ 'yt_tries' => min( 255, $tries ) ] );
+			return false;
 		}
 		if ( '' === $sid ) {
 			[ $code, $j ] = self::api( 'POST', 'liveStreams', [ 'part' => 'snippet,cdn,contentDetails' ], self::stream_body( $r ) );
@@ -521,8 +544,11 @@ final class CastLive {
 			'id'     => $bid,
 			'status' => [ 'privacyStatus' => $privacy, 'selfDeclaredMadeForKids' => false ],
 		] );
-		if ( $code >= 200 && $code < 300 ) { return [ true, '' ]; }
-		return [ false, self::api_error( $code, $j ) ];
+		if ( $code < 200 || $code >= 300 ) {
+			return [ false, self::api_error( $code, $j ) ];
+		}
+		[ $ai_ok, $ai_err ] = self::apply_ai_disclosure( $bid, $privacy );
+		return $ai_ok ? [ true, '' ] : [ false, $ai_err ];
 	}
 
 	/** Upload raw PNG/JPEG bytes directly to YouTube thumbnails/set for a given video id. */
@@ -666,6 +692,7 @@ final class CastLive {
 			'status' => [
 				'privacyStatus'           => $priv,
 				'selfDeclaredMadeForKids' => false,
+				'containsSyntheticMedia'  => true,
 			],
 		];
 	}
@@ -981,9 +1008,79 @@ final class CastLive {
 	}
 
 	/**
+	 * Resolve the strict RTMPS ingest URL for a request's bound YouTube liveStream.
+	 * Fails closed if rtmpsIngestionAddress is missing or not rtmps://.
+	 * Returns [ ok, rtmps_url_or_error ].
+	 */
+	public static function stream_rtmps_url( $r ) {
+		$sid = (string) ( $r['yt_stream'] ?? '' );
+		if ( '' === $sid ) { return [ false, 'no bound YouTube stream' ]; }
+		[ $code, $j ] = self::api( 'GET', 'liveStreams', [ 'part' => 'cdn', 'id' => $sid ] );
+		$ing = $j['items'][0]['cdn']['ingestionInfo'] ?? null;
+		if ( $code < 200 || $code >= 300 || ! is_array( $ing ) || empty( $ing['streamName'] ) ) {
+			return [ false, 'YouTube did not hand over the stream address: ' . self::api_error( $code, $j ) ];
+		}
+		$base = trim( (string) ( $ing['rtmpsIngestionAddress'] ?? '' ) );
+		if ( '' === $base || ! str_starts_with( strtolower( $base ), 'rtmps://' ) ) {
+			return [ false, 'YouTube did not return an RTMPS ingestion address' ];
+		}
+		return [ true, rtrim( $base, '/' ) . '/' . (string) $ing['streamName'] ];
+	}
+
+	/** Permission callback for POST artacast/live/ingest: constant-time Bearer CAST_LIVE_RELAY_SECRET check. */
+	public static function relay_auth( $req = null ) {
+		if ( ! self::relay_ready() ) { return false; }
+		$auth = $req && method_exists( $req, 'get_header' )
+			? (string) $req->get_header( 'authorization' )
+			: (string) ( $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '' );
+		$tok = preg_match( '/^Bearer\s+(.+)$/i', trim( $auth ), $m ) ? trim( $m[1] ) : '';
+		$secret = self::relay_secret();
+		return '' !== $tok && strlen( $tok ) === strlen( $secret ) && hash_equals( $secret, $tok );
+	}
+
+	/**
+	 * POST artacast/live/ingest {id|meet} — server-to-server endpoint for the relay VM.
+	 * Authenticated in Rest::can() via relay_auth(). Enforces active live state, live window,
+	 * strict RTMPS, and non-cacheable response headers.
+	 */
+	public static function relay_ingest( $req ) {
+		if ( Rest::throttle( 'aq_cast_live_ingest', 60, 300 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
+		$rid = Rest::pint( $req, 'id', 0 );
+		$mid = Rest::pint( $req, 'meet', 0 );
+		$r   = $rid > 0 ? Cast::row( $rid ) : null;
+		if ( ! $r && $mid > 0 ) {
+			$r = Data::one( 'SELECT * FROM ' . Data::t( 'aq_cast_requests' ) . " WHERE meet_id = %d AND status <> 'cancelled' ORDER BY id DESC LIMIT 1", [ $mid ] );
+		}
+		if ( ! $r || 'cancelled' === (string) $r['status'] ) { return Rest::err( 'not_found', 'No such episode.', 404 ); }
+		if ( ! in_array( (string) ( $r['yt_state'] ?? '' ), [ 'ready', 'starting', 'live' ], true ) ) {
+			return Rest::err( 'invalid_state', 'Broadcast is not in a streamable state.', 409 );
+		}
+		$m = self::meet_of( $r );
+		if ( ! $m || 'cancelled' === (string) $m['status'] ) { return Rest::err( 'no_meeting', 'This episode has no booked meeting.', 409 ); }
+		$now = Data::now();
+		if ( $now < (int) $m['start_ts'] - self::EARLY_S || $now > (int) $m['end_ts'] + self::LATE_S ) {
+			return Rest::err( 'outside_window', 'Episode is outside its live window.', 409 );
+		}
+		if ( ! self::connected() ) { return Rest::err( 'not_connected', 'YouTube is not connected.', 409 ); }
+		if ( '' === (string) ( $r['yt_stream'] ?? '' ) ) { return Rest::err( 'not_ready', 'YouTube stream is not provisioned yet.', 409 ); }
+		[ $ok, $target ] = self::stream_rtmps_url( $r );
+		if ( ! $ok ) { return Rest::err( 'youtube', $target, 502 ); }
+		$res = new \WP_REST_Response( [
+			'ok'           => true,
+			'request_id'   => (int) $r['id'],
+			'broadcast_id' => (string) ( $r['yt_broadcast'] ?? '' ),
+			'stream_id'    => (string) ( $r['yt_stream'] ?? '' ),
+			'rtmps_url'    => $target,
+		], 200 );
+		$res->header( 'Cache-Control', 'no-store, private' );
+		$res->header( 'Pragma', 'no-cache' );
+		return $res;
+	}
+
+	/**
 	 * POST artacast/live/start {id|meet} — the host's Go live. Makes sure the broadcast exists (a
 	 * failed creation is retried right here, so the host never has to wait for the tick), then
-	 * hands the host's browser a sealed relay ticket. Operators without a relay get the OBS address.
+	 * hands the host's browser a sealed relay ticket ({r, e} — no stream key).
 	 */
 	public static function start( $req ) {
 		if ( Rest::throttle( 'aq_cast_live_start', 20, 3600 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
@@ -996,6 +1093,7 @@ final class CastLive {
 		if ( $now < (int) $m['start_ts'] - self::EARLY_S ) { return Rest::err( 'too_early', 'Go live opens 30 minutes before the booked time.', 409 ); }
 		if ( $now > (int) $m['end_ts'] + self::LATE_S ) { return Rest::err( 'too_late', 'This episode’s live window has closed.', 409 ); }
 		if ( ! self::connected() ) { return Rest::err( 'not_connected', 'YouTube is not connected — an operator connects the channel at wp-admin → AQ Security → ArtaCast Live.', 409 ); }
+		if ( ! self::relay_ready() ) { return Rest::err( 'relay_not_configured', 'Live relay is not configured.', 409, self::host_state( $r ) ); }
 		if ( 'complete' === (string) $r['yt_state'] ) { return Rest::err( 'complete', 'This broadcast has ended on YouTube.', 409 ); }
 		$priv = sanitize_key( (string) Rest::p( $req, 'privacy', '' ) );
 		if ( in_array( $priv, self::PRIVACIES, true ) && $priv !== self::row_privacy( $r ) ) {
@@ -1014,24 +1112,15 @@ final class CastLive {
 			[ $tok_ok ] = self::upload_thumbnail( $r, $thumb );
 			$extra['thumb_uploaded'] = $tok_ok;
 		}
-		[ $code, $j ] = self::api( 'GET', 'liveStreams', [ 'part' => 'cdn', 'id' => (string) $r['yt_stream'] ] );
-		$ing = $j['items'][0]['cdn']['ingestionInfo'] ?? null;
-		if ( $code < 200 || $code >= 300 || ! is_array( $ing ) || empty( $ing['streamName'] ) ) {
-			return Rest::err( 'youtube', 'YouTube did not hand over the stream address: ' . self::api_error( $code, $j ), 502, self::host_state( $r ) );
+		if ( '' === (string) ( $r['yt_stream'] ?? '' ) ) {
+			return Rest::err( 'not_ready', 'YouTube stream is not provisioned yet.', 409, self::host_state( $r ) );
 		}
-		$base   = (string) ( $ing['rtmpsIngestionAddress'] ?? $ing['ingestionAddress'] ?? '' );
-		$target = rtrim( $base, '/' ) . '/' . (string) $ing['streamName'];
 		if ( 'live' !== (string) $r['yt_state'] ) { self::mark( $r, 'starting', 'Waiting for the picture to reach YouTube…' ); }
 		$r = Cast::row( (int) $r['id'] );
-		if ( self::relay_ready() ) {
-			$extra['relay'] = [
-				'url'    => self::relay_url(),
-				'ticket' => self::seal( [ 'u' => $target, 'r' => (int) $r['id'], 'e' => $now + self::TICKET_TTL_S ], self::relay_secret() ),
-			];
-		} elseif ( current_user_can( 'manage_options' ) ) {
-			// No relay: an operator may stream this broadcast from OBS. Never shown to a volunteer host.
-			$extra['obs'] = [ 'server' => $base, 'key' => (string) $ing['streamName'] ];
-		}
+		$extra['relay'] = [
+			'url'    => self::relay_url(),
+			'ticket' => self::seal( [ 'r' => (int) $r['id'], 'e' => $now + self::TICKET_TTL_S ], self::relay_secret() ),
+		];
 		return self::host_state( $r, $extra );
 	}
 
@@ -1235,8 +1324,8 @@ final class CastLive {
 	public static function settings_http() {
 		if ( ! current_user_can( 'manage_options' ) ) { wp_die( 'Forbidden', 403 ); }
 		check_admin_referer( 'aq_cast_yt_settings' );
-		$p = sanitize_key( (string) wp_unslash( $_POST['privacy'] ?? 'public' ) );
-		update_option( self::PRIVACY_OPTION, in_array( $p, self::PRIVACIES, true ) ? $p : 'public', false );
+		$p = sanitize_key( (string) wp_unslash( $_POST['privacy'] ?? 'unlisted' ) );
+		update_option( self::PRIVACY_OPTION, in_array( $p, self::PRIVACIES, true ) ? $p : 'unlisted', false );
 		update_option( Cast::PUBLIC_OPTION, empty( $_POST['public'] ) ? '0' : '1', false );
 		update_option( Cast::VOLUNTEERS_OPTION, empty( $_POST['volunteers'] ) ? '0' : '1', false );
 		self::back( 'Saved.' );
@@ -1270,7 +1359,7 @@ final class CastLive {
 		echo '<h2>3. The live relay</h2><table class="widefat striped" style="max-width:880px"><tbody>';
 		echo '<tr><td>CAST_LIVE_RELAY_URL</td><td>' . $ok( '' !== self::relay_url() ) . ' <code>' . esc_html( self::relay_url() ) . '</code></td></tr>';
 		echo '<tr><td>CAST_LIVE_RELAY_SECRET (32+ characters)</td><td>' . $ok( strlen( self::relay_secret() ) >= 32 ) . '</td></tr>';
-		echo '</tbody></table><p>The relay turns the host\'s browser stream into RTMPS for YouTube — see <code>tools/artacast-live-relay/README.md</code>. Without one, an operator can stream from OBS with the address the meeting room shows them.</p>';
+		echo '</tbody></table><p>The relay turns the host\'s browser stream into RTMPS for YouTube — see <code>tools/artacast-live-relay/README.md</code>. A configured relay is required to go live.</p>';
 		if ( class_exists( '\\AQ\\CastRelay' ) ) { CastRelay::render_admin(); }
 		echo '<h2>4. Settings</h2><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="aq_cast_yt_settings">' . wp_nonce_field( 'aq_cast_yt_settings', '_wpnonce', true, false );
 		echo '<p><label>New broadcasts are <select name="privacy">';

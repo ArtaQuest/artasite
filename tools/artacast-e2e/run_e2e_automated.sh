@@ -7,7 +7,7 @@ set -euo pipefail
 #     3 = CastLive 4-route preflight failure
 #     4 = YouTube broadcast provisioning failure
 #     5 = post-run E2E harness or media_checks.py verification failure
-# - Uses canonical /wp-json/aquest/v1/cast/... routes with numeric question_id=1 on vote preflight
+# - Uses canonical /wp-json/aq/v1/artacast/... routes. A manual YouTube stream id or key is refused.
 # - Traps EXIT INT TERM to cleanly terminate spawned subprocesses, flush/preserve run artifacts
 #   (telemetry JSONL, keypool status JSON, relay/ffmpeg logs, recording path), and restore scheduler
 # - Wires tools/rehearsal/media_checks.py into post-run verification
@@ -55,7 +55,7 @@ done
 
 # Canonical model & paths (overridable for offline/mock testing)
 export ARTACAST_LIVE_MODEL="${ARTACAST_LIVE_MODEL:-${GEMINI_LIVE_MODEL:-gemini-4-live}}"
-export ARTAQUEST_BASE="${ARTAQUEST_BASE:-https://artaquest.com/wp-json/aquest/v1}"
+export ARTAQUEST_BASE="${ARTAQUEST_BASE:-https://artaquest.com/wp-json/aq/v1}"
 ARTAQUEST_BASE="${ARTAQUEST_BASE%/}"
 
 export E2E_REPORT_DIR="${E2E_REPORT_DIR:-/var/lib/artacast/e2e-reports}"
@@ -71,11 +71,17 @@ MEDIA_CHECKS_SCRIPT="${E2E_MEDIA_CHECKS_SCRIPT:-$REPO_ROOT/tools/rehearsal/media
 SUMMARIZE_SCRIPT="${E2E_SUMMARIZE_SCRIPT:-$SCRIPT_DIR/summarize_10_checks.py}"
 AUX_SPAWN_CMD="${E2E_AUX_SPAWN_CMD:-}"
 
-# Fail fast on missing required env vars
-if [[ -z "${YOUTUBE_STREAM_ID:-}" ]]; then
-  echo "ERROR: YOUTUBE_STREAM_ID must be set in /etc/artacast/youtube.env or e2e.env" >&2
+# Fail fast if legacy manual stream env vars are set or required WP/relay auth vars are missing
+if [[ -n "${YOUTUBE_STREAM_ID:-}" || -n "${YOUTUBE_STREAM_KEY:-}" ]]; then
+  echo "ERROR: YOUTUBE_STREAM_ID and YOUTUBE_STREAM_KEY must not be set; WordPress provisions streams automatically." >&2
   exit "$EXIT_MISSING_ENV"
 fi
+for req_var in AQ_GUEST_COOKIE AQ_GUEST_NONCE AQ_HOST_COOKIE AQ_HOST_NONCE CAST_LIVE_RELAY_SECRET; do
+  if [[ -z "${!req_var:-}" ]]; then
+    echo "ERROR: ${req_var} must be set in /etc/artacast/e2e.env" >&2
+    exit "$EXIT_MISSING_ENV"
+  fi
+done
 
 mkdir -p "$E2E_REPORT_DIR"
 
@@ -99,10 +105,9 @@ curl_http_code() {
 preflight_cast_routes() {
   local room="$1"
   local routes=(
-    "GET|${ARTAQUEST_BASE}/cast/rooms/${room}"
-    "GET|${ARTAQUEST_BASE}/cast/rooms/${room}/questions?sort=votes_desc"
-    "OPTIONS|${ARTAQUEST_BASE}/cast/rooms/${room}/chat"
-    "OPTIONS|${ARTAQUEST_BASE}/cast/rooms/${room}/questions/1/vote"
+    "GET|${ARTAQUEST_BASE}/artacast/page"
+    "GET|${ARTAQUEST_BASE}/artacast/live/room?key=${room}"
+    "GET|${ARTAQUEST_BASE}/artacast/live/feed?key=${room}"
   )
   local entry method url code
   for entry in "${routes[@]}"; do
@@ -209,10 +214,10 @@ preserve_run_artifacts() {
   if [[ -n "${ROOM_ID:-}" ]]; then
     if [[ -n "${ARTAQUEST_API_TOKEN:-}" ]]; then
       printf 'header = "Authorization: Bearer %s"\n' "$ARTAQUEST_API_TOKEN" \
-        | curl -sS --max-time 15 --config - "${ARTAQUEST_BASE}/cast/rooms/${ROOM_ID}/questions?sort=votes_desc" \
+        | curl -sS --max-time 15 --config - "${ARTAQUEST_BASE}/artacast/live/feed?key=${ROOM_ID}" \
         > "$run_dir/castlive-questions.json" 2>/dev/null || true
     else
-      curl -sS --max-time 15 "${ARTAQUEST_BASE}/cast/rooms/${ROOM_ID}/questions?sort=votes_desc" \
+      curl -sS --max-time 15 "${ARTAQUEST_BASE}/artacast/live/feed?key=${ROOM_ID}" \
         > "$run_dir/castlive-questions.json" 2>/dev/null || true
     fi
   fi
@@ -270,7 +275,7 @@ while true; do
   CURRENT_RUN_DIR="${E2E_REPORT_DIR}/run-$(date -u +%Y%m%dT%H%M%SZ)-a${ATTEMPT}"
   ARTIFACTS_FLUSHED=0
 
-  # 1. Preflight all 4 CastLive routes
+  # 1. Preflight the ArtaCast page, audience room, and live feed
   preflight_cast_routes "$ROOM_ID"
 
   # 2. Mint & bind fresh unlisted YouTube broadcast
@@ -280,13 +285,15 @@ while true; do
     exit "$EXIT_PROVISION_FAIL"
   fi
 
+  ARTACAST_REQUEST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("request_id",""))' <<< "$MINTED_JSON" 2>/dev/null || true)"
   YOUTUBE_BROADCAST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("broadcast_id","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
-  YOUTUBE_LIVE_CHAT_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("live_chat_id","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
-  if [[ -z "$YOUTUBE_BROADCAST_ID" || -z "$YOUTUBE_LIVE_CHAT_ID" ]]; then
+  ARTACAST_RELAY_TICKET="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("relay_ticket","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
+  if [[ -z "$ARTACAST_REQUEST_ID" || -z "$YOUTUBE_BROADCAST_ID" || -z "$ARTACAST_RELAY_TICKET" ]]; then
     echo "ERROR: Broadcast provisioning returned incomplete JSON" >&2
     exit "$EXIT_PROVISION_FAIL"
   fi
-  export YOUTUBE_BROADCAST_ID YOUTUBE_LIVE_CHAT_ID
+  # Pass sealed relay ticket via env (never a bare ?request_id= query param)
+  export ARTACAST_REQUEST_ID YOUTUBE_BROADCAST_ID ARTACAST_RELAY_TICKET
 
   mkdir -p "$CURRENT_RUN_DIR"
 

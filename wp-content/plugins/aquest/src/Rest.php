@@ -586,8 +586,9 @@ final class Rest {
 		[ 'POST', 'artacast/iso',                  'Cast::iso',           'user'   ], // a guest: {meet, media_id} my own camera track — attach it to the episode
 		// YouTube Live on the ArtaFather channel (src/CastLive.php) — host/operator checks inside
 		[ 'GET',  'artacast/live/state',           'CastLive::state',           'user'   ], // ?id=<request> → broadcast state; advances starting → live
-		[ 'POST', 'artacast/live/start',           'CastLive::start',           'user'   ], // {id, privacy?, thumb?} Go live: the relay ticket (or OBS ingest for operators)
+		[ 'POST', 'artacast/live/start',           'CastLive::start',           'user'   ], // {id, privacy?, thumb?} Go live: sealed relay ticket ({r, e} — no stream key)
 		[ 'POST', 'artacast/live/stop',            'CastLive::stop',            'user'   ], // {id, wpm_avg?, transcript?, vtt?, thumb?} End live
+		[ 'POST', 'artacast/live/ingest',          'CastLive::relay_ingest',    'cast_relay' ], // {id|meet} relay-only RTMPS ingest lookup (Bearer CAST_LIVE_RELAY_SECRET)
 		[ 'POST', 'artacast/live/thumb',           'CastLive::thumb',           'user'   ], // {id|meet, thumb} upload 1280x720 thumbnail to YouTube
 		[ 'GET',  'artacast/live/transcript',      'CastLive::transcript_get',  'user'   ], // ?id=|meet= → saved transcript + wpm_avg
 		[ 'POST', 'artacast/live/transcript',      'CastLive::transcript_save', 'user'   ], // {id|meet, transcript, wpm_avg?, vtt?} save transcript + upload YouTube captions
@@ -830,6 +831,7 @@ final class Rest {
 		if ( $auth === 'outreach' ) { return ! Api::via_token() && Outreach::allowed( get_current_user_id() ); }
 		if ( $auth === 'worker' ) { return self::worker_ok(); }
 		if ( $auth === 'arta' )   { return Arta::token_ok(); } // the Arta brain's scoped token, nothing else
+		if ( $auth === 'cast_relay' ) { return CastLive::relay_auth(); }
 		if ( ! is_user_logged_in() ) { return false; } // 'user'
 		// A personal access token signs the request in (Api::determine_user) but reaches ONLY
 		// the Api::TOKEN_ROUTES allow-list, scope- and rate-checked. Cookie sessions pass as ever.

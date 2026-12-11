@@ -41,7 +41,7 @@ def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
-ARTAQUEST_BASE = env("ARTAQUEST_BASE", "https://artaquest.com/wp-json/aquest/v1")
+ARTAQUEST_BASE = env("ARTAQUEST_BASE", "https://artaquest.com/wp-json/aq/v1")
 HOST_HANDLE = env("ARTACAST_HOST_HANDLE", "@emrekarahan")
 ROOM_ID = env("ROOM_ID", "artacast-live-01")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "artacast-live-show"))
@@ -283,17 +283,18 @@ def check_5_caner_top_voted() -> dict[str, Any]:
     headers = {"Accept": "application/json"}
     if AQ_API_TOKEN:
         headers["Authorization"] = f"Bearer {AQ_API_TOKEN}"
-    url = f"{ARTAQUEST_BASE}/cast/rooms/{urllib.parse.quote(ROOM_ID)}/questions?sort=votes_desc"
+    url = f"{ARTAQUEST_BASE}/artacast/live/feed?key={urllib.parse.quote(ROOM_ID)}"
     code, data = http_json("GET", url, headers=headers)
-    if code != 200 or not isinstance(data, list) or not data:
-        return {"pass": False, "detail": {"http_code": code, "questions_count": len(data) if isinstance(data, list) else 0}}
+    questions = data.get("questions") if isinstance(data, dict) else data
+    if code != 200 or not isinstance(questions, list) or not questions:
+        return {"pass": False, "detail": {"http_code": code, "questions_count": len(questions) if isinstance(questions, list) else 0}}
 
-    sorted_qs = sorted(data, key=lambda q: int(q.get("votes_count", q.get("votes", 0))), reverse=True)
+    sorted_qs = sorted(questions, key=lambda q: int(q.get("votes", q.get("votes_count", 0))), reverse=True)
     top = sorted_qs[0]
-    top_votes = int(top.get("votes_count", top.get("votes", 0)))
-    author_blob = f"{top.get('author_handle', '')} {top.get('asker_name', '')} {top.get('author_name', '')}".lower()
+    top_votes = int(top.get("votes", top.get("votes_count", 0)))
+    author_blob = f"{top.get('name', '')} {top.get('author_handle', '')} {top.get('asker_name', '')} {top.get('author_name', '')}".lower()
     is_caner = "caner" in author_blob
-    strictly_top = len(sorted_qs) == 1 or top_votes > int(sorted_qs[1].get("votes_count", sorted_qs[1].get("votes", 0)))
+    strictly_top = len(sorted_qs) == 1 or top_votes > int(sorted_qs[1].get("votes", sorted_qs[1].get("votes_count", 0)))
     return {
         "pass": bool(is_caner and top_votes >= 2 and strictly_top),
         "detail": {"top_question_id": top.get("id"), "top_author": author_blob.strip(), "top_votes": top_votes},

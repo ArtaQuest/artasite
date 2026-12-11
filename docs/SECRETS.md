@@ -339,7 +339,7 @@ Relay for room video calls when a direct connection fails. A Cloudflare TURN key
 - **Get / rotate:** Where tools/artacast-live-relay is deployed (see its README), behind TLS.
 - **Rotation:** no rotation
 - **Need:** optional
-- **If missing:** "Go live" falls back to OBS (operators only); the YouTube broadcast is still created.
+- **If missing:** Go live requires the relay. Booking still creates the YouTube broadcast.
 
 ### `CAST_LIVE_RELAY_SECRET`
 
