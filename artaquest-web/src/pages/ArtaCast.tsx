@@ -19,7 +19,7 @@ import { CheckGlyph, ChevronGlyph, DayGrid, GlobeGlyph, GridSkeleton, WeekdayStr
 import {
   VIEWER_TZ, addMonths, clockOnly, dayHeading, dayHeadingLong, dayKey, longInstant, minKey, monthLabel, monthOf, zoneName,
 } from "../lib/booking-time";
-import { confirmBlockReason, confirmDialogCopy, hostLayout, isLegacyRow } from "./artacast-host";
+import { confirmDialogCopy, hostLayout, hostRowActions, isLegacyRow } from "./artacast-host";
 
 /**
  * ArtaCast — "come on the show".
@@ -622,8 +622,7 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {items.map((r) => (
                 (() => {
-                  const legacy = isLegacyRow(r);
-                  const blockReason = confirmBlockReason(r);
+                  const actions = hostRowActions(r);
                   return (
                 <li key={r.id} className="flex flex-wrap items-center gap-3 py-3">
                   <div className="flex -space-x-2">
@@ -633,7 +632,7 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-[14px] font-semibold text-ink" data-ay-skip="1">{label(r)}</p>
-                      {legacy && <span className="inline-flex h-5 items-center rounded-pill border border-line bg-space px-2 text-[11px] font-semibold text-ink-3">Legacy (couples)</span>}
+                      {actions.showLegacyBadge && <span className="inline-flex h-5 items-center rounded-pill border border-line bg-space px-2 text-[11px] font-semibold text-ink-3">Legacy (couples)</span>}
                     </div>
                     <p className="text-[12.5px] text-ink-2">
                       {r.meet ? <>{isAcademic(r) ? "Interview" : "Recording"} <span data-ay-skip="1">{longInstant(r.meet.start_ts, VIEWER_TZ)}</span></>
@@ -649,17 +648,21 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
                   <div className="flex flex-wrap items-center gap-2">
                     {/* THE HOST'S WORD. A request is confirmed before the couple can take an hour
                         of the host's calendar; declining closes it with a letter to both. */}
-                    {legacy ? (
+                    {actions.showArchive && (
                       <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: true })} disabled={busyId === r.id}>{busyId === r.id ? "…" : "Archive"}</Button>
-                    ) : !r.confirmed ? (
-                      <>
-                        <Button size="sm" onClick={() => void decide(r, true)} disabled={busyId === r.id || !!blockReason} title={blockReason || undefined}>
-                          {busyId === r.id ? "…" : "Confirm"}
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: false })} disabled={busyId === r.id}>Decline</Button>
-                        {blockReason && <span className="text-[12px] text-ink-3">{blockReason}</span>}
-                      </>
-                    ) : (
+                    )}
+                    {actions.showConfirm && (
+                      <Button size="sm" onClick={() => void decide(r, true)} disabled={busyId === r.id || actions.confirmDisabled} title={actions.confirmReason || undefined}>
+                        {busyId === r.id ? "…" : "Confirm"}
+                      </Button>
+                    )}
+                    {actions.showDecline && (
+                      <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: false })} disabled={busyId === r.id}>Decline</Button>
+                    )}
+                    {actions.showConfirm && actions.confirmReason && (
+                      <span className="text-[12px] text-ink-3">{actions.confirmReason}</span>
+                    )}
+                    {actions.showConfirmedBadge && (
                       <span className="inline-flex h-8 items-center rounded-pill bg-yang/15 px-2.5 text-[12px] font-semibold text-yang">Confirmed</span>
                     )}
                     {r.meet && <Button size="sm" variant="outline" href={r.meet.url}>Open the meeting</Button>}
