@@ -337,6 +337,44 @@ def test_ingest_url_file_is_0600() -> None:
         os.umask(old)
 
 
+def test_one_attempt_and_finalizer_on_every_exit_path() -> None:
+    """--loop is refused; after booking, the finalizer runs on success, failure and provision errors."""
+    with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+        env = _base_env(Path(td), srv.port)
+        for args in (["--loop"], ["--max-attempts", "3"]):
+            res = subprocess.run(["bash", str(RUNNER), *args], env=env, capture_output=True, text=True)
+            assert res.returncode == 2, (args, res.returncode, res.stderr)
+        assert srv.requests == [], "a refused run must not touch WordPress"
+
+    book = (
+        "#!/usr/bin/env python3\nimport json, os, sys\n"
+        "open(os.environ['ARTACAST_EPISODE_FILE'],'w').write(json.dumps({'request_id':42,'broadcast_id':'vid123'}))\n"
+        "if os.environ.get('PROV_FAIL'): sys.exit(1)\n"
+        "print(json.dumps({'request_id':42,'broadcast_id':'vid123','room_key':'room-e2e-1'}))\n"
+    )
+    for case, harness_rc, prov_fail, want in (("pass", 0, "", 0), ("harness-fail", 1, "", 5), ("provision-fail", 0, "1", 4)):
+        with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+            tmp = Path(td)
+            env = _base_env(tmp, srv.port)
+            marker = tmp / "finalized.json"
+            env["PROV_FAIL"] = prov_fail
+            env["E2E_PROVISION_SCRIPT"] = str(_write_script(tmp / "prov.py", book))
+            env["E2E_HARNESS_SCRIPT"] = str(_write_script(tmp / "harness.py", f"#!/usr/bin/env python3\nraise SystemExit({harness_rc})\n"))
+            env["E2E_MEDIA_CHECKS_SCRIPT"] = str(_write_script(tmp / "media.py", "#!/usr/bin/env python3\nprint('{}')\n"))
+            env["E2E_SUMMARIZE_SCRIPT"] = str(_write_script(tmp / "sum.py", "#!/usr/bin/env python3\nraise SystemExit(0)\n"))
+            env["E2E_FINALIZE_SCRIPT"] = str(_write_script(
+                tmp / "fin.py",
+                "#!/usr/bin/env python3\nimport os, shutil, json\n"
+                f"shutil.copy(os.environ['ARTACAST_EPISODE_FILE'], {str(marker)!r})\n"
+                "print(json.dumps({'finalized': True, 'delete_video_id': 'vid123'}))\n",
+            ))
+            res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
+            assert res.returncode == want, (case, res.returncode, res.stderr)
+            assert marker.is_file(), f"{case}: finalizer did not run"
+            assert json.loads(marker.read_text())["request_id"] == 42
+            assert "delete_video_id" in res.stderr, case
+
+
 def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
         tmp = Path(td)
@@ -508,6 +546,7 @@ def main() -> int:
     test_preflight_numeric_vote_and_happy_path()
     test_room_key_required_and_reachable()
     test_ingest_url_file_is_0600()
+    test_one_attempt_and_finalizer_on_every_exit_path()
     test_distinct_failure_exit_codes()
     test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm()
     test_e2e_runner_with_real_summarize_10_checks()

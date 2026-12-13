@@ -82,6 +82,20 @@ def write_secret_file(path: str, value: str) -> None:
         os.close(fd)
 
 
+def record_episode(**fields: object) -> None:
+    """Remember the booked episode for finalize_episode.py (ids only, no secrets)."""
+    path = os.environ.get("ARTACAST_EPISODE_FILE", "").strip()
+    if not path:
+        return
+    try:
+        with open(path, encoding="utf-8") as fh:
+            st = json.load(fh)
+    except Exception:
+        st = {}
+    st.update(fields)
+    write_secret_file(path, json.dumps(st))
+
+
 def portrait_data_url() -> str:
     """A 64×64 PNG. Cast::photo refuses anything smaller, and a face is required to book."""
     w = h = 64
@@ -124,6 +138,7 @@ def main() -> int:
     request_id = int(saved.get("id") or request.get("id") or 0)
     if request_id <= 0:
         raise RuntimeError("artacast/save did not return a request id")
+    record_episode(request_id=request_id)
 
     # A portrait is required before a time can be booked.
     wp_req(
@@ -157,10 +172,13 @@ def main() -> int:
         if live.get("state") == "ready" and live.get("video_id"):
             break
         time.sleep(2)
+    if live.get("video_id"):
+        record_episode(broadcast_id=str(live["video_id"]))
     if live.get("state") != "ready" or not live.get("video_id"):
         raise RuntimeError(f"Broadcast not ready: {live.get('state')}")
     if live.get("privacy") != "unlisted":
         raise RuntimeError(f"Expected default privacy 'unlisted', got {live.get('privacy')!r}")
+    record_episode(broadcast_id=str(live.get("video_id") or ""))
     room_key = str(live.get("key") or "").strip()
     if not room_key:
         raise RuntimeError("live/state returned no audience room key")

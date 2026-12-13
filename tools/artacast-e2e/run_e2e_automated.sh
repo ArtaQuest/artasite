@@ -37,17 +37,20 @@ for f in "${ENV_FILES[@]}"; do
   fi
 done
 
-LOOP=0
-MAX_ATTEMPTS=1
-RETRY_DELAY="${E2E_RETRY_DELAY:-60}"
 SHOW_TIMEOUT="${E2E_SHOW_TIMEOUT:-1020}"
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --loop) LOOP=1; shift ;;
-    --max-attempts) MAX_ATTEMPTS="$2"; shift 2 ;;
-    --retry-delay) RETRY_DELAY="$2"; shift 2 ;;
+    --loop)
+      echo "ERROR: --loop is not supported: every attempt books a real episode, so a run is one attempt." >&2
+      exit "$EXIT_MISSING_ENV" ;;
+    --max-attempts)
+      if [[ "$2" != "1" ]]; then
+        echo "ERROR: --max-attempts must be 1 (one booked episode per run)." >&2
+        exit "$EXIT_MISSING_ENV"
+      fi
+      shift 2 ;;
     --show-timeout) SHOW_TIMEOUT="$2"; shift 2 ;;
     *) EXTRA_ARGS+=("$1"); shift ;;
   esac
@@ -66,6 +69,7 @@ TELEMETRY_JSONL_FILE="${ARTACAST_TELEMETRY_JSONL:-}"
 SKIP_SYSTEMCTL="${E2E_SKIP_SYSTEMCTL:-0}"
 
 PROVISION_SCRIPT="${E2E_PROVISION_SCRIPT:-$SCRIPT_DIR/provision_broadcast.py}"
+FINALIZE_SCRIPT="${E2E_FINALIZE_SCRIPT:-$SCRIPT_DIR/finalize_episode.py}"
 HARNESS_SCRIPT="${E2E_HARNESS_SCRIPT:-$SCRIPT_DIR/e2e_harness.py}"
 MEDIA_CHECKS_SCRIPT="${E2E_MEDIA_CHECKS_SCRIPT:-$REPO_ROOT/tools/rehearsal/media_checks.py}"
 SUMMARIZE_SCRIPT="${E2E_SUMMARIZE_SCRIPT:-$SCRIPT_DIR/summarize_10_checks.py}"
@@ -89,6 +93,11 @@ mkdir -p "$E2E_REPORT_DIR"
 # to this 0600 file only, never to stdout, another process's environment, or argv.
 export ARTACAST_RTMPS_URL_FILE="${ARTACAST_RTMPS_URL_FILE:-/run/artacast/rtmps-url}"
 mkdir -p "$(dirname "$ARTACAST_RTMPS_URL_FILE")"
+
+# provision_broadcast.py records the booked episode here as soon as it exists, so the finalizer
+# can end the broadcast and withdraw the booking on every exit path, even a failed provision.
+export ARTACAST_EPISODE_FILE="${ARTACAST_EPISODE_FILE:-$E2E_REPORT_DIR/episode-state.json}"
+rm -f "$ARTACAST_EPISODE_FILE"
 
 SPAWNED_PIDS=()
 CURRENT_RUN_DIR=""
@@ -264,6 +273,21 @@ preserve_run_artifacts() {
   ARTIFACTS_FLUSHED=1
 }
 
+FINALIZED=0
+finalize_episode() {
+  [[ "$FINALIZED" -eq 1 ]] && return 0
+  FINALIZED=1
+  if [[ -s "$ARTACAST_EPISODE_FILE" && -f "$FINALIZE_SCRIPT" ]]; then
+    local fin
+    fin="$(python3 "$FINALIZE_SCRIPT" 2>/dev/null || true)"
+    echo "FINALIZE: ${fin}" >&2
+    if [[ -n "$CURRENT_RUN_DIR" ]]; then
+      mkdir -p "$CURRENT_RUN_DIR"
+      printf '%s\n' "$fin" > "$CURRENT_RUN_DIR/finalize.json" 2>/dev/null || true
+    fi
+  fi
+}
+
 cleanup() {
   local exit_code=$?
   if [[ "$CLEANUP_DONE" -eq 1 ]]; then
@@ -278,6 +302,8 @@ cleanup() {
   fi
 
   rm -f "${ARTACAST_RTMPS_URL_FILE:-}" 2>/dev/null || true
+
+  finalize_episode
 
   if [[ "$SKIP_SYSTEMCTL" != "1" && "$SCHEDULER_WAS_ACTIVE" -eq 1 ]]; then
     systemctl start artacast-scheduler.timer || true
@@ -386,9 +412,5 @@ while true; do
     exit 0
   fi
 
-  if [[ "$LOOP" -eq 0 ]] || { [[ "$MAX_ATTEMPTS" -gt 0 ]] && [[ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]]; }; then
-    exit "$EXIT_POST_CHECKS_FAIL"
-  fi
-
-  sleep "$RETRY_DELAY"
+  exit "$EXIT_POST_CHECKS_FAIL"
 done
