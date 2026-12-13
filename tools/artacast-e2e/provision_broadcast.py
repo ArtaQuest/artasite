@@ -21,7 +21,6 @@ import zlib
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
 
 
 def env(name: str) -> str:
@@ -96,6 +95,30 @@ def record_episode(**fields: object) -> None:
     write_secret_file(path, json.dumps(st))
 
 
+EARLY_S = 30 * 60      # CastLive::EARLY_S: Go live opens 30 minutes before the booked start
+LATE_S = 3 * 3600      # CastLive::LATE_S: the live window closes 3 hours after the booked end
+
+
+def pick_slot(slots: list, now: int, lead_s: int) -> int:
+    """The first real on-grid free start from book/slots at least lead_s away. Never invents a time
+    (and never edits the rule's notice_h): if the host's grid has nothing, the run stops."""
+    starts = sorted(int(s) for s in slots if isinstance(s, (int, float, str)) and str(s).strip().lstrip("-").isdigit())
+    for s in starts:
+        if s >= now + lead_s:
+            return s
+    raise RuntimeError("book/slots offered no artacast slot far enough ahead")
+
+
+def live_start_wait(now: int, start: int, end: int, max_wait_s: int) -> int:
+    """Seconds to wait before live/start may be called: only inside [start-30m, end+3h]."""
+    if now > end + LATE_S:
+        raise RuntimeError("the episode's live window has closed")
+    wait = max(0, (start - EARLY_S) - now)
+    if wait > max_wait_s:
+        raise RuntimeError(f"live/start opens in {wait}s, past E2E_MAX_WAIT_S={max_wait_s}")
+    return wait
+
+
 def portrait_data_url() -> str:
     """A 64×64 PNG. Cast::photo refuses anything smaller, and a face is required to book."""
     w = h = 64
@@ -155,9 +178,19 @@ def main() -> int:
     )
 
     # 3. Guest schedules the slot. Privacy is omitted so WordPress must default to unlisted.
-    # The slot must clear the artacast rule's notice (notice_h; hard floor Booking::MIN_LEAD_S).
-    lead_min = int(os.environ.get("E2E_START_LEAD_MIN", "10") or "10")
-    start_ts = int((datetime.now(timezone.utc) + timedelta(minutes=lead_min)).timestamp())
+    # A real free slot on the host's artacast grid (book/slots already applies notice_h, the 5-minute
+    # floor, hours and buffers). E2E_START_LEAD_MIN adds slack for the relay's T-35 start.
+    page = wp_req(wp_base, "GET", "artacast/page", cookie=guest_cookie, nonce=guest_nonce)
+    host = page.get("host") if isinstance(page.get("host"), dict) else {}
+    host_ref = str(host.get("slug") or host.get("id") or "")
+    if not host_ref:
+        raise RuntimeError("artacast/page names no host")
+    lead_min = int(os.environ.get("E2E_START_LEAD_MIN", "40") or "40")
+    offered = wp_req(wp_base, "GET", "book/slots?" + urllib.parse.urlencode({"user": host_ref, "type": "artacast"}))
+    now = int(time.time())
+    start_ts = pick_slot(offered.get("slots") or [], now, lead_min * 60)
+    end_ts = start_ts + int(offered.get("minutes") or 60) * 60
+    record_episode(start=start_ts, end=end_ts)
     wp_req(
         wp_base, "POST", "artacast/schedule",
         cookie=guest_cookie, nonce=guest_nonce,
@@ -185,6 +218,10 @@ def main() -> int:
     if not room_key:
         raise RuntimeError("live/state returned no audience room key")
 
+    # 5. Only inside the live window: wait for start-30m (bounded), never call live/start outside it.
+    wait = live_start_wait(int(time.time()), start_ts, end_ts, int(os.environ.get("E2E_MAX_WAIT_S", "3600") or "3600"))
+    if wait:
+        time.sleep(wait)
     # 5. Host calls live/start to mint sealed relay ticket ({r, e})
     started = wp_req(
         wp_base, "POST", "artacast/live/start",

@@ -375,6 +375,34 @@ def test_one_attempt_and_finalizer_on_every_exit_path() -> None:
             assert "delete_video_id" in res.stderr, case
 
 
+def test_slot_and_live_window_rules() -> None:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("provision_broadcast", RUNNER.parent / "provision_broadcast.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    now = 1_800_000_000
+    assert mod.pick_slot([now + 600, now + 3600, now + 7200], now, 2400) == now + 3600
+    assert mod.pick_slot([str(now + 7200), now + 3600], now, 2400) == now + 3600
+    for bad in ([], [now + 60]):
+        try:
+            mod.pick_slot(bad, now, 2400)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("pick_slot must refuse when the grid has nothing far enough ahead")
+    start, end = now + 3600, now + 7200
+    assert mod.live_start_wait(now, start, end, 3600) == 1800
+    assert mod.live_start_wait(start - 1800, start, end, 0) == 0
+    assert mod.live_start_wait(end + 3 * 3600, start, end, 0) == 0
+    for args in ((end + 3 * 3600 + 1, start, end, 0), (now, start, end, 1799)):
+        try:
+            mod.live_start_wait(*args)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"live_start_wait must refuse {args}")
+
+
 def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
         tmp = Path(td)
@@ -546,6 +574,7 @@ def main() -> int:
     test_preflight_numeric_vote_and_happy_path()
     test_room_key_required_and_reachable()
     test_ingest_url_file_is_0600()
+    test_slot_and_live_window_rules()
     test_one_attempt_and_finalizer_on_every_exit_path()
     test_distinct_failure_exit_codes()
     test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm()
