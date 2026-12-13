@@ -37,7 +37,15 @@ def http_json(method: str, url: str, headers: dict[str, str], body: bytes | None
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read(1_000_000).decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"HTTP {e.code} on {urllib.parse.urlsplit(url).path}") from None
+        # The WordPress error code (e.g. "too_soon") says why; it never carries a secret.
+        why = ""
+        try:
+            j = json.loads(e.read(65536).decode("utf-8", "replace"))
+            if isinstance(j, dict):
+                why = str(j.get("error") or j.get("code") or "")[:60]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {e.code} on {urllib.parse.urlsplit(url).path}" + (f" ({why})" if why else "")) from None
 
 
 def wp_req(
@@ -121,7 +129,9 @@ def main() -> int:
     )
 
     # 3. Guest schedules the slot. Privacy is omitted so WordPress must default to unlisted.
-    start_ts = int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp())
+    # The slot must clear the artacast rule's notice (notice_h; hard floor Booking::MIN_LEAD_S).
+    lead_min = int(os.environ.get("E2E_START_LEAD_MIN", "10") or "10")
+    start_ts = int((datetime.now(timezone.utc) + timedelta(minutes=lead_min)).timestamp())
     wp_req(
         wp_base, "POST", "artacast/schedule",
         cookie=guest_cookie, nonce=guest_nonce,
@@ -140,6 +150,9 @@ def main() -> int:
         raise RuntimeError(f"Broadcast not ready: {live.get('state')}")
     if live.get("privacy") != "unlisted":
         raise RuntimeError(f"Expected default privacy 'unlisted', got {live.get('privacy')!r}")
+    room_key = str(live.get("key") or "").strip()
+    if not room_key:
+        raise RuntimeError("live/state returned no audience room key")
 
     # 5. Host calls live/start to mint sealed relay ticket ({r, e})
     started = wp_req(
@@ -162,6 +175,7 @@ def main() -> int:
         "broadcast_id": str(live["video_id"]),
         "stream_id": str(ingest.get("stream_id", "")),
         "privacy": str(live["privacy"]),
+        "room_key": room_key,
         "relay_ticket": relay_ticket,
     }))
     return 0

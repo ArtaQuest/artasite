@@ -25,34 +25,47 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER = REPO_ROOT / "tools" / "artacast-e2e" / "run_e2e_automated.sh"
+ROOM_KEY = "room-e2e-1"
 
 
 class _MockCastServer:
-    def __init__(self, *, fail_feed_404: bool = False) -> None:
+    def __init__(self, *, fail_feed_404: bool = False, rooms: Tuple[str, ...] = (ROOM_KEY,)) -> None:
         self.requests: List[Tuple[str, str, str]] = []
         self.fail_feed_404 = fail_feed_404
+        self.rooms = set(rooms)
         parent = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def _handle(self, method: str) -> None:
                 auth = self.headers.get("Authorization", "")
                 parent.requests.append((method, self.path, auth))
-                if parent.fail_feed_404 and self.path.split("?", 1)[0].endswith("/artacast/live/feed"):
-                    self.send_response(404)
-                    self.end_headers()
+                bare = self.path.split("?", 1)[0]
+                if parent.fail_feed_404 and bare.endswith("/artacast/live/feed"):
+                    # A route that is not registered: WordPress answers rest_no_route.
+                    self._json(404, b'{"code":"rest_no_route","message":"No route was found.","data":{"status":404}}')
                     return
-                self.send_response(200)
+                if bare.endswith("/artacast/live/room") or bare.endswith("/artacast/live/feed"):
+                    key = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("key", [""])[0]
+                    if key not in parent.rooms:
+                        # Production: an unknown room is an application 404, not a missing route.
+                        self._json(404, b'{"error":"not_found","message":"There is no ArtaCast room here."}')
+                        return
+                if bare.endswith("/artacast/live/feed"):
+                    self._json(200, b'{"ok":true,"chat":[],"questions":[]}')
+                else:
+                    self._json(200, b'{"ok":true}')
+
+            def _json(self, code: int, body: bytes) -> None:
+                self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                if "/artacast/live/feed" in self.path:
-                    self.wfile.write(b'{"ok":true,"chat":[],"questions":[]}')
-                else:
-                    self.wfile.write(b'{"ok":true}')
+                self.wfile.write(body)
 
             def do_GET(self) -> None:  # noqa: N802
                 self._handle("GET")
@@ -130,7 +143,7 @@ def test_preflight_numeric_vote_and_happy_path() -> None:
         env = _base_env(tmp, srv.port)
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket","room_key":"room-e2e-1"}))\n',
         )
         harness = _write_script(
             tmp / "harness.py",
@@ -165,6 +178,12 @@ def test_preflight_numeric_vote_and_happy_path() -> None:
         assert preflight[2][0] == "GET" and "/artacast/live/feed?key=" in preflight[2][1], preflight[2]
         assert preflight[0][2] == "Bearer aq-secret-token-sentinel"
         assert any("/artacast/live/feed?key=" in path for _method, path, _auth in srv.requests[3:]), srv.requests
+        # The probe key is not a room yet: preflight must pass on the application 404 ...
+        assert "room-e2e-1" not in preflight[1][1], preflight[1]
+        # ... and after booking, the real audience room is checked and the Q&A snapshot reads it.
+        later = [path for _m, path, _a in srv.requests[3:]]
+        assert f"/artacast/live/room?key={ROOM_KEY}" in later, later
+        assert sum(1 for x in later if x == f"/artacast/live/feed?key={ROOM_KEY}") >= 2, later
 
         # Secret hygiene: token and relay secret must never appear in stdout/stderr
         assert "aq-secret-token-sentinel" not in (res.stdout + res.stderr)
@@ -246,7 +265,7 @@ def test_distinct_failure_exit_codes() -> None:
         env = _base_env(tmp, srv.port)
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket","room_key":"room-e2e-1"}))\n',
         )
         harness = _write_script(
             tmp / "harness.py",
@@ -266,6 +285,25 @@ def test_distinct_failure_exit_codes() -> None:
         assert res.returncode == 5, f"expected exit 5 for post-run check fail, got {res.returncode}"
 
 
+def test_room_key_required_and_reachable() -> None:
+    """Provisioning must return the episode's audience room key, and that room must answer 200."""
+    for prov_json, rooms in (
+        ('{"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket"}', (ROOM_KEY,)),
+        ('{"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket","room_key":"room-e2e-1"}', ()),
+    ):
+        with tempfile.TemporaryDirectory() as td, _MockCastServer(rooms=rooms) as srv:
+            tmp = Path(td)
+            env = _base_env(tmp, srv.port)
+            prov = _write_script(tmp / "prov.py", "#!/usr/bin/env python3\nprint(" + repr(prov_json) + ")\n")
+            harness = _write_script(tmp / "harness.py", "#!/usr/bin/env python3\nraise SystemExit(0)\n")
+            env["E2E_PROVISION_SCRIPT"] = str(prov)
+            env["E2E_HARNESS_SCRIPT"] = str(harness)
+            res = subprocess.run(["bash", str(RUNNER), "--max-attempts", "1"], env=env, capture_output=True, text=True)
+            assert res.returncode == 4, f"expected exit 4, got {res.returncode}: {res.stderr}"
+            assert not any(path.startswith("/harness") for _m, path, _a in srv.requests)
+            assert "aq-secret-token-sentinel" not in (res.stdout + res.stderr)
+
+
 def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
         tmp = Path(td)
@@ -275,7 +313,7 @@ def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
 
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":99,"broadcast_id":"vid999","relay_ticket":"sealed-999"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":99,"broadcast_id":"vid999","relay_ticket":"sealed-999","room_key":"room-e2e-1"}))\n',
         )
         harness = _write_script(
             tmp / "slow_harness.py",
@@ -396,7 +434,7 @@ def test_e2e_runner_with_real_summarize_10_checks() -> None:
 
             prov = _write_script(
                 tmp / "prov.py",
-                '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":7,"broadcast_id":"vidReal123","relay_ticket":"sealed-real"}))\n',
+                '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":7,"broadcast_id":"vidReal123","relay_ticket":"sealed-real","room_key":"room-e2e-1"}))\n',
             )
             harness = _write_script(
                 tmp / "harness.py",
@@ -435,6 +473,7 @@ def test_e2e_runner_with_real_summarize_10_checks() -> None:
 
 def main() -> int:
     test_preflight_numeric_vote_and_happy_path()
+    test_room_key_required_and_reachable()
     test_distinct_failure_exit_codes()
     test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm()
     test_e2e_runner_with_real_summarize_10_checks()

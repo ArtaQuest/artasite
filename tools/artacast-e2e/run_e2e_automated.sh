@@ -91,17 +91,35 @@ ARTIFACTS_FLUSHED=0
 SCHEDULER_WAS_ACTIVE=0
 CLEANUP_DONE=0
 
-curl_http_code() {
+# Prints "<http code> <route-missing flag>" for one GET. The body goes to a temp file, never to
+# stdout/stderr. An unknown room key is an application 404 ({"error":"not_found"}) and proves the
+# route exists; only WordPress's rest_no_route (or any other 404) means the route is missing.
+curl_probe() {
   local method="$1"
   local url="$2"
+  local body code
+  body="$(mktemp)"
   if [[ -n "${ARTAQUEST_API_TOKEN:-}" ]]; then
-    printf 'header = "Authorization: Bearer %s"\n' "$ARTAQUEST_API_TOKEN" \
-      | curl -sS -o /dev/null -w '%{http_code}' -X "$method" --max-time 15 --config - "$url" || echo "000"
+    code="$(printf 'header = "Authorization: Bearer %s"\n' "$ARTAQUEST_API_TOKEN" \
+      | curl -sS -o "$body" -w '%{http_code}' -X "$method" --max-time 15 --config - "$url" 2>/dev/null)" || code="000"
   else
-    curl -sS -o /dev/null -w '%{http_code}' -X "$method" --max-time 15 "$url" || echo "000"
+    code="$(curl -sS -o "$body" -w '%{http_code}' -X "$method" --max-time 15 "$url" 2>/dev/null)" || code="000"
   fi
+  [[ -z "$code" ]] && code="000"
+  local missing=0
+  if [[ "$code" == "000" ]]; then
+    missing=1
+  elif [[ "$code" == "404" ]]; then
+    if grep -q '"rest_no_route"' "$body" 2>/dev/null || ! grep -q '"error"[[:space:]]*:[[:space:]]*"not_found"' "$body" 2>/dev/null; then
+      missing=1
+    fi
+  fi
+  rm -f "$body"
+  printf '%s %s\n' "$code" "$missing"
 }
 
+# Before booking: every route must exist. The probe key is not a real room yet, so the audience
+# routes answer an application 404 — that is a pass; a missing route is not.
 preflight_cast_routes() {
   local room="$1"
   local routes=(
@@ -109,14 +127,30 @@ preflight_cast_routes() {
     "GET|${ARTAQUEST_BASE}/artacast/live/room?key=${room}"
     "GET|${ARTAQUEST_BASE}/artacast/live/feed?key=${room}"
   )
-  local entry method url code
+  local entry method url probe code missing
   for entry in "${routes[@]}"; do
     method="${entry%%|*}"
     url="${entry#*|}"
-    code="$(curl_http_code "$method" "$url")"
-    if [[ "$code" == "404" || "$code" == "000" ]]; then
-      echo "ERROR: CastLive preflight failed (${method} ${url} -> HTTP ${code})" >&2
+    probe="$(curl_probe "$method" "$url")"
+    code="${probe%% *}"
+    missing="${probe##* }"
+    if [[ "$missing" == "1" ]]; then
+      echo "ERROR: CastLive preflight failed (${method} ${url%%\?*} -> HTTP ${code})" >&2
       exit "$EXIT_PREFLIGHT_FAIL"
+    fi
+  done
+}
+
+# After booking: the episode's real audience room must answer 200.
+verify_room_live() {
+  local room="$1"
+  local probe code
+  for path in "artacast/live/room" "artacast/live/feed"; do
+    probe="$(curl_probe GET "${ARTAQUEST_BASE}/${path}?key=${room}")"
+    code="${probe%% *}"
+    if [[ "$code" != "200" ]]; then
+      echo "ERROR: the booked episode's audience room is not reachable (GET /${path} -> HTTP ${code})" >&2
+      exit "$EXIT_PROVISION_FAIL"
     fi
   done
 }
@@ -288,10 +322,14 @@ while true; do
   ARTACAST_REQUEST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("request_id",""))' <<< "$MINTED_JSON" 2>/dev/null || true)"
   YOUTUBE_BROADCAST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("broadcast_id","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
   ARTACAST_RELAY_TICKET="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("relay_ticket","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
-  if [[ -z "$ARTACAST_REQUEST_ID" || -z "$YOUTUBE_BROADCAST_ID" || -z "$ARTACAST_RELAY_TICKET" ]]; then
+  ARTACAST_ROOM_KEY="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("room_key","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
+  if [[ -z "$ARTACAST_REQUEST_ID" || -z "$YOUTUBE_BROADCAST_ID" || -z "$ARTACAST_RELAY_TICKET" || -z "$ARTACAST_ROOM_KEY" ]]; then
     echo "ERROR: Broadcast provisioning returned incomplete JSON" >&2
     exit "$EXIT_PROVISION_FAIL"
   fi
+  # From here on the harness and the Q&A snapshot use the episode's real audience room.
+  export ROOM_ID="$ARTACAST_ROOM_KEY"
+  verify_room_live "$ROOM_ID"
   # Pass sealed relay ticket via env (never a bare ?request_id= query param)
   export ARTACAST_REQUEST_ID YOUTUBE_BROADCAST_ID ARTACAST_RELAY_TICKET
 
