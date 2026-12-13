@@ -355,6 +355,17 @@ namespace {
 	$az['health'] = true;
 	t_ok( true === R::test_now()[0] && count( $seen ) > $seen_n, '…and runs once it answers with no stream' );
 
+	// FIX ROUND — the letter says so when Azure refused the automatic restart
+	$reset(); $az['fail_op'] = 'restart'; $relay['selftest'] = false;
+	$step( $T - 35 * $M ); $az['power'] = 'running';
+	foreach ( [ 34, 33, 32, 31, 30, 29, 28, 27, 26 ] as $i ) { $step( $T - $i * $M ); }
+	$b4 = \AQ\Mailer::$sent[0][2]['body'] ?? '';
+	t_ok( 2 === count( \AQ\Mailer::$sent ) && false !== strpos( $b4, 'the automatic restart was refused by Azure' ) && false === strpos( $b4, 'even after an automatic restart' ), 'restart refused twice: the letter says Azure refused the automatic restart' );
+	unset( $az['fail_op'] );
+	$reset(); $to_alert();
+	$b4 = \AQ\Mailer::$sent[0][2]['body'] ?? '';
+	t_ok( false !== strpos( $b4, 'even after an automatic restart' ) && false === strpos( $b4, 'refused by Azure' ), 'a restart that happened: the letter still says "even after an automatic restart"' );
+
 	// FIX ROUND — lock(): a plain INSERT on the unique option_name, never add_option (which upserts in real WordPress)
 	$fake = new class {
 		public $options = 'wp_options'; public $rows = []; public $sql = []; public $add_calls = 0; public $supp = 0; public $race = null;

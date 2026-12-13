@@ -648,7 +648,9 @@ final class CastRelay {
 			$list[] = '#' . (int) $e[2] . ' — ' . wp_date( 'D j M, H:i', (int) $e[0], $tz ) . ' Istanbul' . ( $mid > 0 ? ' — ' . home_url( '/meet/' . $mid ) : '' );
 		}
 		$to   = array_values( array_unique( array_map( 'strtolower', $to ) ) );
-		$body = 'The ArtaCast live relay did not pass its pre-show checks, even after an automatic restart.'
+		$body = (int) ( $s['restart_fails'] ?? 0 ) >= 2
+			? 'The ArtaCast live relay did not pass its pre-show checks, and the automatic restart was refused by Azure.'
+			: 'The ArtaCast live relay did not pass its pre-show checks, even after an automatic restart.'
 			. ( $list ? "\n\nEpisode" . ( count( $list ) > 1 ? 's' : '' ) . " (request number — start — meeting):\n" . implode( "\n", $list ) : '' )
 			. "\n\nWhat failed:\n" . self::summary( (array) ( $s['test']['checks'] ?? [] ) )
 			. "\n\nThe interview itself (the video call) does not need the relay — only the YouTube stream does. The operator can press Start relay now / Run checks now on the ArtaCast Live admin page. Go live has no manual stream key."
