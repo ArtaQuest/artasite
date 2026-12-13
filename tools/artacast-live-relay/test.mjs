@@ -14,6 +14,7 @@ import { fetchIngestUrl, hasValidBearerAuth } from "./server.mjs";
 import { audioFilter, ffmpegArgs, videoFilter, webmColour } from "./encode.mjs";
 import { TARGET_WPM, WpmTracker, countWords, paceZone } from "./wpm.mjs";
 import { runNeonCChecks } from "./neonCChecks.mjs";
+import { runWpmChecks } from "./wpmChecks.mjs";
 
 let fails = 0;
 const ok = (c, label) => { console.log(`${c ? "PASS" : "FAIL"}  ${label}`); if (!c) fails++; };
@@ -130,6 +131,7 @@ ok(!targetAllowed("https://a.youtube.com/x", ["youtube.com"]), "a non-RTMP schem
 
 // ── end to end, when ffmpeg exists ─────────────────────────────────────────────────────────
 await runNeonCChecks(ok);
+await runWpmChecks(ok);
 
 await wsAuthChecks();
 

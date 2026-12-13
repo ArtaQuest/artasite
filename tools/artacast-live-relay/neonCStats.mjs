@@ -54,50 +54,48 @@ export function paceSpeakerId(uid        , hostUid        )                   {
                       
  
 
+import { WPM_CONSTANTS } from "./wpm.mjs";
+
 export const NEON_C_TARGETS = {
-  binDurationMs: 10_000,
-  minActiveBinMs: 5_000,
-  rollingWindowBins: 3, // 3 x 10s = 30s rolling window for steadiness SD
-  emaTauMs: 60_000,
+  binDurationMs: WPM_CONSTANTS.BIN_MS,
+  minActiveBinMs: WPM_CONSTANTS.DENOM_FLOOR_MS,
+  rollingWindowBins: WPM_CONSTANTS.BINS,
+  emaTauMs: WPM_CONSTANTS.WINDOW_MS,
   pace: {
     min: 70,
     max: 230,
-    targetCenter: 148,
-    sdReference: 27.6,
-    zoneLow: 120,
-    zoneHigh: 176,
+    targetCenter: WPM_CONSTANTS.MEAN_TARGET,
+    sdReference: WPM_CONSTANTS.STD_TARGET,
+    zoneLow: WPM_CONSTANTS.MEAN_GREEN_MIN,
+    zoneHigh: WPM_CONSTANTS.MEAN_GREEN_MAX,
   },
   steadiness: {
     min: 0,
-    max: 75,
-    medianCenter: 33.6,
-    engagingLow: 29, // IQR p25 (29.4 -> 29)
-    engagingHigh: 39, // IQR p75 (39.2 -> 39)
-    acceptableLow: 26, // p10 (25.8 -> 26)
-    acceptableHigh: 47, // p90 (47.4 -> 47)
+    max: 50,
+    medianCenter: WPM_CONSTANTS.STD_TARGET,
+    engagingLow: WPM_CONSTANTS.STD_GREEN_MIN,
+    engagingHigh: WPM_CONSTANTS.STD_GREEN_MAX,
+    acceptableLow: WPM_CONSTANTS.STD_GREEN_MIN,
+    acceptableHigh: WPM_CONSTANTS.STD_GREEN_MAX,
   },
 }         ;
 
 export function classifySteadiness(stdWpm        )                      {
-  const { engagingLow, engagingHigh, acceptableLow, acceptableHigh } = NEON_C_TARGETS.steadiness;
-  if (stdWpm < acceptableLow) return "monotone";
-  if (stdWpm < engagingLow) return "acceptable-low";
+  if (stdWpm === null || stdWpm === undefined || !Number.isFinite(stdWpm)) return "monotone";
+  const { engagingLow, engagingHigh } = NEON_C_TARGETS.steadiness;
+  if (stdWpm < engagingLow) return "monotone";
   if (stdWpm <= engagingHigh) return "engaging";
-  if (stdWpm <= acceptableHigh) return "acceptable-high";
   return "erratic";
 }
 
 export function formatSteadinessZoneLabel(state                     )         {
   switch (state) {
     case "monotone":
-      return "MONOTONE <26";
-    case "acceptable-low":
-    case "acceptable-high":
-      return "ACCEPTABLE 26–47";
+      return `LOW <${WPM_CONSTANTS.STD_GREEN_MIN}`;
     case "engaging":
-      return "ENGAGING 29–39";
+      return `GREEN ${WPM_CONSTANTS.STD_GREEN_MIN}–${WPM_CONSTANTS.STD_GREEN_MAX}`;
     case "erratic":
-      return "ERRATIC >47";
+      return `HIGH >${WPM_CONSTANTS.STD_GREEN_MAX}`;
   }
 }
 

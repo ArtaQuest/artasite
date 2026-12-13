@@ -10,11 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from live_model import live_model
 from neon_c_overlay import (
+    CombinedWpmMeter,
     DualSpeakerOverlayController,
     JsonlEventIngestor,
     OverlaySidecarLoop,
+    ROLLING_WINDOW_MS,
     SpeakerRollingMeter,
     SpeakerWordEvent,
+    WPM_CONSTANTS,
     _escape_drawtext,
     build_ffmpeg_overlay_filtergraph,
     build_rtmps_relay_command,
@@ -25,6 +28,29 @@ from neon_c_overlay import (
 )
 
 SAMPLE_FONT = str(Path(__file__).with_name("test_neon_c_overlay.py"))
+
+
+class TestSharedWpmParity(unittest.TestCase):
+    def test_constants_match_shared_json(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        canonical = json.loads((repo_root / "shared" / "wpm-constants.json").read_text(encoding="utf-8"))
+        self.assertEqual(WPM_CONSTANTS, canonical)
+        self.assertEqual(ROLLING_WINDOW_MS, 60_000.0)
+
+    def test_golden_vectors_match_shared_json(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        vectors = json.loads((repo_root / "shared" / "wpm-vectors.json").read_text(encoding="utf-8"))
+        for vec in vectors:
+            meter = CombinedWpmMeter()
+            for ev in vec["events"]:
+                meter.add_words(ev["words"], ev["at"])
+            snap = meter.snapshot(vec["now"])
+            exp = vec["expected"]
+            self.assertEqual(snap["mean"], exp["mean"], vec["name"])
+            self.assertEqual(snap["std"], exp["std"], vec["name"])
+            self.assertEqual(snap["meanZone"], exp["meanZone"], vec["name"])
+            self.assertEqual(snap["stdZone"], exp["stdZone"], vec["name"])
+            self.assertEqual(snap["bins"], exp["bins"], vec["name"])
 
 
 class TestNeonCOverlayV2(unittest.TestCase):

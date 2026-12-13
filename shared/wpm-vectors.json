@@ -1,0 +1,115 @@
+[
+  {
+    "name": "constant_150_90s",
+    "events": [
+      { "at": 0, "words": 25 },
+      { "at": 10000, "words": 25 },
+      { "at": 20000, "words": 25 },
+      { "at": 30000, "words": 25 },
+      { "at": 40000, "words": 25 },
+      { "at": 50000, "words": 25 },
+      { "at": 60000, "words": 25 },
+      { "at": 70000, "words": 25 },
+      { "at": 80000, "words": 25 }
+    ],
+    "now": 90000,
+    "expected": {
+      "mean": 150,
+      "std": 0,
+      "meanZone": "green",
+      "stdZone": "low",
+      "bins": [150, 150, 150, 150, 150, 150]
+    }
+  },
+  {
+    "name": "target_std_18",
+    "events": [
+      { "at": 0, "words": 22 },
+      { "at": 10000, "words": 28 },
+      { "at": 20000, "words": 22 },
+      { "at": 30000, "words": 28 },
+      { "at": 40000, "words": 23 },
+      { "at": 50000, "words": 27 }
+    ],
+    "now": 60000,
+    "expected": {
+      "mean": 150,
+      "std": 17.8,
+      "meanZone": "green",
+      "stdZone": "green",
+      "bins": [132, 168, 132, 168, 138, 162]
+    }
+  },
+  {
+    "name": "combined_turn_taking",
+    "events": [
+      { "at": 0, "words": 25 },
+      { "at": 10000, "words": 25 },
+      { "at": 20000, "words": 25 },
+      { "at": 30000, "words": 25 },
+      { "at": 40000, "words": 25 },
+      { "at": 50000, "words": 25 }
+    ],
+    "now": 60000,
+    "expected": {
+      "mean": 150,
+      "std": 0,
+      "meanZone": "green",
+      "stdZone": "low",
+      "bins": [150, 150, 150, 150, 150, 150]
+    }
+  },
+  {
+    "name": "combined_overlap",
+    "events": [
+      { "at": 0, "words": 17 },
+      { "at": 0, "words": 17 },
+      { "at": 10000, "words": 16 },
+      { "at": 10000, "words": 17 },
+      { "at": 20000, "words": 17 },
+      { "at": 20000, "words": 16 },
+      { "at": 30000, "words": 17 },
+      { "at": 30000, "words": 17 },
+      { "at": 40000, "words": 16 },
+      { "at": 40000, "words": 17 },
+      { "at": 50000, "words": 17 },
+      { "at": 50000, "words": 16 }
+    ],
+    "now": 60000,
+    "expected": {
+      "mean": 200,
+      "std": 3.1,
+      "meanZone": "high",
+      "stdZone": "low",
+      "bins": [204, 198, 198, 204, 198, 198]
+    }
+  },
+  {
+    "name": "single_completed_bin_null_std",
+    "events": [
+      { "at": 0, "words": 20 }
+    ],
+    "now": 12000,
+    "expected": {
+      "mean": 100,
+      "std": null,
+      "meanZone": "low",
+      "stdZone": "idle",
+      "bins": [120]
+    }
+  },
+  {
+    "name": "window_edge_silence_decay",
+    "events": [
+      { "at": 0, "words": 25 }
+    ],
+    "now": 61000,
+    "expected": {
+      "mean": 0,
+      "std": 61.2,
+      "meanZone": "idle",
+      "stdZone": "high",
+      "bins": [150, 0, 0, 0, 0, 0]
+    }
+  }
+]
