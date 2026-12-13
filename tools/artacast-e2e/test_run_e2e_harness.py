@@ -130,10 +130,13 @@ def _base_env(tmp: Path, port: int, *, token: str = "aq-secret-token-sentinel") 
             "RECORDING_DIR": str(rec_dir),
             "ARTACAST_LOG_DIR": str(log_dir),
             "ARTACAST_KEYPOOL_STATUS": str(keypool_status),
+            "ARTACAST_RTMPS_URL_FILE": str(tmp / "run" / "rtmps-url"),
         }
     )
     env.pop("YOUTUBE_STREAM_ID", None)
     env.pop("YOUTUBE_STREAM_KEY", None)
+    env.pop("YT_STREAM_KEY", None)
+    env.pop("ARTACAST_RELAY_TICKET", None)
     return env
 
 
@@ -143,13 +146,14 @@ def test_preflight_numeric_vote_and_happy_path() -> None:
         env = _base_env(tmp, srv.port)
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket","room_key":"room-e2e-1"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","room_key":"room-e2e-1"}))\n',
         )
         harness = _write_script(
             tmp / "harness.py",
             (
                 "#!/usr/bin/env python3\nimport json, os\nfrom pathlib import Path\n"
                 "Path(os.environ['E2E_REPORT_DIR'], 'e2e-report.json').write_text(json.dumps({'status':'PASS'}))\n"
+                "Path(os.environ['E2E_REPORT_DIR'], 'harness-env.json').write_text(json.dumps({'ticket': 'ARTACAST_RELAY_TICKET' in os.environ, 'room': os.environ.get('ROOM_ID','')}))\n"
             ),
         )
         media = _write_script(
@@ -178,6 +182,8 @@ def test_preflight_numeric_vote_and_happy_path() -> None:
         assert preflight[2][0] == "GET" and "/artacast/live/feed?key=" in preflight[2][1], preflight[2]
         assert preflight[0][2] == "Bearer aq-secret-token-sentinel"
         assert any("/artacast/live/feed?key=" in path for _method, path, _auth in srv.requests[3:]), srv.requests
+        henv = json.loads((tmp / "reports" / "harness-env.json").read_text())
+        assert henv == {"ticket": False, "room": ROOM_KEY}, henv
         # The probe key is not a room yet: preflight must pass on the application 404 ...
         assert "room-e2e-1" not in preflight[1][1], preflight[1]
         # ... and after booking, the real audience room is checked and the Q&A snapshot reads it.
@@ -231,6 +237,15 @@ def test_distinct_failure_exit_codes() -> None:
         assert res.returncode == 2, f"expected exit 2 when YOUTUBE_STREAM_KEY is set, got {res.returncode}: {res.stderr}"
         assert "manual-key" not in (res.stdout + res.stderr)
 
+    with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+        tmp = Path(td)
+        env = _base_env(tmp, srv.port)
+        env["YT_STREAM_KEY"] = "static-key"
+        res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
+        assert res.returncode == 2, f"expected exit 2 when YT_STREAM_KEY is set, got {res.returncode}: {res.stderr}"
+        assert "static-key" not in (res.stdout + res.stderr)
+        assert srv.requests == [], "nothing may be booked with a static stream key set"
+
     # Exit 3: ArtaCast live feed preflight 404
     with tempfile.TemporaryDirectory() as td, _MockCastServer(fail_feed_404=True) as srv:
         tmp = Path(td)
@@ -247,7 +262,7 @@ def test_distinct_failure_exit_codes() -> None:
         res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
         assert res.returncode == 4, f"expected exit 4 for provision fail, got {res.returncode}"
 
-    # Exit 4: old broadcast JSON has no sealed relay ticket
+    # Exit 4: old broadcast JSON has no request id or room key
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
         tmp = Path(td)
         env = _base_env(tmp, srv.port)
@@ -257,7 +272,7 @@ def test_distinct_failure_exit_codes() -> None:
         )
         env["E2E_PROVISION_SCRIPT"] = str(prov)
         res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
-        assert res.returncode == 4, f"expected exit 4 for JSON without a relay ticket, got {res.returncode}: {res.stderr}"
+        assert res.returncode == 4, f"expected exit 4 for JSON without a room key, got {res.returncode}: {res.stderr}"
 
     # Exit 5: post-run media_checks.py failure (e.g. Check 9 tail-silence fail)
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
@@ -265,7 +280,7 @@ def test_distinct_failure_exit_codes() -> None:
         env = _base_env(tmp, srv.port)
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket","room_key":"room-e2e-1"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","room_key":"room-e2e-1"}))\n',
         )
         harness = _write_script(
             tmp / "harness.py",
@@ -288,8 +303,8 @@ def test_distinct_failure_exit_codes() -> None:
 def test_room_key_required_and_reachable() -> None:
     """Provisioning must return the episode's audience room key, and that room must answer 200."""
     for prov_json, rooms in (
-        ('{"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket"}', (ROOM_KEY,)),
-        ('{"request_id":42,"broadcast_id":"vid123","relay_ticket":"sealed-ticket","room_key":"room-e2e-1"}', ()),
+        ('{"request_id":42,"broadcast_id":"vid123"}', (ROOM_KEY,)),
+        ('{"request_id":42,"broadcast_id":"vid123","room_key":"room-e2e-1"}', ()),
     ):
         with tempfile.TemporaryDirectory() as td, _MockCastServer(rooms=rooms) as srv:
             tmp = Path(td)
@@ -304,6 +319,24 @@ def test_room_key_required_and_reachable() -> None:
             assert "aq-secret-token-sentinel" not in (res.stdout + res.stderr)
 
 
+def test_ingest_url_file_is_0600() -> None:
+    import importlib.util, stat
+    spec = importlib.util.spec_from_file_location("provision_broadcast", RUNNER.parent / "provision_broadcast.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    old = os.umask(0)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "rtmps-url"
+            mod.write_secret_file(str(f), "rtmps://a.rtmps.youtube.com/live2/k")
+            assert stat.S_IMODE(f.stat().st_mode) == 0o600, oct(f.stat().st_mode)
+            f.chmod(0o644)
+            mod.write_secret_file(str(f), "rtmps://a.rtmps.youtube.com/live2/k2")
+            assert stat.S_IMODE(f.stat().st_mode) == 0o600, "an existing file is tightened to 0600"
+    finally:
+        os.umask(old)
+
+
 def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
     with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
         tmp = Path(td)
@@ -313,7 +346,7 @@ def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
 
         prov = _write_script(
             tmp / "prov.py",
-            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":99,"broadcast_id":"vid999","relay_ticket":"sealed-999","room_key":"room-e2e-1"}))\n',
+            '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":99,"broadcast_id":"vid999","room_key":"room-e2e-1"}))\n',
         )
         harness = _write_script(
             tmp / "slow_harness.py",
@@ -434,7 +467,7 @@ def test_e2e_runner_with_real_summarize_10_checks() -> None:
 
             prov = _write_script(
                 tmp / "prov.py",
-                '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":7,"broadcast_id":"vidReal123","relay_ticket":"sealed-real","room_key":"room-e2e-1"}))\n',
+                '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":7,"broadcast_id":"vidReal123","room_key":"room-e2e-1"}))\n',
             )
             harness = _write_script(
                 tmp / "harness.py",
@@ -474,6 +507,7 @@ def test_e2e_runner_with_real_summarize_10_checks() -> None:
 def main() -> int:
     test_preflight_numeric_vote_and_happy_path()
     test_room_key_required_and_reachable()
+    test_ingest_url_file_is_0600()
     test_distinct_failure_exit_codes()
     test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm()
     test_e2e_runner_with_real_summarize_10_checks()

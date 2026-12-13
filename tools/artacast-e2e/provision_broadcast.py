@@ -72,6 +72,16 @@ def wp_req(
     return http_json(method, f"{base.rstrip('/')}/{path.lstrip('/')}", headers=headers, body=body)
 
 
+def write_secret_file(path: str, value: str) -> None:
+    """Write a secret to a file created 0600 (never world-readable, even for an instant)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, (value + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
 def portrait_data_url() -> str:
     """A 64×64 PNG. Cast::photo refuses anything smaller, and a face is required to book."""
     w = h = 64
@@ -84,8 +94,9 @@ def portrait_data_url() -> str:
 
 
 def main() -> int:
-    if os.environ.get("YOUTUBE_STREAM_ID", "").strip() or os.environ.get("YOUTUBE_STREAM_KEY", "").strip():
-        raise RuntimeError("YOUTUBE_STREAM_ID and YOUTUBE_STREAM_KEY must not be set")
+    if any(os.environ.get(n, "").strip() for n in ("YOUTUBE_STREAM_ID", "YOUTUBE_STREAM_KEY", "YT_STREAM_KEY")):
+        raise RuntimeError("YOUTUBE_STREAM_ID, YOUTUBE_STREAM_KEY and YT_STREAM_KEY must not be set")
+    url_file = env("ARTACAST_RTMPS_URL_FILE")
 
     wp_base = os.environ.get("ARTAQUEST_BASE", "https://artaquest.com/wp-json/aq/v1").rstrip("/")
     guest_cookie = env("AQ_GUEST_COOKIE")
@@ -167,8 +178,10 @@ def main() -> int:
 
     # 6. Verify relay ingest endpoint returns strict rtmps:// URL (never print the URL/key)
     ingest = wp_req(wp_base, "POST", "artacast/live/ingest", bearer=relay_secret, payload={"id": request_id})
-    if not ingest.get("ok") or not str(ingest.get("rtmps_url", "")).startswith("rtmps://"):
+    rtmps_url = str(ingest.get("rtmps_url", ""))
+    if not ingest.get("ok") or not rtmps_url.startswith("rtmps://"):
         raise RuntimeError("artacast/live/ingest did not return an rtmps:// URL")
+    write_secret_file(url_file, rtmps_url)
 
     print(json.dumps({
         "request_id": request_id,
@@ -176,7 +189,6 @@ def main() -> int:
         "stream_id": str(ingest.get("stream_id", "")),
         "privacy": str(live["privacy"]),
         "room_key": room_key,
-        "relay_ticket": relay_ticket,
     }))
     return 0
 

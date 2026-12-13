@@ -72,8 +72,8 @@ SUMMARIZE_SCRIPT="${E2E_SUMMARIZE_SCRIPT:-$SCRIPT_DIR/summarize_10_checks.py}"
 AUX_SPAWN_CMD="${E2E_AUX_SPAWN_CMD:-}"
 
 # Fail fast if legacy manual stream env vars are set or required WP/relay auth vars are missing
-if [[ -n "${YOUTUBE_STREAM_ID:-}" || -n "${YOUTUBE_STREAM_KEY:-}" ]]; then
-  echo "ERROR: YOUTUBE_STREAM_ID and YOUTUBE_STREAM_KEY must not be set; WordPress provisions streams automatically." >&2
+if [[ -n "${YOUTUBE_STREAM_ID:-}" || -n "${YOUTUBE_STREAM_KEY:-}" || -n "${YT_STREAM_KEY:-}" ]]; then
+  echo "ERROR: YOUTUBE_STREAM_ID, YOUTUBE_STREAM_KEY and YT_STREAM_KEY must not be set; WordPress provisions streams automatically." >&2
   exit "$EXIT_MISSING_ENV"
 fi
 for req_var in AQ_GUEST_COOKIE AQ_GUEST_NONCE AQ_HOST_COOKIE AQ_HOST_NONCE CAST_LIVE_RELAY_SECRET; do
@@ -84,6 +84,11 @@ for req_var in AQ_GUEST_COOKIE AQ_GUEST_NONCE AQ_HOST_COOKIE AQ_HOST_NONCE CAST_
 done
 
 mkdir -p "$E2E_REPORT_DIR"
+
+# The minted RTMPS ingest URL (it contains the stream key) is written by provision_broadcast.py
+# to this 0600 file only, never to stdout, another process's environment, or argv.
+export ARTACAST_RTMPS_URL_FILE="${ARTACAST_RTMPS_URL_FILE:-/run/artacast/rtmps-url}"
+mkdir -p "$(dirname "$ARTACAST_RTMPS_URL_FILE")"
 
 SPAWNED_PIDS=()
 CURRENT_RUN_DIR=""
@@ -272,6 +277,8 @@ cleanup() {
     preserve_run_artifacts "$CURRENT_RUN_DIR"
   fi
 
+  rm -f "${ARTACAST_RTMPS_URL_FILE:-}" 2>/dev/null || true
+
   if [[ "$SKIP_SYSTEMCTL" != "1" && "$SCHEDULER_WAS_ACTIVE" -eq 1 ]]; then
     systemctl start artacast-scheduler.timer || true
   fi
@@ -321,17 +328,16 @@ while true; do
 
   ARTACAST_REQUEST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("request_id",""))' <<< "$MINTED_JSON" 2>/dev/null || true)"
   YOUTUBE_BROADCAST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("broadcast_id","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
-  ARTACAST_RELAY_TICKET="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("relay_ticket","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
   ARTACAST_ROOM_KEY="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("room_key","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
-  if [[ -z "$ARTACAST_REQUEST_ID" || -z "$YOUTUBE_BROADCAST_ID" || -z "$ARTACAST_RELAY_TICKET" || -z "$ARTACAST_ROOM_KEY" ]]; then
+  if [[ -z "$ARTACAST_REQUEST_ID" || -z "$YOUTUBE_BROADCAST_ID" || -z "$ARTACAST_ROOM_KEY" ]]; then
     echo "ERROR: Broadcast provisioning returned incomplete JSON" >&2
     exit "$EXIT_PROVISION_FAIL"
   fi
   # From here on the harness and the Q&A snapshot use the episode's real audience room.
   export ROOM_ID="$ARTACAST_ROOM_KEY"
   verify_room_live "$ROOM_ID"
-  # Pass sealed relay ticket via env (never a bare ?request_id= query param)
-  export ARTACAST_REQUEST_ID YOUTUBE_BROADCAST_ID ARTACAST_RELAY_TICKET
+  # The sealed relay ticket stays inside provisioning; nothing downstream needs it.
+  export ARTACAST_REQUEST_ID YOUTUBE_BROADCAST_ID
 
   mkdir -p "$CURRENT_RUN_DIR"
 
