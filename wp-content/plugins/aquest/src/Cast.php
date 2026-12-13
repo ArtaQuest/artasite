@@ -980,6 +980,13 @@ final class Cast {
 		}
 
 		$start = Rest::pint( $req, 'start', 0 );
+		// THE 60-MINUTE FLOOR. The relay VM starts 35 min before the episode, and a cold VM can need
+		// ~2× longer, so an academic episode is never booked less than an hour ahead even when the host
+		// lowered the rule's notice_h. Booking::bounds enforces the same floor for the picker
+		// (book/slots) and for take(); this names it plainly before the booking lock is taken.
+		if ( $academic && $start > 0 && $start < Data::now() + Booking::SHOW_MIN_LEAD_S ) {
+			return Rest::err( 'too_soon', Booking::SHOW_TOO_SOON_MSG, 409 );
+		}
 		$sub   = new \WP_REST_Request();
 		$sub->set_param( 'user',  (string) $h->ID );
 		$sub->set_param( 'type',  self::RULE_SLUG );

@@ -269,6 +269,11 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
    `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
    relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute
    floor on `Cast::schedule` would guarantee ≥ 25 min of slack. Not implemented.
+   **Prepared, awaiting Arta's decision:** Builder C's PR adds the 60-minute floor
+   (`Booking::SHOW_MIN_LEAD_S`, applied in `Booking::bounds` for the `artacast` rule only, plus a
+   named refusal in `Cast::schedule`). It holds whatever `notice_h` the host sets; `book/slots` and
+   the show-page picker stop offering starts inside it; ordinary ArtaMeet rules keep the 5-minute
+   floor. Tests: `wp-content/plugins/aquest/tools/test-cast-lead.php`. Do not merge before Arta decides.
 5. **YouTube Studio branding upload — pending on Arta.** The files are in
    `artaquest-web/public/artacast/brand/` (and on the live site, §5). In YouTube Studio:
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.

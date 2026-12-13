@@ -303,6 +303,17 @@ if [ -f wp-content/plugins/aquest/tools/test-booking-show.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-booking-show.php failed"; mark; fi
 else skip "test-booking-show.php missing"; fi
 
+# The ArtaCast 60-minute booking floor: notice_h 0 still refuses < 60 min in artacast/schedule,
+# take() and book/slots; a longer notice still wins; ordinary ArtaMeet keeps 5 min. Real Cast/Booking.
+step "ArtaCast — 60-minute booking floor"
+if [ -f wp-content/plugins/aquest/tools/test-cast-lead.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-lead.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s
+' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-lead.php failed"; mark; fi
+else skip "test-cast-lead.php missing"; fi
+
 # The relay VM's schedule (1.25.51): on at T-35, checked, one restart, one alert, off at end+30, never
 # while live — every timing edge, against a scripted Azure and relay. Real CastRelay/CastLive.
 step "ArtaCast relay VM — schedule, checks, restart, alert, stop"

@@ -18,6 +18,12 @@ asks the questions.
    (`Cast::schedule` → `Booking::take`). That creates an ordinary ArtaMeet (`aq_meets`, two seats),
    gives the episode its audience-room key (the `artacast` rule is not listed on the host's public
    /book page, and `book/take` refuses it unless the show itself books — no one skips the application), and **creates the YouTube live event**
+   **At least 60 minutes ahead** (`Booking::SHOW_MIN_LEAD_S`, in `Booking::bounds` for the `artacast`
+   rule only): the relay VM starts 35 min before the episode and a cold VM's first encode can take
+   ~2× longer, so the floor leaves ≥ 25 min of slack. It applies even if the host lowers the rule's
+   `notice_h` (default 24 h; a longer notice still wins). `book/slots` and the show-page picker do
+   not offer starts inside it (the picker also drops a start that slides inside while the page is
+   open), and a refusal says so. Ordinary ArtaMeet rules keep the 5-minute floor.
    (`CastLive::on_scheduled`: `liveBroadcasts.insert` + `liveStreams.insert` + `liveBroadcasts.bind`).
    If YouTube fails, the booking still stands; the reason is stored (`yt_state`, `yt_note`), shown
    to the guest and host, and the five-minute tick retries (up to 5 times, then Go live retries).
