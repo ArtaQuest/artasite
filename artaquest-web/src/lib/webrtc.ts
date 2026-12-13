@@ -54,8 +54,10 @@ import {
   computeAudioLatencyMs,
   micConstraints,
   opusParams as buildOpusParams,
+  readAudioJitterCounters,
+  type AudioJitterCounters,
   type AudioLatencyBreakdown,
-} from "./webrtc-audio.ts";
+} from "./webrtc-audio";
 
 export {
   AUDIO_CAPTURE_FIXED_MS,
@@ -66,11 +68,12 @@ export {
   AUDIO_PLAYOUT_FIXED_MS,
   computeAudioLatencyMs,
   setStudioAudio,
+  type AudioJitterCounters,
   type AudioLatencyBreakdown,
   type AudioLatencyOptions,
   type AudioTrackLike,
   type StatsReportLike,
-} from "./webrtc-audio.ts";
+} from "./webrtc-audio";
 
 const STUN_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -137,7 +140,7 @@ export type LinkReport = {
   /** Estimated mouth-to-ear audio latency in ms, sampled every 2 s. Omitted when unavailable. */
   audioLatencyMs?: number;
   /** Breakdown of mouth-to-ear audio latency (ms). */
-  audioLatency?: { networkMs: number; jitterMs: number; fixedMs: number };
+  audioLatency?: { networkMs: number; jitterMs: number; fixedMs: number; degraded: boolean };
 };
 
 export type CallState =
@@ -684,6 +687,7 @@ export class Call {
   private lastKbps = 0;
   private lastAudioLatency: AudioLatencyBreakdown | null = null;
   private lastLatencyLogAt = 0;
+  private prevJitter: AudioJitterCounters | null = null;
 
   constructor(sid: string, h: CallHandlers, mode: CallMode = "auto") {
     this.sid = sid;
@@ -1198,7 +1202,9 @@ export class Call {
     this.lastRtt = rtt; this.lastLoss = lossPct; this.lastKbps = kbps;
     const audioTrack = this.local?.getAudioTracks()[0];
     const rawCapLat = (audioTrack?.getSettings?.() as { latency?: number } | undefined)?.latency;
-    const audioLat = computeAudioLatencyMs(stats, { captureLatencySec: rawCapLat });
+    const audioLat = computeAudioLatencyMs(stats, { captureLatencySec: rawCapLat, prevJitter: this.prevJitter });
+    const nextJitter = readAudioJitterCounters(stats);
+    if (nextJitter) this.prevJitter = nextJitter;
     this.lastAudioLatency = audioLat;
     if (audioLat && at - this.lastLatencyLogAt >= 10000) {
       this.lastLatencyLogAt = at;
@@ -1270,7 +1276,7 @@ export class Call {
       reason: this.reason(),
       ...(lat ? {
         audioLatencyMs: lat.totalMs,
-        audioLatency: { networkMs: lat.networkMs, jitterMs: lat.jitterMs, fixedMs: lat.fixedMs },
+        audioLatency: { networkMs: lat.networkMs, jitterMs: lat.jitterMs, fixedMs: lat.fixedMs, degraded: lat.degraded },
       } : {}),
     });
   }
@@ -1333,6 +1339,8 @@ export class Call {
     this.videoSender = null;
     this.videoTrack = null;
     this.lastAudioLatency = null;
+    this.lastLatencyLogAt = 0;
+    this.prevJitter = null;
     this.h.onLocal(null);
     this.h.onRemote(null);
     this.h.onState("ended");

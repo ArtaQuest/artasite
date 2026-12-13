@@ -35,9 +35,16 @@ export type StatsReportLike = {
   forEach(callback: (report: unknown) => void): void;
 };
 
+export type AudioJitterCounters = {
+  delaySec: number;
+  emittedCount: number;
+};
+
 export type AudioLatencyOptions = {
   /** Optional `MediaTrackSettings.latency` in seconds; overrides `AUDIO_CAPTURE_FIXED_MS` when valid. */
   captureLatencySec?: number;
+  /** Previous sample's cumulative audio jitter-buffer counters for windowed (per-interval) jitter. */
+  prevJitter?: AudioJitterCounters | null;
 };
 
 export type AudioLatencyBreakdown = {
@@ -125,6 +132,33 @@ function finiteNonNeg(v: unknown): number | null {
 }
 
 /**
+ * Read cumulative audio `inbound-rtp` jitter-buffer counters from a `getStats()` report
+ * so callers can pass them as `opts.prevJitter` on the next 2 s tick.
+ */
+export function readAudioJitterCounters(
+  stats: StatsReportLike | null | undefined,
+): AudioJitterCounters | null {
+  if (!stats || typeof stats.forEach !== "function") return null;
+  let delaySec = 0;
+  let emittedCount = 0;
+  let found = false;
+  stats.forEach((raw) => {
+    if (!raw || typeof raw !== "object") return;
+    const r = raw as Record<string, unknown>;
+    const kind = r.kind ?? r.mediaType;
+    if (kind !== "audio" || r.type !== "inbound-rtp") return;
+    const d = finiteNonNeg(r.jitterBufferDelay);
+    const e = finiteNonNeg(r.jitterBufferEmittedCount);
+    if (d !== null && e !== null && e > 0) {
+      delaySec += d;
+      emittedCount += e;
+      found = true;
+    }
+  });
+  return found ? { delaySec, emittedCount } : null;
+}
+
+/**
  * Compute estimated end-to-end mouth-to-ear audio latency (ms) from a `getStats()` report.
  * Returns `null` when neither audio RTT nor audio jitter-buffer evidence is present.
  */
@@ -136,6 +170,9 @@ export function computeAudioLatencyMs(
 
   let networkMs: number | null = null;
   let jitterMs: number | null = null;
+  let cumJitterDelay = 0;
+  let cumJitterEmitted = 0;
+  let hasJitter = false;
 
   stats.forEach((raw) => {
     if (!raw || typeof raw !== "object") return;
@@ -155,9 +192,20 @@ export function computeAudioLatencyMs(
       if (delaySec !== null && emitted !== null && emitted > 0) {
         const avgMs = (delaySec / emitted) * 1000;
         jitterMs = jitterMs === null ? avgMs : Math.max(jitterMs, avgMs);
+        cumJitterDelay += delaySec;
+        cumJitterEmitted += emitted;
+        hasJitter = true;
       }
     }
   });
+
+  if (hasJitter && opts?.prevJitter) {
+    const dDelay = cumJitterDelay - opts.prevJitter.delaySec;
+    const dEmitted = cumJitterEmitted - opts.prevJitter.emittedCount;
+    if (dDelay >= 0 && dEmitted > 0) {
+      jitterMs = (dDelay / dEmitted) * 1000;
+    }
+  }
 
   if (networkMs === null && jitterMs === null) return null;
 

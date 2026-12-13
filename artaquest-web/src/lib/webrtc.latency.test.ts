@@ -8,6 +8,7 @@ import {
   AUDIO_PACKETIZE_FIXED_MS,
   AUDIO_PLAYOUT_FIXED_MS,
   computeAudioLatencyMs,
+  readAudioJitterCounters,
 } from "./webrtc-audio.ts";
 
 function makeStats(entries: Record<string, unknown>[]): Map<string, Record<string, unknown>> {
@@ -106,5 +107,48 @@ describe("computeAudioLatencyMs", () => {
     assert.equal(huge.networkMs, 5000);
     assert.equal(huge.jitterMs, 20);
     assert.equal(huge.totalMs, 5060);
+  });
+
+  it("computes windowed jitter from prevJitter deltas and falls back to cumulative on non-positive deltas", () => {
+    // Long call history: 1000 frames at 20 ms average (20.0 s delay / 1000)
+    const t0 = makeStats([
+      { type: "remote-inbound-rtp", kind: "audio", roundTripTime: 0.04 },
+      { type: "inbound-rtp", kind: "audio", jitterBufferDelay: 20.0, jitterBufferEmittedCount: 1000 },
+    ]);
+    const prev = readAudioJitterCounters(t0);
+    assert.deepEqual(prev, { delaySec: 20.0, emittedCount: 1000 });
+
+    // Next 2 s window spikes to 80 ms per frame: +8.0 s over +100 frames
+    const t1 = makeStats([
+      { type: "remote-inbound-rtp", kind: "audio", roundTripTime: 0.04 },
+      { type: "inbound-rtp", kind: "audio", jitterBufferDelay: 28.0, jitterBufferEmittedCount: 1100 },
+    ]);
+    const windowed = computeAudioLatencyMs(t1, { prevJitter: prev });
+    assert.deepEqual(windowed, {
+      totalMs: 140,
+      networkMs: 20,
+      jitterMs: 80,
+      fixedMs: 40,
+      degraded: false,
+    });
+
+    // Same counters (delta emitted === 0) falls back to cumulative average (25 ms)
+    const flat = computeAudioLatencyMs(t1, { prevJitter: readAudioJitterCounters(t1) });
+    assert.equal(flat?.jitterMs, Math.round((28.0 / 1100) * 1000));
+  });
+
+  it("supports legacy mediaType='audio' and takes Math.max across multiple audio reports", () => {
+    const stats = makeStats([
+      { type: "remote-inbound-rtp", mediaType: "audio", roundTripTime: 0.02 },
+      { type: "remote-inbound-rtp", kind: "audio", roundTripTime: 0.08 },
+      { type: "inbound-rtp", mediaType: "audio", jitterBufferDelay: 1.0, jitterBufferEmittedCount: 100 },
+      { type: "inbound-rtp", kind: "audio", jitterBufferDelay: 4.0, jitterBufferEmittedCount: 100 },
+    ]);
+    const res = computeAudioLatencyMs(stats);
+    assert.ok(res !== null);
+    assert.equal(res.networkMs, 40);
+    assert.equal(res.jitterMs, 40);
+    assert.equal(res.totalMs, 120);
+    assert.equal(res.degraded, false);
   });
 });
