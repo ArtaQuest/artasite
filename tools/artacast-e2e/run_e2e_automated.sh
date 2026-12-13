@@ -28,14 +28,38 @@ ENV_FILES=(
   "${RUNTIME_ENV_FILE:-/etc/artacast/runtime.env}"
 )
 
+# The env files are sourced WITHOUT set -a: their values stay shell variables, and each child
+# process gets only the names on its own allowlist (run_scoped), so the WordPress cookies and the
+# relay secret never reach the harness, and the AI/YouTube keys never reach provisioning.
 for f in "${ENV_FILES[@]}"; do
   if [[ -f "$f" ]]; then
-    set -a
     # shellcheck disable=SC1090
     source "$f"
-    set +a
   fi
 done
+
+BASE_ENV="PATH HOME LANG LC_ALL TMPDIR TZ PYTHONPATH"
+PROVISION_ENV="$BASE_ENV ARTAQUEST_BASE AQ_GUEST_COOKIE AQ_GUEST_NONCE AQ_HOST_COOKIE AQ_HOST_NONCE CAST_LIVE_RELAY_SECRET ARTACAST_RTMPS_URL_FILE ARTACAST_EPISODE_FILE E2E_START_LEAD_MIN E2E_MAX_WAIT_S"
+FINALIZE_ENV="$BASE_ENV ARTAQUEST_BASE AQ_GUEST_COOKIE AQ_GUEST_NONCE AQ_HOST_COOKIE AQ_HOST_NONCE ARTACAST_EPISODE_FILE"
+HARNESS_ENV="$BASE_ENV ARTAQUEST_BASE ARTAQUEST_API_TOKEN ARTACAST_HOST_HANDLE ARTACAST_LIVE_MODEL ARTACAST_REQUEST_ID ARTACAST_KEYPOOL_STATUS ARTACAST_TELEMETRY_JSONL E2E_REPORT_DIR E2E_MAX_ARCHIVED_REPORTS EVENT_BUS_HOST EVENT_BUS_PORT RECORDING_DIR ROOM_ID SUPERVISOR_CMD YOUTUBE_ACCESS_TOKEN YOUTUBE_BROADCAST_ID YOUTUBE_LIVE_CHAT_ID YOUTUBE_LIVE_CLIENT_ID YOUTUBE_LIVE_CLIENT_SECRET YOUTUBE_LIVE_REFRESH_TOKEN GEMINI_API_KEY GEMINI_API_KEYS GEMINI_LIVE_MODEL"
+CHECKS_ENV="$BASE_ENV E2E_REPORT_DIR RECORDING_DIR"
+
+# run_scoped "<allowed names>" cmd...: exec cmd with exactly those variables exported (values
+# never pass through argv). Everything else exported in this shell is dropped for that child.
+run_scoped() {
+  # Must already be in a subshell: "$(run_scoped ...)", "run_scoped ... &" or "( run_scoped ... )".
+  # It execs, so a background job's $! is the command itself and the EXIT trap can kill it.
+  local allow=" $1 "
+  shift
+  local n
+  for n in $allow; do
+    if [[ -n "${!n+x}" ]]; then export "$n"; fi
+  done
+  for n in $(compgen -e); do
+    [[ "$allow" == *" $n "* ]] || unset "$n" 2>/dev/null || export -n "$n" 2>/dev/null || true
+  done
+  exec "$@"
+}
 
 SHOW_TIMEOUT="${E2E_SHOW_TIMEOUT:-1020}"
 EXTRA_ARGS=()
@@ -279,7 +303,7 @@ finalize_episode() {
   FINALIZED=1
   if [[ -s "$ARTACAST_EPISODE_FILE" && -f "$FINALIZE_SCRIPT" ]]; then
     local fin
-    fin="$(python3 "$FINALIZE_SCRIPT" 2>/dev/null || true)"
+    fin="$(run_scoped "$FINALIZE_ENV" python3 "$FINALIZE_SCRIPT" 2>/dev/null || true)"
     echo "FINALIZE: ${fin}" >&2
     if [[ -n "$CURRENT_RUN_DIR" ]]; then
       mkdir -p "$CURRENT_RUN_DIR"
@@ -347,7 +371,7 @@ while true; do
 
   # 2. Mint & bind fresh unlisted YouTube broadcast
   MINTED_JSON=""
-  if ! MINTED_JSON="$(python3 "$PROVISION_SCRIPT")"; then
+  if ! MINTED_JSON="$(run_scoped "$PROVISION_ENV" python3 "$PROVISION_SCRIPT")"; then
     echo "ERROR: Broadcast provisioning failed" >&2
     exit "$EXIT_PROVISION_FAIL"
   fi
@@ -369,13 +393,13 @@ while true; do
 
   # Optional auxiliary audience/relay subprocess hook (tracked for trap cleanup)
   if [[ -n "$AUX_SPAWN_CMD" ]]; then
-    bash -c "$AUX_SPAWN_CMD" &
+    run_scoped "$HARNESS_ENV" bash -c "$AUX_SPAWN_CMD" &
     SPAWNED_PIDS+=("$!")
   fi
 
   # 3. Run E2E harness in background so INT/TERM traps fire immediately
   HARNESS_RC=0
-  python3 "$HARNESS_SCRIPT" \
+  run_scoped "$HARNESS_ENV" python3 "$HARNESS_SCRIPT" \
     --max-attempts 1 \
     --show-timeout "$SHOW_TIMEOUT" \
     "${EXTRA_ARGS[@]}" &
@@ -390,9 +414,9 @@ while true; do
   # 4. Run offline media & browser verification gate (Checks 2, 8, 9 incl. tail-silence, 10)
   MEDIA_RC=0
   if [[ -f "$MEDIA_CHECKS_SCRIPT" ]]; then
-    python3 "$MEDIA_CHECKS_SCRIPT" \
+    ( run_scoped "$CHECKS_ENV" python3 "$MEDIA_CHECKS_SCRIPT" \
       "$CURRENT_RUN_DIR" \
-      --repo-dir "$REPO_ROOT" \
+      --repo-dir "$REPO_ROOT" ) \
       > "$CURRENT_RUN_DIR/media-checks.json" || MEDIA_RC=$?
   else
     echo "ERROR: Missing post-run media checks script: $MEDIA_CHECKS_SCRIPT" >&2
@@ -402,7 +426,7 @@ while true; do
   # 5. Aggregate all 10 checks into 10-check-summary.json (always runs, even on non-zero HARNESS_RC/MEDIA_RC)
   SUMMARY_RC=0
   if [[ -f "$SUMMARIZE_SCRIPT" ]]; then
-    python3 "$SUMMARIZE_SCRIPT" "$CURRENT_RUN_DIR" || SUMMARY_RC=$?
+    ( run_scoped "$CHECKS_ENV" python3 "$SUMMARIZE_SCRIPT" "$CURRENT_RUN_DIR" ) || SUMMARY_RC=$?
   else
     echo "ERROR: Missing 10-check summary script: $SUMMARIZE_SCRIPT" >&2
     SUMMARY_RC=1

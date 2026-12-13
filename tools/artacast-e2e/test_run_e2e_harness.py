@@ -349,7 +349,7 @@ def test_one_attempt_and_finalizer_on_every_exit_path() -> None:
     book = (
         "#!/usr/bin/env python3\nimport json, os, sys\n"
         "open(os.environ['ARTACAST_EPISODE_FILE'],'w').write(json.dumps({'request_id':42,'broadcast_id':'vid123'}))\n"
-        "if os.environ.get('PROV_FAIL'): sys.exit(1)\n"
+        "if os.path.exists(__file__ + '.fail'): sys.exit(1)\n"
         "print(json.dumps({'request_id':42,'broadcast_id':'vid123','room_key':'room-e2e-1'}))\n"
     )
     for case, harness_rc, prov_fail, want in (("pass", 0, "", 0), ("harness-fail", 1, "", 5), ("provision-fail", 0, "1", 4)):
@@ -357,8 +357,9 @@ def test_one_attempt_and_finalizer_on_every_exit_path() -> None:
             tmp = Path(td)
             env = _base_env(tmp, srv.port)
             marker = tmp / "finalized.json"
-            env["PROV_FAIL"] = prov_fail
             env["E2E_PROVISION_SCRIPT"] = str(_write_script(tmp / "prov.py", book))
+            if prov_fail:
+                (tmp / "prov.py.fail").write_text("1")
             env["E2E_HARNESS_SCRIPT"] = str(_write_script(tmp / "harness.py", f"#!/usr/bin/env python3\nraise SystemExit({harness_rc})\n"))
             env["E2E_MEDIA_CHECKS_SCRIPT"] = str(_write_script(tmp / "media.py", "#!/usr/bin/env python3\nprint('{}')\n"))
             env["E2E_SUMMARIZE_SCRIPT"] = str(_write_script(tmp / "sum.py", "#!/usr/bin/env python3\nraise SystemExit(0)\n"))
@@ -401,6 +402,32 @@ def test_slot_and_live_window_rules() -> None:
             pass
         else:
             raise AssertionError(f"live_start_wait must refuse {args}")
+
+
+def test_per_process_env_allowlist() -> None:
+    """Env files are not exported wholesale: provisioning never sees AI keys; the harness never sees
+    the WordPress cookies or the relay secret."""
+    with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+        tmp = Path(td)
+        env = _base_env(tmp, srv.port)
+        ai = tmp / "ai.env"
+        ai.write_text("GEMINI_API_KEY=gem-sentinel\nUNLISTED_EXTRA=extra-sentinel\n")
+        env["AI_ENV_FILE"] = str(ai)
+        dump = "#!/usr/bin/env python3\nimport json, os, sys\nopen(sys.argv[0] + '.env.json','w').write(json.dumps(sorted(os.environ)))\n"
+        prov = _write_script(tmp / "prov.py", dump + "print(json.dumps({'request_id':42,'broadcast_id':'vid123','room_key':'room-e2e-1'}))\n")
+        harness = _write_script(tmp / "harness.py", dump)
+        env["E2E_PROVISION_SCRIPT"] = str(prov)
+        env["E2E_HARNESS_SCRIPT"] = str(harness)
+        env["E2E_MEDIA_CHECKS_SCRIPT"] = str(_write_script(tmp / "media.py", "#!/usr/bin/env python3\nprint('{}')\n"))
+        env["E2E_SUMMARIZE_SCRIPT"] = str(_write_script(tmp / "sum.py", "#!/usr/bin/env python3\nraise SystemExit(0)\n"))
+        res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        pe = set(json.loads((tmp / "prov.py.env.json").read_text()))
+        he = set(json.loads((tmp / "harness.py.env.json").read_text()))
+        assert {"AQ_GUEST_COOKIE", "AQ_HOST_NONCE", "CAST_LIVE_RELAY_SECRET", "ARTACAST_RTMPS_URL_FILE"} <= pe, pe
+        assert not ({"GEMINI_API_KEY", "UNLISTED_EXTRA", "ARTAQUEST_API_TOKEN"} & pe), pe
+        assert "GEMINI_API_KEY" in he and "ROOM_ID" in he, he
+        assert not ({"AQ_GUEST_COOKIE", "AQ_GUEST_NONCE", "AQ_HOST_COOKIE", "AQ_HOST_NONCE", "CAST_LIVE_RELAY_SECRET", "ARTACAST_RTMPS_URL_FILE", "UNLISTED_EXTRA"} & he), he
 
 
 def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
@@ -575,6 +602,7 @@ def main() -> int:
     test_room_key_required_and_reachable()
     test_ingest_url_file_is_0600()
     test_slot_and_live_window_rules()
+    test_per_process_env_allowlist()
     test_one_attempt_and_finalizer_on_every_exit_path()
     test_distinct_failure_exit_codes()
     test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm()
