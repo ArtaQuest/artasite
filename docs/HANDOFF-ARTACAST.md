@@ -262,9 +262,21 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
 2. **Verify the alert email path** (`CastRelay::alert` → `Mailer::send('cast_relay_alert', …)`; goes
    to the episode's host and arash@artaquest.org). Never exercised for real — e.g. temporarily make a
    check fail on a test episode outside any real window.
+   **Status (2026-12-13, PR #147): code-verified, live check pending.** The real `Mailer`, `Cast::host_of` and
+   `CastRelay` are covered by `wp-content/plugins/aquest/tools/test-cast-relay-alert.php` (template rendering,
+   escaping, recipients, a whole failing pre-show run) and `test-cast-relay.php`. Still deferred:
+   - wp-admin → AQ Security → Emails → `cast_relay_alert` → **Send me a test** (goes to the signed-in operator):
+     confirm it arrives from support@ and renders in a real mail client;
+   - a real failing check with the VM powered (Builder A owns the VM; outside any real booking window), then
+     confirm one restart, exactly one mail to arash@artaquest.org and the test host, and the red badge.
 3. **Verify the host badge UI** in the meeting room: Relay ready ✓ / not ready ✗ (why) / starting /
    off, and the admin page (wp-admin → AQ Security → ArtaCast Live: **Start relay now**, **Run checks
    now**, **Stop relay**, **Evaluate schedule**).
+   **Status (2026-12-13, PR #147): code-verified, live check pending.** Badge states and the admin buttons are
+   covered by code review and the two relay tests above. Still deferred, in a browser:
+   - in the meeting room as host, with the VM running: the pill for ready ✓, starting, not ready ✗ (with the
+     reason), checking again, status unknown and off, colours included, updating within about 10 s;
+   - on the admin page: click each of the four buttons (Stop asks for confirmation) and read the messages.
 4. **Decide on the optional 60-minute booking rule** (Arta's call). Today the `artacast` rule has
    `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
    relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute

@@ -51,6 +51,11 @@ final class CastRelay {
 	const NIGHT_CLEAR_S  = 7200;
 	const IDLE_POLL_S    = 1800;
 	const MIN_GAP_S      = 45;
+	const LOCK_S         = 180;   // a tick/operator lock older than this is a crashed run
+	const ALERT_TRIES    = 3;     // mail attempts before the alert is given up on
+	const ALERT_RETRY_S  = 120;   // between two attempts
+	const HEALTH_UNKNOWN_S = 3600; // a running VM whose /healthz is silent counts as "maybe live" this long
+	const STATUS_STALE_S = 900;   // a power reading older than this is not shown as the truth
 	const CERT_MIN_DAYS  = 7;
 	const EXPECT_MAX     = 1;
 	const ORIGIN         = 'https://artaquest.com';
@@ -142,10 +147,11 @@ final class CastRelay {
 
 	/**
 	 * What to do now: [ action, why ]. Actions: start · wait · test · recheck · restart · alert ·
-	 * deallocate · grace · none. $s is the stored state (power, boot_at, test, restarts, alerted_at,
+	 * deallocate · grace · none. $unsure = the relay's /healthz is silent while the VM runs (it may be
+	 * live): never deallocated on that. $s is the stored state (power, boot_at, test, restarts, alerted_at,
 	 * hold_until, suppress_until, needed_at, grace_until, night); $live = a stream is on.
 	 */
-	public static function plan( $now, array $spans, array $s, $live ) {
+	public static function plan( $now, array $spans, array $s, $live, $unsure = false ) {
 		$power   = (string) ( $s['power'] ?? 'unknown' );
 		$span    = self::span_at( $spans, $now );
 		$hold    = (int) ( $s['hold_until'] ?? 0 ) > $now;
@@ -173,13 +179,17 @@ final class CastRelay {
 			if ( 'stale' === $st ) { return [ 'test', 'the periodic check failed — full check' ]; }
 			// 'fail'
 			if ( (int) ( $s['restarts'] ?? 0 ) < 1 ) { return [ 'restart', 'the checks failed — one automatic restart' ]; }
-			if ( (int) ( $s['alerted_at'] ?? 0 ) < $boot ) { return [ 'alert', 'the checks failed again after the restart' ]; }
-			return $now - (int) ( $t['at'] ?? 0 ) >= self::RETEST_S ? [ 'test', 'still failing — checking again' ] : [ 'none', 'not ready — the host was told' ];
+			$told = (int) ( $s['alerted_at'] ?? 0 ) >= $boot;
+			if ( ! $told && ( (int) ( $s['alert_tries'] ?? 0 ) < 1 || $now - (int) ( $s['alert_try_at'] ?? 0 ) >= self::ALERT_RETRY_S ) ) {
+				return [ 'alert', 'the checks failed again after the restart' ];
+			}
+			return $now - (int) ( $t['at'] ?? 0 ) >= self::RETEST_S ? [ 'test', 'still failing — checking again' ] : [ 'none', $told ? 'not ready — the host was told' : 'not ready — the alert mail will be retried' ];
 		}
 
 		if ( 'starting' === $power ) { return [ 'wait', 'the VM is starting' ]; }
 		if ( ! $running ) { return [ 'none', 'off' ]; }
 		if ( $live ) { return [ 'none', 'a stream is live — never stopped mid-stream' ]; }
+		if ( $unsure ) { return [ 'none', 'the relay did not answer /healthz — it may be live, so it is not stopped' ]; }
 		$next = self::next_span( $spans, $now );
 		if ( self::night_due( $now, $s ) && ( ! $next || $next[0] - $now > self::NIGHT_CLEAR_S ) ) {
 			return [ 'deallocate', 'nightly safety stop — nothing booked in the next 2 hours' ];
@@ -314,7 +324,9 @@ final class CastRelay {
 			return false;
 		}
 		[ , $streams ] = self::healthz();
-		return $streams > 0;
+		// Silent (-1) on a VM that is not known to be off: maybe live — the same rule as the schedule's "maybe live".
+		// CastLive::reconcile ends an idle broadcast only when this is false, so silence must not end one.
+		return 0 !== $streams;
 	}
 
 	/** Every check, in order. [ 'state' => pass|fail, 'checks' => [ [ name, ok, detail ], … ] ]. */
@@ -452,15 +464,77 @@ final class CastRelay {
 	public static function tick( $force = false ) {
 		$now = self::now();
 		if ( ! self::managed() ) { return 'unmanaged'; }
-		$s = self::state();
-		if ( ! $force && $now - (int) ( $s['tick_at'] ?? 0 ) < self::MIN_GAP_S ) { return 'skip'; }
-		// One tick at a time across WP-Cron, the outside ticker and the buttons: add_option is an
-		// INSERT, so only one caller creates the lock; a lock older than 2 minutes is a crashed tick.
-		if ( ! add_option( self::LOCK, $now, '', false ) ) {
-			if ( $now - (int) get_option( self::LOCK, 0 ) < 120 ) { return 'busy'; }
-			update_option( self::LOCK, $now, false );
+		if ( ! $force && $now - (int) ( self::state()['tick_at'] ?? 0 ) < self::MIN_GAP_S ) { return 'skip'; }
+		$tok = self::lock( $now );
+		if ( null === $tok ) { return 'busy'; }
+		try { return self::tick_locked( $now, self::state(), (bool) $force ); } finally { self::unlock( $tok ); }
+	}
+
+	/** One run at a time across WP-Cron, the outside ticker and every operator button. A lock older than
+	 *  LOCK_S is a crashed run, taken over by compare-and-swap so two late callers cannot both win.
+	 *  Returns the token, or null (busy). */
+	private static function lock( $now ) {
+		$tok = $now . ':' . bin2hex( random_bytes( 4 ) );
+		for ( $i = 0; $i < 2; $i++ ) {
+			if ( self::insert_lock( $tok ) ) { return $tok; }
+			$old = (string) self::read_lock();
+			if ( '' === $old ) { continue; } // released between the two calls — insert again
+			if ( $now - (int) $old < self::LOCK_S ) { return null; }
+			return self::swap_lock( $old, $tok ) ? $tok : null;
 		}
-		try { return self::tick_locked( $now, $s, (bool) $force ); } finally { delete_option( self::LOCK ); }
+		return null;
+	}
+
+	/**
+	 * Claim the lock only if nobody holds it. NOT add_option(): real WordPress checks get_option() first and
+	 * then writes with INSERT … ON DUPLICATE KEY UPDATE, which overwrites a lock another run just took —
+	 * both callers would "win". A plain INSERT on the unique option_name fails for the second caller
+	 * (Economy::acquire_lock does the same). Returns true when this caller created the row.
+	 */
+	private static function insert_lock( $tok ) {
+		global $wpdb;
+		if ( self::has_db() ) {
+			$prev = $wpdb->suppress_errors( true );
+			$n    = $wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCK, $tok ) );
+			$wpdb->suppress_errors( $prev );
+			if ( function_exists( 'wp_cache_delete' ) ) { wp_cache_delete( self::LOCK, 'options' ); wp_cache_delete( 'alloptions', 'options' ); }
+			return 1 === (int) $n;
+		}
+		return add_option( self::LOCK, $tok, '', false ); // no database handle (the unit tests): the stub is an insert-if-absent
+	}
+
+	/** The lock's current value, read past the option cache (another process may have changed it). */
+	private static function read_lock() {
+		global $wpdb;
+		if ( self::has_db() ) { return (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK ) ); }
+		return (string) get_option( self::LOCK, '' );
+	}
+
+	private static function has_db() {
+		global $wpdb;
+		return is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' );
+	}
+
+	private static function swap_lock( $old, $new ) {
+		global $wpdb;
+		if ( is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) ) {
+			$n = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $new, self::LOCK, $old ) );
+			if ( function_exists( 'wp_cache_delete' ) ) { wp_cache_delete( self::LOCK, 'options' ); wp_cache_delete( 'alloptions', 'options' ); }
+			return 1 === (int) $n;
+		}
+		update_option( self::LOCK, $new, false ); // no database handle (the unit tests)
+		return true;
+	}
+
+	private static function unlock( $tok ) {
+		if ( (string) get_option( self::LOCK, '' ) === (string) $tok ) { delete_option( self::LOCK ); }
+	}
+
+	/** Run $fn under the lock; $busy is returned when somebody else holds it. */
+	private static function locked( callable $fn, $busy ) {
+		$tok = self::lock( self::now() );
+		if ( null === $tok ) { return $busy; }
+		try { return $fn(); } finally { self::unlock( $tok ); }
 	}
 
 	private static function tick_locked( $now, array $s, $force ) {
@@ -485,27 +559,35 @@ final class CastRelay {
 			$s['power'] = $p; $s['power_at'] = $now;
 		}
 		$live = self::db_live( $now );
+		$unsure = false;
+		if ( $live ) { $s['health_unknown_since'] = 0; } // the site knows a stream is on: the silence clock starts afresh
 		if ( 'running' === ( $s['power'] ?? '' ) && ! $live ) {
 			[ , $streams ] = self::healthz();
 			$live = $streams > 0;
+			if ( $streams < 0 ) {
+				// Silent /healthz on a running VM: a busy encoder can miss the 8 s timeout WHILE live, so this
+				// is "maybe live" (never deallocated on it) — for an hour, after which a dead relay is not one.
+				if ( empty( $s['health_unknown_since'] ) ) { $s['health_unknown_since'] = $now; }
+				$unsure = $now - (int) $s['health_unknown_since'] < self::HEALTH_UNKNOWN_S;
+			} else { $s['health_unknown_since'] = 0; }
 		}
 		if ( 'running' === ( $s['power'] ?? '' ) && ( ( $span && (int) ( $s['suppress_until'] ?? 0 ) <= $now ) || (int) ( $s['hold_until'] ?? 0 ) > $now ) ) {
 			$s['needed_at'] = $now;
 		}
-		[ $act, $why ] = self::plan( $now, $spans, $s, $live );
+		[ $act, $why ] = self::plan( $now, $spans, $s, $live, $unsure );
 		$s['plan'] = [ $act, $why, $now ];
 		switch ( $act ) {
 			case 'start':
 				[ $ok, $err ] = self::power_op( 'start' );
 				self::log( $s, $ok ? 'Starting the VM — ' . $why . '.' : 'Could not start the VM: ' . $err );
-				if ( $ok ) { $s['power'] = 'starting'; $s['restarts'] = 0; $s['alerted_at'] = 0; $s['test'] = []; $s['grace_until'] = 0; }
+				if ( $ok ) { $s['power'] = 'starting'; $s['restarts'] = 0; $s['restart_fails'] = 0; $s['alerted_at'] = 0; $s['alert_tries'] = 0; $s['alert_try_at'] = 0; $s['health_unknown_since'] = 0; $s['test'] = []; $s['grace_until'] = 0; }
 				break;
 			case 'test':
 				$r = self::run_checks();
 				$s['test'] = $r + [ 'at' => $now, 'checked_at' => $now, 'boot_at' => (int) ( $s['boot_at'] ?? 0 ) ];
 				if ( 'fail' === $r['state'] && $now - (int) ( $s['boot_at'] ?? 0 ) < self::SETTLE_S ) { $s['test']['state'] = 'warming'; }
 				self::log( $s, 'Checks: ' . $s['test']['state'] . ' — ' . self::summary( $r['checks'] ) );
-				if ( 'pass' === $r['state'] && (int) ( $s['alerted_at'] ?? 0 ) > 0 ) { $s['alerted_at'] = 0; }
+				if ( 'pass' === $r['state'] ) { $s['restart_fails'] = 0; }
 				break;
 			case 'recheck':
 				[ $hok, , $hdet ] = self::healthz();
@@ -515,19 +597,33 @@ final class CastRelay {
 			case 'restart':
 				[ $ok, $err ] = self::power_op( 'restart' );
 				self::log( $s, $ok ? 'Restarting the VM — ' . $why . '.' : 'Could not restart the VM: ' . $err );
-				$s['restarts'] = (int) ( $s['restarts'] ?? 0 ) + 1;
-				if ( $ok ) { $s['boot_at'] = $now; $s['test'] = []; }
+				if ( $ok ) { $s['restarts'] = (int) ( $s['restarts'] ?? 0 ) + 1; $s['restart_fails'] = 0; $s['boot_at'] = $now; $s['test'] = []; }
+				else {
+					// A restart Azure refused is not "the one restart": try once more next tick, then give up on it.
+					$s['restart_fails'] = (int) ( $s['restart_fails'] ?? 0 ) + 1;
+					if ( $s['restart_fails'] >= 2 ) { $s['restarts'] = (int) ( $s['restarts'] ?? 0 ) + 1; self::log( $s, 'Azure refused the restart twice — going on to the alert.' ); }
+				}
 				break;
 			case 'alert':
-				$s['alerted_at'] = $now;
+				// "Told" only once somebody was actually emailed; a failed send is tried again (ALERT_TRIES, ALERT_RETRY_S apart).
 				$sent = self::alert( $s, $spans, $now );
-				self::log( $s, 'Relay NOT ready after a restart — emailed ' . ( $sent ?: 'nobody (mail failed)' ) . '.' );
+				$s['alert_tries'] = (int) ( $s['alert_tries'] ?? 0 ) + 1;
+				$s['alert_try_at'] = $now;
+				if ( '' !== $sent || $s['alert_tries'] >= self::ALERT_TRIES ) { $s['alerted_at'] = $now; }
+				if ( '' === $sent && $s['alert_tries'] >= self::ALERT_TRIES ) {
+					// Nobody was told and nothing will try again: say so where an operator will see it.
+					$gave = 'ALERT NOT DELIVERED: the ArtaCast relay failed its pre-show checks and the alert mail failed ' . self::ALERT_TRIES . ' times — nobody was emailed. Check the relay and the mail settings now.';
+					error_log( '[ArtaCast] ' . $gave );
+					self::log( $s, '⚠ ' . $gave );
+				} else {
+					self::log( $s, 'Relay NOT ready after a restart — emailed ' . ( '' !== $sent ? $sent : 'nobody (mail failed, attempt ' . $s['alert_tries'] . ' of ' . self::ALERT_TRIES . ')' ) . '.' );
+				}
 				break;
 			case 'deallocate':
 				[ $ok, $err ] = self::power_op( 'deallocate' );
 				self::log( $s, $ok ? 'Deallocating the VM — ' . $why . '.' : 'Could not deallocate the VM: ' . $err );
 				if ( $ok ) {
-					$s['power'] = 'deallocating'; $s['hold_until'] = 0; $s['grace_until'] = 0; $s['needed_at'] = 0; $s['test'] = []; $s['restarts'] = 0;
+					$s['power'] = 'deallocating'; $s['hold_until'] = 0; $s['grace_until'] = 0; $s['needed_at'] = 0; $s['test'] = []; $s['restarts'] = 0; $s['restart_fails'] = 0; $s['alert_tries'] = 0; $s['alert_try_at'] = 0; $s['health_unknown_since'] = 0;
 					if ( self::night_due( $now, $s ) ) { $s['night'] = gmdate( 'Y-m-d', $now ); }
 				}
 				break;
@@ -547,23 +643,28 @@ final class CastRelay {
 		return implode( '; ', array_map( function ( $c ) { return $c[0] . ': ' . $c[2]; }, $bad ) );
 	}
 
-	/** Email the hosts of the next episode(s) and the operator. Returns who was emailed. */
+	/** Email the operator and the hosts of the episodes in the CURRENT window. Returns who was emailed. */
 	private static function alert( array $s, array $spans, $now ) {
-		$to = [ self::ALERT_TO ];
-		$eps = self::episodes( $now );
-		foreach ( $eps as $e ) {
-			if ( $e[0] - self::LEAD_S > $now + self::MERGE_S || $e[1] + self::TAIL_S < $now ) { continue; }
+		$span = self::span_at( $spans, $now );
+		$tz   = new \DateTimeZone( 'Europe/Istanbul' );
+		$to   = [ self::ALERT_TO ];
+		$list = [];
+		foreach ( self::episodes( $now ) as $e ) {
+			// Only the episodes this window serves — not one that happens to be booked tomorrow.
+			if ( ! $span || (int) $e[0] - self::LEAD_S < $span[0] || (int) $e[1] + self::TAIL_S > $span[1] ) { continue; }
 			$r = class_exists( '\\AQ\\Cast' ) ? Cast::row( (int) $e[2] ) : null;
 			$h = $r ? Cast::host_of( $r ) : null;
 			if ( $h && ! empty( $h->user_email ) ) { $to[] = (string) $h->user_email; }
+			$mid    = $r ? (int) ( $r['meet_id'] ?? 0 ) : 0;
+			$list[] = '#' . (int) $e[2] . ' — ' . wp_date( 'D j M, H:i', (int) $e[0], $tz ) . ' Istanbul' . ( $mid > 0 ? ' — ' . home_url( '/meet/' . $mid ) : '' );
 		}
 		$to   = array_values( array_unique( array_map( 'strtolower', $to ) ) );
-		$next = null;
-		foreach ( $eps as $e ) { if ( $e[1] > $now ) { $next = $e; break; } }
-		$body = 'The ArtaCast live relay did not pass its pre-show checks, even after an automatic restart.'
-			. ( $next ? "\n\nNext episode: " . wp_date( 'D j M, H:i', (int) $next[0], new \DateTimeZone( 'Europe/Istanbul' ) ) . ' (Istanbul).' : '' )
+		$body = (int) ( $s['restart_fails'] ?? 0 ) >= 2
+			? 'The ArtaCast live relay did not pass its pre-show checks, and the automatic restart was refused by Azure.'
+			: 'The ArtaCast live relay did not pass its pre-show checks, even after an automatic restart.'
+			. ( $list ? "\n\nEpisode" . ( count( $list ) > 1 ? 's' : '' ) . " (request number — start — meeting):\n" . implode( "\n", $list ) : '' )
 			. "\n\nWhat failed:\n" . self::summary( (array) ( $s['test']['checks'] ?? [] ) )
-			. "\n\nThe interview itself (the video call) does not need the relay — only the YouTube stream does. Press Start relay / Run checks on the admin page. Go live has no manual stream key."
+			. "\n\nThe interview itself (the video call) does not need the relay — only the YouTube stream does. The operator can press Start relay now / Run checks now on the ArtaCast Live admin page. Go live has no manual stream key."
 			. "\n\nThe checks keep running every 5 minutes; the badge in the meeting room turns green when the relay passes.";
 		$sent = [];
 		foreach ( $to as $addr ) {
@@ -574,13 +675,21 @@ final class CastRelay {
 
 	// ── What the host and the admin page see ────────────────────────────────
 
-	/** The badge in the meeting room: [ state, label, at ]. state: ready · checking · off · failed · unmanaged. */
+	/** The badge in the meeting room: [ state, label, at ]. state: ready · checking · off · failed · unknown · unmanaged.
+	 *  "unknown" = Azure has not confirmed the VM's power state lately — a badge must not claim what it cannot see. */
 	public static function badge() {
 		if ( ! self::managed() ) { return [ 'state' => 'unmanaged', 'label' => '', 'at' => 0 ]; }
-		$s = self::state();
-		$t = isset( $s['test'] ) && is_array( $s['test'] ) ? $s['test'] : [];
+		$now   = self::now();
+		$s     = self::state();
+		$t     = isset( $s['test'] ) && is_array( $s['test'] ) ? $s['test'] : [];
 		$power = (string) ( $s['power'] ?? 'unknown' );
-		$st = (string) ( $t['state'] ?? '' );
+		$st    = (string) ( $t['state'] ?? '' );
+		$pat   = (int) ( $s['power_at'] ?? 0 );
+		// The VM is polled on every tick while it is up or changing; an old reading means the ticker (or Azure) is not answering.
+		$stale = in_array( $power, [ 'running', 'starting', 'stopping', 'deallocating' ], true ) && $now - $pat > self::STATUS_STALE_S;
+		if ( 'unknown' === $power || ! empty( $s['azure_err'] ) || $stale ) {
+			return [ 'state' => 'unknown', 'label' => 'Relay status unknown — Azure has not confirmed the VM' . ( $pat > 0 ? ' since ' . self::ago( $pat ) : '' ) . '; the schedule keeps trying', 'at' => $pat ];
+		}
 		if ( 'running' === $power && 'pass' === $st && (int) ( $t['boot_at'] ?? -1 ) === (int) ( $s['boot_at'] ?? 0 ) ) {
 			return [ 'state' => 'ready', 'label' => 'Relay ready ✓ — checked ' . self::ago( (int) ( $t['checked_at'] ?? $t['at'] ?? 0 ) ), 'at' => (int) ( $t['checked_at'] ?? 0 ) ];
 		}
@@ -588,9 +697,13 @@ final class CastRelay {
 			return [ 'state' => 'failed', 'label' => 'Relay not ready ✗ — ' . self::summary( (array) ( $t['checks'] ?? [] ) ), 'at' => (int) ( $t['at'] ?? 0 ) ];
 		}
 		if ( in_array( $power, [ 'running', 'starting' ], true ) ) {
-			return [ 'state' => 'checking', 'label' => 'Relay starting — checks run before the show', 'at' => (int) ( $s['power_at'] ?? 0 ) ];
+			$again = 'running' === $power && in_array( $st, [ 'warming', 'stale' ], true );
+			return [ 'state' => 'checking', 'label' => $again ? 'Relay checking again — the last check did not pass yet' : 'Relay starting — checks run before the show', 'at' => $pat ];
 		}
-		return [ 'state' => 'off', 'label' => 'Relay off — it starts by itself 35 minutes before the booked time', 'at' => (int) ( $s['power_at'] ?? 0 ) ];
+		if ( (int) ( $s['suppress_until'] ?? 0 ) > $now ) {
+			return [ 'state' => 'off', 'label' => 'Relay off — stopped by hand for this episode window', 'at' => $pat ];
+		}
+		return [ 'state' => 'off', 'label' => 'Relay off — it starts by itself 35 minutes before the booked time', 'at' => $pat ];
 	}
 
 	private static function ago( $ts ) {
@@ -619,48 +732,70 @@ final class CastRelay {
 
 	// ── Operator buttons ────────────────────────────────────────────────────
 
-	/** "Start relay now": up for two hours (longer if an episode needs it), checks as usual. */
+	/** "Start relay now": up for two hours (longer if an episode needs it), checks as usual.
+	 *  Returns the tick's action, or 'busy' when another run holds the lock. */
 	public static function start_now() {
-		$s = self::state();
-		$s['hold_until'] = self::now() + self::HOLD_S;
-		$s['suppress_until'] = 0;
-		self::log( $s, 'Started by hand (kept up for 2 hours).' );
-		self::save( $s );
-		return self::tick( true );
+		return self::locked( function () {
+			$s = self::state();
+			$s['hold_until'] = self::now() + self::HOLD_S;
+			$s['suppress_until'] = 0;
+			self::log( $s, 'Started by hand (kept up for 2 hours).' );
+			self::save( $s );
+			return self::tick_locked( self::now(), self::state(), true );
+		}, 'busy' );
 	}
 
-	/** "Stop relay": deallocate now — refused while a stream is live. Inside an episode window it
-	 *  stays off until that window ends (it would otherwise start again on the next tick). */
+	const BUSY_MSG = 'Another relay run is in progress — try again in a moment.';
+
+	/** "Stop relay": deallocate now — refused while a stream is live (or while the relay is too silent to say).
+	 *  Inside an episode window it stays off until that window ends (it would otherwise start again on the next tick). */
 	public static function stop_now() {
-		$now = self::now();
-		$s = self::state();
-		$live = self::db_live( $now );
-		if ( ! $live && 'running' === ( $s['power'] ?? '' ) ) { [ , $streams ] = self::healthz(); $live = $streams > 0; }
-		if ( $live ) { return [ false, 'A stream is live — end it first.' ]; }
-		$span = self::span_at( self::spans( self::episodes( $now ) ), $now );
-		[ $ok, $err ] = self::power_op( 'deallocate' );
-		if ( ! $ok ) { return [ false, 'Azure: ' . $err ]; }
-		$s['suppress_until'] = $span ? $span[1] : 0;
-		$s['hold_until'] = 0; $s['grace_until'] = 0; $s['needed_at'] = 0; $s['test'] = []; $s['restarts'] = 0;
-		$s['power'] = 'deallocating'; $s['power_at'] = $now;
-		self::log( $s, 'Stopped by hand (deallocating)' . ( $span ? ' — it stays off for the rest of this episode window' : '' ) . '.' );
-		self::save( $s );
-		return [ true, '' ];
+		return self::locked( function () {
+			$now = self::now();
+			[ $p, $perr ] = self::power(); // the real state, not the last tick's
+			if ( '' !== $perr ) { return [ false, 'Azure: ' . $perr ]; }
+			if ( in_array( $p, [ 'deallocated', 'deallocating' ], true ) ) { return [ false, 'The VM is already ' . $p . '.' ]; }
+			if ( self::db_live( $now ) ) { return [ false, 'A stream is live — end it first.' ]; }
+			// Every state but 'stopped' can still be carrying a stream ('starting', 'stopping', 'unknown' included).
+			if ( 'stopped' !== $p ) {
+				[ , $streams ] = self::healthz();
+				if ( $streams > 0 ) { return [ false, 'A stream is live — end it first.' ]; }
+				if ( $streams < 0 ) { return [ false, 'The relay did not answer /healthz, so it might be live — try again in a minute (if it is really down, deallocate it in the Azure portal).' ]; }
+			}
+			$s    = self::state();
+			$span = self::span_at( self::spans( self::episodes( $now ) ), $now );
+			[ $ok, $err ] = self::power_op( 'deallocate' );
+			if ( ! $ok ) { return [ false, 'Azure: ' . $err ]; }
+			$s['suppress_until'] = $span ? $span[1] : 0;
+			$s['hold_until'] = 0; $s['grace_until'] = 0; $s['needed_at'] = 0; $s['test'] = []; $s['restarts'] = 0; $s['restart_fails'] = 0;
+			$s['alert_tries'] = 0; $s['alert_try_at'] = 0; $s['health_unknown_since'] = 0;
+			$s['power'] = 'deallocating'; $s['power_at'] = $now;
+			self::log( $s, 'Stopped by hand (deallocating)' . ( $span ? ' — it stays off for the rest of this episode window' : '' ) . '.' );
+			self::save( $s );
+			return [ true, '' ];
+		}, [ false, self::BUSY_MSG ] );
 	}
 
-	/** "Run checks now" — only when the VM is running. */
+	/** "Run checks now" — only when the VM is running, and never while a stream is on (the self-test would steal its CPU). */
 	public static function test_now() {
-		$s = self::state();
-		[ $p, $err ] = self::power();
-		if ( '' !== $err ) { return [ false, 'Azure: ' . $err ]; }
-		if ( 'running' !== $p ) { return [ false, 'The VM is ' . $p . ' — start it first.' ]; }
-		if ( 'running' !== ( $s['power'] ?? '' ) ) { $s['boot_at'] = self::now(); }
-		$s['power'] = $p; $s['power_at'] = self::now();
-		$r = self::run_checks();
-		$s['test'] = $r + [ 'at' => self::now(), 'checked_at' => self::now(), 'boot_at' => (int) ( $s['boot_at'] ?? 0 ) ];
-		self::log( $s, 'Checks (by hand): ' . $r['state'] . ' — ' . self::summary( $r['checks'] ) );
-		self::save( $s );
-		return [ 'pass' === $r['state'], '' ];
+		return self::locked( function () {
+			$now = self::now();
+			$s   = self::state();
+			[ $p, $err ] = self::power();
+			if ( '' !== $err ) { return [ false, 'Azure: ' . $err ]; }
+			if ( 'running' !== $p ) { return [ false, 'The VM is ' . $p . ' — start it first.' ]; }
+			if ( self::db_live( $now ) ) { return [ false, 'A stream is live — the checks would compete with it. End it first.' ]; }
+			[ , $streams ] = self::healthz();
+			if ( $streams > 0 ) { return [ false, 'A stream is live — the checks would compete with it. End it first.' ]; }
+			if ( $streams < 0 ) { return [ false, 'The relay did not answer /healthz, so it might be live — the checks would compete with it. Try again in a minute.' ]; }
+			if ( 'running' !== ( $s['power'] ?? '' ) ) { $s['boot_at'] = $now; }
+			$s['power'] = $p; $s['power_at'] = $now; $s['azure_err'] = '';
+			$r = self::run_checks();
+			$s['test'] = $r + [ 'at' => $now, 'checked_at' => $now, 'boot_at' => (int) ( $s['boot_at'] ?? 0 ) ];
+			self::log( $s, 'Checks (by hand): ' . $r['state'] . ' — ' . self::summary( $r['checks'] ) );
+			self::save( $s );
+			return [ 'pass' === $r['state'], '' ];
+		}, [ false, self::BUSY_MSG ] );
 	}
 
 	public static function admin_http() {
@@ -669,10 +804,13 @@ final class CastRelay {
 		$do = sanitize_key( (string) ( $_POST['do'] ?? '' ) );
 		$msg = 'Nothing to do.';
 		if ( ! self::managed() ) { $msg = 'Set the CAST_RELAY_AZ_* keys in the Vault first.'; }
-		elseif ( 'start' === $do ) { $a = self::start_now(); $msg = 'Start requested (' . $a . ').'; }
+		elseif ( 'start' === $do ) {
+			$a = self::start_now();
+			$msg = 'busy' === $a ? self::BUSY_MSG : ( 'azure_error' === $a ? 'Azure: ' . (string) ( self::state()['azure_err'] ?? 'no answer' ) : 'Start requested (' . $a . ').' );
+		}
 		elseif ( 'stop' === $do ) { [ $ok, $why ] = self::stop_now(); $msg = $ok ? 'Deallocating the relay VM.' : $why; }
 		elseif ( 'test' === $do ) { [ $ok, $why ] = self::test_now(); $msg = '' !== $why ? $why : ( $ok ? 'All checks passed.' : 'Some checks failed — see below.' ); }
-		elseif ( 'tick' === $do ) { $msg = 'Schedule evaluated: ' . self::tick( true ) . '.'; }
+		elseif ( 'tick' === $do ) { $a = self::tick( true ); $msg = 'busy' === $a ? self::BUSY_MSG : ( 'azure_error' === $a ? 'Azure: ' . (string) ( self::state()['azure_err'] ?? 'no answer' ) : 'Schedule evaluated: ' . $a . '.' ); }
 		wp_safe_redirect( add_query_arg( [ 'page' => 'aq-cast-live', 'aq_msg' => rawurlencode( $msg ) ], admin_url( 'admin.php' ) ) . '#relay' );
 		exit;
 	}
@@ -690,7 +828,7 @@ final class CastRelay {
 		$now = self::now();
 		$b   = self::badge();
 		$t   = isset( $s['test'] ) && is_array( $s['test'] ) ? $s['test'] : [];
-		$color = [ 'ready' => '#067647', 'failed' => '#b42318', 'checking' => '#b54708', 'off' => '#475467' ][ $b['state'] ] ?? '#475467';
+		$color = [ 'ready' => '#067647', 'failed' => '#b42318', 'checking' => '#b54708', 'unknown' => '#b54708', 'off' => '#475467' ][ $b['state'] ] ?? '#475467';
 		echo '<p style="font-size:14px"><strong style="color:' . esc_attr( $color ) . '">' . esc_html( $b['label'] ) . '</strong></p>';
 		echo '<table class="widefat striped" style="max-width:880px"><tbody>';
 		echo '<tr><td>VM</td><td><code>' . esc_html( self::cfg()['rg'] . ' / ' . self::cfg()['vm'] ) . '</code> — <strong>' . esc_html( (string) ( $s['power'] ?? 'unknown' ) ) . '</strong> (seen ' . esc_html( $fmt( (int) ( $s['power_at'] ?? 0 ) ) ) . ')' . ( ! empty( $s['azure_err'] ) ? ' <span style="color:#b42318">' . esc_html( $s['azure_err'] ) . '</span>' : '' ) . '</td></tr>';
