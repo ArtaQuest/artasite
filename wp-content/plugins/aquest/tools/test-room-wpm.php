@@ -76,7 +76,7 @@ namespace {
 		$snap = \AQ\RoomWpm::compute_snapshot( $st, $v['now'] );
 		$exp  = $v['expected'];
 		$match = $snap['mean'] === $exp['mean']
-			&& $snap['std'] === $exp['std']
+			&& ( $snap['std'] === null ? $exp['std'] === null : ( is_numeric( $exp['std'] ) && (float) $snap['std'] === (float) $exp['std'] ) )
 			&& $snap['meanZone'] === $exp['meanZone']
 			&& $snap['stdZone'] === $exp['stdZone']
 			&& $snap['bins'] === $exp['bins'];

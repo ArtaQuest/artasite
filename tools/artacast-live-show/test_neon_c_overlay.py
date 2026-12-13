@@ -101,14 +101,12 @@ class TestNeonCOverlayV2(unittest.TestCase):
         self.assertNotIn("3.8", live_model())
 
     def test_steadiness_zone_classification(self) -> None:
-        self.assertEqual(classify_steadiness(18.0), "Monotone")
-        self.assertEqual(classify_steadiness(25.9), "Monotone")
-        self.assertEqual(classify_steadiness(27.0), "Acceptable")
-        self.assertEqual(classify_steadiness(29.0), "Engaging")
-        self.assertEqual(classify_steadiness(34.0), "Engaging")
-        self.assertEqual(classify_steadiness(39.0), "Engaging")
-        self.assertEqual(classify_steadiness(43.5), "Acceptable")
-        self.assertEqual(classify_steadiness(47.1), "Erratic")
+        self.assertEqual(classify_steadiness(0.0), "Monotone")
+        self.assertEqual(classify_steadiness(11.9), "Monotone")
+        self.assertEqual(classify_steadiness(12.0), "Engaging")
+        self.assertEqual(classify_steadiness(18.0), "Engaging")
+        self.assertEqual(classify_steadiness(24.0), "Engaging")
+        self.assertEqual(classify_steadiness(24.1), "Erratic")
         self.assertEqual(classify_steadiness(62.0), "Erratic")
 
     def test_mid_bin_snapshot_no_sawtooth_inflation(self) -> None:
@@ -161,10 +159,10 @@ class TestNeonCOverlayV2(unittest.TestCase):
             ctrl = DualSpeakerOverlayController(tmp, episode_id="ep-ok", nonce="nonce-ok")
             ingestor = JsonlEventIngestor(ctrl)
 
-            # 3 bins with [20, 25, 30] words -> [120, 150, 180] WPM -> mean = 150.0, std = 30.0 (Engaging 29-39)
+            # 3 bins with [22, 25, 28] words -> [132, 150, 168] WPM -> mean = 150.0, std = 18.0 (Engaging 12-24)
             lines = []
             seq = 1
-            for b_idx, count in enumerate([20, 25, 30]):
+            for b_idx, count in enumerate([22, 25, 28]):
                 t0 = b_idx * 10_000.0 + 100.0
                 for k in range(count):
                     for spk in ("host", "guest"):
@@ -187,7 +185,7 @@ class TestNeonCOverlayV2(unittest.TestCase):
 
             h_read, g_read = ctrl.render_and_write(30_000.0)
             self.assertAlmostEqual(h_read.rolling_mean_wpm, 150.0, delta=1.0)
-            self.assertAlmostEqual(h_read.rolling_std_wpm, 30.0, places=1)
+            self.assertAlmostEqual(h_read.rolling_std_wpm, 18.0, places=1)
             self.assertTrue(h_read.both_in_zone)
             self.assertTrue(g_read.both_in_zone)
             self.assertIn("[SYNC]", ctrl.host_inzone_path.read_text(encoding="utf-8"))
@@ -196,7 +194,7 @@ class TestNeonCOverlayV2(unittest.TestCase):
             summary = ctrl.export_episode_summary(tmp / "summary.json")
             self.assertEqual(summary["model"], live_model())
             self.assertAlmostEqual(float(summary["host"]["mean_wpm"]), 150.0, places=1)
-            self.assertAlmostEqual(float(summary["host"]["sd_wpm"]), 30.0, places=1)
+            self.assertAlmostEqual(float(summary["host"]["sd_wpm"]), 18.0, places=1)
 
             escaped = _escape_drawtext("a,b;c[d]e:f'g\\h")
             self.assertEqual(escaped, "a\\,b\\;c\\[d\\]e\\:f\\'g\\\\h")
