@@ -401,6 +401,18 @@ namespace {
 	$reset(); t_errlog_reset(); $to_alert();
 	t_ok( [] === t_errlog() && false === strpos( json_encode( R::state()['log'], JSON_UNESCAPED_UNICODE ), 'NOT DELIVERED' ), 'a delivered alert logs nothing alarming' );
 
+	// FIX ROUND — has_active_stream(): a silent /healthz is "maybe live", so CastLive::reconcile does not auto-end a broadcast
+	$reset(); $GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'running' ];
+	$az['health'] = false;
+	t_ok( true === R::has_active_stream(), 'has_active_stream: silent /healthz on a running VM counts as active' );
+	$az['health'] = true; $az['streams'] = 0;
+	t_ok( false === R::has_active_stream(), 'has_active_stream: an answering relay with no stream is not active' );
+	$az['streams'] = 1;
+	t_ok( true === R::has_active_stream(), 'has_active_stream: a stream is active' );
+	$az['streams'] = 0; $az['health'] = false; $GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'deallocated' ];
+	t_ok( false === R::has_active_stream(), 'has_active_stream: a deallocated VM is not active' );
+	$az['health'] = true;
+
 	// FIX ROUND — lock(): a plain INSERT on the unique option_name, never add_option (which upserts in real WordPress)
 	$fake = new class {
 		public $options = 'wp_options'; public $rows = []; public $sql = []; public $add_calls = 0; public $supp = 0; public $race = null;

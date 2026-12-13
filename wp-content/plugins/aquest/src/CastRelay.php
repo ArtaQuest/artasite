@@ -324,7 +324,9 @@ final class CastRelay {
 			return false;
 		}
 		[ , $streams ] = self::healthz();
-		return $streams > 0;
+		// Silent (-1) on a VM that is not known to be off: maybe live — the same rule as the schedule's "maybe live".
+		// CastLive::reconcile ends an idle broadcast only when this is false, so silence must not end one.
+		return 0 !== $streams;
 	}
 
 	/** Every check, in order. [ 'state' => pass|fail, 'checks' => [ [ name, ok, detail ], … ] ]. */
