@@ -26,7 +26,7 @@ asks the questions.
    open), and a refusal says so. Ordinary ArtaMeet rules keep the 5-minute floor.
    Moving a booked episode keeps the same floor: the host's edit (`Meetings::update`), a guest's
    proposal (`Meetings::retime`) and accepting one (`Meetings::retime_respond`) all refuse a new
-   start inside it; after a move, an episode inside T-35 + 5 wakes the relay at once, as a
+   start inside it, for any meeting linked to a live ArtaCast request (couples-era rows included); after a move, an episode inside T-35 + 5 wakes the relay at once, as a
    short-notice booking does.
    (`CastLive::on_scheduled`: `liveBroadcasts.insert` + `liveStreams.insert` + `liveBroadcasts.bind`).
    If YouTube fails, the booking still stands; the reason is stored (`yt_state`, `yt_note`), shown

@@ -1087,12 +1087,13 @@ final class Cast {
 	 * MOVES. Meetings::update (the host), Meetings::retime (a guest's proposal) and
 	 * Meetings::retime_respond (the host accepts it) only know ArtaMeet's 5-minute rule, so without
 	 * this a booked episode could be moved to inside the 60-minute floor that Cast::schedule keeps.
-	 * Returns the refusal for a meeting linked to a live ACADEMIC ArtaCast request when $start is
-	 * inside Booking::SHOW_MIN_LEAD_S; null otherwise (ordinary meetings, couples-era rows).
+	 * Returns the refusal for a meeting linked to a live ArtaCast request — academic or couples-era,
+	 * since both book through the 'artacast' rule and Booking::bounds floors both — when $start is
+	 * inside Booking::SHOW_MIN_LEAD_S; null for any other meeting.
 	 */
 	public static function move_floor_error( $mid, $start ) {
 		$r = self::by_meet( (int) $mid );
-		if ( ! self::is_academic( $r ) || ! class_exists( '\AQ\Booking' ) ) { return null; }
+		if ( ! $r || ! class_exists( '\AQ\Booking' ) ) { return null; }
 		if ( (int) $start > 0 && (int) $start < Data::now() + Booking::SHOW_MIN_LEAD_S ) {
 			return Rest::err( 'too_soon', 'An ArtaCast interview must start at least 60 minutes from now — the live relay needs that time to start. Pick a later time.', 409 );
 		}

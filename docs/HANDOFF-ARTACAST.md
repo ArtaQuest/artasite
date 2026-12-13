@@ -277,15 +277,20 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
    - in the meeting room as host, with the VM running: the pill for ready ✓, starting, not ready ✗ (with the
      reason), checking again, status unknown and off, colours included, updating within about 10 s;
    - on the admin page: click each of the four buttons (Stop asks for confirmation) and read the messages.
-4. **Decide on the optional 60-minute booking rule** (Arta's call). Today the `artacast` rule has
+4. **The 60-minute booking rule** (decided by Arash, 2026-12-13: at least 60 minutes of prep time). Today the `artacast` rule has
    `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
    relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute
    floor on `Cast::schedule` would guarantee ≥ 25 min of slack. Not implemented.
-   **Prepared, awaiting Arta's decision:** Builder C's PR adds the 60-minute floor
+   **Decided (Arash, 2026-12-13): there must be at least 60 minutes of prep time, and moves keep the
+   floor.** Builder C's PR #149 adds the 60-minute floor
    (`Booking::SHOW_MIN_LEAD_S`, applied in `Booking::bounds` for the `artacast` rule only, plus a
    named refusal in `Cast::schedule`). It holds whatever `notice_h` the host sets; `book/slots` and
    the show-page picker stop offering starts inside it; ordinary ArtaMeet rules keep the 5-minute
-   floor. Tests: `wp-content/plugins/aquest/tools/test-cast-lead.php`. Do not merge before Arta decides.
+   floor. Tests: `wp-content/plugins/aquest/tools/test-cast-lead.php`. A separate commit in the same
+   PR (kept, per the decision) applies the same floor when a booked episode is moved — the host's
+   `Meetings::update`, a guest's `Meetings::retime`, and accepting a proposal
+   (`Meetings::retime_respond`) — for any meeting linked to a live ArtaCast request, couples-era
+   rows included; test `wp-content/plugins/aquest/tools/test-cast-move.php`.
 5. **YouTube Studio branding upload — pending on Arta.** The files are in
    `artaquest-web/public/artacast/brand/` (and on the live site, §5). In YouTube Studio:
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.

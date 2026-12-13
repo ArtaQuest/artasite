@@ -188,6 +188,9 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   const [failed, setFailed] = useState(false);
   const [answered, setAnswered] = useState(0);
   const [now, setNow] = useState(() => Math.round(Date.now() / 1000));
+  // Server clock minus browser clock, from the `now` every book/slots answer carries, so the live
+  // 60-minute filter below follows the clock the server will judge the booking by.
+  const [skew, setSkew] = useState(0);
   const [month, setMonth] = useState(() => monthOf(dayKey(Math.round(Date.now() / 1000), VIEWER_TZ)));
   const [day, setDay] = useState("");
   const [picked, setPicked] = useState(0);
@@ -214,6 +217,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
       bookSlots({ user: hostSlug, type: rule.slug, from: cursor, to }).then((r) => {
         if (mine !== seq.current) return 0;
         all.push(...r.starts);
+        if (r.now > 0) setSkew(r.now - Math.round(Date.now() / 1000));
         return r.next && r.next > cursor && page + 1 < 12 ? walk(r.next, page + 1) : r.to;
       });
     walk(from, 0)
@@ -226,7 +230,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   // THE 60-MINUTE FLOOR, kept live. The server (Booking::bounds) already leaves out ArtaCast starts
   // less than an hour ahead, but a page left open ages: a start that was fine when it loaded can
   // slide inside the floor. Drop those here as the minute clock ticks, so none is ever offered.
-  const leadFloor = now + ARTACAST_MIN_LEAD_S;
+  const leadFloor = now + skew + ARTACAST_MIN_LEAD_S;
   const groups = useMemo(() => {
     const out: { key: string; starts: number[] }[] = [];
     for (const ts of starts || []) {

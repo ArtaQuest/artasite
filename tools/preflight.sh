@@ -310,8 +310,7 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-lead.php ]; then
   out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-lead.php 2>&1); rc=$?
   if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
   elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
-  else printf '%s
-' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-lead.php failed"; mark; fi
+  else printf '%s\\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-lead.php failed"; mark; fi
 else skip "test-cast-lead.php missing"; fi
 
 # Moves of a booked ArtaCast episode (host edit, guest proposal, accepted proposal) keep the same

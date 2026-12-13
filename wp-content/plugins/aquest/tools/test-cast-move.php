@@ -3,7 +3,7 @@
  * Moves keep the ArtaCast 60-minute floor. Real Meetings.php, Cast.php, Booking.php and Data.php
  * over SQLite; mail and the relay tick are stubbed.
  *   · Meetings::update (host): an academic episode cannot move to < 60 min ahead; >= 60:00 can;
- *     saving its unchanged start still works; ordinary meetings and couples-era rows are unaffected;
+ *     saving its unchanged start still works; ordinary meetings are unaffected; couples-era ArtaCast rows are floored too;
  *   · Meetings::retime (guest proposal) refuses < 60 min for an academic episode;
  *   · Meetings::retime_respond refuses to accept a proposal now inside the floor, keeps it for a decline;
  *   · Cast::moved wakes the relay when a moved episode is inside T-35 + 5.
@@ -144,7 +144,13 @@ namespace {
 	t_ok( is_array( $r ), 'an ordinary meeting can still move to 30 min ahead (' . t_err( $r ) . ')' );
 	$id = $mk( 'couples' ); Rest::$uid = $HOST;
 	$r = Meetings::update( $req( [ 'id' => $id, 'start' => time() + 1800 ] ) );
-	t_ok( is_array( $r ), 'a couples-era recording is not under the academic floor (' . t_err( $r ) . ')' );
+	t_ok( 'too_soon' === t_err( $r ), 'a couples-era ArtaCast recording keeps the floor on a move too (' . t_err( $r ) . ')' );
+	Rest::$uid = $GUEST;
+	$r = Meetings::retime( $req( [ 'id' => $id, 'start' => time() + 2400 ] ) );
+	t_ok( 'too_soon' === t_err( $r ), '…and a guest cannot propose 40 min ahead for it either (' . t_err( $r ) . ')' );
+	Rest::$uid = $HOST;
+	$r = Meetings::update( $req( [ 'id' => $id, 'start' => time() + 3600 + 5 ] ) );
+	t_ok( is_array( $r ), '…while a move to 60:00+ ahead still works (' . t_err( $r ) . ')' );
 
 	// guest proposal
 	$id = $mk( 'academic' ); Rest::$uid = $GUEST;

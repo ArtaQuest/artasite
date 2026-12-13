@@ -166,13 +166,29 @@ namespace {
 	t_ok( is_array( $res ) && ! empty( $res['ok'] ), 'artacast/schedule books a grid start at least 60:00 ahead (' . ( is_array( $res ) ? 'ok' : t_err( $res ) . ' ' . t_msg( $res ) ) . ')' );
 	$reset();
 
-	// The exact 60:00 boundary, through artacast/schedule: 60:00 from "now" is on the hourly grid only
-	// if now is on the hour, so the grid rule is irrelevant here — what matters is that the floor
-	// itself (`start < now + 3600`) lets 60:00 through, and the answer is then the grid's, not too_soon.
-	$new_request( $GUEST );
-	$res = Cast::schedule( $req( [ 'start' => time() + 3600 ] ) );
-	t_ok( 'too_soon' !== t_err( $res ), 'artacast/schedule does not refuse exactly 60:00 ahead as too soon (' . ( is_array( $res ) ? 'booked' : t_err( $res ) ) . ')' );
+	// The exact 60:00 boundary must be a SUCCESSFUL booking. An hourly grid almost never has a start
+	// exactly 3600 s ahead, so for this check the rule's slots are every minute, and we wait for the
+	// top of a minute: then now + 3600 is itself on the grid. The clock is read just before the call;
+	// if the second rolls over mid-call the start is 59:59 and refused, so retry on the next minute.
+	$pdo->exec( "UPDATE wp_aq_meet_rules SET minutes = 1 WHERE slug = 'artacast'" );
+	$booked = false; $why = '';
+	for ( $try = 0; $try < 3 && ! $booked; $try++ ) {
+		while ( 0 !== (int) gmdate( 's' ) ) { usleep( 50000 ); }
+		$reset();
+		$new_request( $GUEST );
+		$exact = time() + 3600;
+		$res = Cast::schedule( $req( [ 'start' => $exact ] ) );
+		$booked = is_array( $res ) && ! empty( $res['ok'] );
+		$why = is_array( $res ) ? 'ok' : t_err( $res ) . ' ' . t_msg( $res );
+		if ( $booked ) {
+			$saved = (int) $pdo->query( 'SELECT start_ts FROM wp_aq_cast_requests WHERE requester_id = ' . $GUEST . " AND status = 'scheduled' ORDER BY id DESC LIMIT 1" )->fetchColumn();
+			$booked = $saved === $exact;
+		}
+		if ( ! $booked ) { sleep( 1 ); }
+	}
+	t_ok( $booked, 'artacast/schedule BOOKS a start exactly 60:00 ahead, and stores that start (' . $why . ')' );
 	$reset();
+	$pdo->exec( "UPDATE wp_aq_meet_rules SET minutes = 60 WHERE slug = 'artacast'" );
 
 	Booking::$show_take = true;
 	$res = Booking::take( $req( [ 'user' => 'host', 'type' => 'artacast', 'start' => time() + 3600 + 1 ] ) );
