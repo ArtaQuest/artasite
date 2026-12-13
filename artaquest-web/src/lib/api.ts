@@ -3435,7 +3435,7 @@ export const OutreachApi = {
 export type CastLiveHost = {
   ok: boolean; request_id: number; connected: boolean; relay_ready: boolean; live: CastLive;
   /** The relay VM's pre-show checks (AQ\\CastRelay): started 35 min before, tested by ~T-25. */
-  relay_check?: { state: "ready" | "checking" | "off" | "failed" | "unmanaged"; label: string; at: number } | null;
+  relay_check?: { state: "ready" | "checking" | "off" | "failed" | "unknown" | "unmanaged"; label: string; at: number } | null;
   start_ts: number; end_ts: number; window: [number, number];
   /** Go live: the relay address and a sealed ticket naming only the episode and its expiry. */
   relay?: { url: string; ticket: string };
