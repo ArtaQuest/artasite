@@ -48,6 +48,32 @@
  * then, and whenever the fetch fails, the STUN list below is what a connection is built with.
  */
 import { dress } from "./look";
+import {
+  AUDIO_BPS,
+  STUDIO_AUDIO_BPS,
+  computeAudioLatencyMs,
+  micConstraints,
+  opusParams as buildOpusParams,
+  readAudioJitterCounters,
+  type AudioJitterCounters,
+  type AudioLatencyBreakdown,
+} from "./webrtc-audio";
+
+export {
+  AUDIO_CAPTURE_FIXED_MS,
+  AUDIO_JITTER_BUDGET_MS,
+  AUDIO_LATENCY_TARGET_MS,
+  AUDIO_NETWORK_BUDGET_MS,
+  AUDIO_PACKETIZE_FIXED_MS,
+  AUDIO_PLAYOUT_FIXED_MS,
+  computeAudioLatencyMs,
+  setStudioAudio,
+  type AudioJitterCounters,
+  type AudioLatencyBreakdown,
+  type AudioLatencyOptions,
+  type AudioTrackLike,
+  type StatsReportLike,
+} from "./webrtc-audio";
 
 const STUN_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -111,6 +137,10 @@ export type LinkReport = {
   videoOn: boolean;
   /** Why, in words a member can read. Empty when nothing needs saying. */
   reason: string;
+  /** Estimated mouth-to-ear audio latency in ms, sampled every 2 s. Omitted when unavailable. */
+  audioLatencyMs?: number;
+  /** Breakdown of mouth-to-ear audio latency (ms). */
+  audioLatency?: { networkMs: number; jitterMs: number; fixedMs: number; degraded: boolean };
 };
 
 export type CallState =
@@ -169,18 +199,6 @@ const CAPTURE: Record<"low" | "full", MediaTrackConstraints> = {
   },
 };
 
-/** Microphone. Mono deliberately: stereo doubles the bitrate to carry a second copy of one person
- *  talking into one phone, and every Opus setting below assumes one channel. 48 kHz + 10 ms target
- *  capture latency keeps end-to-end voice delay tight and feeds clean broadcast audio upstream. */
-const MIC = {
-  echoCancellation: true,
-  noiseSuppression: true,
-  autoGainControl: true,
-  channelCount: { ideal: 1 },
-  sampleRate: { ideal: 48000 },
-  latency: { ideal: 0.01 },
-} as MediaTrackConstraints;
-
 /** TOTAL video uplink this device will spend, kbit/s, SHARED across every peer it is talking to.
  *  A mesh means the budget is per device, not per connection — four peers get a quarter each. */
 const VIDEO_BUDGET: Record<"low" | "full", number> = { low: 240, full: 900 };
@@ -206,7 +224,7 @@ const STUDIO = {
   budget: 6000, rail: 6000,
   /** Opus for the interview: 128 kbit/s full-band, no DTX (silence suppression is audible as
    *  pumping in a recording), FEC on, 10 ms frames allowed. */
-  audioBps: 128000,
+  audioBps: STUDIO_AUDIO_BPS,
 };
 const PLAIN = { capture: null as MediaTrackConstraints | null, budget: 900, rail: 800 };
 /** True while an ArtaCast episode is the call (setStudio). Read by the Opus, frame-rate and codec choices. */
@@ -229,8 +247,7 @@ export function setStudio(on: boolean): void {
 /** Below this a picture is not a picture, so rather than starve four streams we shrink them. */
 const VIDEO_FLOOR_KBPS = 60;
 
-/** Opus ceiling per mode, bits/s. Voice-first: even the smallest of these is a good voice call. */
-const AUDIO_BPS: Record<SendMode, number> = { audio: 32000, low: 24000, full: 32000 };
+/* ART-V2 harmonic-mean ABR constants (ABR_H_FACTOR, cap factor) will live here. */
 
 /** Video rails written into the SDP (see `tuneSdp`). These are safety ceilings fixed at negotiation
  *  time, never the working limit — the working limit is `setParameters`, which adapts every 2s. */
@@ -363,8 +380,9 @@ export function suggestedMode(): CallMode {
 export async function openCallMedia(mode: CallMode = "auto"): Promise<MediaStream> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const pref = devicePrefs();
+  const mic = micConstraints(studioOn);
   const ask = (withPref: boolean): MediaStreamConstraints => ({
-    audio: withPref && pref.mic ? { ...MIC, deviceId: { ideal: pref.mic } } : MIC,
+    audio: withPref && pref.mic ? { ...mic, deviceId: { ideal: pref.mic } } : mic,
     video: m === "audio" ? false
       : withPref && pref.cam ? { ...CAPTURE[m], deviceId: { ideal: pref.cam } } : CAPTURE[m],
   });
@@ -446,7 +464,7 @@ export async function listDevices(): Promise<{ cams: MediaDeviceInfo[]; mics: Me
 export async function openDevice(kind: "cam" | "mic", deviceId: string, mode: CallMode = "auto"): Promise<MediaStreamTrack> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const cons: MediaStreamConstraints = kind === "mic"
-    ? { audio: { ...MIC, deviceId: { exact: deviceId } }, video: false }
+    ? { audio: { ...micConstraints(studioOn), deviceId: { exact: deviceId } }, video: false }
     : { audio: false, video: { ...CAPTURE[m === "audio" ? "low" : m], deviceId: { exact: deviceId } } };
   const s = await navigator.mediaDevices.getUserMedia(cons);
   const t = kind === "mic" ? s.getAudioTracks()[0] : s.getVideoTracks()[0];
@@ -497,28 +515,7 @@ const OPUS_RE = /^a=rtpmap:(\d+)\s+opus\/48000/i;
  *  good link these cost nothing measurable — which is why they are on for every mode, not just the
  *  bad ones. */
 function opusParams(mode: SendMode): Record<string, string> {
-  if (studioOn && mode === "full") {
-    // THE INTERVIEW: fidelity over thrift. Mono stays — one voice into one microphone with echo
-    // cancellation is a mono signal, and Chrome downmixes an echo-cancelled capture anyway; the
-    // bits go to bandwidth (full-band 48 kHz), 10 ms framing, and bitrate instead.
-    return {
-      ptime: "10", minptime: "10", useinbandfec: "1", usedtx: "0", stereo: "0", "sprop-stereo": "0",
-      maxplaybackrate: "48000", "sprop-maxcapturerate": "48000", maxaveragebitrate: String(STUDIO.audioBps),
-    };
-  }
-  const p: Record<string, string> = {
-    ptime: "10",
-    minptime: "10",
-    useinbandfec: "1",
-    usedtx: "1",
-    stereo: "0",
-    "sprop-stereo": "0",
-    maxaveragebitrate: String(AUDIO_BPS[mode]),
-  };
-  // Superwideband is transparent for speech and cheaper to encode; full-band is kept for the mode
-  // that is not trying to survive anything.
-  if (mode !== "full") p.maxplaybackrate = "24000";
-  return p;
+  return buildOpusParams(mode, studioOn);
 }
 
 type Sect = { kind: string; start: number; end: number };
@@ -688,6 +685,9 @@ export class Call {
   private lastRtt = 0;
   private lastLoss = 0;
   private lastKbps = 0;
+  private lastAudioLatency: AudioLatencyBreakdown | null = null;
+  private lastLatencyLogAt = 0;
+  private prevJitter: AudioJitterCounters | null = null;
 
   constructor(sid: string, h: CallHandlers, mode: CallMode = "auto") {
     this.sid = sid;
@@ -1200,6 +1200,18 @@ export class Call {
     const kbps = avail > 0 ? avail : measured;
 
     this.lastRtt = rtt; this.lastLoss = lossPct; this.lastKbps = kbps;
+    const audioTrack = this.local?.getAudioTracks()[0];
+    const rawCapLat = (audioTrack?.getSettings?.() as { latency?: number } | undefined)?.latency;
+    const audioLat = computeAudioLatencyMs(stats, { captureLatencySec: rawCapLat, prevJitter: this.prevJitter });
+    const nextJitter = readAudioJitterCounters(stats);
+    if (nextJitter) this.prevJitter = nextJitter;
+    this.lastAudioLatency = audioLat;
+    if (audioLat && at - this.lastLatencyLogAt >= 10000) {
+      this.lastLatencyLogAt = at;
+      console.debug(
+        `[artacall] audio latency ${audioLat.totalMs}ms (net=${audioLat.networkMs}ms, jitter=${audioLat.jitterMs}ms, fixed=${audioLat.fixedMs}ms${audioLat.degraded ? ", degraded" : ""})`,
+      );
+    }
     if (!this.applied) void this.applySend();   // the plan never landed — keep offering it
 
     // THE BANDWIDTH NUMBER IS ONLY EVIDENCE WHILE THERE IS VIDEO ON THE WIRE. A browser's estimate
@@ -1254,6 +1266,7 @@ export class Call {
 
   private emit(rtt: number, lossPct: number, kbps: number): void {
     if (this.done || !this.h.onLink) return;
+    const lat = this.lastAudioLatency;
     this.h.onLink({
       rttMs: Math.round(rtt),
       lossPct: Math.round(lossPct * 10) / 10,
@@ -1261,6 +1274,10 @@ export class Call {
       sending: this.send,
       videoOn: !!this.videoSender?.track,
       reason: this.reason(),
+      ...(lat ? {
+        audioLatencyMs: lat.totalMs,
+        audioLatency: { networkMs: lat.networkMs, jitterMs: lat.jitterMs, fixedMs: lat.fixedMs, degraded: lat.degraded },
+      } : {}),
     });
   }
 
@@ -1321,6 +1338,9 @@ export class Call {
     this.audioSender = null;
     this.videoSender = null;
     this.videoTrack = null;
+    this.lastAudioLatency = null;
+    this.lastLatencyLogAt = 0;
+    this.prevJitter = null;
     this.h.onLocal(null);
     this.h.onRemote(null);
     this.h.onState("ended");
