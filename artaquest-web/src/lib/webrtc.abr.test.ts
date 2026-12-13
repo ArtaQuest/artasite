@@ -15,6 +15,7 @@ import {
   createAbrState,
   decodeBwPacket,
   encodeBwPacket,
+  isPeerBwFresh,
   isRttStable,
   measureDownKbps,
   perPeerMaxVideoKbps,
@@ -272,5 +273,69 @@ describe("ART-V2 hysteresis deadband, asymmetric ramp, and mesh share", () => {
     assert.equal(perPeerMaxVideoKbps(900, 1), 900);
     assert.equal(perPeerMaxVideoKbps(900, 3), 300);
     assert.equal(perPeerMaxVideoKbps(240, 6), 60);
+  });
+
+  it("sheds video after 2 bad samples (<60 kbps) and recovers after 4 good samples without oscillating", () => {
+    let s = createAbrState();
+    s = stepAbrState(s, mk(800)).state;
+    assert.equal(s.shedActive, false);
+    assert.equal(s.appliedVideoKbps, 800);
+
+    const low = computeHarmonicAbr({
+      localUpKbps: 200,
+      peerDownKbps: 200,
+      peerCarryingVideo: true,
+      audioReserveKbps: ABR_AUDIO_RESERVE_STUDIO_KBPS,
+      maxVideoKbps: 6000,
+    });
+    assert.equal(low.shedVideo, true);
+
+    // 1st bad sample: does not shed yet
+    let out = stepAbrState(s, low);
+    s = out.state;
+    assert.equal(out.changed, false);
+    assert.equal(s.shedActive, false);
+
+    // 2nd bad sample: sheds to audio
+    out = stepAbrState(s, low);
+    s = out.state;
+    assert.equal(out.changed, true);
+    assert.equal(s.shedActive, true);
+    assert.equal(s.appliedVideoKbps, 0);
+
+    // 3 good samples: still shed (asymmetric ramp requires 4)
+    for (let i = 0; i < 3; i++) {
+      out = stepAbrState(s, mk(800));
+      s = out.state;
+      assert.equal(out.changed, false);
+      assert.equal(s.shedActive, true);
+    }
+
+    // 4th good sample: recovers cleanly
+    out = stepAbrState(s, mk(800));
+    s = out.state;
+    assert.equal(out.changed, true);
+    assert.equal(s.shedActive, false);
+    assert.equal(s.appliedVideoKbps, 800);
+
+    // Alternating +/-15% around 800 stays inside the 20% deadband without flapping
+    for (const v of [920, 680, 920, 680]) {
+      out = stepAbrState(s, mk(v));
+      s = out.state;
+      assert.equal(out.changed, false);
+      assert.equal(s.appliedVideoKbps, 800);
+    }
+  });
+
+  it("treats peer reports older than ABR_PEER_STALE_MS as stale and falls back cleanly", () => {
+    assert.equal(isPeerBwFresh(10_000, 10_000 + ABR_PEER_STALE_MS), true);
+    assert.equal(isPeerBwFresh(10_000, 10_000 + ABR_PEER_STALE_MS + 1), false);
+    assert.equal(isPeerBwFresh(null, 20_000), false);
+    const active = stepAbrState(createAbrState(), mk(900)).state;
+    const fallback = computeHarmonicAbr({ localUpKbps: 2000, peerDownKbps: null, peerCarryingVideo: true, audioReserveKbps: 32, maxVideoKbps: 900 });
+    const reset = stepAbrState(active, fallback);
+    assert.equal(reset.changed, true);
+    assert.equal(reset.state.appliedVideoKbps, null);
+    assert.equal(reset.state.shedActive, false);
   });
 });

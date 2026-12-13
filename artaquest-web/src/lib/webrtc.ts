@@ -61,11 +61,11 @@ import {
 import {
   ABR_AUDIO_RESERVE_ORDINARY_KBPS,
   ABR_AUDIO_RESERVE_STUDIO_KBPS,
-  ABR_PEER_STALE_MS,
   computeHarmonicAbr,
   createAbrState,
   decodeBwPacket,
   encodeBwPacket,
+  isPeerBwFresh,
   measureDownKbps,
   perPeerMaxVideoKbps,
   stepAbrState,
@@ -106,6 +106,7 @@ export {
   createAbrState,
   decodeBwPacket,
   encodeBwPacket,
+  isPeerBwFresh,
   isRttStable,
   measureDownKbps,
   perPeerMaxVideoKbps,
@@ -732,7 +733,7 @@ export class Call {
   private lastAudioLatency: AudioLatencyBreakdown | null = null;
   private lastLatencyLogAt = 0;
   private prevJitter: AudioJitterCounters | null = null;
-  private prevInBytes: number | null = null;
+  private prevIn: { bytes: number; pkts: number; lost: number } | null = null;
   private prevRtt = 0;
   private peerBw: (BwPacket & { receivedAt: number }) | null = null;
   private abr: AbrState = createAbrState();
@@ -1161,7 +1162,7 @@ export class Call {
     const pc = this.pc;
     if (!pc || this.done || pc.signalingState !== "stable") return "";
     this.prev = null;                                    // the old path's counters mean nothing now
-    this.prevInBytes = null;
+    this.prevIn = null;
     this.prevRtt = 0;
     await this.setLocal(pc, await pc.createOffer({ iceRestart: true }));
     await this.gathered(pc);
@@ -1182,7 +1183,7 @@ export class Call {
     await this.setLocal(pc, await pc.createAnswer());
     await this.gathered(pc);
     this.prev = null;
-    this.prevInBytes = null;
+    this.prevIn = null;
     this.prevRtt = 0;
     this.h.onState("connecting");
     return JSON.stringify(pc.localDescription);
@@ -1227,7 +1228,7 @@ export class Call {
     try { stats = await pc.getStats(); } catch { return; }
     if (this.done) return;
 
-    let rtt = 0, avail = 0, availIn = 0, bytes = 0, inBytes = 0, sent = 0, lost = 0;
+    let rtt = 0, avail = 0, availIn = 0, bytes = 0, inBytes = 0, inPkts = 0, inLost = 0, sent = 0, lost = 0;
     stats.forEach((raw) => {
       const r = raw as unknown as Record<string, unknown>;
       const type = String(r.type);
@@ -1236,6 +1237,8 @@ export class Call {
         sent += num(r.packetsSent);
       } else if (type === "inbound-rtp") {
         inBytes += num(r.bytesReceived);
+        inPkts += num(r.packetsReceived);
+        inLost += num(r.packetsLost);
       } else if (type === "remote-inbound-rtp") {
         lost += num(r.packetsLost);
         rtt = Math.max(rtt, num(r.roundTripTime) * 1000);
@@ -1250,7 +1253,7 @@ export class Call {
     const prev = this.prev;
     this.prev = { at, bytes, sent, lost };
     if (!prev) {
-      this.prevInBytes = inBytes;
+      this.prevIn = { bytes: inBytes, pkts: inPkts, lost: inLost };
       this.prevRtt = rtt;
       return;                                            // one sample is a number, not a trend
     }
@@ -1268,16 +1271,21 @@ export class Call {
     const seen = dSent + dLost;
     const lossPct = seen >= LOSS_FLOOR ? (dLost / seen) * 100 : 0;
     const kbps = avail > 0 ? avail : measured;
+    const prevIn = this.prevIn;
+    const dInPkts = prevIn ? Math.max(0, inPkts - prevIn.pkts) : 0;
+    const dInLost = prevIn ? Math.max(0, inLost - prevIn.lost) : 0;
+    const inSeen = dInPkts + dInLost;
+    const inLossPct = inSeen >= LOSS_FLOOR ? (dInLost / inSeen) * 100 : 0;
     const downKbps = measureDownKbps({
       bytesReceived: inBytes,
-      prevBytesReceived: this.prevInBytes,
+      prevBytesReceived: prevIn ? prevIn.bytes : null,
       elapsedSec: secs,
       availInKbps: availIn,
-      lossPct,
+      lossPct: inLossPct,
       rttMs: rtt,
       prevRttMs: this.prevRtt,
     });
-    this.prevInBytes = inBytes;
+    this.prevIn = { bytes: inBytes, pkts: inPkts, lost: inLost };
     this.prevRtt = rtt;
 
     this.lastRtt = rtt; this.lastLoss = lossPct; this.lastKbps = kbps;
@@ -1323,9 +1331,9 @@ export class Call {
     if (target > top) target = top;
 
     let abrChanged = false;
-    const freshPeer = this.peerBw && at - this.peerBw.receivedAt <= ABR_PEER_STALE_MS ? this.peerBw : null;
+    const freshPeer = this.peerBw && isPeerBwFresh(this.peerBw.receivedAt, at) ? this.peerBw : null;
     if (carrying && freshPeer) {
-      const audioReserveKbps = studioOn && this.send === "full"
+      const audioReserveKbps = studioOn
         ? ABR_AUDIO_RESERVE_STUDIO_KBPS
         : ABR_AUDIO_RESERVE_ORDINARY_KBPS;
       const maxVideoKbps = perPeerMaxVideoKbps(VIDEO_BUDGET[this.send === "low" ? "low" : "full"], Call.live.size);
@@ -1354,6 +1362,7 @@ export class Call {
       if (target > now) this.climbed = true;
       this.send = BY_RUNG[target];
       this.bad = this.hurt = this.good = 0;
+      if (target === 0 || now === 0) this.abr = createAbrState();
       await this.applySend();
       Call.retune();
     } else if (abrChanged) {
@@ -1449,7 +1458,7 @@ export class Call {
     this.lastAudioLatency = null;
     this.lastLatencyLogAt = 0;
     this.prevJitter = null;
-    this.prevInBytes = null;
+    this.prevIn = null;
     this.prevRtt = 0;
     this.peerBw = null;
     this.abr = createAbrState();

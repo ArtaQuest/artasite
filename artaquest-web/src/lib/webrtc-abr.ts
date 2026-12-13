@@ -181,6 +181,15 @@ export function decodeBwPacket(raw: string): BwPacket | null {
   };
 }
 
+/** True when a peer `bw` report timestamp is within `maxAgeMs` of `nowMs`. */
+export function isPeerBwFresh(
+  receivedAt: number | null | undefined,
+  nowMs: number,
+  maxAgeMs = ABR_PEER_STALE_MS,
+): boolean {
+  return isFiniteNonNeg(receivedAt) && isFiniteNonNeg(nowMs) && nowMs >= receivedAt && nowMs - receivedAt <= maxAgeMs;
+}
+
 /** Per-peer video ceiling when sharing a device video budget across a mesh. */
 export function perPeerMaxVideoKbps(modeBudgetKbps: number, peerCount: number): number {
   const peers = Math.max(1, Math.floor(peerCount));
