@@ -1083,6 +1083,37 @@ final class Cast {
 
 	// ── The recording ──────────────────────────────────────────────────────
 
+	/**
+	 * MOVES. Meetings::update (the host), Meetings::retime (a guest's proposal) and
+	 * Meetings::retime_respond (the host accepts it) only know ArtaMeet's 5-minute rule, so without
+	 * this a booked episode could be moved to inside the 60-minute floor that Cast::schedule keeps.
+	 * Returns the refusal for a meeting linked to a live ACADEMIC ArtaCast request when $start is
+	 * inside Booking::SHOW_MIN_LEAD_S; null otherwise (ordinary meetings, couples-era rows).
+	 */
+	public static function move_floor_error( $mid, $start ) {
+		$r = self::by_meet( (int) $mid );
+		if ( ! self::is_academic( $r ) || ! class_exists( '\AQ\Booking' ) ) { return null; }
+		if ( (int) $start > 0 && (int) $start < Data::now() + Booking::SHOW_MIN_LEAD_S ) {
+			return Rest::err( 'too_soon', 'An ArtaCast interview must start at least 60 minutes from now — the live relay needs that time to start. Pick a later time.', 409 );
+		}
+		return null;
+	}
+
+	/**
+	 * After an academic episode is moved: wake the relay VM now if the new start is inside its
+	 * T-35 window (+5 min), exactly as Cast::schedule does for a short-notice booking. With the
+	 * 60-minute floor in force a move cannot land there; this stays for episodes booked before the
+	 * floor existed and in case the floor is ever lifted, so the VM never waits for the next tick.
+	 */
+	public static function moved( $mid ) {
+		$r = self::by_meet( (int) $mid );
+		if ( ! self::is_academic( $r ) || ! class_exists( '\AQ\CastRelay' ) ) { return; }
+		$m = Data::one( 'SELECT start_ts FROM ' . Data::t( 'aq_meets' ) . ' WHERE id = %d', [ (int) $mid ] );
+		if ( $m && (int) $m['start_ts'] - Data::now() <= CastRelay::LEAD_S + 300 ) {
+			try { CastRelay::tick( true ); } catch ( \Throwable $e ) {}
+		}
+	}
+
 	/** The live request behind a meeting, or null. */
 	private static function by_meet( $mid ) {
 		$mid = (int) $mid;
