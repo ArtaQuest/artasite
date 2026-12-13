@@ -774,6 +774,7 @@ final class CastRelay {
 			if ( self::db_live( $now ) ) { return [ false, 'A stream is live — the checks would compete with it. End it first.' ]; }
 			[ , $streams ] = self::healthz();
 			if ( $streams > 0 ) { return [ false, 'A stream is live — the checks would compete with it. End it first.' ]; }
+			if ( $streams < 0 ) { return [ false, 'The relay did not answer /healthz, so it might be live — the checks would compete with it. Try again in a minute.' ]; }
 			if ( 'running' !== ( $s['power'] ?? '' ) ) { $s['boot_at'] = $now; }
 			$s['power'] = $p; $s['power_at'] = $now; $s['azure_err'] = '';
 			$r = self::run_checks();

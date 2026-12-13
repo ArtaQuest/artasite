@@ -347,6 +347,14 @@ namespace {
 	t_ok( true === R::stop_now()[0] && [ 'deallocate' ] === $az['calls'], "Stop relay: a 'stopped' (not deallocated) VM is deallocated — nothing can be streaming on it" );
 	$az['health'] = true;
 
+	// FIX ROUND — Run checks now refuses a silent relay too (it may be live), like Stop relay
+	$reset(); $az['power'] = 'running'; R::$now = $T - 10 * $M; $now = R::$now; $seen_n = count( $seen );
+	$az['health'] = false;
+	[ $ok, $why ] = R::test_now();
+	t_ok( ! $ok && false !== strpos( $why, 'did not answer' ) && count( $seen ) === $seen_n, 'Run checks now: the relay is silent — refused, no self-test run' );
+	$az['health'] = true;
+	t_ok( true === R::test_now()[0] && count( $seen ) > $seen_n, '…and runs once it answers with no stream' );
+
 	// FIX ROUND — lock(): a plain INSERT on the unique option_name, never add_option (which upserts in real WordPress)
 	$fake = new class {
 		public $options = 'wp_options'; public $rows = []; public $sql = []; public $add_calls = 0; public $supp = 0; public $race = null;
