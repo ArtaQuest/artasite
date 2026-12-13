@@ -25,6 +25,13 @@ namespace {
 	function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
 	function home_url( $p = '' ) { return 'https://artaquest.com' . $p; }
 	function apply_filters( $tag, $val ) { return $val; }
+	function sanitize_title( $s ) { return strtolower( preg_replace( '/[^a-z0-9_-]+/i', '-', trim( (string) $s ) ) ); }
+	function sanitize_key( $k ) { return strtolower( preg_replace( '/[^a-z0-9_\-]/', '', (string) $k ) ); }
+	function user_can( $uid, $cap ) { return false; }
+	function get_users( $args = [] ) { return []; }
+	function esc_url_raw( $u ) { return (string) $u; }
+	function wp_json_encode( $v ) { return json_encode( $v ); }
+	function wp_date( $f, $ts = null ) { return gmdate( $f, null === $ts ? time() : (int) $ts ); }
 	final class WP_REST_Request { private $p = []; public function set_param( $k, $v ) { $this->p[ $k ] = $v; } public function get_param( $k ) { return $this->p[ $k ] ?? null; } }
 	final class T_Wpdb {
 		public $prefix = 'wp_'; public $insert_id = 0; private $pdo;
