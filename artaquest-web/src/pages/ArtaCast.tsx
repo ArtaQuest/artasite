@@ -19,6 +19,7 @@ import { CheckGlyph, ChevronGlyph, DayGrid, GlobeGlyph, GridSkeleton, WeekdayStr
 import {
   VIEWER_TZ, addMonths, clockOnly, dayHeading, dayHeadingLong, dayKey, longInstant, minKey, monthLabel, monthOf, zoneName,
 } from "../lib/booking-time";
+import { confirmBlockReason, hostLayout, isLegacyRow } from "./artacast-host.ts";
 
 /**
  * ArtaCast — "come on the show".
@@ -564,13 +565,17 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
 
   const label = (r: CastRequest) => (isAcademic(r) ? r.a.name : [r.a.name, r.b.name].filter(Boolean).join(" & ")) || `Request #${r.id}`;
   const [busyId, setBusyId] = useState(0);
-  async function decide(r: CastRequest, ok: boolean) {
+  const [confirmAct, setConfirmAct] = useState<{ r: CastRequest; silent: boolean } | null>(null);
+  async function decide(r: CastRequest, ok: boolean, silent = false) {
     setBusyId(r.id); setErr("");
     try {
-      const res = await castConfirm(r.id, ok);
+      const res = await castConfirm(r.id, ok, undefined, silent ? { silent: true } : undefined);
       if (res.request) setItems((cur) => (cur || []).map((x) => (x.id === r.id ? res.request! : x)));
-      else if (res.declined) setItems((cur) => (cur || []).filter((x) => x.id !== r.id));
-    } catch (e) { setErr(errText(e, ok ? "Couldn’t confirm that." : "Couldn’t decline that.")); }
+      else if (res.declined) {
+        setItems((cur) => (cur || []).filter((x) => x.id !== r.id));
+        if (previewing === r.id) onPreview(null);
+      }
+    } catch (e) { setErr(errText(e, ok ? "Couldn’t confirm that." : silent ? "Couldn’t archive that." : "Couldn’t decline that.")); }
     finally { setBusyId(0); }
   }
   return (
@@ -616,13 +621,20 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
           : (
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {items.map((r) => (
+                (() => {
+                  const legacy = isLegacyRow(r);
+                  const blockReason = confirmBlockReason(r);
+                  return (
                 <li key={r.id} className="flex flex-wrap items-center gap-3 py-3">
                   <div className="flex -space-x-2">
                     {r.a.photo ? <img src={r.a.photo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-space-2" /> : <Avatar name={r.a.name || "?"} className="h-10 w-10 text-[14px] ring-2 ring-space-2" />}
                     {!isAcademic(r) && (r.b.photo ? <img src={r.b.photo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-space-2" /> : <Avatar name={r.b.name || "?"} className="h-10 w-10 text-[14px] ring-2 ring-space-2" />)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-semibold text-ink" data-ay-skip="1">{label(r)}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-[14px] font-semibold text-ink" data-ay-skip="1">{label(r)}</p>
+                      {legacy && <span className="inline-flex h-5 items-center rounded-pill border border-line bg-space px-2 text-[11px] font-semibold text-ink-3">Legacy (couples)</span>}
+                    </div>
                     <p className="text-[12.5px] text-ink-2">
                       {r.meet ? <>{isAcademic(r) ? "Interview" : "Recording"} <span data-ay-skip="1">{longInstant(r.meet.start_ts, VIEWER_TZ)}</span></>
                         : r.complete.a && r.complete.b ? (r.confirmed ? "Confirmed — no time booked yet" : "Application complete — waiting for your word") : "Still filling in details"}
@@ -637,10 +649,15 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
                   <div className="flex flex-wrap items-center gap-2">
                     {/* THE HOST'S WORD. A request is confirmed before the couple can take an hour
                         of the host's calendar; declining closes it with a letter to both. */}
-                    {!r.confirmed ? (
+                    {legacy ? (
+                      <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: true })} disabled={busyId === r.id}>{busyId === r.id ? "…" : "Archive"}</Button>
+                    ) : !r.confirmed ? (
                       <>
-                        <Button size="sm" onClick={() => void decide(r, true)} disabled={busyId === r.id}>{busyId === r.id ? "…" : "Confirm"}</Button>
-                        <Button size="sm" variant="outline" onClick={() => { if (window.confirm(`Decline ${label(r)}? They are told, and the request closes.`)) void decide(r, false); }} disabled={busyId === r.id}>Decline</Button>
+                        <Button size="sm" onClick={() => void decide(r, true)} disabled={busyId === r.id || !!blockReason} title={blockReason || undefined}>
+                          {busyId === r.id ? "…" : "Confirm"}
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: false })} disabled={busyId === r.id}>Decline</Button>
+                        {blockReason && <span className="text-[12px] text-ink-3">{blockReason}</span>}
                       </>
                     ) : (
                       <span className="inline-flex h-8 items-center rounded-pill bg-yang/15 px-2.5 text-[12px] font-semibold text-yang">Confirmed</span>
@@ -649,11 +666,108 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
                     <Button size="sm" variant={previewing === r.id ? "primary" : "outline"} onClick={() => onPreview(previewing === r.id ? null : r)}>{previewing === r.id ? (isAcademic(r) ? "Hide application" : "Hide frame") : (isAcademic(r) ? "Application" : "Frame")}</Button>
                   </div>
                 </li>
+                  );
+                })()
               ))}
             </ul>
           )}
       </section>
+      <ConfirmDialog
+        open={!!confirmAct}
+        title={confirmAct ? (confirmAct.silent ? `Archive ${label(confirmAct.r)}?` : `Decline ${label(confirmAct.r)}?`) : ""}
+        body={confirmAct?.silent
+          ? "This closes the legacy couples-format request silently without emailing the guests. Any booked meeting is cancelled."
+          : "They are told, and the request closes."}
+        confirmLabel={confirmAct?.silent ? "Archive" : "Decline"}
+        busy={!!confirmAct && busyId === confirmAct.r.id}
+        onConfirm={() => {
+          if (!confirmAct) return;
+          const { r, silent } = confirmAct;
+          setConfirmAct(null);
+          void decide(r, false, silent);
+        }}
+        onCancel={() => setConfirmAct(null)}
+      />
     </>
+  );
+}
+
+/** In-viewport drawer for inspecting a host-inbox application or legacy frame. */
+function ApplicationDrawer({ request, legacyPreview, onClose }: {
+  request: CastRequest | null;
+  legacyPreview: ReactNode;
+  onClose: () => void;
+}) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!request) return;
+    restoreRef.current = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const focusTimer = setTimeout(() => {
+      const el = panelRef.current?.querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])');
+      el?.focus();
+    }, 20);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      const focusables = [...panelRef.current.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input, [tabindex]:not([tabindex="-1"])')];
+      if (!focusables.length) return;
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      restoreRef.current?.focus();
+    };
+  }, [request, onClose]);
+
+  if (!request) return null;
+  const academic = isAcademic(request);
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={academic ? "The application" : "The frame"}
+        className="flex h-full w-full max-w-lg flex-col gap-4 overflow-y-auto border-l border-line bg-space-2 p-4 shadow-2xl md:p-5"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+          <h2 className="text-[16px] font-bold text-ink">{academic ? "The application" : "The record"}</h2>
+          <Button size="sm" variant="outline" onClick={onClose}>Close</Button>
+        </div>
+        {academic ? (
+          <>
+            <GuestCard name={request.a.name} photo={request.a.photo} university={request.guest?.university || ""} department={request.guest?.department || ""}
+              honor={request.guest?.honor || ""} level={request.guest?.level || ""} topic={request.guest?.topic || ""} />
+            {request.story && <p className="whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{request.story}</p>}
+            <LiveLine live={request.live} requestId={request.id} />
+          </>
+        ) : (
+          <>
+            {legacyPreview}
+            <dl className="grid gap-x-6 gap-y-2 text-[13.5px] sm:grid-cols-2">
+              {(["a", "b"] as const).map((s) => (
+                <div key={s}>
+                  <dt className="font-semibold text-ink" data-ay-skip="1">{request[s].name || (s === "a" ? "Unnamed" : "Unnamed partner")}</dt>
+                  <dd className="text-ink-2" data-ay-skip="1">{[request[s].subtitle, request[s].born, request[s].place].filter(Boolean).join(" · ")}</dd>
+                  {request[s].rows.length > 0 && <dd className="mt-1 text-ink-2" data-ay-skip="1">{request[s].rows.map((r) => `${r.y} ${r.l}`).join(" · ")}</dd>}
+                </div>
+              ))}
+              {request.married_y > 0 && <div><dt className="font-semibold text-ink">Married</dt><dd className="text-ink-2" data-ay-skip="1">{request.married_y}</dd></div>}
+              {request.story && <div className="sm:col-span-2"><dt className="font-semibold text-ink">What they wrote</dt><dd className="whitespace-pre-line text-ink-2" data-ay-skip="1">{request.story}</dd></div>}
+            </dl>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1175,38 +1289,39 @@ export default function ArtaCast() {
   const hostBlock = page.is_host ? (
     <>
         <HostPanel page={page} onPreview={setHostPreview} previewing={hostPreview?.id || 0} />
-        {hostPreview && isAcademic(hostPreview) && (
-          <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="The application">
-            <h2 className="text-[16px] font-bold text-ink">The application</h2>
-            <div className="mt-3">
-              <GuestCard name={hostPreview.a.name} photo={hostPreview.a.photo} university={hostPreview.guest?.university || ""} department={hostPreview.guest?.department || ""}
-                honor={hostPreview.guest?.honor || ""} level={hostPreview.guest?.level || ""} topic={hostPreview.guest?.topic || ""} />
-            </div>
-            {hostPreview.story && <p className="mt-3 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{hostPreview.story}</p>}
-            <LiveLine live={hostPreview.live} requestId={hostPreview.id} />
-          </section>
-        )}
-        {hostPreview && !isAcademic(hostPreview) && (
-          <>
-            {previewCard}
-            <section className="rounded-card border border-line bg-space-2 p-4 md:p-5">
-              <h2 className="text-[16px] font-bold text-ink">The record</h2>
-              <dl className="mt-3 grid gap-x-6 gap-y-2 text-[13.5px] sm:grid-cols-2">
-                {(["a", "b"] as const).map((s) => (
-                  <div key={s}>
-                    <dt className="font-semibold text-ink" data-ay-skip="1">{hostPreview[s].name || (s === "a" ? "Unnamed" : "Unnamed partner")}</dt>
-                    <dd className="text-ink-2" data-ay-skip="1">{[hostPreview[s].subtitle, hostPreview[s].born, hostPreview[s].place].filter(Boolean).join(" · ")}</dd>
-                    {hostPreview[s].rows.length > 0 && <dd className="mt-1 text-ink-2" data-ay-skip="1">{hostPreview[s].rows.map((r) => `${r.y} ${r.l}`).join(" · ")}</dd>}
-                  </div>
-                ))}
-                {hostPreview.married_y > 0 && <div><dt className="font-semibold text-ink">Married</dt><dd className="text-ink-2" data-ay-skip="1">{hostPreview.married_y}</dd></div>}
-                {hostPreview.story && <div className="sm:col-span-2"><dt className="font-semibold text-ink">What they wrote</dt><dd className="whitespace-pre-line text-ink-2" data-ay-skip="1">{hostPreview.story}</dd></div>}
-              </dl>
-            </section>
-          </>
-        )}
+        <ApplicationDrawer request={hostPreview} legacyPreview={previewCard} onClose={() => setHostPreview(null)} />
     </>
   ) : null;
+
+  const layout = hostLayout(page, request);
+  if (layout.mode === "host") {
+    return frame(
+      hostHero,
+      <>
+        {hostBlock}
+        {withdrawNote && <p role="status" className="rounded-card border border-line bg-space-2 px-4 py-3 text-[13.5px] text-ink-2">{withdrawNote}</p>}
+        {inviteFail && <ErrorNote>{inviteFail}</ErrorNote>}
+        {layout.showCollapsedOwnApplication && request && (
+          <details className="rounded-card border border-line bg-space-2 p-4 md:p-5">
+            <summary className="cursor-pointer text-[14px] font-semibold text-ink">
+              Your own application {isLegacyRow(request) ? "(legacy couples format)" : ""}
+            </summary>
+            <div className="mt-4 flex flex-col gap-4">
+              {isAcademic(request) ? (
+                <AcademicApplication page={page} request={request} setRequest={setRequest}
+                  onWithdrawn={(note) => { setRequest(null); setForm(null); formLoaded.current = false; setWithdrawNote(note); }} />
+              ) : (
+                <p className="text-[13.5px] leading-relaxed text-ink-2">
+                  You have an earlier couples-format application (<span data-ay-skip="1">{[request.a.name, request.b.name].filter(Boolean).join(" & ") || `Request #${request.id}`}</span>). Use Archive in the Requests list above if you want to close it.
+                </p>
+              )}
+            </div>
+          </details>
+        )}
+      </>,
+      null,
+    );
+  }
 
   // ── a stranger, or a member who has not asked yet ──
   if (!request || !form) {

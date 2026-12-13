@@ -3255,8 +3255,13 @@ export function castSchedule(start: number) {
   return post<{ ok: boolean; request: CastRequest; meet_url: string }>("/artacast/schedule", { start: Math.round(start) });
 }
 /** The host's word: confirm (ok) or decline an episode. Operators may act for a host. */
-export function castConfirm(id: number, ok: boolean, note?: string) {
-  return post<{ ok: boolean; request?: CastRequest; declined?: boolean; already?: boolean }>("/artacast/confirm", { id, ok: ok ? 1 : 0, ...(note ? { note } : {}) });
+export function castConfirm(id: number, ok: boolean, note?: string, opts?: { silent?: boolean }) {
+  return post<{ ok: boolean; request?: CastRequest; declined?: boolean; already?: boolean; archived?: boolean }>("/artacast/confirm", {
+    id,
+    ok: ok ? 1 : 0,
+    ...(note ? { note } : {}),
+    ...(opts?.silent ? { silent: 1 } : {}),
+  });
 }
 export function castWithdraw() {
   return post<{ ok: boolean; note: string }>("/artacast/withdraw", {});
