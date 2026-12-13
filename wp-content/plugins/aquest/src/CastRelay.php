@@ -608,7 +608,14 @@ final class CastRelay {
 				$s['alert_tries'] = (int) ( $s['alert_tries'] ?? 0 ) + 1;
 				$s['alert_try_at'] = $now;
 				if ( '' !== $sent || $s['alert_tries'] >= self::ALERT_TRIES ) { $s['alerted_at'] = $now; }
-				self::log( $s, 'Relay NOT ready after a restart — emailed ' . ( '' !== $sent ? $sent : 'nobody (mail failed, attempt ' . $s['alert_tries'] . ' of ' . self::ALERT_TRIES . ')' ) . '.' );
+				if ( '' === $sent && $s['alert_tries'] >= self::ALERT_TRIES ) {
+					// Nobody was told and nothing will try again: say so where an operator will see it.
+					$gave = 'ALERT NOT DELIVERED: the ArtaCast relay failed its pre-show checks and the alert mail failed ' . self::ALERT_TRIES . ' times — nobody was emailed. Check the relay and the mail settings now.';
+					error_log( '[ArtaCast] ' . $gave );
+					self::log( $s, '⚠ ' . $gave );
+				} else {
+					self::log( $s, 'Relay NOT ready after a restart — emailed ' . ( '' !== $sent ? $sent : 'nobody (mail failed, attempt ' . $s['alert_tries'] . ' of ' . self::ALERT_TRIES . ')' ) . '.' );
+				}
 				break;
 			case 'deallocate':
 				[ $ok, $err ] = self::power_op( 'deallocate' );

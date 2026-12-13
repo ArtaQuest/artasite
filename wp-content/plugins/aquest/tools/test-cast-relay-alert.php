@@ -197,7 +197,7 @@ namespace {
 	t_ok( 0 === strpos( $msg, 'Schedule evaluated: ' ), 'Evaluate schedule: reports what it decided' );
 	R::$now = $T - 3 * 3600 + 240; R::reset_token();
 	[ $msg ] = $post( 'test' );
-	t_ok( 'Some checks failed — see below.' === $msg && 'fail' === R::state()['test']['state'], 'Run checks now (relay unreachable in the test): "Some checks failed — see below."' );
+	t_ok( false !== strpos( $msg, 'did not answer /healthz' ) && empty( R::state()['test'] ), 'Run checks now (relay unreachable in the test): refused — a silent relay might be live, so the checks are not run' );
 	R::$now = $T - 3 * 3600 + 300; R::reset_token();
 	R::$http = function ( $m, $u, $a ) use ( &$az ) { if ( false !== strpos( $u, 'login.microsoftonline' ) ) { return [ 200, '{"access_token":"tok"}' ]; } if ( 'https://relay.test/healthz' === $u ) { return [ 200, '{"ok":true,"streams":0,"max":1}' ]; } if ( 'GET' === $m ) { return [ 200, json_encode( [ 'statuses' => [ [ 'code' => 'PowerState/' . $az['power'] ] ] ] ) ]; } if ( preg_match( '#/deallocate\?#', $u ) ) { $az['calls'][] = 'deallocate'; $az['power'] = 'deallocating'; return [ 202, '' ]; } return [ 404, '{}' ]; };
 	[ $msg ] = $post( 'stop' );

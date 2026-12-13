@@ -13,6 +13,10 @@
 namespace {
 	if ( ! function_exists( 'openssl_encrypt' ) ) { echo "SKIP  openssl is not installed\n"; exit( 2 ); }
 	define( 'ABSPATH', __DIR__ . '/' );
+	$GLOBALS['T_ERRFILE'] = tempnam( sys_get_temp_dir(), 'aqrelay' );
+	ini_set( 'error_log', $GLOBALS['T_ERRFILE'] ); ini_set( 'log_errors', '1' );
+	function t_errlog() { $c = (string) @file_get_contents( $GLOBALS['T_ERRFILE'] ); return '' === $c ? [] : explode( "\n", trim( $c ) ); }
+	function t_errlog_reset() { file_put_contents( $GLOBALS['T_ERRFILE'], '' ); }
 	$GLOBALS['T_OPT'] = [];
 	function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['T_OPT'] ) ? $GLOBALS['T_OPT'][ $k ] : $d; }
 	function update_option( $k, $v, $a = null ) { $GLOBALS['T_OPT'][ $k ] = $v; return true; }
@@ -388,6 +392,15 @@ namespace {
 	t_ok( 0 === (int) R::state()['health_unknown_since'], 'the relay reporting a stream clears it too' );
 	$az['health'] = true;
 
+	// FIX ROUND — a given-up alert (3 failed sends) is loud: error_log and a prominent event-log line
+	$reset(); t_errlog_reset(); \AQ\Mailer::$ok = false; $to_alert();
+	for ( $i = 20; $i >= 12; $i -= 2 ) { $step( $T - $i * $M ); }
+	$lg = json_encode( R::state()['log'], JSON_UNESCAPED_UNICODE );
+	t_ok( 3 === R::state()['alert_tries'] && 1 === count( t_errlog() ) && false !== strpos( ( t_errlog()[0] ?? '' ), 'ALERT NOT DELIVERED' ), 'three failed sends: error_log says ALERT NOT DELIVERED, once' );
+	t_ok( false !== strpos( $lg, '⚠ ALERT NOT DELIVERED' ), '…and the event log carries the prominent line' );
+	$reset(); t_errlog_reset(); $to_alert();
+	t_ok( [] === t_errlog() && false === strpos( json_encode( R::state()['log'], JSON_UNESCAPED_UNICODE ), 'NOT DELIVERED' ), 'a delivered alert logs nothing alarming' );
+
 	// FIX ROUND — lock(): a plain INSERT on the unique option_name, never add_option (which upserts in real WordPress)
 	$fake = new class {
 		public $options = 'wp_options'; public $rows = []; public $sql = []; public $add_calls = 0; public $supp = 0; public $race = null;
@@ -461,5 +474,6 @@ namespace {
 	t_ok( R::tick() === 'azure_error' && false !== strpos( R::state()['azure_err'], 'service principal' ), 'a wrong client secret is reported, not acted on' );
 
 	echo "\n" . ( $fails ? "✗ $fails FAILED, $passes passed" : "✓ ALL PASS — $passes relay-schedule checks" ) . "\n";
+	@unlink( $GLOBALS['T_ERRFILE'] );
 	exit( $fails ? 1 : 0 );
 }
