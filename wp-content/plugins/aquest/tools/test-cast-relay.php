@@ -366,6 +366,28 @@ namespace {
 	$b4 = \AQ\Mailer::$sent[0][2]['body'] ?? '';
 	t_ok( false !== strpos( $b4, 'even after an automatic restart' ) && false === strpos( $b4, 'refused by Azure' ), 'a restart that happened: the letter still says "even after an automatic restart"' );
 
+	// FIX ROUND — restart_fails is cleared by a pass; the silence clock is cleared while the site knows a stream is on
+	$reset(); $az['fail_op'] = 'restart'; $relay['selftest'] = false;
+	$step( $T - 35 * $M ); $az['power'] = 'running';
+	foreach ( [ 34, 33, 32, 31, 30, 29, 28 ] as $i ) { $step( $T - $i * $M ); }
+	t_ok( 1 === (int) R::state()['restart_fails'], 'one refused restart is remembered' );
+	unset( $az['fail_op'] ); $relay['selftest'] = true;
+	foreach ( [ 27, 26, 25 ] as $i ) { $step( $T - $i * $M ); }
+	t_ok( 'pass' === R::state()['test']['state'] && 0 === (int) R::state()['restart_fails'], 'a passing check clears the refused-restart count' );
+
+	$reset();
+	$GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'running', 'boot_at' => $T - 30 * $M, 'needed_at' => $E + 29 * $M, 'power_at' => $E + 29 * $M ];
+	$az['power'] = 'running'; $az['health'] = false;
+	$step( $E + 31 * $M );
+	$since1 = (int) R::state()['health_unknown_since'];
+	$live = true; $step( $E + 40 * $M ); $live = false;
+	t_ok( $since1 > 0 && 0 === (int) R::state()['health_unknown_since'], 'the site marking the episode live clears the silence clock' );
+	$step( $E + 50 * $M );
+	t_ok( $E + 50 * $M === (int) R::state()['health_unknown_since'], 'silence after that is timed from then' );
+	$az['health'] = true; $az['streams'] = 1; $step( $E + 55 * $M ); $az['streams'] = 0;
+	t_ok( 0 === (int) R::state()['health_unknown_since'], 'the relay reporting a stream clears it too' );
+	$az['health'] = true;
+
 	// FIX ROUND — lock(): a plain INSERT on the unique option_name, never add_option (which upserts in real WordPress)
 	$fake = new class {
 		public $options = 'wp_options'; public $rows = []; public $sql = []; public $add_calls = 0; public $supp = 0; public $race = null;

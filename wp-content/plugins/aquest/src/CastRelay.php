@@ -558,6 +558,7 @@ final class CastRelay {
 		}
 		$live = self::db_live( $now );
 		$unsure = false;
+		if ( $live ) { $s['health_unknown_since'] = 0; } // the site knows a stream is on: the silence clock starts afresh
 		if ( 'running' === ( $s['power'] ?? '' ) && ! $live ) {
 			[ , $streams ] = self::healthz();
 			$live = $streams > 0;
@@ -584,6 +585,7 @@ final class CastRelay {
 				$s['test'] = $r + [ 'at' => $now, 'checked_at' => $now, 'boot_at' => (int) ( $s['boot_at'] ?? 0 ) ];
 				if ( 'fail' === $r['state'] && $now - (int) ( $s['boot_at'] ?? 0 ) < self::SETTLE_S ) { $s['test']['state'] = 'warming'; }
 				self::log( $s, 'Checks: ' . $s['test']['state'] . ' — ' . self::summary( $r['checks'] ) );
+				if ( 'pass' === $r['state'] ) { $s['restart_fails'] = 0; }
 				break;
 			case 'recheck':
 				[ $hok, , $hdet ] = self::healthz();
