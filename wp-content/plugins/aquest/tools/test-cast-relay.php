@@ -333,6 +333,20 @@ namespace {
 	t_ok( 'off' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay off' ), 'badge: off (an idle VM polled every 30 min is not "unknown")' );
 
 
+	// FIX ROUND — Stop relay runs the live check in every Azure state but the ones that are already down
+	foreach ( [ 'unknown', 'starting', 'stopping' ] as $pw ) {
+		$reset(); $az['power'] = $pw; $az['streams'] = 1; R::$now = $T - 10 * $M; $now = R::$now;
+		[ $ok, $why ] = R::stop_now();
+		t_ok( ! $ok && false !== strpos( $why, 'stream is live' ) && [] === $az['calls'], "Stop relay: Azure says '$pw' but the relay reports a stream — refused" );
+		$az['streams'] = 0; $az['health'] = false;
+		[ $ok, $why ] = R::stop_now();
+		t_ok( ! $ok && false !== strpos( $why, 'did not answer' ) && [] === $az['calls'], "Stop relay: Azure says '$pw' and the relay is silent — refused (it may be live)" );
+		$az['health'] = true;
+	}
+	$reset(); $az['power'] = 'stopped'; $az['health'] = false; R::$now = $T - 10 * $M; $now = R::$now;
+	t_ok( true === R::stop_now()[0] && [ 'deallocate' ] === $az['calls'], "Stop relay: a 'stopped' (not deallocated) VM is deallocated — nothing can be streaming on it" );
+	$az['health'] = true;
+
 	// FIX ROUND — lock(): a plain INSERT on the unique option_name, never add_option (which upserts in real WordPress)
 	$fake = new class {
 		public $options = 'wp_options'; public $rows = []; public $sql = []; public $add_calls = 0; public $supp = 0; public $race = null;

@@ -743,7 +743,8 @@ final class CastRelay {
 			if ( '' !== $perr ) { return [ false, 'Azure: ' . $perr ]; }
 			if ( in_array( $p, [ 'deallocated', 'deallocating' ], true ) ) { return [ false, 'The VM is already ' . $p . '.' ]; }
 			if ( self::db_live( $now ) ) { return [ false, 'A stream is live — end it first.' ]; }
-			if ( 'running' === $p ) {
+			// Every state but 'stopped' can still be carrying a stream ('starting', 'stopping', 'unknown' included).
+			if ( 'stopped' !== $p ) {
 				[ , $streams ] = self::healthz();
 				if ( $streams > 0 ) { return [ false, 'A stream is live — end it first.' ]; }
 				if ( $streams < 0 ) { return [ false, 'The relay did not answer /healthz, so it might be live — try again in a minute (if it is really down, deallocate it in the Azure portal).' ]; }
