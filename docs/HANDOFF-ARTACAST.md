@@ -109,8 +109,17 @@ secrets live only in the encrypted vault or in env.
 | Where | What (names) |
 |---|---|
 | **AQ Security vault** (wp-admin → AQ Security; see `docs/SECRETS.md`) | `YOUTUBE_LIVE_CLIENT_ID`, `YOUTUBE_LIVE_CLIENT_SECRET`, `YOUTUBE_LIVE_REFRESH_TOKEN` (written by **Connect YouTube**, never typed), `CAST_LIVE_RELAY_URL`, `CAST_LIVE_RELAY_SECRET` (32+ chars, same value on the relay), `CAST_RELAY_AZ_TENANT`, `CAST_RELAY_AZ_CLIENT_ID`, `CAST_RELAY_AZ_CLIENT_SECRET`, `CAST_RELAY_AZ_SUBSCRIPTION`, optional `CAST_RELAY_AZ_RG` / `CAST_RELAY_AZ_VM` |
-| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast) |
+| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast), `neon-google.env` (Neon Google logins, §7.1), `titan.env` (Titan mailbox login, see below) |
 | **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
+
+**Titan mailboxes (artaquest.org email).** `arash@artaquest.org` (Neon A, Arta Guy) and
+`support@artaquest.org` (Neon B, Arta Mom) are Titan webmail inboxes at
+[app.titan.email](https://app.titan.email). **Both use the same password**, kept in
+`/home/box/.secrets/titan.env` (`TITAN_USER_A`, `TITAN_USER_B`, `TITAN_PASSWORD`; source the file,
+never print it). This is where sign-up and login codes for those two personas arrive (for example
+the artaquest.com email code at `/login/`). Don't ask the owner for it again, and never fetch it from
+the site's secret route. It is **not** in the Grok Bot vault (the vault can't hold a password the
+user supplies). If the box is replaced, ask the owner once and recreate the file with mode 600.
 
 The Google OAuth consent screen must stay **published** (in *Testing* the refresh token expires after
 7 days). If the YouTube connection ever breaks: wp-admin → AQ Security → ArtaCast Live → **Connect
