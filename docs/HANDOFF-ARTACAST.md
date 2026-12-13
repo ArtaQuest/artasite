@@ -16,7 +16,7 @@ This page is the map. The detail lives in the files it links to — **read those
 | [`DEPLOYING.md`](../DEPLOYING.md) | deploy = push to `main`; the CI gates; how a deploy is confirmed |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | commit and PR rules (no machine attribution, explicit paths, preflight) |
 | [`PROTOCOL.md`](../PROTOCOL.md) | standing management protocol (mandatory): builders do the work; a different critic-manager gates the ship |
-| **§7.1 below — Neon team: Google sign-in (read first)** | sign in to all five Gemini Neon Google accounts, or check they are still signed in, without asking Arash |
+| **§7.1 below — Neon team: Google sign-in (read first)** | sign in to all five Gemini Neon Google accounts, or check they are still signed in, on its own while the browser sessions or the box file exist |
 
 ## 1. The goal
 
@@ -198,13 +198,15 @@ YouTube**, choose the @artafather brand account.
 | Relay colour normalised to BT.709 limited | A software-rendered host's full-range VP8 crushed the brand greys (`#161619` arrived as rgb(7,7,9)). Fixed in #136. |
 | YouTube `latencyPreference: normal` | Full-quality mode; the 15–20 s delay doesn't matter because Q&A goes through the audience room. |
 | No fixed-time Azure auto-shutdown | It would end a live interview mid-sentence; the schedule never stops a live stream. |
-| **Gemini review process = a NEW, independent Gemini *Task* on the *Neon* model each round** | Arta's rule. Each round is iid: same neutral prompt (`/workspace/artacast-brand/review-prompt.txt`) and the same six downscaled review JPEGs, **no history, no earlier critique, no designer rebuttals**. It must be **Task** mode (New chat → the Chat/Task pills under the prompt box), **not** a chat, on "Deeper analysis – Neon", and Arta gets each Task's link. All five Neon Google accounts are signed in to the one main box browser — how to sign in and check them: **§7.1**. Upload via + → Upload files, select, then **click Open**; never type paths or long text by hand (a stuck key typed "hhhh") — paste the prompt with `xclip -selection clipboard -i <file>` (DISPLAY :15) and copy the result with Gemini's copy button. |
+| **Gemini review process = a NEW, independent Gemini *Task* on the *Neon* model each round** | Arta's rule. Each round is iid: same neutral prompt (`/workspace/artacast-brand/review-prompt.txt`; **currently missing** on the box as of 2026-12-13, so recreate it with the same neutral wording before the next round) and the same six downscaled review JPEGs, **no history, no earlier critique, no designer rebuttals**. It must be **Task** mode (New chat → the Chat/Task pills under the prompt box), **not** a chat, on "Deeper analysis – 4 Neon", and Arta gets each Task's link. All five Neon Google accounts are signed in to the one main box browser — how to sign in and check them: **§7.1**. Upload via + → Upload files, select, then **click Open**; never type paths or long text by hand (a stuck key typed "hhhh") — paste the prompt with `xclip -selection clipboard -i <file>` (DISPLAY :15) and copy the result with Gemini's copy button. |
 | Reviews are advisory: apply only what is consistently flagged across rounds or objectively wrong (measured) | Gemini contradicted itself between rounds; chasing every note never converges. The final art pass followed this rule. |
 
 ### 7.1 Neon team: Google sign-in (read first)
 
 Arta's standing instruction (2026-12-13): a fresh manager signs in to **all five** Neon Google
-accounts by itself, just by reading this section, and **never asks Arash for the passwords again**.
+accounts by itself, just by reading this section, without asking Arash for the passwords again
+while the browser sessions or the box file below still exist. Asking Arash is only a last resort
+(see "Recovery order" below).
 Emails are listed here; passwords are not, and never go in the repo.
 
 **What a Neon is.** A Neon is a Gemini session on the **"Deeper analysis – 4 Neon"** model. Each runs on its own Google account, and the Neons act as
@@ -234,24 +236,42 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
   `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). `U0`/`U1` are the two artaquest.org accounts
   and `U2`–`U4` the gmail ones. That page is **write-only, with no reveal**, so it cannot be read
   back from the browser; do not try to extract it another way.
-- **If the box file is gone** (the box was replaced): ask Arash **once** to re-send the logins,
-  recreate `/home/box/.secrets/neon-google.env` with the same variable names, and `chmod 600` it.
+  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` (for example, the
+  vault's `U0`/`U1` are the artaquest.org accounts, while on 2026-12-13 browser `/u/0` and `/u/1`
+  were Neon D and E).
+- **Recovery order** when a Neon is not signed in:
+  1. **Existing live sessions** in the main browser: open each `https://gemini.google.com/u/N/app`
+     and check the account switcher. If all five are signed in, nothing else is needed.
+  2. **The box file** `/home/box/.secrets/neon-google.env`: sign in the missing accounts as below.
+  3. **Ask Arash once**, only as a **last resort**, when both the sessions and the box file are gone
+     (for example, the box was replaced). Then recreate `/home/box/.secrets/neon-google.env` with
+     the same variable names, and `chmod 600` it.
 
 **How to sign in** (this worked on 2026-12-13)
 
 1. Sessions persist in the browser, so **first just check**: open each `https://gemini.google.com/u/N/app`
    and confirm which email is signed in (account switcher, top right). Usually nothing else is needed.
-2. Sign all five into the **ONE main box browser** — the managed Chrome that the browser tools
-   control — as Google multi-login. **Do not launch separate Chrome profiles**; the browser tools
-   cannot reach them.
+2. Sign all five into the **ONE main box browser** as Google multi-login: the managed Chrome with
+   user-data-dir `/home/box/chrome-profile/Fork-2` and remote-debugging port **9224**, which the
+   browser tools drive. **Do not launch separate Chrome profiles**; the browser tools cannot reach
+   them. The folders `/home/box/neon-profiles/neon-a` … `neon-e` are **abandoned** leftovers of an
+   earlier separate-profile attempt: do not launch or use them.
 3. For each missing account, open
    `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`, enter the email
    and the password from the file, and skip passkey, recovery and add-phone prompts with **"Not now"**.
    For Neon C, handle the 2-Step prompt as in the table above.
+   **Entering a password without displaying it:** in the shell, source the file
+   (`. /home/box/.secrets/neon-google.env`) and pass the variable (for example `$NEON_A_PASSWORD`)
+   straight into the password field through the browser tool, by typing or pasting it there. Never
+   `echo`, `cat` or print the value, and never put it in chat, a log, a command line that gets
+   logged, or a screenshot. Typing can drop or repeat characters (a stuck key once typed "hhhh"), so
+   confirm the field is filled only by its masked length or by the sign-in succeeding, never by
+   reading the value back.
 4. Each account then lives at `https://gemini.google.com/u/N/app`. On 2026-12-13 it was
    `/u/0` = D, `/u/1` = E, `/u/2` = C, `/u/3` = A, `/u/4` = B. **N follows sign-in order**, so a
    fresh browser may number them differently: confirm each via the account switcher and record the
-   mapping.
+   mapping in the comment block at the bottom of `/home/box/.secrets/neon-google.env` (emails only,
+   never passwords).
 
 **Verify each Neon:** in each account, the **Task** pill exists under the prompt box, and the model
 picker lists **"Deeper analysis – 4 Neon"**.
