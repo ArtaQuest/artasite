@@ -1,5 +1,17 @@
 # Artacast 15-Minute Unlisted Live E2E Test-Run Plan (v4, PR #142)
 
+> **Status 2026-12-13 (Builder A) — read before running.** The production relay VM documented in
+> `docs/HANDOFF-ARTACAST.md` §3 runs a **Docker Compose** relay + Caddy in `/opt/artacast-relay`
+> (`relay.env`). This plan's `/opt/artacast/repo`, `/etc/artacast/{e2e,ai-keys,youtube,runtime}.env`
+> and the `artacast-show/stream/scheduler` systemd units are **not** part of that documented VM and
+> were not verified (no Azure CLI on the bot box on 2026-12-13). Until they are provisioned, use the
+> manual path in handoff §9 item 1. Changes since v4: one attempt per run (`--loop` refused), the
+> booked episode's real audience room key is used, the RTMPS URL goes only to the 0600
+> `ARTACAST_RTMPS_URL_FILE`, and `finalize_episode.py` runs host `live/stop` + guest `withdraw` on
+> every exit after booking and names the YouTube video to delete by hand. Check 10 creates a real
+> production member and should be excluded from test runs (open item M10).
+
+
 ## 1. Automated Execution (Zero Manual Steps)
 
 Run as root on `artacast-relay` (Ubuntu 24.04) with `/etc/artacast/{e2e,ai-keys,youtube,runtime}.env` at mode `0600` (`root:root`). `YOUTUBE_STREAM_ID` and `YOUTUBE_STREAM_KEY` must **not** be set — WordPress provisions the broadcast. `AQ_GUEST_COOKIE`, `AQ_GUEST_NONCE`, `AQ_HOST_COOKIE`, `AQ_HOST_NONCE`, and `CAST_LIVE_RELAY_SECRET` must be set in `e2e.env`. Never use `sudo -E` and never pass tokens on command lines or in URLs.
@@ -8,8 +20,7 @@ Run as root on `artacast-relay` (Ubuntu 24.04) with `/etc/artacast/{e2e,ai-keys,
 # Single diagnostic pass:
 sudo bash /opt/artacast/repo/tools/artacast-e2e/run_e2e_automated.sh --max-attempts 1
 
-# Unattended retry loop (mints a fresh unlisted broadcast on EVERY attempt):
-sudo bash /opt/artacast/repo/tools/artacast-e2e/run_e2e_automated.sh --loop --max-attempts 3
+# There is no retry loop: every attempt books a real episode. Re-run by hand after triage.
 ```
 
 `run_e2e_automated.sh` automatically:
