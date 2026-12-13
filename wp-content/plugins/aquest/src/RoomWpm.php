@@ -9,9 +9,9 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * Dual-ingest, single server algorithm (no PHP-FPM SSE):
  *   - POST /aq/v1/rooms/{id}/wpm-push  ('cast_relay' Bearer auth): stores authoritative relay
  *     snapshot and sets relay_active_until = now + STALE_MS (5 s).
- *   - POST /aq/v1/rooms/{id}/wpm-words ('user' + Rooms::is_member): accepts { seq, words, ts_ms }
+ *   - POST /aq/v1/rooms/{id}/wpm-words ('user' + Rooms::is_member): accepts { seq, words, ts_ms, session? }
  *     from browsers when the relay VM is deallocated. Stamps server arrival time (clamping/ignoring
- *     client ts_ms), deduplicates by (uid, seq), enforces words cap (0..100), and is a no-op while
+ *     client ts_ms), deduplicates by (uid, session, seq), enforces words cap (0..100), and is a no-op while
  *     relay_active_until > now.
  *   - GET  /aq/v1/rooms/{id}/wpm       ('user' + Rooms::is_member): returns latest snapshot
  *     { mean, std, meanZone, stdZone, bins, ts } for 1.5 s short-polling.
@@ -258,17 +258,20 @@ final class RoomWpm {
 		$words = (int) $raw_words;
 		// Server arrival time is authoritative; client ts_ms is intentionally ignored so skewed clocks cannot mis-bucket words.
 		$now = self::now_ms();
+		$raw_session = (string) Rest::p( $req, 'session', '' );
+		$session     = preg_replace( '/[^A-Za-z0-9_.-]/', '', substr( $raw_session, 0, 32 ) );
+		$dedup_key   = $session !== '' ? ( $uid . ':' . $session ) : (string) $uid;
 
-		return self::with_lock( $rid, function () use ( $rid, $uid, $seq, $words, $now ) {
+		return self::with_lock( $rid, function () use ( $rid, $dedup_key, $seq, $words, $now ) {
 			$st = self::load_state( $rid );
 			if ( (int) ( $st['relay_active_until'] ?? 0 ) > $now ) {
 				return [ 'ok' => true, 'ignored' => 'relay_active' ];
 			}
-			$prev_seq = (int) ( $st['last_seq'][ $uid ] ?? 0 );
+			$prev_seq = (int) ( $st['last_seq'][ $dedup_key ] ?? 0 );
 			if ( $seq <= $prev_seq ) {
 				return [ 'ok' => true, 'ignored' => 'duplicate_seq' ];
 			}
-			$st['last_seq'][ $uid ] = $seq;
+			$st['last_seq'][ $dedup_key ] = $seq;
 			self::add_words_to_state( $st, $words, $now );
 			$snap = self::compute_snapshot( $st, $now );
 			self::save_state( $rid, $st );

@@ -109,8 +109,18 @@ export async function runWpmChecks(ok) {
     const stop = startOverlayPump(sink, tr, () => 60_000);
     stop();
     ok(WPM_CONSTANTS.MEAN_TARGET === 150 && WPM_CONSTANTS.STD_TARGET === 18, "test_relay_overlay_150_18: overlay pump wired to WpmTracker 150/18");
-    // bytes > 0 when @napi-rs/canvas is installed; never throws if missing
-    ok(bytes >= 0, "test_relay_overlay_150_18: startOverlayPump runs without throwing");
+    let hasCanvas = true;
+    try {
+      await import("@napi-rs/canvas");
+    } catch {
+      hasCanvas = false;
+    }
+    ok(
+      hasCanvas ? bytes > 32 : bytes === 0,
+      hasCanvas
+        ? `test_relay_overlay_150_18: startOverlayPump wrote PNG frame (${bytes} bytes)`
+        : "test_relay_overlay_150_18: startOverlayPump skipped PNG write (canvas not installed)",
+    );
   }
 
   // ── fetchIngestUrl room_id + pushWpmSnapshot resilience ──

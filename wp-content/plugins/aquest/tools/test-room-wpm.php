@@ -91,6 +91,8 @@ namespace {
 	$GLOBALS['T_UID'] = 999;
 	$res = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'seq' => 1, 'words' => 10 ] ) );
 	$ok( $res instanceof WP_REST_Response && $res->status === 404, 'test_wpm_words_auth_and_dedup: non-member gets 404' );
+	$res_snap = \AQ\RoomWpm::snapshot( new FakeReq( [ 'id' => 7 ] ) );
+	$ok( $res_snap instanceof WP_REST_Response && $res_snap->status === 404, 'test_wpm_words_auth_and_dedup: non-member snapshot gets 404' );
 
 	// Member accepted, duplicate/lower seq ignored
 	$GLOBALS['T_UID'] = 10;
@@ -98,6 +100,11 @@ namespace {
 	$r2 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'seq' => 2, 'words' => 25 ] ) );
 	$r3 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'seq' => 1, 'words' => 25 ] ) );
 	$ok( ! empty( $r1['ok'] ) && ( $r2['ignored'] ?? '' ) === 'duplicate_seq' && ( $r3['ignored'] ?? '' ) === 'duplicate_seq', 'test_wpm_words_auth_and_dedup: duplicate and lower seq ignored' );
+	// Tab reload with new session resets seq without dropping posts
+	$s1 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'session' => 'tab-1', 'seq' => 5, 'words' => 10 ] ) );
+	$s2 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'session' => 'tab-2', 'seq' => 1, 'words' => 10 ] ) );
+	$s3 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'session' => 'tab-2', 'seq' => 1, 'words' => 10 ] ) );
+	$ok( ! empty( $s1['ok'] ) && ! empty( $s2['ok'] ) && empty( $s2['ignored'] ) && ( $s3['ignored'] ?? '' ) === 'duplicate_seq', 'test_wpm_words_auth_and_dedup: tab reload with new session accepts seq=1' );
 
 	// Bad words rejected (negative, float, > 100, non-numeric)
 	$bw1 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'seq' => 3, 'words' => -1 ] ) );
