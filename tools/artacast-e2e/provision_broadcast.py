@@ -175,7 +175,9 @@ def main() -> int:
     if live.get("video_id"):
         record_episode(broadcast_id=str(live["video_id"]))
     if live.get("state") != "ready" or not live.get("video_id"):
-        raise RuntimeError(f"Broadcast not ready: {live.get('state')}")
+        # yt_state / yt_note say why YouTube refused (quota, not connected, ...); no secrets.
+        note = str(live.get("note") or "")[:200]
+        raise RuntimeError(f"Broadcast not ready: yt_state={live.get('state')!r} yt_note={note!r}")
     if live.get("privacy") != "unlisted":
         raise RuntimeError(f"Expected default privacy 'unlisted', got {live.get('privacy')!r}")
     record_episode(broadcast_id=str(live.get("video_id") or ""))
