@@ -62,7 +62,7 @@ export function micConstraints(studio: boolean): MediaTrackConstraints {
     channelCount: { ideal: 1 },
     sampleRate: { ideal: 48000 },
     latency: { ideal: 0.01 },
-  };
+  } as MediaTrackConstraints;
 }
 
 /**
