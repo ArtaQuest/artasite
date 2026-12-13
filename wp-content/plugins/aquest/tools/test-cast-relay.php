@@ -26,11 +26,11 @@ namespace {
 }
 namespace AQ {
 	final class Secrets { public static function get( $k, $d = '' ) { return $GLOBALS['T_SECRETS'][ $k ] ?? $d; } }
-	final class Mailer { public static $sent = []; public static function send( $key, $to, $vars = [] ) { self::$sent[] = [ $key, $to, $vars ]; return true; } }
+	final class Mailer { public static $sent = []; public static $attempts = 0; public static $ok = true; public static function send( $key, $to, $vars = [] ) { self::$attempts++; if ( ! self::$ok ) { return false; } self::$sent[] = [ $key, $to, $vars ]; return true; } }
 	final class Cast {
 		const FORMAT = 'academic';
-		public static function row( $id ) { return [ 'id' => (int) $id ]; }
-		public static function host_of( $r ) { return (object) [ 'ID' => 5, 'user_email' => 'host@example.org' ]; }
+		public static function row( $id ) { return [ 'id' => (int) $id, 'meet_id' => (int) $id * 10 ]; }
+		public static function host_of( $r ) { return (object) [ 'ID' => 5, 'user_email' => 11 === (int) $r['id'] ? 'host@example.org' : 'other-host@example.org' ]; }
 	}
 	require dirname( __DIR__ ) . '/src/CastLive.php';
 	require dirname( __DIR__ ) . '/src/CastRelay.php';
@@ -137,6 +137,7 @@ namespace {
 		if ( 'https://relay.test/healthz' === $u ) { return $az['health'] ? [ 200, json_encode( [ 'ok' => true, 'streams' => $az['streams'], 'max' => 1 ] ) ] : [ 0, 'connection refused' ]; }
 		if ( false === strpos( $u, '/subscriptions/sub-1/resourceGroups/rg-artacast-relay/providers/Microsoft.Compute/virtualMachines/artacast-relay' ) || 'Bearer tok' !== ( $a['headers']['Authorization'] ?? '' ) ) { return [ 403, '{}' ]; }
 		if ( 'GET' === $m ) { return [ 200, json_encode( [ 'statuses' => [ [ 'code' => 'ProvisioningState/succeeded' ], [ 'code' => 'PowerState/' . $az['power'] ] ] ] ) ]; }
+		if ( ! empty( $az['fail_op'] ) && preg_match( '#/' . $az['fail_op'] . '\?#', $u ) ) { return [ 409, '{"error":{"message":"Conflict: another operation is running"}}' ]; }
 		foreach ( [ 'start' => 'starting', 'restart' => 'running', 'deallocate' => 'deallocating' ] as $op => $to ) {
 			if ( preg_match( '#/' . $op . '\?#', $u ) ) { $az['calls'][] = $op; $az['power'] = $to; return [ 202, '' ]; }
 		}
@@ -207,6 +208,130 @@ namespace {
 	$relay['selftest'] = true;
 	foreach ( [ 9, 8, 7 ] as $i ) { $step( $T - $i * $M ); }
 	t_ok( 'pass' === R::state()['test']['state'] && 'ready' === R::badge()['state'], 'it recovers at the next 5-minute check: the badge turns green' );
+
+	// ══ Critic E's must-fixes (alert retry, flapping, live guards, restart accounting, one lock) ══
+	$reset = function () use ( &$az, &$relay ) { $GLOBALS['T_OPT'] = []; $az = [ 'power' => 'deallocated', 'calls' => [], 'streams' => 0, 'health' => true ]; \AQ\Mailer::$sent = []; \AQ\Mailer::$attempts = 0; \AQ\Mailer::$ok = true; $relay['selftest'] = true; };
+	// drive a failing relay to the moment the alert is due; returns the step() result of that tick
+	$to_alert = function () use ( &$step, &$az, &$relay, $T, $M ) {
+		$relay['selftest'] = false;
+		$step( $T - 35 * $M ); $az['power'] = 'running';
+		foreach ( [ 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23 ] as $i ) { $step( $T - $i * $M ); }
+		return $step( $T - 22 * $M );
+	};
+	$live = false; $az = [ 'power' => 'deallocated', 'calls' => [], 'streams' => 0, 'health' => true ];
+
+	// MUST 1 — "told" only after somebody was actually emailed; a failed send is retried, then given up on
+	$reset(); \AQ\Mailer::$ok = false;
+	t_ok( 'alert' === $to_alert() && 0 === count( \AQ\Mailer::$sent ) && 0 === (int) R::state()['alerted_at'] && 1 === R::state()['alert_tries'], 'mail failed: the alert is NOT marked as sent (attempt 1)' );
+	t_ok( 'alert' !== $step( $T - 21 * $M ), 'the retry waits (not on the very next minute)' );
+	\AQ\Mailer::$ok = true;
+	t_ok( 'alert' === $step( $T - 20 * $M ) && 2 === count( \AQ\Mailer::$sent ) && R::state()['alerted_at'] > 0, 'mail back: the retry reaches the operator and the host, and only then is it "told"' );
+	for ( $i = 19; $i >= 8; $i-- ) { $step( $T - $i * $M ); }
+	t_ok( 2 === count( \AQ\Mailer::$sent ), 'and nobody is mailed twice' );
+	$reset(); \AQ\Mailer::$ok = false; $to_alert();
+	for ( $i = 20; $i >= 12; $i -= 2 ) { $step( $T - $i * $M ); }
+	t_ok( 3 === R::state()['alert_tries'] && 6 === \AQ\Mailer::$attempts && R::state()['alerted_at'] > 0, 'a mail system that never works: three attempts, then it stops trying (logged)' );
+	t_ok( false !== strpos( json_encode( R::state()['log'] ), 'nobody (mail failed, attempt 1 of 3)' ), 'the event log says the mail failed' );
+
+	// MUST 2 — a pass does not re-arm the alert: a flapping relay is one mail per boot
+	$reset(); $to_alert();
+	t_ok( 2 === count( \AQ\Mailer::$sent ), 'flapping: first failure mailed' );
+	$relay['selftest'] = true;
+	foreach ( [ 20, 19, 18, 17, 16, 15 ] as $i ) { $step( $T - $i * $M ); }
+	t_ok( 'pass' === R::state()['test']['state'] && R::state()['alerted_at'] > 0, 'the relay recovers; the record that it was told stays' );
+	$relay['selftest'] = false; $az['health'] = false;
+	$step( $T + 10 * $M ); $az['health'] = true;
+	$acts = [ $step( $T + 11 * $M ), $step( $T + 12 * $M ), $step( $T + 17 * $M ), $step( $T + 18 * $M ) ];
+	t_ok( 'fail' === R::state()['test']['state'] && 2 === count( \AQ\Mailer::$sent ) && ! in_array( 'alert', $acts, true ) && 1 === count( array_keys( $az['calls'], 'restart', true ) ), 'it fails again in the same boot: no second mail, no second restart' );
+
+	// MUST 3 — "Run checks now" never while live (it would steal the encoder's CPU)
+	$reset(); $step( $T - 35 * $M ); $az['power'] = 'running'; $step( $T - 34 * $M );
+	$n = count( $seen ); $live = true;
+	[ $ok, $why ] = R::test_now();
+	t_ok( ! $ok && false !== strpos( $why, 'stream is live' ) && count( $seen ) === $n, '"Run checks now" with the episode marked live: refused, no self-test run' );
+	$live = false; $az['streams'] = 1;
+	[ $ok, $why ] = R::test_now();
+	t_ok( ! $ok && false !== strpos( $why, 'stream is live' ) && count( $seen ) === $n, '…and with the relay reporting a stream' );
+	$az['streams'] = 0; $T_now = $T - 32 * $M; R::$now = $T_now; $now = $T_now;
+	t_ok( R::test_now()[0] === true && count( $seen ) > $n, '…but runs when nothing is live' );
+
+	// MUST 4 — a running VM whose /healthz is silent might be live: never auto-deallocated on that (for an hour)
+	$reset();
+	$GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'running', 'boot_at' => $T - 30 * $M, 'needed_at' => $E + 29 * $M, 'power_at' => $E + 29 * $M ];
+	$az['power'] = 'running'; $az['health'] = false;
+	$a1 = $step( $E + 31 * $M ); $a2 = $step( $E + 60 * $M ); $a3 = $step( $E + 85 * $M );
+	t_ok( 'none' === $a1 && 'none' === $a2 && 'none' === $a3 && ! in_array( 'deallocate', $az['calls'], true ), 'healthz silent after the window: not deallocated for an hour' );
+	$a4 = $step( $E + 31 * $M + 3700 );
+	t_ok( 'deallocate' === $a4, '…then a relay that has been silent for an hour is dead, not live: deallocated' );
+	t_ok( R::plan( $E + 40 * $M, $sp, $done, false, true )[0] === 'none' && R::plan( $T - 30 * $M, $sp, $run + [ 'test' => [ 'state' => 'fail', 'at' => $T - 28 * $M, 'boot_at' => $T - 34 * $M ] ], false, true )[0] === 'restart', 'plan: "unsure" blocks only the stop — inside a window a silent relay is still tested, restarted and alerted' );
+	$reset(); $step( $T - 35 * $M ); $az['power'] = 'running'; $az['health'] = false; $step( $T - 34 * $M );
+	t_ok( 'test' === $step( $T - 33 * $M ), 'inside the window a silent relay still gets its checks' );
+
+	// MUST 5 — a restart Azure refused is not "the one restart"
+	$reset(); $az['fail_op'] = 'restart'; $relay['selftest'] = false;
+	$step( $T - 35 * $M ); $az['power'] = 'running';
+	foreach ( [ 34, 33, 32, 31, 30, 29 ] as $i ) { $step( $T - $i * $M ); }
+	t_ok( 'restart' === $step( $T - 28 * $M ) && 0 === (int) R::state()['restarts'] && 1 === R::state()['restart_fails'], 'Azure refuses the restart: not counted, tried again' );
+	t_ok( 'restart' === $step( $T - 27 * $M ) && 1 === (int) R::state()['restarts'], 'refused twice: counted, the alert comes next' );
+	t_ok( 'alert' === $step( $T - 26 * $M ), '…and the alert follows' );
+
+	// MUST 6 — every operator button runs under the tick's lock
+	$reset(); $step( $T - 35 * $M ); $az['power'] = 'running'; $step( $T - 34 * $M ); $step( $T - 33 * $M );
+	$nowx = $T - 25 * $M; R::$now = $nowx; $now = $nowx; R::reset_token();
+	$GLOBALS['T_OPT'][ R::LOCK ] = $nowx - 5; $calls_before = count( $az['calls'] ); $seen_n = count( $seen );
+	t_ok( 'busy' === R::start_now() && R::stop_now() === [ false, R::BUSY_MSG ] && R::test_now() === [ false, R::BUSY_MSG ] && count( $az['calls'] ) === $calls_before && count( $seen ) === $seen_n, 'lock held by a tick: Start / Stop / Run checks all say busy and touch nothing' );
+	$GLOBALS['T_OPT'][ R::LOCK ] = $nowx - 179;
+	t_ok( 'busy' === R::start_now(), 'a lock 179 s old is still a running tick' );
+	$GLOBALS['T_OPT'][ R::LOCK ] = $nowx - 181;
+	$res = R::test_now();
+	t_ok( true === $res[0] && ! isset( $GLOBALS['T_OPT'][ R::LOCK ] ), 'a lock 181 s old is taken over, and released afterwards' );
+	t_ok( R::stop_now()[0] === true && ! isset( $GLOBALS['T_OPT'][ R::LOCK ] ) && end( $az['calls'] ) === 'deallocate', 'Stop relay under the lock works and releases it' );
+	$GLOBALS['T_OPT'][ R::LOCK ] = ( $nowx - 10 ) . ':deadbeef'; R::$now = $nowx;
+	$tok_before = $GLOBALS['T_OPT'][ R::LOCK ];
+	t_ok( 'busy' === R::tick( true ) && $tok_before === $GLOBALS['T_OPT'][ R::LOCK ], 'a tick that did not take the lock never deletes it' );
+	unset( $GLOBALS['T_OPT'][ R::LOCK ] );
+
+	// SHOULD — Stop relay reads the real power; a VM already down is not "stopped" again
+	$reset(); $GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'running', 'boot_at' => $T, 'power_at' => $T ]; $az['power'] = 'deallocated'; R::$now = $T + 60; $now = $T + 60;
+	t_ok( R::stop_now() === [ false, 'The VM is already deallocated.' ] && [] === $az['calls'], 'Stop relay: Azure says it is already deallocated — no call, honest message' );
+	$az['power'] = 'running'; $az['health'] = false;
+	[ $ok, $why ] = R::stop_now();
+	t_ok( ! $ok && false !== strpos( $why, 'did not answer' ) && [] === $az['calls'], 'Stop relay with a silent relay: refused (it may be live)' );
+
+	// SHOULD — the alert goes to this window's episodes only, with request id and meeting link
+	$reset(); \AQ\Mailer::$ok = true;
+	R::$episodes = function ( $n ) use ( $T, $E ) { return [ [ $T, $E, 11 ], [ $T + 86400, $E + 86400, 12 ] ]; };
+	$to_alert();
+	$to = array_column( \AQ\Mailer::$sent, 1 ); $body = \AQ\Mailer::$sent[0][2]['body'] ?? '';
+	t_ok( [ 'arash@artaquest.org', 'host@example.org' ] === $to, 'tomorrow\'s episode and its host are not mailed' );
+	t_ok( false !== strpos( $body, '#11' ) && false !== strpos( $body, 'https://artaquest.com/meet/110' ) && false === strpos( $body, '#12' ), 'the mail names the request and links the meeting room, only for this window' );
+	R::$episodes = function ( $n ) use ( &$ep ) { return $ep; };
+	$reset(); $GLOBALS['T_OPT'][ R::OPTION ] = [];
+	R::$now = $T - 22 * $M; $now = $T - 22 * $M;
+	$noeps = new ReflectionMethod( 'AQ\CastRelay', 'alert' ); $noeps->setAccessible( true );
+	R::$episodes = function ( $n ) { return []; };
+	$sentn = $noeps->invoke( null, [ 'test' => [ 'checks' => [ [ 'x', false, 'broken' ] ] ] ], [], $now );
+	t_ok( 'arash@artaquest.org' === $sentn, 'a hand-started relay with nothing booked: only the operator is mailed' );
+	R::$episodes = function ( $n ) use ( &$ep ) { return $ep; };
+
+	// SHOULD — the badge does not claim what it cannot see
+	$reset(); $now = $T - 25 * $M; R::$now = $now;
+	$base = [ 'power' => 'running', 'boot_at' => $T - 34 * $M, 'power_at' => $now - 60 ];
+	$GLOBALS['T_OPT'][ R::OPTION ] = $base + [ 'test' => [ 'state' => 'warming', 'at' => $now - 60, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( 'checking' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'checking again' ), 'badge: warming → "checking again"' );
+	$GLOBALS['T_OPT'][ R::OPTION ] = $base + [ 'test' => [ 'state' => 'stale', 'at' => $now - 60, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( false !== strpos( R::badge()['label'], 'checking again' ), 'badge: a failed quick recheck → "checking again", not "starting"' );
+	$GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'running', 'boot_at' => $T - 34 * $M, 'power_at' => $now - 20 * $M, 'test' => [ 'state' => 'pass', 'at' => $now - 20 * $M, 'checked_at' => $now - 20 * $M, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( 'unknown' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'unknown' ), 'badge: Azure silent for 20 min → "unknown", not a stale green tick' );
+	$GLOBALS['T_OPT'][ R::OPTION ] = $base + [ 'azure_err' => 'AuthorizationFailed', 'test' => [ 'state' => 'pass', 'at' => $now, 'checked_at' => $now, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( 'unknown' === R::badge()['state'], 'badge: an Azure error → "unknown"' );
+	$GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'deallocated', 'power_at' => $now - 60, 'suppress_until' => $now + 3600 ];
+	t_ok( 'off' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'stopped by hand' ), 'badge: stopped by hand → says so, not "starts by itself"' );
+	$GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'starting', 'power_at' => $now - 60 ];
+	t_ok( 'checking' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay starting' ), 'badge: starting' );
+	$GLOBALS['T_OPT'][ R::OPTION ] = [ 'power' => 'deallocated', 'power_at' => $now - 25 * $M ];
+	t_ok( 'off' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay off' ), 'badge: off (an idle VM polled every 30 min is not "unknown")' );
+
 
 	// the checks themselves
 	$relay['probe'] = 'xx'; $relay['cert_days'] = 3;

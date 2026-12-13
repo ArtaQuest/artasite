@@ -313,6 +313,17 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-relay.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-relay.php failed"; mark; fi
 else skip "test-cast-relay.php missing"; fi
 
+# The relay alert and admin surface, with the REAL Mailer, Cast and CastRelay: the 'cast_relay_alert' letter
+# (rendering, escaping, delivery, reserved domains), who receives it, a failing pre-show run end to end, and
+# the wp-admin buttons / badge states.
+step "ArtaCast relay — alert letter, recipients, admin buttons"
+if [ -f wp-content/plugins/aquest/tools/test-cast-relay-alert.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-relay-alert.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-relay-alert.php failed"; mark; fi
+else skip "test-cast-relay-alert.php missing"; fi
+
 # Sign-up handle cleaning and the birthday meta fallback (aq_birthday / _aq_birthday).
 step "Sign-up handle and birthday"
 if [ -f wp-content/plugins/aquest/tools/test-identity-handle.php ]; then
