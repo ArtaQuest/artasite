@@ -258,8 +258,11 @@ final class RoomWpm {
 		$words = (int) $raw_words;
 		// Server arrival time is authoritative; client ts_ms is intentionally ignored so skewed clocks cannot mis-bucket words.
 		$now = self::now_ms();
-		$raw_session = (string) Rest::p( $req, 'session', '' );
-		$session     = preg_replace( '/[^A-Za-z0-9_.-]/', '', substr( $raw_session, 0, 32 ) );
+		$raw_session = Rest::p( $req, 'session', '' );
+		if ( ! is_scalar( $raw_session ) ) {
+			return Rest::err( 'bad_session', 'session must be a scalar value.', 400 );
+		}
+		$session     = preg_replace( '/[^A-Za-z0-9_.-]/', '', substr( (string) $raw_session, 0, 32 ) );
 		$dedup_key   = $session !== '' ? ( $uid . ':' . $session ) : (string) $uid;
 
 		return self::with_lock( $rid, function () use ( $rid, $dedup_key, $seq, $words, $now ) {

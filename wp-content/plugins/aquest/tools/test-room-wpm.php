@@ -105,6 +105,15 @@ namespace {
 	$s2 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'session' => 'tab-2', 'seq' => 1, 'words' => 10 ] ) );
 	$s3 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'session' => 'tab-2', 'seq' => 1, 'words' => 10 ] ) );
 	$ok( ! empty( $s1['ok'] ) && ! empty( $s2['ok'] ) && empty( $s2['ignored'] ) && ( $s3['ignored'] ?? '' ) === 'duplicate_seq', 'test_wpm_words_auth_and_dedup: tab reload with new session accepts seq=1' );
+	// Non-scalar session (JSON array) rejected with 400 and no PHP warning
+	$warnings = [];
+	set_error_handler( function ( $errno, $errstr ) use ( &$warnings ) {
+		$warnings[] = $errstr;
+		return true;
+	} );
+	$bs = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'session' => [ 'a' ], 'seq' => 1, 'words' => 10 ] ) );
+	restore_error_handler();
+	$ok( $bs instanceof WP_REST_Response && $bs->status === 400 && empty( $warnings ), 'test_wpm_words_auth_and_dedup: non-scalar session returns 400 with no PHP warning' );
 
 	// Bad words rejected (negative, float, > 100, non-numeric)
 	$bw1 = \AQ\RoomWpm::words( new FakeReq( [ 'id' => 7, 'seq' => 3, 'words' => -1 ] ) );
