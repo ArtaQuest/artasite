@@ -19,7 +19,7 @@ import { CheckGlyph, ChevronGlyph, DayGrid, GlobeGlyph, GridSkeleton, WeekdayStr
 import {
   VIEWER_TZ, addMonths, clockOnly, dayHeading, dayHeadingLong, dayKey, longInstant, minKey, monthLabel, monthOf, zoneName,
 } from "../lib/booking-time";
-import { confirmBlockReason, hostLayout, isLegacyRow } from "./artacast-host.ts";
+import { confirmBlockReason, confirmDialogCopy, hostLayout, isLegacyRow } from "./artacast-host";
 
 /**
  * ArtaCast — "come on the show".
@@ -674,25 +674,24 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
       </section>
       <ConfirmDialog
         open={!!confirmAct}
-        title={confirmAct ? (confirmAct.silent ? `Archive ${label(confirmAct.r)}?` : `Decline ${label(confirmAct.r)}?`) : ""}
-        body={confirmAct?.silent
-          ? "This closes the legacy couples-format request silently without emailing the guests. Any booked meeting is cancelled."
-          : "They are told, and the request closes."}
-        confirmLabel={confirmAct?.silent ? "Archive" : "Decline"}
+        title={confirmAct ? confirmDialogCopy(label(confirmAct.r), confirmAct.silent).title : ""}
+        body={confirmAct ? confirmDialogCopy(label(confirmAct.r), confirmAct.silent).body : ""}
+        confirmLabel={confirmAct ? confirmDialogCopy(label(confirmAct.r), confirmAct.silent).confirmLabel : "Decline"}
         busy={!!confirmAct && busyId === confirmAct.r.id}
         onConfirm={() => {
           if (!confirmAct) return;
           const { r, silent } = confirmAct;
-          setConfirmAct(null);
-          void decide(r, false, silent);
+          void decide(r, false, silent).finally(() => setConfirmAct(null));
         }}
-        onCancel={() => setConfirmAct(null)}
+        onCancel={() => { if (!confirmAct || busyId !== confirmAct.r.id) setConfirmAct(null); }}
       />
     </>
   );
 }
 
 /** In-viewport drawer for inspecting a host-inbox application or legacy frame. */
+const DRAWER_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function ApplicationDrawer({ request, legacyPreview, onClose }: {
   request: CastRequest | null;
   legacyPreview: ReactNode;
@@ -700,6 +699,8 @@ function ApplicationDrawer({ request, legacyPreview, onClose }: {
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   useEffect(() => {
     if (!request) return;
@@ -707,13 +708,13 @@ function ApplicationDrawer({ request, legacyPreview, onClose }: {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const focusTimer = setTimeout(() => {
-      const el = panelRef.current?.querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])');
+      const el = panelRef.current?.querySelector<HTMLElement>(DRAWER_FOCUSABLE);
       el?.focus();
     }, 20);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+      if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
       if (e.key !== "Tab" || !panelRef.current) return;
-      const focusables = [...panelRef.current.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input, [tabindex]:not([tabindex="-1"])')];
+      const focusables = [...panelRef.current.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE)];
       if (!focusables.length) return;
       const first = focusables[0], last = focusables[focusables.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -726,7 +727,7 @@ function ApplicationDrawer({ request, legacyPreview, onClose }: {
       document.body.style.overflow = prevOverflow;
       restoreRef.current?.focus();
     };
-  }, [request, onClose]);
+  }, [request]);
 
   if (!request) return null;
   const academic = isAcademic(request);

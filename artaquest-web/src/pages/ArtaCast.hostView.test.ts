@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   canConfirmRequest,
   confirmBlockReason,
+  confirmDialogCopy,
+  hostRowActions,
   hostLayout,
   isLegacyRow,
   type HostRequestLike,
@@ -70,5 +72,48 @@ describe("ArtaCast host view decisions (ART-A1)", () => {
     assert.deepEqual(hostLayout({ is_host: false }, legacyCouple), {
       mode: "guest", showGuestHero: true, showGuestChecklist: true, showThumbnailRail: true, showCollapsedOwnApplication: false,
     });
+  });
+
+  it("computes host row actions for legacy, incomplete, complete, and confirmed rows", () => {
+    assert.deepEqual(hostRowActions(legacyCouple), {
+      showLegacyBadge: true,
+      showArchive: true,
+      showConfirm: false,
+      confirmDisabled: true,
+      confirmReason: "Legacy couples-format requests cannot be confirmed",
+      showDecline: false,
+      showConfirmedBadge: false,
+    });
+    assert.deepEqual(hostRowActions(incompleteAcademic), {
+      showLegacyBadge: false,
+      showArchive: false,
+      showConfirm: true,
+      confirmDisabled: true,
+      confirmReason: "Waiting for the guest to finish their application",
+      showDecline: true,
+      showConfirmedBadge: false,
+    });
+    assert.deepEqual(hostRowActions(completeAcademic), {
+      showLegacyBadge: false,
+      showArchive: false,
+      showConfirm: true,
+      confirmDisabled: false,
+      confirmReason: "",
+      showDecline: true,
+      showConfirmedBadge: false,
+    });
+    assert.equal(hostRowActions({ ...completeAcademic, confirmed: 1700000000 }).showConfirmedBadge, true);
+  });
+
+  it("builds ConfirmDialog copy for decline vs silent archive", () => {
+    const decline = confirmDialogCopy("Ayse Yilmaz", false);
+    assert.equal(decline.title, "Decline Ayse Yilmaz?");
+    assert.equal(decline.confirmLabel, "Decline");
+    assert.match(decline.body, /They are told/);
+
+    const archive = confirmDialogCopy("Arash & Partner", true);
+    assert.equal(archive.title, "Archive Arash & Partner?");
+    assert.equal(archive.confirmLabel, "Archive");
+    assert.match(archive.body, /silently without emailing/);
   });
 });
