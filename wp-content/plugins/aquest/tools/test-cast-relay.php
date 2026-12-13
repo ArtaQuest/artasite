@@ -333,6 +333,50 @@ namespace {
 	t_ok( 'off' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay off' ), 'badge: off (an idle VM polled every 30 min is not "unknown")' );
 
 
+	// FIX ROUND — lock(): a plain INSERT on the unique option_name, never add_option (which upserts in real WordPress)
+	$fake = new class {
+		public $options = 'wp_options'; public $rows = []; public $sql = []; public $add_calls = 0; public $supp = 0; public $race = null;
+		public function suppress_errors( $v = true ) { $p = $this->supp; $this->supp = $v ? 1 : 0; return (bool) $p; }
+		public function prepare( $q, ...$a ) { foreach ( $a as $v ) { $q = preg_replace( '/%s/', "'" . str_replace( "'", "''", (string) $v ) . "'", $q, 1 ); } return $q; }
+		public function query( $q ) {
+			$this->sql[] = $q;
+			if ( preg_match( "/^INSERT INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'no'\\)$/", $q, $m ) ) {
+				if ( isset( $this->rows[ $m[1] ] ) ) { return false; } // duplicate key: the unique option_name
+				$this->rows[ $m[1] ] = $m[2]; return 1;
+			}
+			if ( preg_match( "/^UPDATE wp_options SET option_value = '([^']*)' WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $q, $m ) ) {
+				if ( ( $this->rows[ $m[2] ] ?? null ) === $m[3] ) { $this->rows[ $m[2] ] = $m[1]; return 1; }
+				return 0;
+			}
+			return false;
+		}
+		public function get_var( $q ) { preg_match( "/option_name = '([^']*)'/", $q, $m ); $v = $this->rows[ $m[1] ] ?? null; if ( $this->race ) { $f = $this->race; $this->race = null; $f( $this ); } return $v; }
+	};
+	$GLOBALS['wpdb'] = $fake;
+	$GLOBALS['T_OPT'] = []; R::$now = $T; $now = $T;
+	$lk = new ReflectionMethod( 'AQ\CastRelay', 'lock' ); $lk->setAccessible( true );
+	$ul = new ReflectionMethod( 'AQ\CastRelay', 'unlock' ); $ul->setAccessible( true );
+	$tokA = $lk->invoke( null, $T );
+	t_ok( is_string( $tokA ) && ( $fake->rows[ R::LOCK ] ?? '' ) === $tokA && ! isset( $GLOBALS['T_OPT'][ R::LOCK ] ), 'lock: claimed by a plain INSERT into wp_options, not through add_option' );
+	t_ok( null === $lk->invoke( null, $T + 1 ) && $fake->rows[ R::LOCK ] === $tokA, 'lock: a second claimant is refused and the first one\'s lock is untouched' );
+	$fake->rows[ R::LOCK ] = ( $T - 181 ) . ':stale';
+	$tokB = $lk->invoke( null, $T );
+	t_ok( is_string( $tokB ) && $fake->rows[ R::LOCK ] === $tokB, 'lock: a lock 181 s old is taken over (compare-and-swap)' );
+	$ul->invoke( null, 'not-my-token' );
+	t_ok( ( $fake->rows[ R::LOCK ] ?? '' ) === $tokB, 'unlock: another run\'s token is never deleted' );
+	$fake->race = function ( $f ) { $f->rows[ R::LOCK ] = 'someone-else'; }; // released and re-taken right after this caller read the stale value
+	$fake->rows[ R::LOCK ] = ( $T - 400 ) . ':stale';
+	t_ok( null === $lk->invoke( null, $T ) && 'someone-else' === $fake->rows[ R::LOCK ], 'lock: the compare-and-swap loses to a lock that changed in between' );
+	$ul->invoke( null, $tokB );
+	t_ok( 'someone-else' === $fake->rows[ R::LOCK ], 'unlock: only the owner\'s token is deleted' );
+	unset( $GLOBALS['wpdb'] );
+	$src = file_get_contents( dirname( __DIR__ ) . '/src/CastRelay.php' );
+	$acq = substr( $src, strpos( $src, "private static function lock(" ), strpos( $src, "private static function swap_lock" ) - strpos( $src, "private static function lock(" ) );
+	$ins = substr( $acq, strpos( $acq, "private static function insert_lock" ) );
+	$ins = substr( $ins, 0, strpos( $ins, "no database handle" ) );
+	t_ok( false === strpos( substr( $acq, 0, strpos( $acq, "private static function insert_lock" ) ), "add_option( self" ) && 1 === substr_count( $ins, "add_option(" ) && false !== strpos( $ins, "add_option( self::LOCK" ) && false !== strpos( $ins, "INSERT INTO {" ), "lock(): the acquire path claims with a plain INSERT; add_option only in the no-database fallback for the unit tests" );
+	$GLOBALS['T_OPT'] = [];
+
 	// the checks themselves
 	$relay['probe'] = 'xx'; $relay['cert_days'] = 3;
 	$r = R::run_checks();

@@ -468,19 +468,49 @@ final class CastRelay {
 		try { return self::tick_locked( $now, self::state(), (bool) $force ); } finally { self::unlock( $tok ); }
 	}
 
-	/** One run at a time across WP-Cron, the outside ticker and every operator button: add_option is an
-	 *  INSERT, so only one caller creates the lock. A lock older than LOCK_S is a crashed run, taken
-	 *  over by compare-and-swap so two late callers cannot both win. Returns the token, or null (busy). */
+	/** One run at a time across WP-Cron, the outside ticker and every operator button. A lock older than
+	 *  LOCK_S is a crashed run, taken over by compare-and-swap so two late callers cannot both win.
+	 *  Returns the token, or null (busy). */
 	private static function lock( $now ) {
 		$tok = $now . ':' . bin2hex( random_bytes( 4 ) );
 		for ( $i = 0; $i < 2; $i++ ) {
-			if ( add_option( self::LOCK, $tok, '', false ) ) { return $tok; }
-			$old = (string) get_option( self::LOCK, '' );
+			if ( self::insert_lock( $tok ) ) { return $tok; }
+			$old = (string) self::read_lock();
 			if ( '' === $old ) { continue; } // released between the two calls — insert again
 			if ( $now - (int) $old < self::LOCK_S ) { return null; }
 			return self::swap_lock( $old, $tok ) ? $tok : null;
 		}
 		return null;
+	}
+
+	/**
+	 * Claim the lock only if nobody holds it. NOT add_option(): real WordPress checks get_option() first and
+	 * then writes with INSERT … ON DUPLICATE KEY UPDATE, which overwrites a lock another run just took —
+	 * both callers would "win". A plain INSERT on the unique option_name fails for the second caller
+	 * (Economy::acquire_lock does the same). Returns true when this caller created the row.
+	 */
+	private static function insert_lock( $tok ) {
+		global $wpdb;
+		if ( self::has_db() ) {
+			$prev = $wpdb->suppress_errors( true );
+			$n    = $wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCK, $tok ) );
+			$wpdb->suppress_errors( $prev );
+			if ( function_exists( 'wp_cache_delete' ) ) { wp_cache_delete( self::LOCK, 'options' ); wp_cache_delete( 'alloptions', 'options' ); }
+			return 1 === (int) $n;
+		}
+		return add_option( self::LOCK, $tok, '', false ); // no database handle (the unit tests): the stub is an insert-if-absent
+	}
+
+	/** The lock's current value, read past the option cache (another process may have changed it). */
+	private static function read_lock() {
+		global $wpdb;
+		if ( self::has_db() ) { return (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK ) ); }
+		return (string) get_option( self::LOCK, '' );
+	}
+
+	private static function has_db() {
+		global $wpdb;
+		return is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' );
 	}
 
 	private static function swap_lock( $old, $new ) {
