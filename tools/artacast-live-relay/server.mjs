@@ -58,8 +58,9 @@ if (isDirectRun && SECRET.length < 32) {
 }
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-/** Never print a stream key: rtmps://host/app/<key> → rtmps://host/app/••• */
-const redact = (url) => String(url).replace(/(rtmps?:\/\/[^/]+\/[^/]+\/).+$/i, "$1•••");
+/** Never print a stream key: rtmps://host/app/<key> → rtmps://host/app/••• — every URL in the text,
+ *  on any line (ffmpeg stderr arrives in multi-line chunks), and never across whitespace. */
+export const redact = (text) => String(text).replace(/(rtmps?:\/\/[^\s/]+\/[^\s/]+\/)\S+/gi, "$1•••");
 
 /** Constant-time check for Authorization: Bearer <CAST_LIVE_RELAY_SECRET> on WS upgrade headers. */
 export function hasValidBearerAuth(authHeader, secret = SECRET) {

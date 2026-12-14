@@ -10,7 +10,7 @@ import net from "node:net";
 import http from "node:http";
 import WebSocket from "ws";
 import { openTicket, sealTicket, targetAllowed } from "./ticket.mjs";
-import { fetchIngestUrl, hasValidBearerAuth } from "./server.mjs";
+import { fetchIngestUrl, hasValidBearerAuth, redact } from "./server.mjs";
 import { audioFilter, ffmpegArgs, videoFilter, webmColour } from "./encode.mjs";
 import { TARGET_WPM, WpmTracker, countWords, paceZone } from "./wpm.mjs";
 import { runNeonCChecks } from "./neonCChecks.mjs";
@@ -27,6 +27,18 @@ ok(JSON.stringify(openTicket(t, SECRET)) === JSON.stringify(payload), "a sealed 
 ok(openTicket(t, SECRET + "x") === null, "the wrong secret is refused");
 ok(openTicket(t.slice(0, -4) + (t.at(-4) === "A" ? "B" : "A") + t.slice(-3), SECRET) === null, "a tampered ticket is refused");
 ok(openTicket("junk", SECRET) === null, "junk is refused");
+
+// ── stream keys never reach a log line ───────────────────────────────────────────────────────
+{
+  const KEY = "abcd-efgh-ijkl-mnop-qrst";
+  const multi = "[tls] connecting\nOpening 'rtmps://a.rtmps.youtube.com:443/live2/" + KEY + "' for writing\n" +
+    "[flv] rtmp://b.rtmp.youtube.com/live2/" + KEY + "?backup=1 failed\nframe=  10 fps=30";
+  const out = redact(multi);
+  ok(!out.includes(KEY), "redact hides a key on a middle line of multi-line ffmpeg output");
+  ok(out.includes("rtmps://a.rtmps.youtube.com:443/live2/•••") && out.includes("rtmp://b.rtmp.youtube.com/live2/•••"), "redact keeps host/app and masks every URL");
+  ok(out.includes("frame=  10 fps=30") && out.includes(" for writing"), "redact leaves the rest of the text alone");
+  ok(redact("rtmps://h/app/" + KEY) === "rtmps://h/app/•••", "redact masks a bare URL");
+}
 
 // ── relay auth and the WordPress ingest fetch (no port is bound by importing server.mjs) ──
 {
