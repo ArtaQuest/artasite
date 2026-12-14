@@ -31,12 +31,12 @@
 Run `/home/box/azcli/bin/az account show` and `/home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv`.
 * **Expected state:**
 * Version API returns plugin `1.25.72` or newer.
-* Admin page shows VM `rg-artacast-relay / artacast-relay — deallocated`, `On windows (next 48 h): none booked` (or no real episode within the next 2+ hours), badge `#475467` `Relay off — it starts by itself 35 minutes before the booked time`, and all 4 buttons (`Start relay now`, `Run checks now`, `Stop relay`, `Evaluate schedule`).
+* Admin page shows VM `rg-artacast-relay / artacast-relay — deallocated`, `On windows (next 48 h): none booked`, badge `#475467` `Relay off — it starts by itself 35 minutes before the booked time`, and all 4 buttons (`Start relay now`, `Run checks now`, `Stop relay`, `Evaluate schedule`).
 * Azure CLI returns `VM deallocated`.
 * Reporter exits `0` with `[PASS] preflight_safe_window` and `[PASS] admin_buttons_present`.
 
 
-* **PASS/FAIL:** **PASS** only if VM is `deallocated`, nobody is live, no real episode is booked within T-35 (recommended ≥ 2 h clear), and `--preflight` exits `0`. **FAIL / ABORT** if any real booking is upcoming or VM is live.
+* **PASS/FAIL:** **PASS** only if VM is `deallocated`, nobody is live, `On windows (next 48 h)` shows `none booked`, and `--preflight` exits `0`. **FAIL / ABORT** if any real booking is upcoming in the next 48 h or VM is live.
 
 
 2. **§9.2 Part A (Safe live mail check): wp-admin "Send me a test" — Browser operator**
@@ -235,8 +235,6 @@ Then verify `curl -fsS https://artacast-live.spaincentral.cloudapp.azure.com/hea
 * Admin redirect `aq_msg`: `Deallocating the relay VM.`
 * Admin table shows `VM: ... — deallocated`, and `CastLive::host_state` returns `relay_check.state: "off"`.
 * **Inside an active episode window (full VM-operator path, after Steps 7–10):**
-
-
   * `Recent events` logs `Stopped by hand (deallocating) — it stays off for the rest of this episode window.`
   * Admin table shows `Stopped by hand: stays off until <window end>`.
   * Admin badge (`#475467`) and meeting room pill both show `Relay off — stopped by hand for this episode window`.
@@ -269,7 +267,7 @@ Then verify `curl -fsS https://artacast-live.spaincentral.cloudapp.azure.com/hea
 
 * **Expected state:**
 * Azure CLI reports `VM deallocated`.
-* `On windows (next 48 h)` shows `none booked` (or only real future bookings).
+* `On windows (next 48 h)` shows `none booked`.
 * Test request is withdrawn (`cancelled`), test meeting is cancelled, and the unlisted YouTube broadcast is gone.
 * Final `--preflight` reporter run exits `0` with `[PASS] preflight_safe_window`.
 * `"$CAP_DIR"` is completely removed (`test ! -e "$CAP_DIR"`).
