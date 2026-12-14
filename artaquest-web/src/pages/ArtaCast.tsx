@@ -531,7 +531,7 @@ function DaysWords({ days }: { days: string }) {
   return <span data-ay-skip="1">{names.filter((_, i) => days[i] === "1").join(", ")}</span>;
 }
 
-function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview: (r: CastRequest | null) => void; previewing: number }) {
+function HostPanel({ page, onPreview, previewing, onRemoved }: { page: CastPage; onPreview: (r: CastRequest | null) => void; previewing: number; onRemoved?: (id: number) => void }) {
   const [items, setItems] = useState<CastRequest[] | null>(null);
   const [rule, setRule] = useState<BookRule | null>(page.rule);
   const [err, setErr] = useState("");
@@ -574,6 +574,7 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
       else if (res.declined) {
         setItems((cur) => (cur || []).filter((x) => x.id !== r.id));
         if (previewing === r.id) onPreview(null);
+        onRemoved?.(r.id);
       }
     } catch (e) { setErr(errText(e, ok ? "Couldn’t confirm that." : silent ? "Couldn’t archive that." : "Couldn’t decline that.")); }
     finally { setBusyId(0); }
@@ -710,22 +711,19 @@ function ApplicationDrawer({ request, legacyPreview, onClose }: {
     restoreRef.current = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const focusTimer = setTimeout(() => {
-      const el = panelRef.current?.querySelector<HTMLElement>(DRAWER_FOCUSABLE);
-      el?.focus();
-    }, 20);
+    panelRef.current?.querySelector<HTMLElement>(DRAWER_FOCUSABLE)?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
       if (e.key !== "Tab" || !panelRef.current) return;
       const focusables = [...panelRef.current.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE)];
       if (!focusables.length) return;
       const first = focusables[0], last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      const inside = panelRef.current.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
       restoreRef.current?.focus();
@@ -1292,7 +1290,7 @@ export default function ArtaCast() {
   ) : null;
   const hostBlock = page.is_host ? (
     <>
-        <HostPanel page={page} onPreview={setHostPreview} previewing={hostPreview?.id || 0} />
+        <HostPanel page={page} onPreview={setHostPreview} previewing={hostPreview?.id || 0} onRemoved={(id) => { if (request?.id === id) { setRequest(null); setForm(null); formLoaded.current = false; } }} />
         <ApplicationDrawer request={hostPreview} legacyPreview={previewCard} onClose={() => setHostPreview(null)} />
     </>
   ) : null;

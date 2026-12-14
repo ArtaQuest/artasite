@@ -70,7 +70,7 @@ namespace AQ {
 	}
 	final class Meetings {
 		public static $cancelled = [];
-		public static function cancel_for( $mid, $reason ) { self::$cancelled[] = [ $mid, $reason ]; }
+		public static function cancel_for( $mid, $reason, $silent = false ) { self::$cancelled[] = [ $mid, $reason, $silent ]; }
 	}
 	final class Media { public static function url( $k ) { return 'https://cdn.example/' . $k; } }
 }
@@ -220,7 +220,7 @@ namespace {
 	t_ok(
 		! empty( $r_arch['ok'] ) && ! empty( $r_arch['declined'] ) && ! empty( $r_arch['archived'] )
 		&& $row202_after['status'] === 'cancelled'
-		&& count( Meetings::$cancelled ) === 1 && Meetings::$cancelled[0][0] === 77
+		&& count( Meetings::$cancelled ) === 1 && Meetings::$cancelled[0][0] === 77 && Meetings::$cancelled[0][2] === true
 		&& count( Notify::$mails ) === 0,
 		'e2e_silent_archive_legacy_cancels_meeting_and_suppresses_mail'
 	);
@@ -233,7 +233,7 @@ namespace {
 	t_ok(
 		! empty( $r_dec['ok'] ) && ! empty( $r_dec['declined'] ) && empty( $r_dec['archived'] )
 		&& $row205_after['status'] === 'cancelled'
-		&& count( Meetings::$cancelled ) === 1 && Meetings::$cancelled[0][0] === 88
+		&& count( Meetings::$cancelled ) === 1 && Meetings::$cancelled[0][0] === 88 && Meetings::$cancelled[0][2] === false
 		&& count( Notify::$mails ) === 1,
 		'e2e_silent_ignored_for_academic_decline_sends_mail'
 	);

@@ -961,7 +961,7 @@ final class Cast {
 		// on the host's behalf is not on the guest list, so that door answered 404 and the recording
 		// stayed booked in both calendars while the request said "declined".
 		if ( (int) $r['meet_id'] > 0 ) {
-			Meetings::cancel_for( (int) $r['meet_id'], 'ArtaCast · ' . $names . ' was called off by the host' );
+			Meetings::cancel_for( (int) $r['meet_id'], 'ArtaCast · ' . $names . ' was called off by the host', $silent );
 		}
 		Data::update( 'aq_cast_requests', [ 'status' => 'cancelled', 'invite_token' => '', 'invite_exp' => 0, 'updated' => $now ], [ 'id' => (int) $r['id'] ] );
 		if ( class_exists( '\\AQ\\CastLive' ) ) { CastLive::on_cancelled( self::row( (int) $r['id'] ) ); }
