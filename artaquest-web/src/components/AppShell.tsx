@@ -199,7 +199,7 @@ const NAV: { label: string; href: string; icon: IconKey; divider?: boolean; exte
   // post. It shipped reachable only by typing the URL, which made the whole point of the reset
   // invisible: a shared shelf nobody can find is not a shared shelf.
   { label: "Library", href: "/library/", icon: "book", external: true },
-  // ArtaChat — end-to-end encrypted DMs; keys live on the member's device, the DB holds ciphertext.
+  // ArtaChat — plain-text DMs (not encrypted; the conversation tables stay out of the public explorer).
   { label: "ArtaChat", href: "/messages/", icon: "mail", external: true, auth: true },
   { label: "Calendar", href: "/calendar/", icon: "calendar", external: true, auth: true },
   // ArtaCast — the academic interview podcast (pages/ArtaCast.tsx). Admin-only 2026-10-15 → 2026-12;

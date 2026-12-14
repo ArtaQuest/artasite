@@ -1,12 +1,12 @@
 /**
  * ArtaChat's own stickers — the twelve animated SVGs in public/stickers/.
  *
- * They are OURS, which is the whole design: a sticker travels as an id inside the sealed message
- * (`{t:"stick", id}`), not as bytes, so sending one costs a few hundred sealed characters instead of
+ * They are OURS, which is the whole design: a sticker travels as an id inside the message
+ * (`{t:"stick", id}`), not as bytes, so sending one costs a few hundred characters instead of
  * a 40 KB attachment upload, and the recipient renders a file their browser already has. No
  * third-party sticker host is contacted, ever — by anyone, on either side.
  *
- * The alternative — a GIF — is somebody else's file and goes the ordinary sealed-attachment route
+ * The alternative — a GIF — is somebody else's file and goes the ordinary attachment route
  * (an `img` payload with `gif: true`). The two are deliberately different mechanisms because they
  * have deliberately different privacy properties, and pretending otherwise would be the kind of
  * quiet leak this app exists to not have.
@@ -14,7 +14,7 @@
 
 export type Sticker = { id: string; label: string; k: string };
 
-/** The set. `id` is the filename stem — it is what gets sealed, so it is permanent: renaming one
+/** The set. `id` is the filename stem — it is what gets stored in messages, so it is permanent: renaming one
  *  would blank every sticker anybody has ever sent. Add freely; never rename. */
 export const STICKERS: Sticker[] = [
   { id: "yes",    label: "Yes",       k: "yes ok agree tick check done correct" },

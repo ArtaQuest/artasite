@@ -9,9 +9,6 @@ import {
 } from "../lib/api";
 import { isLoggedIn, localePath } from "../lib/wp";
 import { nameClass } from "../lib/fmt";
-import { bootChat, getChatState, subscribeChat } from "../lib/chat-store";
-import { distributeRoomKey, roomKey } from "../lib/rooms";
-import { shouldAnchor } from "../lib/anchor";
 import { RoomThread } from "../components/chat/RoomThread";
 import { RoomCall } from "../components/chat/RoomCall";
 import { SavedTranscriptViewer } from "../components/cast/TranscriptPanel";
@@ -28,19 +25,15 @@ import {
 } from "../components/ui";
 
 /**
- * ArtaMeet — meetings you can actually put in a calendar, held in a room nobody can listen to.
+ * ArtaMeet — meetings you can actually put in a calendar, with a call and a room attached.
  *
- * A meeting is a PROMISE about a future time (aq_meets). The end-to-end encrypted ArtaRooms room
- * that carries it is bound fifteen minutes before it starts and thrown away afterwards, which is
- * why an invitation issued a week ago still works on a laptop bought yesterday: the room is never
- * older than the meeting, so there is always a live key-holder to hand the key on.
- *
- * ⚠️ THIS PAGE RUNS THE KEY-DISTRIBUTION LOOP, and that is not a duplicate of anything RoomThread
- * does. RoomThread calls distributeRoomKey exactly ONCE per tab, inside its "I have no key yet"
- * branch, and once more only for an invite issued from that same tab. Neither is a continuing loop.
- * A guest who arrives ten minutes late, or who clears their site data and registers a fresh device
- * key mid-meeting, is sealed to by THIS page's lobby tick — every tick, from every present
- * key-holder. Delete the repeat calls below and late arrivals silently never get in.
+ * A meeting is a PROMISE about a future time (aq_meets). The ArtaRooms room that carries it is
+ * bound fifteen minutes before it starts and thrown away afterwards, which is why an invitation
+ * issued a week ago still works on a laptop bought yesterday: the room is never older than the
+ * meeting. The call itself is peer-to-peer WebRTC (encrypted in transit by the browser); the room's
+ * messages are plain text like all of ArtaChat, and the server can read them. There are no device
+ * keys or room keys: being in the room is all it takes, and any member already in it lets the next
+ * guest in (meet/seat, driven from this page's lobby tick).
  *
  * ⚠️ `data-ay-skip="1"` on the wrappers around the title, the agenda and every member name. Not for
  * secrecy — those are public rows at /data/ — but because the i18n mesh walks document.body and
@@ -220,13 +213,11 @@ function GuestList({ guests, seats, hostId, isHost, bound, busy, onRemove }: {
   guests: MeetGuest[]; seats: number; hostId: number; isHost: boolean; bound: boolean; busy: boolean;
   onRemove?: (uid: number) => void;
 }) {
-  /** Once a room is bound, "who replied yes" stops being the interesting fact and "who can open
-   *  the room" starts being it — including the one state that looks like nothing at all from the
-   *  outside: invited, willing, and with no device key for anyone to seal to. */
+  /** Once a room is bound, "who replied yes" stops being the interesting fact and "who is in
+   *  the room" starts being it. */
   const standing = (g: MeetGuest): string => {
     if (g.id === hostId) return "Host";
     if (bound && g.holds_key) return "In the room";
-    if (bound && !g.has_device) return "No device key yet";
     return g.rsvp === "none" ? "No reply yet" : RSVP_LABEL[g.rsvp];
   };
   return (
@@ -259,8 +250,7 @@ function GuestList({ guests, seats, hostId, isHost, bound, busy, onRemove }: {
       </ul>
       {isHost && (
         <p className="mt-3 text-[12px] leading-relaxed text-ink-2">
-          Removing someone takes them out of the room. It is not a new lock: anyone handed this room’s key
-          keeps it, and the key is good for this call only
+          Removing someone takes them out of the room and its messages. It does not undo anything they have already seen
         </p>
       )}
     </section>
@@ -443,7 +433,7 @@ function NewMeetingForm({ seatsMax, onDone, onClose }: {
       </Field>
 
       <Field label="Agenda" optional
-        hint="The call is encrypted end to end; the agenda is not — we can read it, and it travels in calendar invitations">
+        hint="We can read the agenda, and it travels in calendar invitations">
         <Textarea value={agenda} onChange={(e) => setAgenda(e.target.value)} rows={3} maxLength={500}
           placeholder="What you want to get through" />
       </Field>
@@ -451,9 +441,9 @@ function NewMeetingForm({ seatsMax, onDone, onClose }: {
           in full at /data/ — so the sentence belongs where the host is typing them. */}
       <p className="-mt-2 text-[12px] leading-relaxed text-ink-2">
         Anyone can see that this meeting exists, when it is, and who is invited. Its title and agenda are
-        withheld from the public data explorer, but they are not encrypted the way the call is: we can read
-        them, and they travel in calendar invitations. Nobody but the people in it can see or hear what
-        happens — the call itself is encrypted end to end
+        withheld from the public data explorer, but they are not encrypted: we can read
+        them, and they travel in calendar invitations. The call itself goes directly between the people in
+        it, encrypted in transit by the browser; the room’s messages are plain text
       </p>
 
       <div className="flex flex-col gap-3 sm:flex-row">
@@ -694,10 +684,10 @@ function MeetList({ embedded = false }: { embedded?: boolean }) {
       <div className="flex flex-col gap-6 pb-12">
         <div className="mx-auto w-full max-w-[1076px]">
           <PageHero eyebrow="Community" title="Meet"
-            lede="In your calendar, in a room nobody else can listen to." />
+            lede="In your calendar, with a call and a room attached." />
         </div>
         <EmptyState className="mx-auto w-full max-w-[1076px]" title="Sign in to see your meetings"
-          body="Your meetings, the people in them and the key that opens the room all belong to your account — there is no link that lets anybody else in."
+          body="Your meetings, the people in them and the room they open into all belong to your account — there is no link that lets anybody else in."
           action={<Button href="/login/">Sign in</Button>} />
       </div>
     );
@@ -800,7 +790,7 @@ function MeetList({ embedded = false }: { embedded?: boolean }) {
     <div className="flex flex-col gap-5 pb-12">
       <div className="mx-auto w-full max-w-[1076px]">
         <PageHero eyebrow="Community" title="Meet"
-          lede="In your calendar, in a room nobody else can listen to — not even us." />
+          lede="In your calendar, with a call and a room attached. Calls go directly between people; the room’s messages are not encrypted." />
       </div>
 
       <div className="mx-auto flex w-full max-w-[1076px] flex-col gap-4 md:flex-row md:items-start lg:gap-7">
@@ -1014,24 +1004,14 @@ function JoinAs() {
 /**
  * The join panel — the whole point of the page.
  *
- * It never mounts the call surface without a key. A member who joins the roster with no key opens
- * their camera and is invisible to everyone else, because every signalling send returns early
- * without one: the failure looks exactly like a broken meeting and says nothing. So each keyless
- * state below names what is actually happening and who can fix it.
+ * It never mounts the call surface until the member is IN the room: a member who is not in it cannot
+ * send or read any signalling. So each state below names what is actually happening and who can fix it.
  */
 function JoinPanel({ lobby, busy, now, opening, onOpen, guests }: {
   lobby: MeetLobby; guests: MeetGuest[]; busy: boolean; now: number; opening: boolean; onOpen: () => void;
 }) {
-  // WHAT bootChat MADE OF THIS BROWSER. It has three outcomes that publish NO device key — one
-  // needs the member's recovery code, two are hard failures — and all three are reported only on
-  // /messages/. Ignoring them left a member reading "Handing your device the key…" for the length of
-  // the meeting, about a key that was never coming, while this page advertised them to everyone else
-  // as somebody to seal to.
-  const [chatState, setChatState] = useState(getChatState);
-  useEffect(() => subscribeChat(() => setChatState(getChatState())), []);
   const { meet, phase } = lobby;
-  // Never name MYSELF as the person I am waiting for. The server computes holders from the seals it
-  // can see; this device's own view of whether it holds the key is the one that decided we are here.
+  // Never name MYSELF as the person I am waiting for. `holders` is who is in the room.
   const holders = lobby.holders.filter((u) => u !== lobby.me);
   const present = lobby.present_holders.filter((u) => u !== lobby.me);
   const nameOf = (uid: number) => guests.find((g) => g.id === uid)?.name || "Another guest";
@@ -1083,7 +1063,7 @@ function JoinPanel({ lobby, busy, now, opening, onOpen, guests }: {
       <div className="rounded-card border border-line bg-space-2 p-5 text-center">
         <p className="text-[15px] font-semibold text-ink">Ready when you are</p>
         <p className="mx-auto mt-1.5 max-w-sm text-[13.5px] leading-relaxed text-ink-2">
-          Whoever opens it first makes the room and its key. Everyone else is handed the key as they arrive
+          Whoever opens it first makes the room. Everyone else is let in as they arrive
         </p>
         <Button className="mt-4 h-12 px-7 text-[15px]" disabled={busy || opening || !lobby.can_open} onClick={onOpen}>
           {opening ? "Opening…" : "Open the meeting"}
@@ -1093,39 +1073,13 @@ function JoinPanel({ lobby, busy, now, opening, onOpen, guests }: {
     );
   }
 
-  // Nothing below can happen without a device key, and these two states mean this browser has none.
-  // Say so where the member is, rather than letting them wait for something that is not coming.
-  if (chatState.fatal) {
-    return (
-      <div className="rounded-card border border-line bg-space-2 p-5">
-        <p className="text-[15px] font-semibold text-ink">This browser can’t hold the key</p>
-        <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{chatState.fatal}</p>
-      </div>
-    );
-  }
-  if (chatState.recovery === "restore") {
-    return (
-      <div className="rounded-card border border-line bg-space-2 p-5">
-        <p className="text-[15px] font-semibold text-ink">Enter your recovery code first</p>
-        <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">
-          Your conversations are sealed to a key this browser doesn’t have yet, so nobody can hand it this
-          meeting’s key either. Restore it once and both work here.
-        </p>
-        <a href={localePath("/messages/")}
-          className="mt-3 inline-flex h-10 items-center rounded-pill bg-yang px-4 text-[13px] font-bold text-on-accent hover:opacity-90">
-          Restore this device
-        </a>
-      </div>
-    );
-  }
-
   if (present.length) {
     return (
       <div className="rounded-card border border-line bg-space-2 p-5">
-        <p className="text-[15px] font-semibold text-ink">Handing your device the key…</p>
+        <p className="text-[15px] font-semibold text-ink">Letting you in…</p>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">
-          <span data-ay-skip="1">{nameOf(present[0])}</span> is in the room and their browser is sealing the key to
-          this device. It takes a few seconds, and it is the only way in — we don’t hold a copy to give you
+          <span data-ay-skip="1">{nameOf(present[0])}</span> is in the room and their page is adding you. It
+          takes a few seconds
         </p>
         <JoinAs />
       </div>
@@ -1135,10 +1089,10 @@ function JoinPanel({ lobby, busy, now, opening, onOpen, guests }: {
   if (holders.length) {
     return (
       <div className="rounded-card border border-line bg-space-2 p-5">
-        <p className="text-[15px] font-semibold text-ink">Waiting for someone who can open the room</p>
+        <p className="text-[15px] font-semibold text-ink">Waiting for someone who is in the room</p>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">
-          <span data-ay-skip="1">{nameOf(holders[0])}</span> holds this room’s key but isn’t here right now. The
-          moment they open this page, your device is sealed in — nothing here can hand it over on their behalf
+          <span data-ay-skip="1">{nameOf(holders[0])}</span> is in the room but isn’t here right now. The
+          moment they open this page, you are let in
         </p>
         <JoinAs />
       </div>
@@ -1147,10 +1101,10 @@ function JoinPanel({ lobby, busy, now, opening, onOpen, guests }: {
 
   return (
     <div className="rounded-card border border-line bg-space-2 p-5">
-      <p className="text-[15px] font-semibold text-ink">Nobody here holds this room’s key yet</p>
+      <p className="text-[15px] font-semibold text-ink">Nobody is in the room yet</p>
       <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">
-        The room is open but its key hasn’t reached anyone who is here. Stay on this page — the first key-holder
-        to arrive seals it to you automatically
+        The room is open but nobody who is here can add you yet. Stay on this page — the first member to
+        arrive lets you in automatically
       </p>
       <JoinAs />
     </div>
@@ -1167,7 +1121,8 @@ function MeetingPage({ id }: { id: number }) {
   const [cal, setCal] = useState<MeetCal | null>(null);
   const [me, setMe] = useState(0);
   const [lobby, setLobby] = useState<MeetLobby | null>(null);
-  const [hasKey, setHasKey] = useState(false);
+  /** Whether I am IN the bound room (the lobby names it only to members). */
+  const [inRoom, setInRoom] = useState(false);
   const [gone, setGone] = useState(false);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState<string | null>(null);
@@ -1176,21 +1131,9 @@ function MeetingPage({ id }: { id: number }) {
   const [opening, setOpening] = useState(false);
   const [now, setNow] = useState(() => Math.round(Date.now() / 1000));
   const joinedRoom = useRef(0);
-  /** Poll ticks, so a non-anchor still seals occasionally — see the distribution loop. */
-  const ticks = useRef(0);
   /** The poll's own tick, so an action can pull the next one forward instead of waiting out the
    *  interval — opening a meeting and then watching a spinner for five seconds reads as broken. */
   const tickNow = useRef<() => void>(() => {});
-
-  /**
-   * REGISTER THIS DEVICE'S KEY FIRST.
-   *
-   * lib/rooms only ever loads an identity; it is bootChat that PUBLISHES the public half into
-   * aq_chat_keys. Without that row the server cannot list this device as needing the room key,
-   * nobody can seal to it, and the meeting fails silently for exactly one person. It is also the
-   * onboarding path: a member who has never opened ArtaChat gets a device key by opening a meeting.
-   */
-  useEffect(() => { void bootChat(); }, []);
 
   // "Starts in 12 minutes" has to keep counting, and the join window opens on a clock rather than
   // on a response — so the page's idea of now cannot come only from the poll.
@@ -1201,7 +1144,7 @@ function MeetingPage({ id }: { id: number }) {
 
   useEffect(() => {
     let stop = false;
-    setLoading(true); setGone(false); setMeet(null); setLobby(null); setHasKey(false);
+    setLoading(true); setGone(false); setMeet(null); setLobby(null); setInRoom(false);
     joinedRoom.current = 0;
     meetGet(id)
       .then((r) => {
@@ -1228,7 +1171,6 @@ function MeetingPage({ id }: { id: number }) {
     let inFlight = false;
 
     async function tick() {
-      ticks.current += 1;
       if (inFlight || dead) return;
       inFlight = true;
       // A tick pulled forward by an action must RETIRE the one that was pending, or the two chains
@@ -1250,33 +1192,14 @@ function MeetingPage({ id }: { id: number }) {
         wait = L.phase === "open" || L.phase === "live" || (L.phase === "waiting" && toOpen < 120)
           ? LIVE_POLL_MS : CALM_POLL_MS;
 
-        /* ── THE DISTRIBUTION LOOP ──────────────────────────────────────────────────────────
-           Every tick, from every present key-holder, in this order. roomKey() caches per room for
-           the tab's lifetime and distributeRoomKey() reads that same module cache, so the repeat
-           calls cost one request and no crypto — and they are what seals the key to a guest who
-           arrives late, or who cleared their site data and registered a new device key ten minutes
-           into the meeting. RoomThread fires distributeRoomKey ONCE per tab; that is not a loop and
-           this does not rely on it. Do not "de-duplicate" these away. */
+        /* ── SEATING ────────────────────────────────────────────────────────────────────────
+           Every tick, every member who is already in the room asks the server to seat whoever is
+           still outside (idempotent). That is what lets in a guest who arrives late. */
         if (!L.room) {
-          setHasKey(false);
+          setInRoom(false);
         } else {
-          const k = await roomKey(L.room, L.me);
-          if (stop) return;
-          setHasKey(!!k);
-          if (k) {
-            if (L.unseated.length) await meetSeat(id).catch(() => undefined);
-            // PREFER THE ANCHOR, NEVER DEPEND ON IT. Every key-holder used to seal on every tick,
-            // which is what heals a guest who arrives late or re-registers mid-meeting — so this
-            // does not gate on the election, it DEFERS to it: the steadiest link keeps doing it
-            // every tick, everyone else drops to roughly one in four. The healing property is
-            // untouched (a newcomer still waits at most a few ticks even if the anchor has gone
-            // silent), and the redundant sealing that used to scale with the size of the room does
-            // not. Do not turn this into a hard gate — an election that has not resolved must never
-            // mean nobody lets anybody in.
-            if (shouldAnchor(L.room.id, L.me) || ticks.current % 4 === 0) {
-              await distributeRoomKey(L.room, L.me);
-            }
-          }
+          setInRoom(true);
+          if (L.unseated.length) await meetSeat(id).catch(() => undefined);
         }
       } catch (e) {
         if (stop) return;
@@ -1305,7 +1228,7 @@ function MeetingPage({ id }: { id: number }) {
   const roomId = Number(lobby?.room_id || 0);
   const [joinTry, setJoinTry] = useState(0);
   useEffect(() => {
-    if (!roomId || !hasKey || joinedRoom.current === roomId) return;
+    if (!roomId || !inRoom || joinedRoom.current === roomId) return;
     joinedRoom.current = roomId;
     // A failed join is retried, and said. Marking the room joined BEFORE the answer meant one lost
     // request left the member looking at the chat with no call and no explanation.
@@ -1314,11 +1237,11 @@ function MeetingPage({ id }: { id: number }) {
       setNote("Couldn’t join the call — trying again.");
       window.setTimeout(() => setJoinTry((t) => t + 1), 3000);
     });
-  }, [roomId, hasKey, joinTry]);
+  }, [roomId, inRoom, joinTry]);
 
   const isHost = !!meet && Number(meet.host_id) === me && me > 0;
   const myRsvp: MeetRsvp = guests.find((g) => g.id === me)?.rsvp || "none";
-  const live = roomId > 0 && hasKey && me > 0;
+  const live = roomId > 0 && inRoom && me > 0;
 
   async function act(job: () => Promise<void>, fallback: string) {
     if (busy) return;
@@ -1401,7 +1324,7 @@ function MeetingPage({ id }: { id: number }) {
     setOpening(true); setErr(null);
     try {
       await meetOpen(id);
-      // mint or not, the next tick is what calls roomKey() — pull it forward rather than making the
+      // the next tick is what sees the room — pull it forward rather than making the
       // member watch a button they already pressed.
       tickNow.current();
     } catch (e) {
@@ -1487,10 +1410,8 @@ function MeetingPage({ id }: { id: number }) {
                (100dvh − chrome) and hands the sizing to the row on desktop. Compact has neither,
                so the transcript would push the composer off the bottom of a phone screen. */
             <RoomThread managed roomId={roomId} me={me} onLeave={() => nav(localePath("/messages/?box=meetings"))}
-              /* NEVER the call surface without a key: without one every offer and answer is dropped
-                 before it is sent, so the camera opens and nobody can see or hear you. */
-              renderCall={(room, key, meId, leaveCall) => (key && room.in_call.includes(meId)
-                ? <RoomCall room={room} roomKey={key} me={meId} onLeft={leaveCall} episode={episode}
+              renderCall={(room, meId, leaveCall) => (room.in_call.includes(meId)
+                ? <RoomCall room={room} me={meId} onLeft={leaveCall} episode={episode}
                     meeting={{ id: Number(meet.id), title: meet.title || "Meeting", hostId: Number(meet.host_id) }} />
                 : null)} />
           ) : lobby ? (

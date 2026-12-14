@@ -303,6 +303,35 @@ if [ -f wp-content/plugins/aquest/tools/test-booking-show.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-booking-show.php failed"; mark; fi
 else skip "test-booking-show.php missing"; fi
 
+# The ArtaCast 60-minute booking floor: notice_h 0 still refuses < 60 min in artacast/schedule,
+# take() and book/slots; a longer notice still wins; ordinary ArtaMeet keeps 5 min. Real Cast/Booking.
+step "ArtaCast — 60-minute booking floor"
+if [ -f wp-content/plugins/aquest/tools/test-cast-lead.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-lead.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-lead.php failed"; mark; fi
+else skip "test-cast-lead.php missing"; fi
+
+# Moves of a booked ArtaCast episode (host edit, guest proposal, accepted proposal) keep the same
+# 60-minute floor. Real Meetings/Cast/Booking over SQLite.
+step "ArtaCast — moves keep the 60-minute floor"
+if [ -f wp-content/plugins/aquest/tools/test-cast-move.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-move.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-move.php failed"; mark; fi
+else skip "test-cast-move.php missing"; fi
+
+# ArtaCast confirm gating (incomplete + legacy 409) and silent archive of legacy rows.
+step "ArtaCast — confirm gating and silent archive"
+if [ -f wp-content/plugins/aquest/tools/test-cast-confirm.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-confirm.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-confirm.php failed"; mark; fi
+else skip "test-cast-confirm.php missing"; fi
+
 # The relay VM's schedule (1.25.51): on at T-35, checked, one restart, one alert, off at end+30, never
 # while live — every timing edge, against a scripted Azure and relay. Real CastRelay/CastLive.
 step "ArtaCast relay VM — schedule, checks, restart, alert, stop"
@@ -332,6 +361,15 @@ if [ -f wp-content/plugins/aquest/tools/test-identity-handle.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-identity-handle.php failed"; mark; fi
 else skip "test-identity-handle.php missing"; fi
 
+# ArtaChat is plain text: send/read round-trip, legacy encrypted rows never shipped, the gates kept.
+step "ArtaChat — plain text, legacy rows, protections"
+if [ -f wp-content/plugins/aquest/tools/test-chat-plain.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-chat-plain.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-plain.php failed"; mark; fi
+else skip "test-chat-plain.php missing"; fi
+
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
 # stream key never logged. Its one dependency (ws) is installed on first run.
@@ -348,6 +386,11 @@ if [ -f artaquest-web/src/features/golive/neonCStats.test.ts ] && command -v nod
   pace=$(node --test artaquest-web/src/features/golive/neonCStats.test.ts 2>&1); prc=$?
   if [ $prc -eq 0 ]; then ok "pace meters: $(printf '%s' "$pace" | tail -1)"
   else printf '%s\n' "$pace" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "pace meter tests failed"; mark; fi
+fi
+if [ -f artaquest-web/src/pages/ArtaCast.hostView.test.ts ] && command -v node >/dev/null 2>&1; then
+  hv=$(node --test artaquest-web/src/pages/ArtaCast.hostView.test.ts 2>&1); hrc=$?
+  if [ $hrc -eq 0 ]; then ok "artacast host view: $(printf '%s' "$hv" | tail -1)"
+  else printf '%s\n' "$hv" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "artacast host view tests failed"; mark; fi
 fi
 
 # Fractional WPM is a REST number (integer rejects 148.3 with 400). The ship
@@ -442,6 +485,20 @@ if [ -f wp-content/plugins/aquest/tools/test-vault-names.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-vault-names.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-vault-names.php failed"; mark; fi
 else skip "test-vault-names.php missing"; fi
+# The Neon Google logins route (Vault::rest_neon): GitHub-token auth, allowlist, write access, rate
+# limits, 404-when-unset, and that no token or password reaches the audit log. GitHub is scripted.
+step "Neon logins route — auth, allowlist, limits, no leaks"
+if [ -f wp-content/plugins/aquest/tools/test-secret-neon.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-secret-neon.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-secret-neon.php failed"; mark; fi
+else skip "test-secret-neon.php missing"; fi
+# tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
+# status messages. Temp files and made-up values only.
+step "Neon credentials script — merge, token failure, bad replies"
+if [ -f tools/test-neon-creds.sh ]; then
+  if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
+else skip "test-neon-creds.sh missing"; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"

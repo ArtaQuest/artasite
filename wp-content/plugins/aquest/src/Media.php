@@ -909,8 +909,8 @@ final class Media {
 		'aq_tickets'           => [ 'screenshot' ],
 	];
 
-	/** Upload directories worth moving. Deliberately EXCLUDES aq-chat (E2EE blobs whose privacy comes
-	 *  from staying opaque on our own origin) and aq-media (already on the CDN). */
+	/** Upload directories worth moving. Deliberately EXCLUDES aq-chat (chat attachments, stored as opaque .bin files whose
+	 *  only protection is an unguessable name on our own origin) and aq-media (already on the CDN). */
 	// Member content first, then the two directories that actually dominate the disk: the ML weights
 	// every browser downloads (aq-models, ~677 MB) and the nightly public dataset snapshots
 	// (datasets, ~225 MB). Those two ARE the origin's bandwidth bill, and R2 egress is free.

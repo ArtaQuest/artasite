@@ -31,7 +31,7 @@ LMS bundle + WooCommerce.
 | `src/Funds.php` | donations, bursaries, course entry-fee pricing, public financial transparency |
 | `src/Extra.php` | DB explorer, certificates, outreach grants + ICS, creator ladder, coin world map, course checkout |
 | `src/Notify.php` | per-user notification centre |
-| `src/Meetings.php` | ArtaMeet — scheduled meetings; the E2EE room is bound at T-15m and released after |
+| `src/Meetings.php` | ArtaMeet — scheduled meetings; the ArtaRooms room is bound at T-15m and released after |
 | `src/Cast.php` | ArtaCast — the academic interview show: a student's application, the host's confirmation, the booking (through `Booking::take`), the episode's facts for the recorder |
 | `src/CastLive.php` | ArtaCast Live — the YouTube broadcast per booked episode (Data API v3: insert, bind, transition), the relay ticket, wp-admin → AQ Security → ArtaCast Live (Connect YouTube) |
 | `src/CastQA.php` | ArtaCast audience room — chat, questions and one-vote-per-member upvotes, host moderation; polled |

@@ -19,6 +19,7 @@ import { CheckGlyph, ChevronGlyph, DayGrid, GlobeGlyph, GridSkeleton, WeekdayStr
 import {
   VIEWER_TZ, addMonths, clockOnly, dayHeading, dayHeadingLong, dayKey, longInstant, minKey, monthLabel, monthOf, zoneName,
 } from "../lib/booking-time";
+import { confirmDialogCopy, hostLayout, hostRowActions, isLegacyRow } from "./artacast-host";
 
 /**
  * ArtaCast — "come on the show".
@@ -177,6 +178,10 @@ function SideForm({ who, side, photoBusy, onChange, onFile, sideKey }: {
 
 /* ───────────────────────── the calendar ───────────────────────── */
 
+/** ArtaCast episodes are booked at least 60 min ahead (Booking::SHOW_MIN_LEAD_S): the relay VM
+ *  starts 35 min before, and a cold VM can need ~2× longer. */
+const ARTACAST_MIN_LEAD_S = 3600;
+
 function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   hostSlug: string; hostName: string; rule: BookRule; onBook: (start: number) => Promise<void>; guests?: "both" | "you";
 }) {
@@ -184,6 +189,9 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   const [failed, setFailed] = useState(false);
   const [answered, setAnswered] = useState(0);
   const [now, setNow] = useState(() => Math.round(Date.now() / 1000));
+  // Server clock minus browser clock, from the `now` every book/slots answer carries, so the live
+  // 60-minute filter below follows the clock the server will judge the booking by.
+  const [skew, setSkew] = useState(0);
   const [month, setMonth] = useState(() => monthOf(dayKey(Math.round(Date.now() / 1000), VIEWER_TZ)));
   const [day, setDay] = useState("");
   const [picked, setPicked] = useState(0);
@@ -210,6 +218,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
       bookSlots({ user: hostSlug, type: rule.slug, from: cursor, to }).then((r) => {
         if (mine !== seq.current) return 0;
         all.push(...r.starts);
+        if (r.now > 0) setSkew(r.now - Math.round(Date.now() / 1000));
         return r.next && r.next > cursor && page + 1 < 12 ? walk(r.next, page + 1) : r.to;
       });
     walk(from, 0)
@@ -219,16 +228,21 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
 
   useEffect(() => { load(); }, [load]);
 
+  // THE 60-MINUTE FLOOR, kept live. The server (Booking::bounds) already leaves out ArtaCast starts
+  // less than an hour ahead, but a page left open ages: a start that was fine when it loaded can
+  // slide inside the floor. Drop those here as the minute clock ticks, so none is ever offered.
+  const leadFloor = now + skew + ARTACAST_MIN_LEAD_S;
   const groups = useMemo(() => {
     const out: { key: string; starts: number[] }[] = [];
     for (const ts of starts || []) {
+      if (ts < leadFloor) continue;
       const key = dayKey(ts, tz);
       const last = out[out.length - 1];
       if (last && last.key === key) { last.starts.push(ts); continue; }
       out.push({ key, starts: [ts] });
     }
     return out;
-  }, [starts, tz]);
+  }, [starts, tz, leadFloor]);
   const dayMap = useMemo(() => new Map(groups.map((g) => [g.key, g.starts])), [groups]);
   const monthsWithSlots = useMemo(() => new Set(groups.map((g) => monthOf(g.key))), [groups]);
 
@@ -246,13 +260,21 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   const nextBlocked = `${nextMonth}-01` > horizonKey;
   const empty = starts !== null && !failed && groups.length === 0;
 
+  // A time picked earlier can slide inside the floor while the page sits open; it is no longer on offer.
+  const pickedLive = picked > 0 && picked >= leadFloor ? picked : 0;
+  useEffect(() => { if (picked > 0 && picked < leadFloor) setPicked(0); }, [picked, leadFloor]);
+
   async function book() {
-    if (!picked) return;
+    if (!pickedLive) return;
     setBusy(true); setErr("");
     try {
-      await onBook(picked);
+      await onBook(pickedLive);
     } catch (e) {
-      setErr(errText(e, "That time couldn’t be booked — it may have just gone. Here is what is still free."));
+      // too_soon carries the server's own reason — for ArtaCast, the 60-minute floor — so show it
+      // rather than the generic "may have just gone", which would send the guest looking for a clash.
+      setErr(e instanceof ApiError && e.code === "too_soon" && e.message
+        ? e.message
+        : errText(e, "That time couldn’t be booked — it may have just gone. Here is what is still free."));
       setPicked(0);
       load(true);
     } finally { setBusy(false); }
@@ -334,7 +356,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
         </div>
       )}
 
-      {picked > 0 && (
+      {pickedLive > 0 && (
         <section aria-label="The time you pick" className="mt-4 rounded-card border border-yang/40 bg-yang/[0.06] p-4">
           <p className="text-[15px] font-semibold text-ink" data-ay-skip="1">{longInstant(picked, tz)}</p>
           {hostTz && hostTz !== tz && (
@@ -530,7 +552,7 @@ function DaysWords({ days }: { days: string }) {
   return <span data-ay-skip="1">{names.filter((_, i) => days[i] === "1").join(", ")}</span>;
 }
 
-function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview: (r: CastRequest | null) => void; previewing: number }) {
+function HostPanel({ page, onPreview, previewing, onRemoved }: { page: CastPage; onPreview: (r: CastRequest | null) => void; previewing: number; onRemoved?: (id: number) => void }) {
   const [items, setItems] = useState<CastRequest[] | null>(null);
   const [rule, setRule] = useState<BookRule | null>(page.rule);
   const [err, setErr] = useState("");
@@ -564,13 +586,18 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
 
   const label = (r: CastRequest) => (isAcademic(r) ? r.a.name : [r.a.name, r.b.name].filter(Boolean).join(" & ")) || `Request #${r.id}`;
   const [busyId, setBusyId] = useState(0);
-  async function decide(r: CastRequest, ok: boolean) {
+  const [confirmAct, setConfirmAct] = useState<{ r: CastRequest; silent: boolean } | null>(null);
+  async function decide(r: CastRequest, ok: boolean, silent = false) {
     setBusyId(r.id); setErr("");
     try {
-      const res = await castConfirm(r.id, ok);
+      const res = await castConfirm(r.id, ok, undefined, silent ? { silent: true } : undefined);
       if (res.request) setItems((cur) => (cur || []).map((x) => (x.id === r.id ? res.request! : x)));
-      else if (res.declined) setItems((cur) => (cur || []).filter((x) => x.id !== r.id));
-    } catch (e) { setErr(errText(e, ok ? "Couldn’t confirm that." : "Couldn’t decline that.")); }
+      else if (res.declined) {
+        setItems((cur) => (cur || []).filter((x) => x.id !== r.id));
+        if (previewing === r.id) onPreview(null);
+        onRemoved?.(r.id);
+      }
+    } catch (e) { setErr(errText(e, ok ? "Couldn’t confirm that." : silent ? "Couldn’t archive that." : "Couldn’t decline that.")); }
     finally { setBusyId(0); }
   }
   return (
@@ -616,13 +643,19 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
           : (
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {items.map((r) => (
+                (() => {
+                  const actions = hostRowActions(r);
+                  return (
                 <li key={r.id} className="flex flex-wrap items-center gap-3 py-3">
                   <div className="flex -space-x-2">
                     {r.a.photo ? <img src={r.a.photo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-space-2" /> : <Avatar name={r.a.name || "?"} className="h-10 w-10 text-[14px] ring-2 ring-space-2" />}
                     {!isAcademic(r) && (r.b.photo ? <img src={r.b.photo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-space-2" /> : <Avatar name={r.b.name || "?"} className="h-10 w-10 text-[14px] ring-2 ring-space-2" />)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-semibold text-ink" data-ay-skip="1">{label(r)}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-[14px] font-semibold text-ink" data-ay-skip="1">{label(r)}</p>
+                      {actions.showLegacyBadge && <span className="inline-flex h-5 items-center rounded-pill border border-line bg-space px-2 text-[11px] font-semibold text-ink-3">Legacy (couples)</span>}
+                    </div>
                     <p className="text-[12.5px] text-ink-2">
                       {r.meet ? <>{isAcademic(r) ? "Interview" : "Recording"} <span data-ay-skip="1">{longInstant(r.meet.start_ts, VIEWER_TZ)}</span></>
                         : r.complete.a && r.complete.b ? (r.confirmed ? "Confirmed — no time booked yet" : "Application complete — waiting for your word") : "Still filling in details"}
@@ -637,23 +670,127 @@ function HostPanel({ page, onPreview, previewing }: { page: CastPage; onPreview:
                   <div className="flex flex-wrap items-center gap-2">
                     {/* THE HOST'S WORD. A request is confirmed before the couple can take an hour
                         of the host's calendar; declining closes it with a letter to both. */}
-                    {!r.confirmed ? (
-                      <>
-                        <Button size="sm" onClick={() => void decide(r, true)} disabled={busyId === r.id}>{busyId === r.id ? "…" : "Confirm"}</Button>
-                        <Button size="sm" variant="outline" onClick={() => { if (window.confirm(`Decline ${label(r)}? They are told, and the request closes.`)) void decide(r, false); }} disabled={busyId === r.id}>Decline</Button>
-                      </>
-                    ) : (
+                    {actions.showArchive && (
+                      <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: true })} disabled={busyId === r.id}>{busyId === r.id ? "…" : "Archive"}</Button>
+                    )}
+                    {actions.showConfirm && (
+                      <Button size="sm" onClick={() => void decide(r, true)} disabled={busyId === r.id || actions.confirmDisabled} title={actions.confirmReason || undefined}>
+                        {busyId === r.id ? "…" : "Confirm"}
+                      </Button>
+                    )}
+                    {actions.showDecline && (
+                      <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: false })} disabled={busyId === r.id}>Decline</Button>
+                    )}
+                    {actions.showConfirm && actions.confirmReason && (
+                      <span className="text-[12px] text-ink-3">{actions.confirmReason}</span>
+                    )}
+                    {actions.showConfirmedBadge && (
                       <span className="inline-flex h-8 items-center rounded-pill bg-yang/15 px-2.5 text-[12px] font-semibold text-yang">Confirmed</span>
                     )}
                     {r.meet && <Button size="sm" variant="outline" href={r.meet.url}>Open the meeting</Button>}
                     <Button size="sm" variant={previewing === r.id ? "primary" : "outline"} onClick={() => onPreview(previewing === r.id ? null : r)}>{previewing === r.id ? (isAcademic(r) ? "Hide application" : "Hide frame") : (isAcademic(r) ? "Application" : "Frame")}</Button>
                   </div>
                 </li>
+                  );
+                })()
               ))}
             </ul>
           )}
       </section>
+      <ConfirmDialog
+        open={!!confirmAct}
+        title={confirmAct ? confirmDialogCopy(label(confirmAct.r), confirmAct.silent).title : ""}
+        body={confirmAct ? confirmDialogCopy(label(confirmAct.r), confirmAct.silent).body : ""}
+        confirmLabel={confirmAct ? confirmDialogCopy(label(confirmAct.r), confirmAct.silent).confirmLabel : "Decline"}
+        busy={!!confirmAct && busyId === confirmAct.r.id}
+        onConfirm={() => {
+          if (!confirmAct) return;
+          const { r, silent } = confirmAct;
+          void decide(r, false, silent).finally(() => setConfirmAct(null));
+        }}
+        onCancel={() => { if (!confirmAct || busyId !== confirmAct.r.id) setConfirmAct(null); }}
+      />
     </>
+  );
+}
+
+/** In-viewport drawer for inspecting a host-inbox application or legacy frame. */
+const DRAWER_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function ApplicationDrawer({ request, legacyPreview, onClose }: {
+  request: CastRequest | null;
+  legacyPreview: ReactNode;
+  onClose: () => void;
+}) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+
+  useEffect(() => {
+    if (!request) return;
+    restoreRef.current = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panelRef.current?.querySelector<HTMLElement>(DRAWER_FOCUSABLE)?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      const focusables = [...panelRef.current.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE)];
+      if (!focusables.length) return;
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      const inside = panelRef.current.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      restoreRef.current?.focus();
+    };
+  }, [request]);
+
+  if (!request) return null;
+  const academic = isAcademic(request);
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={academic ? "The application" : "The frame"}
+        className="flex h-full w-full max-w-lg flex-col gap-4 overflow-y-auto border-l border-line bg-space-2 p-4 shadow-2xl md:p-5"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+          <h2 className="text-[16px] font-bold text-ink">{academic ? "The application" : "The record"}</h2>
+          <Button size="sm" variant="outline" onClick={onClose}>Close</Button>
+        </div>
+        {academic ? (
+          <>
+            <GuestCard name={request.a.name} photo={request.a.photo} university={request.guest?.university || ""} department={request.guest?.department || ""}
+              honor={request.guest?.honor || ""} level={request.guest?.level || ""} topic={request.guest?.topic || ""} />
+            {request.story && <p className="whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{request.story}</p>}
+            <LiveLine live={request.live} requestId={request.id} />
+          </>
+        ) : (
+          <>
+            {legacyPreview}
+            <dl className="grid gap-x-6 gap-y-2 text-[13.5px] sm:grid-cols-2">
+              {(["a", "b"] as const).map((s) => (
+                <div key={s}>
+                  <dt className="font-semibold text-ink" data-ay-skip="1">{request[s].name || (s === "a" ? "Unnamed" : "Unnamed partner")}</dt>
+                  <dd className="text-ink-2" data-ay-skip="1">{[request[s].subtitle, request[s].born, request[s].place].filter(Boolean).join(" · ")}</dd>
+                  {request[s].rows.length > 0 && <dd className="mt-1 text-ink-2" data-ay-skip="1">{request[s].rows.map((r) => `${r.y} ${r.l}`).join(" · ")}</dd>}
+                </div>
+              ))}
+              {request.married_y > 0 && <div><dt className="font-semibold text-ink">Married</dt><dd className="text-ink-2" data-ay-skip="1">{request.married_y}</dd></div>}
+              {request.story && <div className="sm:col-span-2"><dt className="font-semibold text-ink">What they wrote</dt><dd className="whitespace-pre-line text-ink-2" data-ay-skip="1">{request.story}</dd></div>}
+            </dl>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1174,39 +1311,40 @@ export default function ArtaCast() {
   ) : null;
   const hostBlock = page.is_host ? (
     <>
-        <HostPanel page={page} onPreview={setHostPreview} previewing={hostPreview?.id || 0} />
-        {hostPreview && isAcademic(hostPreview) && (
-          <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="The application">
-            <h2 className="text-[16px] font-bold text-ink">The application</h2>
-            <div className="mt-3">
-              <GuestCard name={hostPreview.a.name} photo={hostPreview.a.photo} university={hostPreview.guest?.university || ""} department={hostPreview.guest?.department || ""}
-                honor={hostPreview.guest?.honor || ""} level={hostPreview.guest?.level || ""} topic={hostPreview.guest?.topic || ""} />
-            </div>
-            {hostPreview.story && <p className="mt-3 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{hostPreview.story}</p>}
-            <LiveLine live={hostPreview.live} requestId={hostPreview.id} />
-          </section>
-        )}
-        {hostPreview && !isAcademic(hostPreview) && (
-          <>
-            {previewCard}
-            <section className="rounded-card border border-line bg-space-2 p-4 md:p-5">
-              <h2 className="text-[16px] font-bold text-ink">The record</h2>
-              <dl className="mt-3 grid gap-x-6 gap-y-2 text-[13.5px] sm:grid-cols-2">
-                {(["a", "b"] as const).map((s) => (
-                  <div key={s}>
-                    <dt className="font-semibold text-ink" data-ay-skip="1">{hostPreview[s].name || (s === "a" ? "Unnamed" : "Unnamed partner")}</dt>
-                    <dd className="text-ink-2" data-ay-skip="1">{[hostPreview[s].subtitle, hostPreview[s].born, hostPreview[s].place].filter(Boolean).join(" · ")}</dd>
-                    {hostPreview[s].rows.length > 0 && <dd className="mt-1 text-ink-2" data-ay-skip="1">{hostPreview[s].rows.map((r) => `${r.y} ${r.l}`).join(" · ")}</dd>}
-                  </div>
-                ))}
-                {hostPreview.married_y > 0 && <div><dt className="font-semibold text-ink">Married</dt><dd className="text-ink-2" data-ay-skip="1">{hostPreview.married_y}</dd></div>}
-                {hostPreview.story && <div className="sm:col-span-2"><dt className="font-semibold text-ink">What they wrote</dt><dd className="whitespace-pre-line text-ink-2" data-ay-skip="1">{hostPreview.story}</dd></div>}
-              </dl>
-            </section>
-          </>
-        )}
+        <HostPanel page={page} onPreview={setHostPreview} previewing={hostPreview?.id || 0} onRemoved={(id) => { if (request?.id === id) { setRequest(null); setForm(null); formLoaded.current = false; } }} />
+        <ApplicationDrawer request={hostPreview} legacyPreview={previewCard} onClose={() => setHostPreview(null)} />
     </>
   ) : null;
+
+  const layout = hostLayout(page, request);
+  if (layout.mode === "host") {
+    return frame(
+      hostHero,
+      <>
+        {hostBlock}
+        {withdrawNote && <p role="status" className="rounded-card border border-line bg-space-2 px-4 py-3 text-[13.5px] text-ink-2">{withdrawNote}</p>}
+        {inviteFail && <ErrorNote>{inviteFail}</ErrorNote>}
+        {layout.showCollapsedOwnApplication && request && (
+          <details className="rounded-card border border-line bg-space-2 p-4 md:p-5">
+            <summary className="cursor-pointer text-[14px] font-semibold text-ink">
+              Your own application {isLegacyRow(request) ? "(legacy couples format)" : ""}
+            </summary>
+            <div className="mt-4 flex flex-col gap-4">
+              {isAcademic(request) ? (
+                <AcademicApplication page={page} request={request} setRequest={setRequest}
+                  onWithdrawn={(note) => { setRequest(null); setForm(null); formLoaded.current = false; setWithdrawNote(note); }} />
+              ) : (
+                <p className="text-[13.5px] leading-relaxed text-ink-2">
+                  You have an earlier couples-format application (<span data-ay-skip="1">{[request.a.name, request.b.name].filter(Boolean).join(" & ") || `Request #${request.id}`}</span>). Use Archive in the Requests list above if you want to close it.
+                </p>
+              )}
+            </div>
+          </details>
+        )}
+      </>,
+      null,
+    );
+  }
 
   // ── a stranger, or a member who has not asked yet ──
   if (!request || !form) {
