@@ -86,6 +86,7 @@ export class WssRawAudioSender implements RawLegSender {
   private droppedFrames = 0;
   private reconnects = 0;
   private closedByUser = false;
+  private clearHandshakeTimer: (() => void) | null = null;
   private readonly createSocket: (url: string) => WebSocketLike;
   private readonly maxBufferedBytes: number;
   private readonly maxFrameBytes: number;
@@ -121,12 +122,16 @@ export class WssRawAudioSender implements RawLegSender {
           clearTimeout(handshakeTimer);
           handshakeTimer = null;
         }
+        if (this.clearHandshakeTimer === clearHandshakeTimer) {
+          this.clearHandshakeTimer = null;
+        }
       };
+      this.clearHandshakeTimer = clearHandshakeTimer;
       if (this.handshakeTimeoutMs > 0) {
         handshakeTimer = setTimeout(() => {
           if (settled) return;
           settled = true;
-          handshakeTimer = null;
+          clearHandshakeTimer();
           this.state = "error";
           try { ws.close(1000, "handshake-timeout"); } catch { /* closed */ }
           if (this.ws === ws) this.ws = null;
@@ -180,7 +185,7 @@ export class WssRawAudioSender implements RawLegSender {
         if (!settled) {
           settled = true;
           clearHandshakeTimer();
-          this.state = "error";
+          this.state = this.closedByUser ? "stopped" : "error";
           reject(new Error("relay-audio-closed-before-ready"));
           return;
         }
@@ -218,6 +223,7 @@ export class WssRawAudioSender implements RawLegSender {
 
   stop(): void {
     this.closedByUser = true;
+    this.clearHandshakeTimer?.();
     this.state = "stopped";
     try { this.ws?.close(1000, "done"); } catch { /* closed */ }
     this.ws = null;

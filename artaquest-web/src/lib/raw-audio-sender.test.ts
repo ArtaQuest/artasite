@@ -89,4 +89,69 @@ describe("WssRawAudioSender", () => {
     assert.equal(sender.getStats().state, "error");
     assert.deepEqual(closes, [{ code: 1006, byUser: false }]);
   });
+
+  it("rejects insecure non-local relay URLs and allows wss or local ws", async () => {
+    for (const badUrl of ["ws://relay.invalid/audio", "http://relay.invalid/audio", "not-a-url"]) {
+      let socketCalls = 0;
+      const sender = new WssRawAudioSender({
+        createSocket: () => { socketCalls++; return makeMockWs(); },
+      });
+      await assert.rejects(
+        () => sender.start({ url: badUrl, ticket: "tk", rawLegMode: "aec", codec: "opus" }),
+        /insecure-relay-url/,
+      );
+      assert.equal(sender.getStats().state, "error");
+      assert.equal(socketCalls, 0);
+    }
+
+    for (const okUrl of [
+      "wss://relay.invalid/audio",
+      "ws://localhost:8080/audio",
+      "ws://127.0.0.1:8080/audio",
+    ]) {
+      const ws = makeMockWs();
+      const sender = new WssRawAudioSender({ createSocket: () => ws });
+      const p = sender.start({ url: okUrl, ticket: "tk", rawLegMode: "aec", codec: "opus" });
+      ws.onopen?.();
+      ws.onmessage?.({ data: JSON.stringify({ t: "ready" }) });
+      await p;
+      assert.equal(sender.getStats().state, "streaming");
+      sender.stop();
+    }
+  });
+
+  it("times out pending handshake, closes socket, and suppresses post-handshake hooks", async () => {
+    const ws = makeMockWs();
+    const closes: Array<{ byUser: boolean }> = [];
+    const errors: Error[] = [];
+    const sender = new WssRawAudioSender({
+      createSocket: () => ws,
+      handshakeTimeoutMs: 25,
+      onClose: (ev) => closes.push({ byUser: ev.byUser }),
+      onError: (err) => errors.push(err),
+    });
+    const p = sender.start({ url: "wss://relay.invalid/audio", ticket: "tk", rawLegMode: "aec", codec: "opus" });
+    ws.onopen?.();
+    await assert.rejects(() => p, /relay-audio-handshake-timeout/);
+    assert.equal(ws.readyState, 3);
+    assert.equal(sender.getStats().state, "error");
+    assert.deepEqual(closes, []);
+    assert.deepEqual(errors, []);
+  });
+
+  it("keeps state stopped and clears handshake timer when stop() is called before ready", async () => {
+    const ws = makeMockWs();
+    const closes: Array<{ byUser: boolean }> = [];
+    const sender = new WssRawAudioSender({
+      createSocket: () => ws,
+      handshakeTimeoutMs: 5000,
+      onClose: (ev) => closes.push({ byUser: ev.byUser }),
+    });
+    const p = sender.start({ url: "wss://relay.invalid/audio", ticket: "tk", rawLegMode: "aec", codec: "opus" });
+    ws.onopen?.();
+    sender.stop();
+    await assert.rejects(() => p, /relay-audio-closed-before-ready/);
+    assert.equal(sender.getStats().state, "stopped");
+    assert.deepEqual(closes, []);
+  });
 });

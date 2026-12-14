@@ -21,6 +21,7 @@ import { reshapeCapture, setStudio } from "../../lib/webrtc";
 import {
   getEdgeAudioMode, getEdgeHandle, persistEdgeAudioMode, releaseAudioTrack, setStreamMicEnabled, type EdgeAudioMode,
 } from "../../lib/edge-audio";
+import { applyEdgeFallbackToStream, replaceStreamAudioTrack } from "../../lib/edge-audio-stream";
 import { RAW_AUDIO_CONSENT_COPY, RawAudioLegController, type RawLegState } from "../../lib/raw-audio-leg";
 import { useLiveTranscript } from "../../lib/live-transcript";
 import { isAcademicSpec, type EpisodeSpec } from "../../lib/episode-frame";
@@ -392,15 +393,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const handleEdgeFallback = useCallback((reason: string, sourceTrack: MediaStreamTrack) => {
     setEdgeFallback(reason);
     const s = media.current;
-    if (!s || sourceTrack.readyState === "ended") return;
-    const curAudio = s.getAudioTracks();
-    if (!curAudio.some((t) => (getEdgeHandle(t)?.sourceTrack as unknown) === sourceTrack)) return;
-    if (curAudio.length === 1 && curAudio[0] === sourceTrack) return;
-    for (const t of curAudio) {
-      if (t !== sourceTrack) s.removeTrack(t);
-    }
-    if (!s.getAudioTracks().includes(sourceTrack)) s.addTrack(sourceTrack);
-    sourceTrack.enabled = micOnRef.current;
+    if (!s || !applyEdgeFallbackToStream(s, sourceTrack, micOnRef.current)) return;
     for (const c of calls.current.values()) c.replaceAudio(sourceTrack);
     setLocal(new MediaStream(s.getTracks()));
   }, []);
@@ -420,10 +413,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         if (!prefMic) throw e;
         track = await openDevice("mic", "", modeRef.current, { onEdgeFallback: handleEdgeFallback });
       }
-      s.getAudioTracks().forEach((t) => {
-        if (t !== track) { void releaseAudioTrack(t); s.removeTrack(t); }
-      });
-      if (!s.getAudioTracks().includes(track)) s.addTrack(track);
+      replaceStreamAudioTrack(s, track);
       setStreamMicEnabled(s, micOnRef.current);
       for (const c of calls.current.values()) c.replaceAudio(track);
       setLocal(new MediaStream(s.getTracks()));
@@ -545,7 +535,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
    * request for 320×180 with 720p. In sound-only mode the camera is never opened at all — that is
    * the difference between a promise and a setting, and it is why the hardware light stays off.
    */
-  async function localMedia(): Promise<MediaStream | null> {
+  const localMedia = useCallback(async (): Promise<MediaStream | null> => {
     if (media.current) return media.current;
     // ONE REQUEST, HOWEVER MANY ASK. The roster loop offers to every new peer in the same tick, and
     // each offer wants the camera; before this, two callers arriving while getUserMedia was still
@@ -568,7 +558,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     })();
     opening.current = p;
     return p;
-  }
+  }, [handleEdgeFallback]);
 
   /**
    * SCREEN SHARING — replace the outgoing video track, do not renegotiate.
@@ -963,7 +953,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       mine.current?.getTracks().forEach((t2) => { if (t2.kind === "audio") void releaseAudioTrack(t2); else t2.stop(); });
       mine.current = null;
     };
-  }, [room.id]);
+  }, [room.id, localMedia]);
 
   /** Offer a connection to one person. Used by the roster loop and by a rebuild. */
   async function offerTo(uid: number) {

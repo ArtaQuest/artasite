@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { setRawLegMode, type TrackControlLike } from "./edge-audio.ts";
+import { registerEdgeHandle, setRawLegMode, type TrackControlLike } from "./edge-audio.ts";
+import { applyEdgeFallbackToStream, replaceStreamAudioTrack } from "./edge-audio-stream.ts";
 import {
   computeReconnectDelayMs,
   fetchRawAudioTicket,
@@ -122,6 +123,102 @@ describe("fetchRawAudioTicket", () => {
     assert.equal(notLive.ok, false);
     if (!notLive.ok) assert.equal(notLive.kind, "not_live");
   });
+
+  it("retries once after nonce refresh on 403 rest_cookie_invalid_nonce and never retries cast_raw_audio_disabled", async () => {
+    const seenNonces: string[] = [];
+    let refreshCalls = 0;
+    const retried = await fetchRawAudioTicket(55, {
+      endpointUrl: "/wp-json/aq/v1/artacast/live/audio-ticket",
+      nonce: "stale-nonce",
+      refreshNonce: async () => {
+        refreshCalls++;
+        return "fresh-nonce";
+      },
+      fetchFn: async (_u, init) => {
+        seenNonces.push(init.headers["X-WP-Nonce"] ?? "");
+        if (seenNonces.length === 1) {
+          return {
+            ok: false,
+            status: 403,
+            async json() { return { code: "rest_cookie_invalid_nonce", message: "Cookie check failed" }; },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async json() { return { url: "wss://relay.invalid/audio", ticket: "tk-fresh", role: "host" }; },
+        };
+      },
+    });
+    assert.equal(retried.ok, true);
+    if (retried.ok) assert.equal(retried.ticket.ticket, "tk-fresh");
+    assert.equal(refreshCalls, 1);
+    assert.deepEqual(seenNonces, ["stale-nonce", "fresh-nonce"]);
+
+    // A second 403 rest_cookie_invalid_nonce must not loop beyond a single retry.
+    let loopFetchCalls = 0;
+    let loopRefreshCalls = 0;
+    const stillForbidden = await fetchRawAudioTicket(55, {
+      endpointUrl: "/wp-json/aq/v1/artacast/live/audio-ticket",
+      nonce: "stale-nonce",
+      refreshNonce: async () => {
+        loopRefreshCalls++;
+        return "still-bad";
+      },
+      fetchFn: async () => {
+        loopFetchCalls++;
+        return {
+          ok: false,
+          status: 403,
+          async json() { return { code: "rest_cookie_invalid_nonce" }; },
+        };
+      },
+    });
+    assert.equal(stillForbidden.ok, false);
+    if (!stillForbidden.ok) assert.equal(stillForbidden.kind, "forbidden");
+    assert.equal(loopFetchCalls, 2);
+    assert.equal(loopRefreshCalls, 1);
+
+    // 403 cast_raw_audio_disabled must NOT refresh nonce or retry, and stays "disabled".
+    let disabledFetchCalls = 0;
+    let disabledRefreshCalls = 0;
+    const disabled = await fetchRawAudioTicket(55, {
+      endpointUrl: "/wp-json/aq/v1/artacast/live/audio-ticket",
+      nonce: "valid-nonce",
+      refreshNonce: async () => {
+        disabledRefreshCalls++;
+        return "unused";
+      },
+      fetchFn: async () => {
+        disabledFetchCalls++;
+        return {
+          ok: false,
+          status: 403,
+          async json() { return { code: "cast_raw_audio_disabled", message: "Disabled" }; },
+        };
+      },
+    });
+    assert.equal(disabled.ok, false);
+    if (!disabled.ok) assert.equal(disabled.kind, "disabled");
+    assert.equal(disabledFetchCalls, 1);
+    assert.equal(disabledRefreshCalls, 0);
+
+    // deps.postTicket (api.ts castLiveAudioTicketResponse path) forwards episodeId and classifies responses.
+    const seenIds: number[] = [];
+    const viaApi = await fetchRawAudioTicket(88, {
+      postTicket: async (id) => {
+        seenIds.push(id);
+        return {
+          ok: true,
+          status: 200,
+          async json() { return { url: "wss://relay.invalid/audio", ticket: "tk-api", role: "guest" }; },
+        };
+      },
+    });
+    assert.deepEqual(seenIds, [88]);
+    assert.equal(viaApi.ok, true);
+    if (viaApi.ok) assert.equal(viaApi.ticket.ticket, "tk-api");
+  });
 });
 
 describe("selectRawAudioEncoder", () => {
@@ -215,6 +312,54 @@ describe("selectRawAudioEncoder", () => {
       MediaRecorderCtor: null,
     });
     assert.equal(none, null);
+  });
+
+  it("emits MediaRecorder webm-opus chunks in FIFO order when an earlier arrayBuffer() resolves slower", async () => {
+    const track = makeTrack("t-fifo");
+    const emitted: Array<{ bytes: number[]; offset: number }> = [];
+    let t = 2000;
+    let resolveFirst: (ab: ArrayBuffer) => void = () => {};
+    const firstBufPromise = new Promise<ArrayBuffer>((res) => { resolveFirst = res; });
+
+    class OutOfOrderBlobRecorder {
+      state = "recording";
+      ondataavailable: ((ev: { data: { size: number; arrayBuffer(): Promise<ArrayBuffer> } }) => void) | null = null;
+      onerror: ((ev: { error?: Error }) => void) | null = null;
+      static isTypeSupported(mime: string) { return mime === "audio/webm;codecs=opus"; }
+      start() {
+        t += 100;
+        this.ondataavailable?.({
+          data: { size: 2, arrayBuffer: () => firstBufPromise },
+        });
+        t += 100;
+        this.ondataavailable?.({
+          data: { size: 2, async arrayBuffer() { return new Uint8Array([0xbb, 0x02]).buffer; } },
+        });
+      }
+      stop() { this.state = "inactive"; }
+    }
+
+    const enc = await selectRawAudioEncoder(track, {
+      AudioEncoderCtor: null,
+      MediaStreamTrackProcessorCtor: null,
+      MediaRecorderCtor: OutOfOrderBlobRecorder,
+      wrapTrack: (x) => x,
+      now: () => t,
+    });
+    assert.ok(enc);
+    assert.equal(enc.codec, "webm-opus");
+    await enc.start((p, off) => emitted.push({ bytes: [...p], offset: off }), () => {});
+    await new Promise((r) => setTimeout(r, 10));
+    // Chunk 1 resolved immediately, but must wait behind chunk 0.
+    assert.deepEqual(emitted, []);
+
+    resolveFirst(new Uint8Array([0xaa, 0x01]).buffer);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(emitted, [
+      { bytes: [0xaa, 0x01], offset: 4800 },
+      { bytes: [0xbb, 0x02], offset: 9600 },
+    ]);
+    await enc.stop();
   });
 });
 
@@ -402,5 +547,129 @@ describe("RawAudioLegController lifecycle, consent, reconnect, and teardown", ()
     assert.equal(hello2.ticket, "fresh-tk-2");
 
     ctrl.stop();
+  });
+
+  it("counts a single reconnect attempt when onerror is followed by onclose", async () => {
+    const delays: number[] = [];
+    const sockets: Array<WebSocketLike & { sent: Array<string | Uint8Array> }> = [];
+
+    const ctrl = new RawAudioLegController({
+      episodeId: 22,
+      deps: {
+        isEnabled: () => true,
+        maxReconnectAttempts: 3,
+        reconnectBaseMs: 1000,
+        reconnectMaxMs: 8000,
+        scheduleTimer: (_fn, ms) => {
+          delays.push(ms);
+          return delays.length as unknown as ReturnType<typeof setTimeout>;
+        },
+        cancelTimer: () => {},
+        fetchTicket: async () => ({
+          ok: true,
+          ticket: { url: "wss://relay.invalid/audio", ticket: "tk-dedup" },
+        }),
+        getUserMedia: async () => ({ getAudioTracks: () => [makeTrack()] }),
+        selectEncoder: async (): Promise<RawAudioEncoder> => ({
+          codec: "opus",
+          async start() {},
+          async stop() {},
+        }),
+        createSocket: () => {
+          const ws = makeMockWs();
+          sockets.push(ws);
+          queueMicrotask(() => {
+            ws.onopen?.();
+            ws.onmessage?.({ data: JSON.stringify({ t: "ready" }) });
+          });
+          return ws;
+        },
+      },
+    });
+
+    await ctrl.probe();
+    await ctrl.accept();
+    assert.equal(ctrl.getState(), "streaming");
+
+    // Browser WebSockets commonly fire onerror immediately before onclose on network loss.
+    sockets[0].onerror?.();
+    sockets[0].onclose?.({ code: 1006, reason: "network-drop" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(ctrl.getState(), "reconnecting");
+    assert.equal(ctrl.getReconnectAttempts(), 1);
+    assert.deepEqual(delays, [1000]);
+
+    ctrl.stop();
+  });
+});
+
+describe("edge-audio stream fallback & track swap (RoomCall helpers)", () => {
+  function makeMockStream(initial: Array<TrackControlLike & { stopped: boolean }>) {
+    const tracks = [...initial];
+    return {
+      getAudioTracks: () => [...tracks],
+      addTrack(t: TrackControlLike & { stopped: boolean }) {
+        if (!tracks.includes(t)) tracks.push(t);
+      },
+      removeTrack(t: TrackControlLike & { stopped: boolean }) {
+        const idx = tracks.indexOf(t);
+        if (idx >= 0) tracks.splice(idx, 1);
+      },
+    };
+  }
+
+  it("ignores init-time fallback for a new track and releases only the old track on swap", async () => {
+    const oldSource = makeTrack("old-src");
+    const oldOutput = makeTrack("old-out");
+    let oldDestroyed = false;
+    registerEdgeHandle({
+      sourceTrack: oldSource,
+      outputTrack: oldOutput,
+      setMuted(m: boolean) { oldSource.enabled = !m; },
+      async destroy() { oldDestroyed = true; oldOutput.stop(); oldSource.stop(); },
+    } as unknown as Parameters<typeof registerEdgeHandle>[0]);
+
+    const stream = makeMockStream([oldOutput]);
+    const newSource = makeTrack("new-src");
+
+    // Init-time fallback fires during openDevice before newSource is installed in stream.
+    const mutated = applyEdgeFallbackToStream(stream, newSource, true);
+    assert.equal(mutated, false);
+    assert.deepEqual(stream.getAudioTracks(), [oldOutput]);
+    assert.equal(newSource.stopped, false);
+
+    // Caller (changeEdgeMode / switchDevice) then swaps in newSource and releases old tracks.
+    replaceStreamAudioTrack(stream, newSource);
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.equal(oldDestroyed, true);
+    assert.equal(oldOutput.stopped, true);
+    assert.equal(oldSource.stopped, true);
+    assert.equal(newSource.stopped, false);
+    assert.deepEqual(stream.getAudioTracks(), [newSource]);
+  });
+
+  it("applies runtime fallback for the active handle and keeps the source track live on swap", () => {
+    const activeSource = makeTrack("act-src");
+    const activeOutput = makeTrack("act-out");
+    registerEdgeHandle({
+      sourceTrack: activeSource,
+      outputTrack: activeOutput,
+      setMuted(m: boolean) { activeSource.enabled = !m; },
+      async destroy() { activeOutput.stop(); activeSource.stop(); },
+    } as unknown as Parameters<typeof registerEdgeHandle>[0]);
+
+    const stream = makeMockStream([activeOutput]);
+    const mutated = applyEdgeFallbackToStream(stream, activeSource, false);
+    assert.equal(mutated, true);
+    assert.deepEqual(stream.getAudioTracks(), [activeSource]);
+    assert.equal(activeSource.enabled, false);
+    assert.equal(activeSource.stopped, false);
+
+    // Calling replaceStreamAudioTrack when activeSource is already in stream must not stop or duplicate it.
+    replaceStreamAudioTrack(stream, activeSource);
+    assert.equal(activeSource.stopped, false);
+    assert.deepEqual(stream.getAudioTracks(), [activeSource]);
   });
 });
