@@ -3409,6 +3409,13 @@ export function castLiveStart(id: number, opts?: { privacy?: "public" | "unliste
 export function castLiveStop(id: number, opts?: { wpm_avg?: number; transcript?: string; vtt?: string; lang?: string; thumb?: string }) {
   return post<CastLiveHost>("/artacast/live/stop", { id, ...(opts || {}) });
 }
+export function castLiveAudioTicketResponse(id: number): Promise<Response> {
+  return send(
+    `${BASE}/artacast/live/audio-ticket`,
+    { method: "POST", body: JSON.stringify({ id }) },
+    { "Content-Type": "application/json" },
+  );
+}
 export function castLiveThumb(id: number, thumb: string) {
   return post<{ ok: boolean; video_id: string }>("/artacast/live/thumb", { id, thumb });
 }

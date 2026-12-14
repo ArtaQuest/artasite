@@ -60,6 +60,7 @@ import {
 } from "./webrtc-audio";
 import {
   createEdgeAudioPipeline,
+  EDGE_WASM_SHA256,
   getEdgeAudioMode,
   registerEdgeHandle,
   type TrackControlLike,
@@ -428,7 +429,10 @@ export function suggestedMode(): CallMode {
  * whoever owns the call UI rather than to a connection. Note that constraints are a REQUEST: what
  * came back is checked and, where a camera has ignored a polite `ideal`, insisted on with `max`.
  */
-export async function openCallMedia(mode: CallMode = "auto"): Promise<MediaStream> {
+export async function openCallMedia(
+  mode: CallMode = "auto",
+  opts: { onEdgeFallback?: (reason: string, sourceTrack: MediaStreamTrack) => void } = {},
+): Promise<MediaStream> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const pref = devicePrefs();
   const edgeMode = getEdgeAudioMode();
@@ -449,7 +453,11 @@ export async function openCallMedia(mode: CallMode = "auto"): Promise<MediaStrea
   }
   const rawAudioTrack = stream.getAudioTracks()[0];
   if (rawAudioTrack && edgeMode !== "off") {
-    const handle = await createEdgeAudioPipeline(rawAudioTrack as unknown as TrackControlLike, { mode: edgeMode });
+    const handle = await createEdgeAudioPipeline(rawAudioTrack as unknown as TrackControlLike, {
+      mode: edgeMode,
+      expectedSha256: EDGE_WASM_SHA256,
+      onFallback: (reason, srcTrack) => opts.onEdgeFallback?.(reason, srcTrack as unknown as MediaStreamTrack),
+    });
     registerEdgeHandle(handle);
     if (handle.outputTrack !== handle.sourceTrack) {
       stream.removeTrack(rawAudioTrack);
@@ -522,18 +530,28 @@ export async function listDevices(): Promise<{ cams: MediaDeviceInfo[]; mics: Me
   } catch { return empty; }
 }
 /** Open ONE replacement track of a kind on a named device — for switching mid-call. */
-export async function openDevice(kind: "cam" | "mic", deviceId: string, mode: CallMode = "auto"): Promise<MediaStreamTrack> {
+export async function openDevice(
+  kind: "cam" | "mic",
+  deviceId: string,
+  mode: CallMode = "auto",
+  opts: { onEdgeFallback?: (reason: string, sourceTrack: MediaStreamTrack) => void } = {},
+): Promise<MediaStreamTrack> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const edgeMode = getEdgeAudioMode();
+  const micBase = micConstraints(studioOn, { edgeEnhancer: edgeMode !== "off" });
   const cons: MediaStreamConstraints = kind === "mic"
-    ? { audio: { ...micConstraints(studioOn, { edgeEnhancer: edgeMode !== "off" }), deviceId: { exact: deviceId } }, video: false }
+    ? { audio: deviceId ? { ...micBase, deviceId: { exact: deviceId } } : micBase, video: false }
     : { audio: false, video: { ...CAPTURE[m === "audio" ? "low" : m], deviceId: { exact: deviceId } } };
   const s = await navigator.mediaDevices.getUserMedia(cons);
   const t = kind === "mic" ? s.getAudioTracks()[0] : s.getVideoTracks()[0];
   if (!t) throw new Error("no track");
   if (kind !== "cam") {
     if (edgeMode === "off") return t;
-    const handle = await createEdgeAudioPipeline(t as unknown as TrackControlLike, { mode: edgeMode });
+    const handle = await createEdgeAudioPipeline(t as unknown as TrackControlLike, {
+      mode: edgeMode,
+      expectedSha256: EDGE_WASM_SHA256,
+      onFallback: (reason, srcTrack) => opts.onEdgeFallback?.(reason, srcTrack as unknown as MediaStreamTrack),
+    });
     registerEdgeHandle(handle);
     return handle.outputTrack as unknown as MediaStreamTrack;
   }
