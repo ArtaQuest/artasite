@@ -169,7 +169,7 @@ namespace {
 	$pdo = new \PDO( 'sqlite::memory:' );
 	$pdo->setAttribute( \PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION );
 	$GLOBALS['wpdb'] = new \T_Wpdb( $pdo );
-	$pdo->exec( "CREATE TABLE wp_aq_meets (id INTEGER PRIMARY KEY AUTOINCREMENT, host_id INTEGER, start_ts INTEGER, end_ts INTEGER, tz TEXT DEFAULT 'Europe/Istanbul', status TEXT DEFAULT 'scheduled')" );
+	$pdo->exec( "CREATE TABLE wp_aq_meets (id INTEGER PRIMARY KEY AUTOINCREMENT, host_id INTEGER, room_id INTEGER DEFAULT 0, start_ts INTEGER, end_ts INTEGER, tz TEXT DEFAULT 'Europe/Istanbul', status TEXT DEFAULT 'scheduled')" );
 	$pdo->exec( "CREATE TABLE wp_aq_cast_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, requester_id INTEGER DEFAULT 0, host_id INTEGER DEFAULT 0, status TEXT DEFAULT 'scheduled',
 		format TEXT DEFAULT 'academic', a_name TEXT DEFAULT '', a_photo TEXT DEFAULT '', story TEXT DEFAULT '', g_university TEXT DEFAULT '', g_department TEXT DEFAULT '', g_honor TEXT DEFAULT '',
 		g_level TEXT DEFAULT '', g_topic TEXT DEFAULT '', meet_id INTEGER DEFAULT 0, start_ts INTEGER DEFAULT 0, confirmed_at INTEGER DEFAULT 0, live_key TEXT DEFAULT '',

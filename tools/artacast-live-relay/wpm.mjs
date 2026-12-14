@@ -74,7 +74,23 @@ export class WpmTracker {
 
   addWords(count, atMs = Date.now()) {
     const words = Math.floor(Number(count) || 0);
-    if (words <= 0 || !Number.isFinite(atMs)) return this.snapshot(atMs);
+    if (!Number.isFinite(atMs)) {
+      return {
+        wpm: 0,
+        wpm_avg: 0,
+        target: TARGET_WPM,
+        delta: -TARGET_WPM,
+        zone: "idle",
+        words: 0,
+        mean: 0,
+        std: null,
+        meanZone: "idle",
+        stdZone: "idle",
+        bins: [],
+        ts: 0,
+      };
+    }
+    if (words <= 0) return this.snapshot(atMs);
     if (this.startedAt === null) this.startedAt = atMs;
     const b = Math.floor(atMs / BIN_MS);
     if (this.firstBucket === null || b < this.firstBucket) this.firstBucket = b;

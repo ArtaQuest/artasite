@@ -397,7 +397,9 @@ class CombinedWpmMeter:
 
     def add_words(self, count: int, at_ms: float) -> Dict[str, object]:
         words = int(count)
-        if words <= 0 or not math.isfinite(at_ms):
+        if not math.isfinite(at_ms):
+            return {"mean": 0, "std": None, "meanZone": "idle", "stdZone": "idle", "bins": [], "ts": 0}
+        if words <= 0:
             return self.snapshot(at_ms)
         if self._started_at is None:
             self._started_at = at_ms
