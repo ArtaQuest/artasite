@@ -2,17 +2,20 @@
 """
 Read-only helper for Handoff §9.1 (manual unlisted Go-live E2E runbook).
 
-Strictly read-only: performs only GET requests (or reads local JSON snapshots)
-and prints secret-free JSON/text summaries. Never prints, logs, or writes
-cookies, nonces, relay tickets, stream keys, or RTMPS URLs, and never executes
-Azure power commands or mutates WordPress/YouTube state.
+Performs only HTTP GET requests (or reads local JSON snapshots) and prints
+secret-free JSON/text summaries. Note: WordPress's GET artacast/live/state
+endpoint (CastLive::state()) may invoke advance_start() server-side while
+yt_state == 'starting'; this tool itself never sends mutating requests,
+never prints/logs/writes cookies, nonces, relay tickets, stream keys, or
+RTMPS URLs, and never executes Azure power commands.
 
 Subcommands:
   live-state        Check GET artacast/live/state?id=<id> (or --from-file)
                     and assert yt_state, privacy == "unlisted", broadcast id,
                     relay_check badge, and Go-live window.
   vm-guard          Verify it is safe to deallocate artacast-relay (not live,
-                    healthz streams == 0, and no booked episode within T-35).
+                    healthz streams == 0, and no booked episode within T-35
+                    or active/tail window; fails closed).
   cleanup-checklist Emit the operator cleanup checklist for a test episode.
 """
 from __future__ import annotations
@@ -28,10 +31,12 @@ import urllib.request
 from typing import Any
 
 # Constants matching wp-content/plugins/aquest/src/CastLive.php and CastRelay.php
-EARLY_S = 30 * 60        # CastLive::EARLY_S (Go live opens T-30 min)
-LATE_S = 3 * 3600        # CastLive::LATE_S  (window closes end + 3 h)
-RELAY_LEAD_S = 35 * 60   # CastRelay::LEAD_S (VM starts T-35 min; do not deallocate inside)
-EXPECT_MAX_STREAMS = 1   # CastRelay::EXPECT_MAX
+EARLY_S = 30 * 60          # CastLive::EARLY_S (Go live opens T-30 min)
+LATE_S = 3 * 3600          # CastLive::LATE_S  (window closes end + 3 h)
+RELAY_LEAD_S = 35 * 60     # CastRelay::LEAD_S (VM starts T-35 min; do not deallocate inside)
+RELAY_TAIL_S = 30 * 60     # CastRelay::TAIL_S (VM stays up 30 min after booked end)
+DEFAULT_EPISODE_S = 2 * 3600  # Fallback episode duration when end_ts is unknown (> 60 min)
+EXPECT_MAX_STREAMS = 1     # CastRelay::EXPECT_MAX
 
 DEFAULT_WP_BASE = "https://artaquest.com/wp-json/aq/v1"
 DEFAULT_HEALTHZ_URL = "https://artacast-live.spaincentral.cloudapp.azure.com/healthz"
@@ -39,15 +44,29 @@ RELAY_VM_NAME = "artacast-relay"
 RELAY_RG_NAME = "rg-artacast-relay"
 
 
+def _require_https_url(url: str) -> urllib.parse.SplitResult:
+    """Enforce https:// URLs so credentials are never sent in clear text and file:// is blocked."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() != "https" or not parts.netloc:
+        raise RuntimeError(
+            f"Refusing non-HTTPS URL (scheme={parts.scheme!r}); only https:// URLs are allowed"
+        )
+    return parts
+
+
 def http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 20) -> dict[str, Any]:
-    """Perform a read-only GET expecting JSON. Never includes secrets in errors."""
+    """Perform a read-only HTTPS GET expecting JSON. Never includes secrets in errors."""
+    parts = _require_https_url(url)
     req = urllib.request.Request(url, method="GET", headers=headers or {"Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(1_000_000).decode("utf-8")
-            data = json.loads(raw)
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"Invalid JSON from {parts.path}: {exc.msg}") from None
             if not isinstance(data, dict):
-                raise RuntimeError(f"Expected JSON object from {urllib.parse.urlsplit(url).path}")
+                raise RuntimeError(f"Expected JSON object from {parts.path}")
             return data
     except urllib.error.HTTPError as exc:
         why = ""
@@ -57,28 +76,33 @@ def http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int 
                 why = str(body.get("error") or body.get("code") or "")[:60]
         except Exception:
             pass
-        path = urllib.parse.urlsplit(url).path
-        raise RuntimeError(f"HTTP {exc.code} on {path}" + (f" ({why})" if why else "")) from None
+        raise RuntimeError(f"HTTP {exc.code} on {parts.path}" + (f" ({why})" if why else "")) from None
     except urllib.error.URLError as exc:
-        host = urllib.parse.urlsplit(url).netloc
-        raise RuntimeError(f"Network error contacting {host}: {type(exc.reason).__name__}") from None
+        raise RuntimeError(f"Network error contacting {parts.netloc}: {type(exc.reason).__name__}") from None
 
 
 def load_json_file(path: str) -> dict[str, Any]:
-    with open(path, encoding="utf-8") as fh:
-        data = json.load(fh)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError as exc:
+        raise RuntimeError(f"Cannot read JSON file {path}: {exc.strerror or type(exc).__name__}") from None
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Invalid JSON in {path}: {exc.msg}") from None
     if not isinstance(data, dict):
         raise RuntimeError(f"Expected JSON object in {path}")
     return data
 
 
 def fetch_live_state(request_id: int, wp_base: str) -> dict[str, Any]:
-    """Read GET artacast/live/state?id=<id> using AQ_HOST_COOKIE and AQ_HOST_NONCE from env."""
+    """Read GET artacast/live/state?id=<id> over HTTPS using AQ_HOST_COOKIE and AQ_HOST_NONCE from env."""
+    _require_https_url(wp_base)
     cookie = os.environ.get("AQ_HOST_COOKIE", "").strip()
     nonce = os.environ.get("AQ_HOST_NONCE", "").strip()
     if not cookie or not nonce:
         raise RuntimeError("Missing required env vars: AQ_HOST_COOKIE and AQ_HOST_NONCE (or pass --from-file)")
     url = f"{wp_base.rstrip('/')}/artacast/live/state?" + urllib.parse.urlencode({"id": request_id})
+    _require_https_url(url)
     return http_get_json(url, headers={
         "Accept": "application/json",
         "Cookie": cookie,
@@ -175,45 +199,92 @@ def evaluate_live_state(
     }
 
 
+def _parse_window_arg(raw: str) -> tuple[int, int]:
+    parts = raw.split(":", 1)
+    if len(parts) != 2:
+        raise RuntimeError(f"Invalid --next-window {raw!r}; expected START_TS:END_TS")
+    try:
+        start_ts = int(parts[0])
+        end_ts = int(parts[1])
+    except ValueError:
+        raise RuntimeError(f"Invalid --next-window {raw!r}; timestamps must be integers") from None
+    if start_ts <= 0 or end_ts < start_ts:
+        raise RuntimeError(f"Invalid --next-window {raw!r}; expected 0 < START_TS <= END_TS")
+    return (start_ts, end_ts)
+
+
 def evaluate_vm_guard(
     *,
     live_state: dict[str, Any] | None = None,
     healthz: dict[str, Any] | None = None,
     next_start_ts: list[int] | None = None,
+    next_windows: list[tuple[int, int]] | None = None,
     now: int | None = None,
 ) -> dict[str, Any]:
     """
-    Determine whether deallocating artacast-relay is permitted under Handoff §3 rules:
-      - Never stop/deallocate while an episode is live (yt_state in starting/live).
-      - Never stop/deallocate while relay /healthz reports active streams > 0.
-      - Never stop/deallocate within T-35 (2100 s) of any booked episode start,
-        or while a booked episode window is active.
+    Determine whether deallocating artacast-relay is permitted under Handoff §3 rules
+    (fail-closed):
+      - Require valid relay /healthz with non-negative integer streams == 0.
+      - When live_state is supplied, require ok is True, live is a dict, and
+        live.state is non-empty; refuse while yt_state is starting/live or inside
+        [start_ts - LEAD_S, end_ts + TAIL_S].
+      - Refuse within T-35 (2100 s) of any booked episode start, or while a booked
+        episode plus CastRelay::TAIL_S (1800 s) is active.
     """
     now_ts = int(time.time()) if now is None else int(now)
     reasons: list[str] = []
 
     if live_state is not None:
-        live = live_state.get("live") if isinstance(live_state.get("live"), dict) else {}
-        yt_state = str(live.get("state") or "")
-        if yt_state in ("starting", "live"):
-            reasons.append(f"episode is active (yt_state={yt_state!r})")
-        st_start = int(live_state.get("start_ts") or 0)
-        st_end = int(live_state.get("end_ts") or 0)
-        if yt_state not in ("complete", "deleted") and st_start > 0:
-            if st_start - RELAY_LEAD_S <= now_ts <= (st_end if st_end > 0 else st_start + 3600):
-                reasons.append(f"state episode (start_ts={st_start}) is within T-35 or currently in session")
+        if not isinstance(live_state, dict):
+            reasons.append("live_state payload is not a JSON object (fail closed)")
+        else:
+            if live_state.get("ok") is not True:
+                reasons.append("live_state response ok is not true (fail closed)")
+            live = live_state.get("live")
+            if not isinstance(live, dict):
+                reasons.append("live_state missing 'live' object (fail closed)")
+                yt_state = ""
+            else:
+                yt_state = str(live.get("state") or "").strip()
+                if not yt_state:
+                    reasons.append("live_state missing live.state (fail closed)")
+            if yt_state in ("starting", "live"):
+                reasons.append(f"episode is active (yt_state={yt_state!r})")
+            st_start = int(live_state.get("start_ts") or 0)
+            st_end = int(live_state.get("end_ts") or 0)
+            if yt_state and yt_state not in ("complete", "deleted") and st_start > 0:
+                window_end = (st_end if st_end > 0 else st_start + DEFAULT_EPISODE_S) + RELAY_TAIL_S
+                if st_start - RELAY_LEAD_S <= now_ts <= window_end:
+                    reasons.append(
+                        f"state episode (start_ts={st_start}) is within T-35 or currently in session/tail"
+                    )
 
-    if healthz is not None:
+    if healthz is None:
+        reasons.append("relay /healthz check is required (healthz missing; fail closed)")
+    elif not isinstance(healthz, dict):
+        reasons.append("relay /healthz payload is not a JSON object (fail closed)")
+    else:
         streams = healthz.get("streams")
-        if not isinstance(streams, int):
-            reasons.append("relay /healthz missing integer 'streams' count (fail closed)")
+        if isinstance(streams, bool) or not isinstance(streams, int) or streams < 0:
+            reasons.append("relay /healthz missing non-negative integer 'streams' count (fail closed)")
         elif streams > 0:
             reasons.append(f"relay /healthz reports {streams} active stream(s)")
 
+    active_lookback_s = DEFAULT_EPISODE_S + RELAY_TAIL_S
     for ts in next_start_ts or []:
         delta = int(ts) - now_ts
-        if -3600 <= delta <= RELAY_LEAD_S:
-            reasons.append(f"booked episode at start_ts={int(ts)} is within T-35 ({delta}s from now)")
+        if -active_lookback_s <= delta <= RELAY_LEAD_S:
+            reasons.append(
+                f"booked episode at start_ts={int(ts)} is within T-35 or active/tail window ({delta}s from now)"
+            )
+
+    for start_ts, end_ts in next_windows or []:
+        w_start = int(start_ts) - RELAY_LEAD_S
+        w_end = (int(end_ts) if int(end_ts) > 0 else int(start_ts) + DEFAULT_EPISODE_S) + RELAY_TAIL_S
+        if w_start <= now_ts <= w_end:
+            reasons.append(
+                f"booked episode window [{int(start_ts)}, {int(end_ts)}] is within T-35 or active/tail window"
+            )
 
     return {
         "safe_to_deallocate": len(reasons) == 0,
@@ -231,7 +302,7 @@ def evaluate_vm_guard(
 def build_cleanup_checklist(request_id: int, broadcast_id: str, room_key: str = "") -> dict[str, Any]:
     """Build the operator cleanup checklist for §9.1 step 7 (never mutates anything)."""
     studio_url = (
-        f"https://studio.youtube.com/video/{urllib.parse.quote(broadcast_id)}/edit"
+        f"https://studio.youtube.com/video/{urllib.parse.quote(broadcast_id, safe='')}/edit"
         if broadcast_id else "(check YouTube Studio -> Content -> Live)"
     )
     steps = [
@@ -243,14 +314,38 @@ def build_cleanup_checklist(request_id: int, broadcast_id: str, room_key: str = 
         },
         {
             "step": 2,
-            "owner": "vm_operator",
-            "action": "Confirm no episode is live and no booking is within T-35 before deallocating.",
-            "verify": f"python3 tools/artacast-e2e/s91_check.py vm-guard --request-id {request_id} --check-healthz",
+            "owner": "browser_operator (guest + host)",
+            "action": (
+                f"BEFORE deallocating the VM, withdraw test episode request_id={request_id} from /artacast/ "
+                "(guest POST artacast/withdraw in the guest incognito/profile) and cancel the booked meeting "
+                "as host if still open, so artacast-relay-ticker will not re-boot the VM."
+            ),
         },
         {
             "step": 3,
+            "owner": "browser_operator (host/admin)",
+            "action": (
+                "Open wp-admin -> AQ Security -> ArtaCast Live, check for any other upcoming booked episodes "
+                "(collect their timestamps for --next-start-ts / --next-window), and if 'Start relay now' "
+                "(CastRelay::HOLD_S = 7200s) was used in Step 4, click 'Stop relay' to clear hold_until."
+            ),
+        },
+        {
+            "step": 4,
             "owner": "vm_operator",
-            "action": f"Deallocate {RELAY_VM_NAME} (never stop-without-deallocate) and confirm PowerState/deallocated.",
+            "action": "Confirm no episode is live and no other booking is within T-35 or active/tail before deallocating.",
+            "verify": (
+                f"python3 tools/artacast-e2e/s91_check.py vm-guard "
+                f"--request-id {request_id} --check-healthz [--next-start-ts <ts> ...]"
+            ),
+        },
+        {
+            "step": 5,
+            "owner": "vm_operator",
+            "action": (
+                f"Deallocate {RELAY_VM_NAME} (never stop-without-deallocate), confirm PowerState/deallocated, "
+                "and re-check after the next 5-minute artacast-relay-ticker run to confirm it stays deallocated."
+            ),
             "command": f"/home/box/azcli/bin/az vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
             "verify": (
                 f"/home/box/azcli/bin/az vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
@@ -258,15 +353,7 @@ def build_cleanup_checklist(request_id: int, broadcast_id: str, room_key: str = 
             ),
         },
         {
-            "step": 4,
-            "owner": "browser_operator (guest + host)",
-            "action": (
-                f"Withdraw test episode request_id={request_id} from /artacast/ (guest POST artacast/withdraw) "
-                "and cancel the booked meeting as host if still open."
-            ),
-        },
-        {
-            "step": 5,
+            "step": 6,
             "owner": "browser_operator (YouTube Studio)",
             "action": f"Delete the unlisted test broadcast {broadcast_id or '<broadcast_id>'} by hand in YouTube Studio.",
             "studio_url": studio_url,
@@ -311,14 +398,18 @@ def build_parser() -> argparse.ArgumentParser:
     ls.add_argument("--now", type=int, default=None, help="Override Unix timestamp for deterministic checks.")
 
     vg = sub.add_parser("vm-guard", help="Check whether artacast-relay may be safely deallocated (Handoff §3).")
-    vg.add_argument("--request-id", type=int, default=0, help="Optional request id to fetch GET artacast/live/state.")
+    vg.add_argument("--request-id", type=int, default=0, help="Request id to fetch GET artacast/live/state.")
     vg.add_argument("--wp-base", default=os.environ.get("ARTAQUEST_BASE", DEFAULT_WP_BASE))
-    vg.add_argument("--state-file", default="", help="Optional saved live/state JSON file.")
+    vg.add_argument("--state-file", default="", help="Saved live/state JSON file.")
+    vg.add_argument("--no-episode-state", action="store_true",
+                    help="Explicitly allow vm-guard without --request-id or --state-file.")
     vg.add_argument("--check-healthz", action="store_true", help="Fetch relay /healthz and require streams == 0.")
     vg.add_argument("--healthz-url", default=DEFAULT_HEALTHZ_URL)
-    vg.add_argument("--healthz-file", default="", help="Optional saved /healthz JSON file.")
+    vg.add_argument("--healthz-file", default="", help="Saved /healthz JSON file.")
     vg.add_argument("--next-start-ts", type=int, action="append", default=[],
                     help="Unix start timestamp of any upcoming booked episode (repeatable).")
+    vg.add_argument("--next-window", action="append", default=[],
+                    help="Explicit booked episode window START_TS:END_TS (repeatable).")
     vg.add_argument("--now", type=int, default=None, help="Override Unix timestamp for deterministic checks.")
 
     cc = sub.add_parser("cleanup-checklist", help="Print the operator cleanup checklist for step 7.")
@@ -356,17 +447,28 @@ def main(argv: list[str] | None = None) -> int:
                 live_state = load_json_file(args.state_file)
             elif args.request_id > 0:
                 live_state = fetch_live_state(args.request_id, args.wp_base)
+            elif not args.no_episode_state:
+                raise RuntimeError(
+                    "Pass --request-id <id> or --state-file <path> "
+                    "(or --no-episode-state to explicitly check without an episode)"
+                )
 
-            healthz = None
             if args.healthz_file:
                 healthz = load_json_file(args.healthz_file)
             elif args.check_healthz:
                 healthz = http_get_json(args.healthz_url)
+            else:
+                raise RuntimeError(
+                    "Pass --check-healthz or --healthz-file <path> "
+                    "(vm-guard fails closed without relay /healthz)"
+                )
 
+            next_windows = [_parse_window_arg(w) for w in args.next_window]
             res = evaluate_vm_guard(
                 live_state=live_state,
                 healthz=healthz,
                 next_start_ts=args.next_start_ts,
+                next_windows=next_windows,
                 now=args.now,
             )
             print(json.dumps(res, indent=2))
