@@ -449,6 +449,13 @@ if [ -f wp-content/plugins/aquest/tools/test-secret-neon.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-secret-neon.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-secret-neon.php failed"; mark; fi
 else skip "test-secret-neon.php missing"; fi
+# tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
+# status messages. Temp files and made-up values only.
+step "Neon credentials script — merge, token failure, bad replies"
+if [ -f tools/test-neon-creds.sh ]; then
+  if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
+else skip "test-neon-creds.sh missing"; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"

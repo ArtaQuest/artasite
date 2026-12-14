@@ -57,6 +57,19 @@ namespace {
 
 namespace AQ {
 
+	// Stand-in for the DB-backed option lock the global counter serialises on (Economy::acquire_lock).
+	final class Economy {
+		public static $held = false;
+		public static $refuse = false;   // simulate a lock that cannot be taken
+		public static $taken = 0;
+		public static function acquire_lock( $name, $ttl = 30 ) {
+			if ( self::$refuse || self::$held ) { return false; }
+			self::$held = true; self::$taken++;
+			return true;
+		}
+		public static function release_lock( $name ) { self::$held = false; }
+	}
+
 	final class Secrets {
 		public static function get( $name, $default = '' ) {
 			$bag = $GLOBALS['aq_secrets'] ?? [];
@@ -100,14 +113,14 @@ namespace AQ {
 	$REPO = '/repos/ArtaQuest/artasite/collaborators/artafather/permission';
 
 	// Fresh request environment; every scenario gets its own IP so rate buckets don't bleed across tests.
-	$reset = function ( $ip, $login = 'artafather', $permission = 'admin' ) use ( $VAULT, $REPO ) {
+	$reset = function ( $ip, $login = 'artafather', $permission = 'admin', $role = null ) use ( $VAULT, $REPO ) {
 		foreach ( [ 'HTTP_X_AQ_ARTAMAIL', 'HTTP_AUTHORIZATION', 'HTTP_X_FORWARDED_PROTO' ] as $h ) { unset( $_SERVER[ $h ] ); }
 		$_SERVER['REMOTE_ADDR'] = $ip;
 		$GLOBALS['aq_is_ssl']   = true;
 		$GLOBALS['aq_secrets']  = $VAULT;
 		$GLOBALS['aq_gh']       = [
 			'/user' => [ 200, [ 'login' => $login ] ],
-			'/repos/ArtaQuest/artasite/collaborators/' . strtolower( $login ) . '/permission' => [ 200, [ 'permission' => $permission, 'role_name' => $permission ] ],
+			'/repos/ArtaQuest/artasite/collaborators/' . strtolower( $login ) . '/permission' => [ 200, [ 'permission' => $permission, 'role_name' => $role ?? $permission ] ],
 		];
 		$GLOBALS['aq_gh_calls'] = [];
 	};
@@ -263,6 +276,71 @@ namespace AQ {
 		$codes[] = Vault::rest_neon( null )->get_status();
 	}
 	$ok( count( array_filter( array_slice( $codes, 0, 20 ), fn( $c ) => $c === 200 ) ) === 20 && $codes[20] === 429, 'overall limit: 20 ok then 429', implode( ',', $codes ) );
+	$ok( ! Economy::$held, 'global counter lock is released after use' );
+
+	// 8c) Requests with no token or a malformed token do NOT spend the overall budget
+	$GLOBALS['aq_transients'] = [];
+	for ( $i = 0; $i < 30; $i++ ) {
+		$reset( '10.3.0.' . $i );
+		Vault::rest_neon( null );                       // no token -> 401
+		$reset( '10.4.0.' . $i );
+		$bearer( 'short' );
+		Vault::rest_neon( null );                       // malformed -> 403
+	}
+	$gk = 'aq_neon_g_' . (int) floor( time() / HOUR_IN_SECONDS );
+	$ok( ! isset( $GLOBALS['aq_transients'][ $gk ] ), 'token-less and malformed requests take no overall slot' );
+	$reset( '10.5.0.1' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200, 'owner still served after a flood of token-less requests', 'got ' . $r->get_status() );
+	$ok( (int) $GLOBALS['aq_transients'][ $gk ] === 1, 'a shape-valid token takes exactly one overall slot' );
+
+	// 8d) The overall slot is taken under the lock; a lock that cannot be had fails closed (429), no GitHub call
+	Economy::$refuse = true;
+	$reset( '10.5.0.2' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 429 && count( $GLOBALS['aq_gh_calls'] ) === 0, 'global lock unavailable -> 429, no outbound call', 'got ' . $r->get_status() );
+	Economy::$refuse = false;
+
+	// 8e) Per-IP limit still comes first: the 6th call from one IP is 429 even without a token
+	$GLOBALS['aq_transients'] = [];
+	$reset( '10.5.0.3' );
+	$codes = [];
+	for ( $i = 0; $i < 6; $i++ ) { $codes[] = Vault::rest_neon( null )->get_status(); }
+	$ok( array_slice( $codes, 0, 5 ) === [ 401, 401, 401, 401, 401 ] && $codes[5] === 429, 'per-IP limit applies to token-less calls too', implode( ',', $codes ) );
+
+	// 8f) Case-insensitive Bearer scheme
+	$GLOBALS['aq_transients'] = [];
+	foreach ( [ 'bearer', 'BEARER', 'BeArEr' ] as $n => $scheme ) {
+		$reset( '10.6.0.' . $n );
+		$_SERVER['HTTP_AUTHORIZATION'] = $scheme . ' ' . $TOKEN;
+		$r = Vault::rest_neon( null );
+		$ok( $r->get_status() === 200, "scheme '$scheme' accepted", 'got ' . $r->get_status() );
+	}
+
+	// 8g) Permission is decided on the permission field only: a role_name alone never grants, maintain shows as write
+	$reset( '10.7.0.1', 'artafather', 'read', 'admin' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'permission=read with role_name=admin -> 403', 'got ' . $r->get_status() );
+	$reset( '10.7.0.2', 'artafather', 'read', 'maintain' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'permission=read with role_name=maintain -> 403', 'got ' . $r->get_status() );
+	$reset( '10.7.0.3', 'artafather', 'none', 'write' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'a custom role named write without permission -> 403', 'got ' . $r->get_status() );
+	$reset( '10.7.0.4', 'artafather', 'write', 'maintain' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200, 'permission=write (maintain) -> 200', 'got ' . $r->get_status() );
+	$reset( '10.7.0.5', 'artafather', 'admin', 'admin' );
+	$GLOBALS['aq_gh'][ $REPO ] = [ 200, [ 'role_name' => 'admin' ] ];
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'missing permission field -> 403', 'got ' . $r->get_status() );
 
 	// 9) Audit: every attempt is logged with result + ip + github login; nothing secret ever is
 	$log = implode( "\n", $GLOBALS['aq_wd_log'] );

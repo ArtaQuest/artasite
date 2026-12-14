@@ -379,16 +379,53 @@ final class Vault {
 
 	/** The Authorization: Bearer value ('' when absent). Only this header: no second, quieter way in. */
 	private static function neon_bearer() {
-		if ( isset( $_SERVER['HTTP_AUTHORIZATION'] ) && preg_match( '/^Bearer\s+(\S+)$/', (string) $_SERVER['HTTP_AUTHORIZATION'], $m ) ) {
+		if ( isset( $_SERVER['HTTP_AUTHORIZATION'] ) && preg_match( '/^Bearer\s+(\S+)$/i', (string) $_SERVER['HTTP_AUTHORIZATION'], $m ) ) {
 			return $m[1];
 		}
 		return '';
 	}
 
 	/**
+	 * Take one slot of the overall (not per-IP) hourly budget for secret/neon. True when the budget of
+	 * $limit is already spent. Atomic as far as WordPress allows: an object-cache increment when there
+	 * is an external object cache, otherwise read-then-write under the same DB lock Rest::throttle uses.
+	 * If the lock cannot be had, refuse (fail closed).
+	 */
+	private static function neon_global_take( $limit = 20 ) {
+		$w   = HOUR_IN_SECONDS;
+		$g   = 'aq_neon_g_' . (int) floor( time() / $w );
+		$lim = (int) $limit;
+		if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) {
+			wp_cache_add( $g, 0, 'aq_rl', $w );
+			$n = wp_cache_incr( $g, 1, 'aq_rl' );
+			if ( false !== $n ) { return (int) $n > $lim; }
+		}
+		if ( ! class_exists( '\AQ\Economy' ) ) { return true; }
+		$lock = 'rl_' . $g;
+		$got  = false;
+		for ( $i = 0; $i < 8 && ! $got; $i++ ) {
+			$got = Economy::acquire_lock( $lock, 10 );
+			if ( ! $got ) { usleep( 25000 ); }
+		}
+		if ( ! $got ) { return true; }
+		try {
+			$n = get_transient( $g );
+			if ( false === $n ) { set_transient( $g, 1, $w ); return 1 > $lim; }
+			$n = (int) $n;
+			if ( $n >= $lim ) { return true; }
+			if ( function_exists( 'update_option' ) ) { update_option( '_transient_' . $g, $n + 1, false ); }
+			else { set_transient( $g, $n + 1, $w ); }
+			return false;
+		} finally {
+			Economy::release_lock( $lock );
+		}
+	}
+
+	/**
 	 * Serve ONLY the five Neon Google logins, to a caller holding a GitHub token whose user is on the
 	 * allowlist (NEON_GITHUB_LOGINS, default artafather) AND has write/admin on ArtaQuest/artasite.
-	 * HTTPS required; Cache-Control: no-store; 5 requests/hour/IP and 20/hour overall; every attempt is
+	 * HTTPS required; Cache-Control: no-store; 5 requests/hour/IP (every attempt) and 20/hour overall
+	 * (only requests carrying a shape-valid token, so token-less traffic cannot lock the owner out); every attempt is
 	 * audited (result, ip, GitHub login — never the token or a password). 401 no token, 403 bad token /
 	 * not allowed / insecure, 404 when no Neon login is stored, 429 rate limited, 503 GitHub unreachable.
 	 * Body: { neons: { A: { email, password }, … } } — only the letters whose pair is stored.
@@ -411,16 +448,13 @@ final class Vault {
 			return $reply( [ 'error' => 'https_required', 'message' => 'HTTPS is required.' ], 403 );
 		}
 
-		// Rate limit before anything else, so every attempt (good or bad) costs a slot and nobody can
-		// use this route to hammer the GitHub API or guess tokens. Per IP, then overall.
-		$hour = (int) floor( time() / HOUR_IN_SECONDS );
-		$gk   = 'aq_neon_g_' . $hour;
-		$gn   = (int) get_transient( $gk );
-		if ( Rest::throttle( 'secret_neon', 5, HOUR_IN_SECONDS ) || $gn >= 20 ) {
+		// Per-IP limit before anything else: every attempt (good or bad) costs a slot, so one address
+		// cannot hammer the route. The overall budget is taken only AFTER the token is present and
+		// shape-valid, so requests with no or junk token cannot spend it and lock the owner out.
+		if ( Rest::throttle( 'secret_neon', 5, HOUR_IN_SECONDS ) ) {
 			$audit( 'fail:rate' );
 			return $reply( [ 'error' => 'rate_limited', 'message' => 'Too many requests.' ], 429 );
 		}
-		set_transient( $gk, $gn + 1, HOUR_IN_SECONDS );
 
 		$token = self::neon_bearer();
 		if ( $token === '' ) {
@@ -430,6 +464,11 @@ final class Vault {
 		if ( ! preg_match( '/^[A-Za-z0-9_\-]{20,255}$/', $token ) ) { // not even shaped like a GitHub token: no outbound call
 			$audit( 'fail:bad-token' );
 			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
+		}
+
+		if ( self::neon_global_take( 20 ) ) {
+			$audit( 'fail:rate-global' );
+			return $reply( [ 'error' => 'rate_limited', 'message' => 'Too many requests.' ], 429 );
 		}
 
 		// Who does GitHub say this token belongs to?
@@ -454,11 +493,11 @@ final class Vault {
 			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
 		}
 
-		// And that user must be able to push to the repository (admin, maintain or write).
+		// And that user must be able to push to the repository. Decided on the legacy permission field
+		// only (it already maps maintain to write); role_name is not consulted, so no custom role can match.
 		[ $pcode, $perm ] = self::neon_github( '/repos/' . self::NEON_REPO . '/collaborators/' . rawurlencode( $who ) . '/permission', $token );
 		$level = isset( $perm['permission'] ) && is_string( $perm['permission'] ) ? $perm['permission'] : '';
-		$role  = isset( $perm['role_name'] ) && is_string( $perm['role_name'] ) ? $perm['role_name'] : '';
-		if ( $pcode !== 200 || ! ( in_array( $level, [ 'admin', 'write' ], true ) || in_array( $role, [ 'admin', 'maintain', 'write' ], true ) ) ) {
+		if ( $pcode !== 200 || ! in_array( $level, [ 'admin', 'write' ], true ) ) {
 			$audit( 'fail:no-repo-access' );
 			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
 		}
