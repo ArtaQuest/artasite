@@ -251,7 +251,9 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
   5 requests/hour/IP and 20/hour overall, and every attempt is audited (result, IP, GitHub login; never the
   token or a password). It is the second and last secret served over HTTP (the other is Titan, for
   ArtaMail); there is deliberately no generic `secret/{name}` route. The script prints only the emails and
-  a status, never a password, and keeps a `/u/N` mapping block already in the file. Code:
+  a status, never a password, and keeps a `/u/N` mapping block already in the file. If the vault
+  reply is missing some Neons, the script **merges**: a letter missing from the reply keeps the value
+  already in the file, so a partial reply never drops a working login. Code:
   `Vault::rest_neon`, tests: `wp-content/plugins/aquest/tools/test-secret-neon.php`.
   AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` (for example, on 2026-12-13
   browser `/u/0` and `/u/1` were Neon D and E).
