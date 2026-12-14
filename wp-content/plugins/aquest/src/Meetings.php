@@ -606,6 +606,8 @@ final class Meetings {
 		if ( $start < $now + 300 )      { return Rest::err( 'too_soon', 'Suggest a time at least five minutes out.', 400 ); }
 		if ( $start > $now + 31536000 ) { return Rest::err( 'too_far', 'Suggest a time within the next year.', 400 ); }
 		if ( $start === (int) $m['start_ts'] ) { return Rest::err( 'same_time', 'That is when it is already.', 400 ); }
+		// An ArtaCast episode keeps its 60-minute floor when it moves (Cast::move_floor_error).
+		if ( class_exists( '\AQ\Cast' ) && ( $cast_floor = Cast::move_floor_error( $mid, $start ) ) ) { return $cast_floor; }
 		// ONE proposal at a time, and it belongs to whoever made it. A second guest's ask used to
 		// overwrite the first in silence, and the first guest then read the other person's time as
 		// their own.
@@ -649,6 +651,10 @@ final class Meetings {
 		$asker = (int) $m['retime_by'];
 		$accept = (bool) Rest::pint( $req, 'accept', 0 );
 
+		// An accepted proposal is a move: an ArtaCast episode keeps its 60-minute floor, checked
+		// BEFORE the proposal is cleared so a refusal leaves it for the host to decline.
+		if ( $accept && class_exists( '\AQ\Cast' ) && ( $cast_floor = Cast::move_floor_error( $mid, $want ) ) ) { return $cast_floor; }
+
 		// Clear the proposal either way: it has been answered, and a stale one on the page is a
 		// question the host has already dealt with asking itself again.
 		Data::update( 'aq_meets', [ 'retime_ts' => 0, 'retime_by' => 0, 'updated' => time() ], [ 'id' => $mid ] );
@@ -677,6 +683,7 @@ final class Meetings {
 		], [ 'id' => $mid ] );
 		$after = self::row( $mid );
 		self::tell_guests( $after, 'changed', $after['title'] . ' was moved', 'no' );
+		if ( class_exists( '\AQ\Cast' ) ) { Cast::moved( $mid ); }
 		return [ 'ok' => true, 'accepted' => true, 'meet' => self::meet_payload( $after ) ];
 	}
 
@@ -771,6 +778,9 @@ final class Meetings {
 		// Still written when only the LENGTH moved — that is a real change to the promise — but the
 		// word "rescheduled" and the letter are earned by an actual difference, not by a form submit.
 		if ( $start !== $was_start || $mins !== $was_mins ) { $timed = true; }
+		// An ArtaCast episode keeps its 60-minute floor when its start moves (Cast::move_floor_error).
+		// Only an actual change of start is checked: the edit panel posts the current start on every save.
+		if ( $start !== $was_start && class_exists( '\AQ\Cast' ) && ( $cast_floor = Cast::move_floor_error( $mid, $start ) ) ) { return $cast_floor; }
 		if ( $timed ) {
 			$fields['start_ts'] = $start;
 			$fields['end_ts']   = $start + ( $mins * 60 );
@@ -792,6 +802,7 @@ final class Meetings {
 				'no'
 			);
 		}
+		if ( $retimed && $start !== $was_start && class_exists( '\AQ\Cast' ) ) { Cast::moved( $mid ); }
 		return [ 'ok' => true, 'meet' => self::meet_payload( $after ), 'guests' => self::guest_cards( $mid ) ];
 	}
 
