@@ -919,20 +919,22 @@ final class Meetings {
 	 * everyone's calendar. Same row change, same letters, nothing else. Returns false when there is
 	 * nothing to cancel.
 	 */
-	public static function cancel_for( $mid, $headline ) {
+	public static function cancel_for( $mid, $headline, $silent = false ) {
 		$m = self::row( (int) $mid );
 		if ( ! $m || 'cancelled' === (string) $m['status'] ) { return false; }
-		self::cancel_row( $m, (string) $headline );
+		self::cancel_row( $m, (string) $headline, (bool) $silent );
 		return true;
 	}
 
-	private static function cancel_row( $m, $headline ) {
+	private static function cancel_row( $m, $headline, $silent = false ) {
 		Data::update( 'aq_meets', [
 			'status'  => 'cancelled',
 			'seq'     => (int) $m['seq'] + 1,
 			'updated' => Data::now(),
 		], [ 'id' => (int) $m['id'] ] );
-		self::tell_guests( self::row( (int) $m['id'] ), 'cancelled', $headline, '' );
+		if ( ! $silent ) {
+			self::tell_guests( self::row( (int) $m['id'] ), 'cancelled', $headline, '' );
+		}
 	}
 
 	/** One bell per guest, deduped on the meeting's SEQUENCE so a second edit rings again and a

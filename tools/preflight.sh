@@ -323,6 +323,15 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-move.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-move.php failed"; mark; fi
 else skip "test-cast-move.php missing"; fi
 
+# ArtaCast confirm gating (incomplete + legacy 409) and silent archive of legacy rows.
+step "ArtaCast — confirm gating and silent archive"
+if [ -f wp-content/plugins/aquest/tools/test-cast-confirm.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-confirm.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-confirm.php failed"; mark; fi
+else skip "test-cast-confirm.php missing"; fi
+
 # The relay VM's schedule (1.25.51): on at T-35, checked, one restart, one alert, off at end+30, never
 # while live — every timing edge, against a scripted Azure and relay. Real CastRelay/CastLive.
 step "ArtaCast relay VM — schedule, checks, restart, alert, stop"
@@ -377,6 +386,11 @@ if [ -f artaquest-web/src/features/golive/neonCStats.test.ts ] && command -v nod
   pace=$(node --test artaquest-web/src/features/golive/neonCStats.test.ts 2>&1); prc=$?
   if [ $prc -eq 0 ]; then ok "pace meters: $(printf '%s' "$pace" | tail -1)"
   else printf '%s\n' "$pace" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "pace meter tests failed"; mark; fi
+fi
+if [ -f artaquest-web/src/pages/ArtaCast.hostView.test.ts ] && command -v node >/dev/null 2>&1; then
+  hv=$(node --test artaquest-web/src/pages/ArtaCast.hostView.test.ts 2>&1); hrc=$?
+  if [ $hrc -eq 0 ]; then ok "artacast host view: $(printf '%s' "$hv" | tail -1)"
+  else printf '%s\n' "$hv" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "artacast host view tests failed"; mark; fi
 fi
 
 # Fractional WPM is a REST number (integer rejects 148.3 with 400). The ship
