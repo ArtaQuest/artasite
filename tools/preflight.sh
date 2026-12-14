@@ -442,6 +442,13 @@ if [ -f wp-content/plugins/aquest/tools/test-vault-names.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-vault-names.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-vault-names.php failed"; mark; fi
 else skip "test-vault-names.php missing"; fi
+# The Neon Google logins route (Vault::rest_neon): GitHub-token auth, allowlist, write access, rate
+# limits, 404-when-unset, and that no token or password reaches the audit log. GitHub is scripted.
+step "Neon logins route — auth, allowlist, limits, no leaks"
+if [ -f wp-content/plugins/aquest/tools/test-secret-neon.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-secret-neon.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-secret-neon.php failed"; mark; fi
+else skip "test-secret-neon.php missing"; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"

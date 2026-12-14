@@ -1,0 +1,278 @@
+<?php
+/**
+ * Endpoint harness for the Neon Google logins route (Vault::rest_neon in src/Vault.php).
+ *
+ * No WordPress, no database, no network: WP primitives (WP_REST_Response, is_ssl, transients,
+ * wp_remote_get) and the AQ\Secrets / AQ\Watchdog / AQ\Rest collaborators are stubbed, GitHub is a
+ * scripted map, then src/Vault.php is required and the handler is driven under crafted $_SERVER
+ * conditions.
+ *
+ * Covers: HTTPS, missing token (401), malformed token (403, no outbound call), GitHub rejecting the
+ * token (403), allowlist reject (403), read-only collaborator (403), GitHub unreachable (503),
+ * NEON_GITHUB_LOGINS override, unset secrets (404), success shape + email-based letter mapping +
+ * Cache-Control: no-store, per-IP and overall rate limits (429), and that neither the token nor a
+ * password ever reaches the audit log, an error body or a GitHub URL.
+ *
+ * Run: php wp-content/plugins/aquest/tools/test-secret-neon.php
+ * Prints PASS/FAIL per assertion and exits non-zero on any failure.
+ */
+namespace {
+	if ( ! defined( 'ABSPATH' ) ) { define( 'ABSPATH', __DIR__ ); }
+	if ( ! defined( 'AUTH_KEY' ) )  { define( 'AUTH_KEY',  str_repeat( 'K', 64 ) ); }
+	if ( ! defined( 'AUTH_SALT' ) ) { define( 'AUTH_SALT', str_repeat( 'S', 64 ) ); }
+	if ( ! defined( 'WP_DEBUG' ) )  { define( 'WP_DEBUG', false ); }        // HTTPS enforced
+	if ( ! defined( 'HOUR_IN_SECONDS' ) ) { define( 'HOUR_IN_SECONDS', 3600 ); }
+
+	$GLOBALS['aq_secrets']    = [];
+	$GLOBALS['aq_transients'] = [];
+	$GLOBALS['aq_wd_log']     = [];
+	$GLOBALS['aq_is_ssl']     = true;
+	$GLOBALS['aq_gh']         = [];   // path => [ http status, body array ] | 'error'
+	$GLOBALS['aq_gh_calls']   = [];   // every outbound request: [ url, headers ]
+
+	class WP_REST_Response {
+		public $data; public $status; public $headers = [];
+		public function __construct( $data = null, $status = 200 ) { $this->data = $data; $this->status = $status; }
+		public function header( $k, $v ) { $this->headers[ $k ] = $v; }
+		public function get_data() { return $this->data; }
+		public function get_status() { return $this->status; }
+		public function get_headers() { return $this->headers; }
+	}
+	class WP_Error {}
+
+	function is_ssl() { return (bool) ( $GLOBALS['aq_is_ssl'] ?? false ); }
+	function get_transient( $k ) { return $GLOBALS['aq_transients'][ $k ] ?? false; }
+	function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['aq_transients'][ $k ] = $v; return true; }
+	function is_wp_error( $x ) { return $x instanceof WP_Error; }
+	function wp_remote_get( $url, $args = [] ) {
+		$GLOBALS['aq_gh_calls'][] = [ $url, $args['headers'] ?? [], (int) ( $args['timeout'] ?? 0 ) ];
+		$path = (string) parse_url( $url, PHP_URL_PATH );
+		$hit  = $GLOBALS['aq_gh'][ $path ] ?? [ 404, [ 'message' => 'Not Found' ] ];
+		if ( $hit === 'error' ) { return new WP_Error(); }
+		return [ 'code' => $hit[0], 'body' => json_encode( $hit[1] ) ];
+	}
+	function wp_remote_retrieve_response_code( $r ) { return $r['code']; }
+	function wp_remote_retrieve_body( $r ) { return $r['body']; }
+}
+
+namespace AQ {
+
+	final class Secrets {
+		public static function get( $name, $default = '' ) {
+			$bag = $GLOBALS['aq_secrets'] ?? [];
+			return array_key_exists( $name, $bag ) ? (string) $bag[ $name ] : $default;
+		}
+	}
+	final class Watchdog {
+		public static function note( $line ) { $GLOBALS['aq_wd_log'][] = (string) $line; }
+	}
+	final class Rest {
+		public static function throttle( $bucket, $limit = 30, $window = 60 ) {
+			$id = $_SERVER['REMOTE_ADDR'] ?? '0';
+			$w  = max( 1, (int) $window );
+			$k  = 'aq_rl_' . md5( $bucket . '|' . $id . '|' . (int) floor( time() / $w ) );
+			$n  = (int) get_transient( $k );
+			if ( $n >= $limit ) { return true; }
+			set_transient( $k, $n + 1, $w );
+			return false;
+		}
+	}
+
+	require __DIR__ . '/../src/SecretRegistry.php';
+	require __DIR__ . '/../src/Vault.php';
+
+	$fail = 0;
+	$ok = function ( $cond, $label, $detail = '' ) use ( &$fail ) {
+		if ( $cond ) { echo "PASS  $label\n"; return; }
+		$fail++;
+		echo "FAIL  $label" . ( $detail !== '' ? " — $detail" : '' ) . "\n";
+	};
+
+	$TOKEN = 'gho_' . str_repeat( 'Tq7', 12 );                    // shaped like a GitHub OAuth token
+	$PW    = [ 'A' => 'pw-A-DO-NOT-LEAK-1', 'B' => 'pw-B-DO-NOT-LEAK-2', 'C' => 'pw-C-DO-NOT-LEAK-3', 'D' => 'pw-D-DO-NOT-LEAK-4', 'E' => 'pw-E-DO-NOT-LEAK-5' ];
+	$VAULT = [   // vault slots deliberately NOT in letter order: the route must map by email
+		'NEON_GOOGLE_U0_EMAIL' => 'support@artaquest.org',     'NEON_GOOGLE_U0_PASSWORD' => $PW['B'],
+		'NEON_GOOGLE_U1_EMAIL' => 'Arash@ArtaQuest.org',       'NEON_GOOGLE_U1_PASSWORD' => $PW['A'],
+		'NEON_GOOGLE_U2_EMAIL' => 'artafather@gmail.com',      'NEON_GOOGLE_U2_PASSWORD' => $PW['E'],
+		'NEON_GOOGLE_U3_EMAIL' => 'arash.ashra@gmail.com',     'NEON_GOOGLE_U3_PASSWORD' => $PW['C'],
+		'NEON_GOOGLE_U4_EMAIL' => 'arash.asn94@gmail.com',     'NEON_GOOGLE_U4_PASSWORD' => $PW['D'],
+	];
+	$REPO = '/repos/ArtaQuest/artasite/collaborators/artafather/permission';
+
+	// Fresh request environment; every scenario gets its own IP so rate buckets don't bleed across tests.
+	$reset = function ( $ip, $login = 'artafather', $permission = 'admin' ) use ( $VAULT, $REPO ) {
+		foreach ( [ 'HTTP_X_AQ_ARTAMAIL', 'HTTP_AUTHORIZATION', 'HTTP_X_FORWARDED_PROTO' ] as $h ) { unset( $_SERVER[ $h ] ); }
+		$_SERVER['REMOTE_ADDR'] = $ip;
+		$GLOBALS['aq_is_ssl']   = true;
+		$GLOBALS['aq_secrets']  = $VAULT;
+		$GLOBALS['aq_gh']       = [
+			'/user' => [ 200, [ 'login' => $login ] ],
+			'/repos/ArtaQuest/artasite/collaborators/' . strtolower( $login ) . '/permission' => [ 200, [ 'permission' => $permission, 'role_name' => $permission ] ],
+		];
+		$GLOBALS['aq_gh_calls'] = [];
+	};
+	$bearer = function ( $t ) { $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $t; };
+
+	// The registry knows the new names.
+	foreach ( [ 'NEON_GITHUB_LOGINS', 'NEON_GOOGLE_U0_EMAIL', 'NEON_GOOGLE_U4_PASSWORD' ] as $k ) {
+		$ok( array_key_exists( $k, SecretRegistry::KEYS ), "registry has $k" );
+	}
+	// No generic secret/{name} route: the only secret/* routes are titan and neon.
+	preg_match_all( "/'GET',\\s+'(secret\\/[^']*)'/", (string) file_get_contents( __DIR__ . '/../src/Rest.php' ), $m );
+	$ok( $m[1] === [ 'secret/titan', 'secret/neon' ], 'Rest::ROUTES has only secret/titan and secret/neon', json_encode( $m[1] ) );
+
+	// 1) No token → 401, no GitHub call
+	$reset( '10.1.0.1' );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 401 && ( $r->get_data()['error'] ?? '' ) === 'unauthorized', 'no token → 401', 'got ' . $r->get_status() );
+	$ok( ( $r->get_headers()['Cache-Control'] ?? '' ) === 'no-store', 'no token → no-store' );
+	$ok( count( $GLOBALS['aq_gh_calls'] ) === 0, 'no token → no GitHub call' );
+
+	// 1b) Only Authorization: Bearer counts (the ArtaMail header is not an alternative way in)
+	$reset( '10.1.0.2' );
+	$_SERVER['HTTP_X_AQ_ARTAMAIL'] = $TOKEN;
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 401, 'X-AQ-ArtaMail header is not accepted → 401', 'got ' . $r->get_status() );
+
+	// 2) Malformed token → 403 without calling GitHub
+	$reset( '10.1.0.3' );
+	$bearer( 'short' );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403 && count( $GLOBALS['aq_gh_calls'] ) === 0, 'malformed token → 403, no outbound call', 'got ' . $r->get_status() );
+
+	// 3) GitHub rejects the token → 403
+	$reset( '10.1.0.4' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_gh']['/user'] = [ 401, [ 'message' => 'Bad credentials' ] ];
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'GitHub 401 → 403', 'got ' . $r->get_status() );
+	$ok( ! isset( $r->get_data()['neons'] ), 'GitHub 401 → no secrets in body' );
+
+	// 3b) GitHub unreachable → 503
+	$reset( '10.1.0.5' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_gh']['/user'] = 'error';
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 503, 'GitHub unreachable → 503', 'got ' . $r->get_status() );
+
+	// 4) A valid GitHub user who is not on the allowlist → 403, repo permission never asked
+	$reset( '10.1.0.6', 'someone-else', 'admin' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'login not on allowlist → 403', 'got ' . $r->get_status() );
+	$ok( count( $GLOBALS['aq_gh_calls'] ) === 1, 'allowlist reject stops before the permission call', (string) count( $GLOBALS['aq_gh_calls'] ) );
+
+	// 4b) On the allowlist but only read access → 403
+	$reset( '10.1.0.7', 'artafather', 'read' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403 && ! isset( $r->get_data()['neons'] ), 'read-only collaborator → 403' );
+
+	// 4c) Allowlisted but not a collaborator at all (permission call 404) → 403
+	$reset( '10.1.0.8' );
+	$bearer( $TOKEN );
+	unset( $GLOBALS['aq_gh'][ $REPO ] );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'permission call fails → 403', 'got ' . $r->get_status() );
+
+	// 4d) NEON_GITHUB_LOGINS overrides the default
+	$reset( '10.1.0.9', 'helper-bot', 'write' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'helper-bot rejected by default allowlist' );
+	$reset( '10.1.0.10', 'Helper-Bot', 'write' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_secrets']['NEON_GITHUB_LOGINS'] = 'artafather, helper-bot';
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200, 'NEON_GITHUB_LOGINS adds helper-bot (case-insensitive, write is enough) → 200', 'got ' . $r->get_status() );
+	$reset( '10.1.0.11', 'artafather', 'admin' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_secrets']['NEON_GITHUB_LOGINS'] = 'helper-bot';
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'override replaces the default (artafather not listed → 403)', 'got ' . $r->get_status() );
+
+	// 5) Neon secrets unset → 404 after a valid auth
+	$reset( '10.1.0.12' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_secrets'] = [];
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 404 && ( $r->get_data()['error'] ?? '' ) === 'not_found', 'secrets unset → 404', 'got ' . $r->get_status() );
+	$ok( ( $r->get_headers()['Cache-Control'] ?? '' ) === 'no-store', '404 → no-store' );
+
+	// 5b) An email we do not know, or a pair with an empty password, is skipped
+	$reset( '10.1.0.13' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_secrets'] = [ 'NEON_GOOGLE_U0_EMAIL' => 'stranger@example.com', 'NEON_GOOGLE_U0_PASSWORD' => 'x', 'NEON_GOOGLE_U1_EMAIL' => 'arash@artaquest.org', 'NEON_GOOGLE_U1_PASSWORD' => '' ];
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 404, 'unknown email / empty password → nothing served → 404', 'got ' . $r->get_status() );
+
+	// 6) Success: shape, email-based mapping, no-store, GitHub called with the token only in a header
+	$reset( '10.1.0.14' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$d = $r->get_data();
+	$ok( $r->get_status() === 200, 'good caller → 200', 'got ' . $r->get_status() );
+	$ok( array_keys( $d['neons'] ?? [] ) === [ 'A', 'B', 'C', 'D', 'E' ], 'five letters A–E in order', json_encode( array_keys( $d['neons'] ?? [] ) ) );
+	$good = true;
+	foreach ( Vault::NEON_EMAILS as $L => $email ) {
+		$good = $good && ( $d['neons'][ $L ]['email'] ?? '' ) === $email && ( $d['neons'][ $L ]['password'] ?? '' ) === $PW[ $L ] && count( $d['neons'][ $L ] ) === 2;
+	}
+	$ok( $good, 'each letter carries its own email + password, mapped by email not by slot' );
+	$ok( count( $d ) === 1, 'body has only the neons key' );
+	$ok( ( $r->get_headers()['Cache-Control'] ?? '' ) === 'no-store', 'success → Cache-Control: no-store' );
+	$calls = $GLOBALS['aq_gh_calls'];
+	$ok( count( $calls ) === 2 && $calls[0][0] === 'https://api.github.com/user' && $calls[1][0] === 'https://api.github.com/repos/ArtaQuest/artasite/collaborators/artafather/permission', 'two GitHub calls: /user then the repo permission' );
+	$urls = implode( ' ', array_column( $calls, 0 ) );
+	$ok( strpos( $urls, $TOKEN ) === false, 'token never appears in a GitHub URL' );
+	$ok( ( $calls[0][1]['Authorization'] ?? '' ) === 'Bearer ' . $TOKEN && $calls[0][2] > 0 && $calls[0][2] <= 10, 'token goes in the Authorization header, with a short timeout' );
+
+	// 6b) Partial vault → only what is stored
+	$reset( '10.1.0.15' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_secrets'] = array_intersect_key( $VAULT, array_flip( [ 'NEON_GOOGLE_U3_EMAIL', 'NEON_GOOGLE_U3_PASSWORD' ] ) );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200 && array_keys( $r->get_data()['neons'] ) === [ 'C' ], 'partial vault → just the letters stored' );
+
+	// 7) HTTPS enforcement
+	$reset( '10.1.0.16' );
+	$GLOBALS['aq_is_ssl'] = false;
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403 && ( $r->get_data()['error'] ?? '' ) === 'https_required' && count( $GLOBALS['aq_gh_calls'] ) === 0, 'plain HTTP → 403 https_required, no outbound call' );
+	$reset( '10.1.0.17' );
+	$GLOBALS['aq_is_ssl'] = false;
+	$_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200, 'X-Forwarded-Proto https → 200', 'got ' . $r->get_status() );
+
+	// 8) Per-IP rate limit: 5 per hour, the 6th is 429
+	$GLOBALS['aq_transients'] = [];
+	$reset( '10.1.0.20' );
+	$bearer( $TOKEN );
+	$codes = [];
+	for ( $i = 0; $i < 6; $i++ ) { $codes[] = Vault::rest_neon( null )->get_status(); }
+	$ok( array_slice( $codes, 0, 5 ) === [ 200, 200, 200, 200, 200 ] && $codes[5] === 429, 'per-IP limit: 5 ok then 429', implode( ',', $codes ) );
+
+	// 8b) Overall limit: 20 per hour across IPs, the 21st is 429 even from a fresh IP
+	$GLOBALS['aq_transients'] = [];
+	$codes = [];
+	for ( $i = 0; $i < 21; $i++ ) {
+		$reset( '10.2.0.' . $i );
+		$bearer( $TOKEN );
+		$codes[] = Vault::rest_neon( null )->get_status();
+	}
+	$ok( count( array_filter( array_slice( $codes, 0, 20 ), fn( $c ) => $c === 200 ) ) === 20 && $codes[20] === 429, 'overall limit: 20 ok then 429', implode( ',', $codes ) );
+
+	// 9) Audit: every attempt is logged with result + ip + github login; nothing secret ever is
+	$log = implode( "\n", $GLOBALS['aq_wd_log'] );
+	$ok( strpos( $log, $TOKEN ) === false, 'token never written to the audit log' );
+	$leak = false;
+	foreach ( $PW as $p ) { if ( strpos( $log, $p ) !== false ) { $leak = true; } }
+	$ok( ! $leak, 'no password ever written to the audit log' );
+	$ok( strpos( $log, 'secret/neon ok n=5 ip=10.2.0.0 github=artafather' ) !== false, 'success is audited with ip + github login' );
+	$ok( strpos( $log, 'fail:no-token' ) !== false && strpos( $log, 'fail:rate' ) !== false, 'failures are audited too' );
+
+	echo $fail ? "\n$fail assertion(s) FAILED\n" : "\nAll assertions passed\n";
+	exit( $fail ? 1 : 0 );
+}

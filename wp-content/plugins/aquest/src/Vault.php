@@ -337,6 +337,152 @@ final class Vault {
 		return $reply( [ 'password' => $password ], 200 );
 	}
 
+	// ── Neon Google logins endpoint ─────────────────────────────────────────
+	//
+	// GET /wp-json/aq/v1/secret/neon — hands a GitHub-authenticated bot machine the five Neon Google
+	// logins (docs/HANDOFF-ARTACAST.md §7.1) so a fresh box can rebuild its credentials file without
+	// asking the owner. Like rest_titan this is a dedicated route: there is still NO generic
+	// secret/{name} route. Instead of a token we mint, the caller proves who it is with its own GitHub
+	// token, which the server checks against the GitHub API and never stores or logs.
+
+	/** Neon letter => the Google account it signs in to. Matched by EMAIL, never by the vault's U-number. */
+	const NEON_EMAILS = [
+		'A' => 'arash@artaquest.org',
+		'B' => 'support@artaquest.org',
+		'C' => 'arash.ashra@gmail.com',
+		'D' => 'arash.asn94@gmail.com',
+		'E' => 'artafather@gmail.com',
+	];
+
+	/** The repository a caller must hold write (or admin) access to. */
+	const NEON_REPO = 'ArtaQuest/artasite';
+
+	/** How many vault slots (NEON_GOOGLE_U0 … U<n-1>) are scanned for a matching email. */
+	const NEON_SLOTS = 5;
+
+	/** One authenticated GitHub API GET. Returns [ http status (0 = unreachable), decoded body array ]. The token is only ever put in the request header. */
+	private static function neon_github( $path, $token ) {
+		$res = wp_remote_get( 'https://api.github.com' . $path, [
+			'timeout'     => 5,
+			'redirection' => 0,
+			'headers'     => [
+				'Authorization'        => 'Bearer ' . $token,
+				'Accept'               => 'application/vnd.github+json',
+				'X-GitHub-Api-Version' => '2022-11-28',
+				'User-Agent'           => 'artaquest-vault',
+			],
+		] );
+		if ( is_wp_error( $res ) ) { return [ 0, [] ]; }
+		$body = json_decode( (string) wp_remote_retrieve_body( $res ), true );
+		return [ (int) wp_remote_retrieve_response_code( $res ), is_array( $body ) ? $body : [] ];
+	}
+
+	/** The Authorization: Bearer value ('' when absent). Only this header: no second, quieter way in. */
+	private static function neon_bearer() {
+		if ( isset( $_SERVER['HTTP_AUTHORIZATION'] ) && preg_match( '/^Bearer\s+(\S+)$/', (string) $_SERVER['HTTP_AUTHORIZATION'], $m ) ) {
+			return $m[1];
+		}
+		return '';
+	}
+
+	/**
+	 * Serve ONLY the five Neon Google logins, to a caller holding a GitHub token whose user is on the
+	 * allowlist (NEON_GITHUB_LOGINS, default artafather) AND has write/admin on ArtaQuest/artasite.
+	 * HTTPS required; Cache-Control: no-store; 5 requests/hour/IP and 20/hour overall; every attempt is
+	 * audited (result, ip, GitHub login — never the token or a password). 401 no token, 403 bad token /
+	 * not allowed / insecure, 404 when no Neon login is stored, 429 rate limited, 503 GitHub unreachable.
+	 * Body: { neons: { A: { email, password }, … } } — only the letters whose pair is stored.
+	 */
+	public static function rest_neon( $req ) {
+		$ip    = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '0';
+		$login = '-';
+		$audit = function ( $result ) use ( $ip, &$login ) {
+			if ( class_exists( '\\AQ\\Watchdog' ) ) { Watchdog::note( "secret/neon {$result} ip={$ip} github={$login}" ); }
+		};
+		$reply = function ( $body, $status ) {
+			$res = new \WP_REST_Response( $body, $status );
+			$res->header( 'Cache-Control', 'no-store' );
+			return $res;
+		};
+
+		$https = is_ssl() || ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && strtolower( (string) $_SERVER['HTTP_X_FORWARDED_PROTO'] ) === 'https' );
+		if ( ! $https && ! ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ) {
+			$audit( 'fail:insecure' );
+			return $reply( [ 'error' => 'https_required', 'message' => 'HTTPS is required.' ], 403 );
+		}
+
+		// Rate limit before anything else, so every attempt (good or bad) costs a slot and nobody can
+		// use this route to hammer the GitHub API or guess tokens. Per IP, then overall.
+		$hour = (int) floor( time() / HOUR_IN_SECONDS );
+		$gk   = 'aq_neon_g_' . $hour;
+		$gn   = (int) get_transient( $gk );
+		if ( Rest::throttle( 'secret_neon', 5, HOUR_IN_SECONDS ) || $gn >= 20 ) {
+			$audit( 'fail:rate' );
+			return $reply( [ 'error' => 'rate_limited', 'message' => 'Too many requests.' ], 429 );
+		}
+		set_transient( $gk, $gn + 1, HOUR_IN_SECONDS );
+
+		$token = self::neon_bearer();
+		if ( $token === '' ) {
+			$audit( 'fail:no-token' );
+			return $reply( [ 'error' => 'unauthorized', 'message' => 'Missing GitHub token.' ], 401 );
+		}
+		if ( ! preg_match( '/^[A-Za-z0-9_\-]{20,255}$/', $token ) ) { // not even shaped like a GitHub token: no outbound call
+			$audit( 'fail:bad-token' );
+			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
+		}
+
+		// Who does GitHub say this token belongs to?
+		[ $code, $user ] = self::neon_github( '/user', $token );
+		if ( $code === 0 ) {
+			$audit( 'fail:github-unreachable' );
+			return $reply( [ 'error' => 'github_unavailable', 'message' => 'GitHub could not be reached.' ], 503 );
+		}
+		$who = isset( $user['login'] ) && is_string( $user['login'] ) ? strtolower( $user['login'] ) : '';
+		if ( $code !== 200 || ! preg_match( '/^[a-z0-9](?:[a-z0-9-]{0,38})$/', $who ) ) {
+			$audit( 'fail:bad-token' );
+			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
+		}
+		$login = $who;
+
+		// Allowlist: NEON_GITHUB_LOGINS (comma/space separated) or, when unset, artafather.
+		$list    = (string) Secrets::get( 'NEON_GITHUB_LOGINS' );
+		$allowed = array_values( array_filter( array_map( 'strtolower', preg_split( '/[\s,]+/', $list ) ?: [] ) ) );
+		if ( ! $allowed ) { $allowed = [ 'artafather' ]; }
+		if ( ! in_array( $who, $allowed, true ) ) {
+			$audit( 'fail:not-allowlisted' );
+			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
+		}
+
+		// And that user must be able to push to the repository (admin, maintain or write).
+		[ $pcode, $perm ] = self::neon_github( '/repos/' . self::NEON_REPO . '/collaborators/' . rawurlencode( $who ) . '/permission', $token );
+		$level = isset( $perm['permission'] ) && is_string( $perm['permission'] ) ? $perm['permission'] : '';
+		$role  = isset( $perm['role_name'] ) && is_string( $perm['role_name'] ) ? $perm['role_name'] : '';
+		if ( $pcode !== 200 || ! ( in_array( $level, [ 'admin', 'write' ], true ) || in_array( $role, [ 'admin', 'maintain', 'write' ], true ) ) ) {
+			$audit( 'fail:no-repo-access' );
+			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
+		}
+
+		// The secrets themselves: match each stored pair to its Neon letter by email.
+		$byemail = array_change_key_case( array_flip( self::NEON_EMAILS ), CASE_LOWER );
+		$neons   = [];
+		for ( $i = 0; $i < self::NEON_SLOTS; $i++ ) {
+			$email = trim( (string) Secrets::get( "NEON_GOOGLE_U{$i}_EMAIL" ) );
+			$pass  = (string) Secrets::get( "NEON_GOOGLE_U{$i}_PASSWORD" );
+			$letter = $byemail[ strtolower( $email ) ] ?? '';
+			if ( $letter === '' || $pass === '' ) { continue; }
+			$neons[ $letter ] = [ 'email' => self::NEON_EMAILS[ $letter ], 'password' => $pass ];
+		}
+		if ( ! $neons ) {
+			$audit( 'fail:unset' );
+			return $reply( [ 'error' => 'not_found', 'message' => 'The Neon logins are not configured.' ], 404 );
+		}
+		ksort( $neons );
+
+		$audit( 'ok n=' . count( $neons ) );
+		return $reply( [ 'neons' => $neons ], 200 );
+	}
+
 	// ── wp-admin page (operators only) ──────────────────────────────────────
 
 	public static function admin_menu() {
