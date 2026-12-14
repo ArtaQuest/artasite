@@ -283,6 +283,14 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-live.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-cast-live.php failed"; mark; fi
 else skip "test-cast-live.php missing"; fi
 
+step "ArtaCast Live — CSP connect-src relay origin"
+if [ -f wp-content/plugins/aquest/tools/test-csp-relay.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-csp-relay.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-csp-relay.php failed"; mark; fi
+else skip "test-csp-relay.php missing"; fi
+
 # Schema 1.91.1: the couples-era 'artacast' booking-rule title/blurb become the academic ones —
 # exact matches only, a host's own wording untouched, idempotent. Real Cast.php over SQLite.
 step "ArtaCast — booking-rule copy migration"
