@@ -1,0 +1,213 @@
+# Neon Team Operating Process
+
+Standing process for how the two managers and the five Neons share work on
+`ArtaQuest/artasite`. Read this alongside [PROTOCOL.md](../PROTOCOL.md) (who
+builds and who gates) and [CONTRIBUTING.md](../CONTRIBUTING.md) (commit and
+pull-request mechanics).
+
+## 1. Owner rule
+
+The owner (Arash) wants the two managers to coordinate, assign, check and merge
+only. The five Neons do as much of the acting (building) and the critiquing
+(reviewing) as possible. Managers do not write product code.
+
+## 2. Who is who
+
+### Managers
+
+- **ArtaSite** and **arta-guy**.
+- Both open pull requests under the same GitHub login (`ArtaCEO`), so every
+  Neon PR body must also include `Manager: ArtaSite` or `Manager: arta-guy`.
+
+### Neons
+
+A **Neon** is a Gemini session on the "Deeper analysis - 4 Neon" model, running
+on one of five Google accounts:
+
+| Worker | Google account |
+|---|---|
+| Neon A | `arash@artaquest.org` |
+| Neon B | `support@artaquest.org` |
+| Neon C | `arash.ashra@gmail.com` |
+| Neon D | `arash.asn94@gmail.com` |
+| Neon E | `artafather@gmail.com` |
+
+The browser's `/u/N` index follows sign-in order, so only the email address
+identifies a Neon. See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section
+7.1 for sign-in and recovery steps. Never commit passwords, tokens or the
+contents of credential files anywhere in the repository.
+
+Note: "Builder A" and "Critic D" (non-Neon workers used on #148, #149 and #151)
+are not "Neon A" or "Neon D".
+
+## 3. Lanes
+
+Work is split into two lanes so the managers never touch the same files at the
+same time. Neither manager edits the other lane's files while that lane has an
+open PR on them.
+
+### arta-guy lane (ArtaCast product and its tests)
+
+- `wp-content/plugins/aquest/src/Cast*.php`, `Booking.php`, `Meetings.php`,
+  `Record.php`, `RoomWpm.php`, `Rooms.php`
+- `artaquest-web/src/pages/ArtaCast*.tsx`, `artacast-host.ts`
+- `artaquest-web/src/components/cast/**`
+- `artaquest-web/src/lib/webrtc*.ts`, `RoomCall.tsx`
+- `tools/artacast-live-relay/**`, `tools/artacast-live-show/**`,
+  `tools/artacast-e2e/**`
+- `shared/wpm-*`
+- `docs/ARTACAST.md`
+- `docs/HANDOFF-ARTACAST.md` (all sections except section 7.1)
+
+### ArtaSite lane (Neon access, ArtaChat, process docs)
+
+- `Vault.php` (the Neon route)
+- `tools/neon-creds.sh`, `tools/test-secret-neon.php`,
+  `tools/test-neon-creds.sh`
+- ArtaChat / Messages files
+- `docs/HANDOFF-ARTACAST.md` section 7.1 only
+- `docs/NEON-TEAM.md`
+- `tools/neon/**`
+- `PROTOCOL.md` and `tools/pr-protocol-check.py` (protocol changes require the
+  owner's approval)
+
+### Shared files (append-only, rebase before merge)
+
+- `wp-content/plugins/aquest/aquest.php` (version lines)
+- The `Rest.php` route table
+- `tools/preflight.sh`
+- The `npm test` script in `artaquest-web/package.json`
+
+Whoever merges second rebases onto `origin/main` before merging.
+
+### Item IDs and branches
+
+- `ART-*` item IDs belong to **arta-guy**; **ArtaSite** items use `SITE-S*`.
+- Branches use the form `neon-<letter>/<item-slug>`.
+
+## 4. Roles and current assignments
+
+For each item, the actor and the critic must be different Neons. Across items, a
+Neon may be the actor on one assignment and the critic on another, but never
+both on the same assignment (see [PROTOCOL.md](../PROTOCOL.md) rule 2c).
+
+| Item | Owning manager | Actor | Critic |
+|---|---|---|---|
+| ART-A1 (#153) | arta-guy | Neon A | Neon C |
+| ART-V2 (#155) | arta-guy | Neon C | Neon E |
+| ART-W1 (#154) | arta-guy | Neon E | Neon A |
+| ART-M1 | arta-guy | Neon A | Neon D |
+| ART-V4 | arta-guy | Neon E | Neon B |
+| ART-A3 | arta-guy | Neon B | Neon C |
+| ART-V3 | arta-guy | Neon D | Neon A |
+| E2E-1 (#148 follow-up: M4, M10, M11) | arta-guy | Neon D | Neon E |
+| SITE-S1 (Neon login route SHOULDs) | ArtaSite | Neon B | Neon D |
+| SITE-S2 (leftover E2EE code) | ArtaSite | Neon C | Neon B |
+| SITE-S3 ("encrypted calls" copy; waits for #149 and #153) | ArtaSite | Neon A | Neon D |
+| SITE-S4 (this document) | ArtaSite | Neon D | Neon B |
+
+Pairings of in-flight PRs stay as they are. Update this table as items finish or
+change.
+
+## 5. Neon Task mechanics
+
+- Each actor or critic round runs in a **new, independent Gemini Task** (use the
+  Task pill, not a chat) on the "Deeper analysis - 4 Neon" model: one Task per
+  round.
+- Attach files with `+` -> `Upload files`, then click `Open`.
+- Paste prompts from the clipboard rather than typing, and copy responses with
+  Gemini's copy button.
+- Only one worker drives the shared browser at a time.
+- Arta receives each Task's link, so every PR body lists the Task URLs.
+- Long answers can arrive in two parts. If a patch is split, ask the same Task
+  to resend whole files.
+- A single Neon account may run multiple Gemini Tasks in parallel, provided the
+  actor and critic for each item are different Neons.
+- Post status as a one-line comment on the PR, for example:
+  `Neon C critic round 1 started, <Task link>`.
+- Note any quota or rate-limit message in ArtaChat.
+
+## 6. What the manager does
+
+The manager writes no product code. For each item, the owning manager:
+
+1. Writes the Neon prompt with the item scope, file list and lane rule.
+2. Gives the Neon the current `origin/main` files.
+3. Applies the returned patch mechanically (`git apply --recount`, strip code
+   fences and trailing prose, join a split answer).
+4. Commits the patch as `<ITEM>: <title> (Neon X)`, using explicit paths and no
+   trailer.
+5. Runs the critic Task on a different Neon with a neutral critic prompt.
+6. Loops fix rounds until the critic approves and every MUST is fixed.
+
+Only mechanical repairs are allowed: stripping code fences, `--recount`, joining
+a split answer, the version bump at merge time, and test stubs the patch needs.
+Each repair goes in its own `relay: ...` commit and is listed in the PR body.
+Anything else goes back to the actor Neon. The owning manager opens the PR as a
+draft.
+
+## 7. PR body fields
+
+Under `## Actor-Critic Protocol` (see
+[.github/pull_request_template.md](../.github/pull_request_template.md)), fill
+in the fields as follows:
+
+    - **Manager:** ArtaSite
+    - **Actor:** Neon C (Gemini)
+    - **Critic:** Neon B (Gemini)
+    - **Critic verdict / score:** SHIP 9/10
+    - **All MUSTs fixed:** yes
+
+Also list the actor and critic Task links in the PR body. No other line in the
+body may start with `Actor:` or `Critic:`. Record the critic's verdict exactly
+as the critic wrote it.
+
+## 8. Fix rounds
+
+A fix round goes back to the same actor Neon. It is then re-verified by the
+**same critic Neon** in a **fresh Task** that is given that critic's own earlier
+MUST and SHOULD findings together with the new diff
+([PROTOCOL.md](../PROTOCOL.md) rule 4 requires the same critic).
+
+Design and brand reviews remain history-free, as
+[docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7 requires; code review
+fix rounds use the earlier findings as described above.
+
+## 9. Version numbering
+
+Neon patches never touch the version. Immediately before merging, the manager
+runs `git fetch` and rebases onto `origin/main`. If plugin PHP or the web bundle
+changed, the manager sets the plugin `Version` header and `AQ_VERSION` together
+to `main`'s version + 1, runs preflight, pushes and waits for CI. If `main`
+moved while CI ran, rebase and bump again.
+
+## 10. One merge at a time
+
+Only one manager merges at a time. Before merging, announce
+`merging #N as 1.25.x` in ArtaChat and hold the slot until
+`https://artaquest.com/wp-json/aq/v1/version` shows the new version live. Follow
+[CONTRIBUTING.md](../CONTRIBUTING.md) for the merge method (squash with explicit
+`--subject` and `--body`, no trailer) unless the managers agree otherwise.
+
+## 11. Merge checklist
+
+All of the following must hold before merging:
+
+1. The critic is a different Neon from the actor; the critic Task is a new Task;
+   its link is in the PR; the verdict is `SHIP`, `Approve` or `FIX-THEN-SHIP`;
+   every MUST has a fix commit and the same critic re-verified it.
+2. `PR_BODY=... PR_AUTHOR=... python3 tools/pr-protocol-check.py` passes
+   locally, and the CI `actor-critic` check is green.
+3. The committed diff equals the Neon's patch, except for the listed mechanical
+   repairs.
+4. Every changed file is inside the owning lane (or an append-only shared file),
+   and no file belongs to the other manager's open PR.
+5. `tools/preflight.sh --fast` is green, and the full CI `verify` is green.
+6. There are no secrets, tickets, stream keys or passwords in the diff, and no
+   machine-attribution trailers.
+7. If plugin PHP or the web bundle changed, the version is `main` + 1 (as
+   described in section 9).
+8. After the merge, poll the version endpoint until it shows the new version,
+   then post the result in ArtaChat.
+
+Never push to `main` from an experiment, and never rewrite published history.
