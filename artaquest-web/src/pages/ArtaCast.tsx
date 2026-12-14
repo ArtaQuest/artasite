@@ -178,6 +178,10 @@ function SideForm({ who, side, photoBusy, onChange, onFile, sideKey }: {
 
 /* ───────────────────────── the calendar ───────────────────────── */
 
+/** ArtaCast episodes are booked at least 60 min ahead (Booking::SHOW_MIN_LEAD_S): the relay VM
+ *  starts 35 min before, and a cold VM can need ~2× longer. */
+const ARTACAST_MIN_LEAD_S = 3600;
+
 function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   hostSlug: string; hostName: string; rule: BookRule; onBook: (start: number) => Promise<void>; guests?: "both" | "you";
 }) {
@@ -185,6 +189,9 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   const [failed, setFailed] = useState(false);
   const [answered, setAnswered] = useState(0);
   const [now, setNow] = useState(() => Math.round(Date.now() / 1000));
+  // Server clock minus browser clock, from the `now` every book/slots answer carries, so the live
+  // 60-minute filter below follows the clock the server will judge the booking by.
+  const [skew, setSkew] = useState(0);
   const [month, setMonth] = useState(() => monthOf(dayKey(Math.round(Date.now() / 1000), VIEWER_TZ)));
   const [day, setDay] = useState("");
   const [picked, setPicked] = useState(0);
@@ -211,6 +218,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
       bookSlots({ user: hostSlug, type: rule.slug, from: cursor, to }).then((r) => {
         if (mine !== seq.current) return 0;
         all.push(...r.starts);
+        if (r.now > 0) setSkew(r.now - Math.round(Date.now() / 1000));
         return r.next && r.next > cursor && page + 1 < 12 ? walk(r.next, page + 1) : r.to;
       });
     walk(from, 0)
@@ -220,16 +228,21 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
 
   useEffect(() => { load(); }, [load]);
 
+  // THE 60-MINUTE FLOOR, kept live. The server (Booking::bounds) already leaves out ArtaCast starts
+  // less than an hour ahead, but a page left open ages: a start that was fine when it loaded can
+  // slide inside the floor. Drop those here as the minute clock ticks, so none is ever offered.
+  const leadFloor = now + skew + ARTACAST_MIN_LEAD_S;
   const groups = useMemo(() => {
     const out: { key: string; starts: number[] }[] = [];
     for (const ts of starts || []) {
+      if (ts < leadFloor) continue;
       const key = dayKey(ts, tz);
       const last = out[out.length - 1];
       if (last && last.key === key) { last.starts.push(ts); continue; }
       out.push({ key, starts: [ts] });
     }
     return out;
-  }, [starts, tz]);
+  }, [starts, tz, leadFloor]);
   const dayMap = useMemo(() => new Map(groups.map((g) => [g.key, g.starts])), [groups]);
   const monthsWithSlots = useMemo(() => new Set(groups.map((g) => monthOf(g.key))), [groups]);
 
@@ -247,13 +260,21 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   const nextBlocked = `${nextMonth}-01` > horizonKey;
   const empty = starts !== null && !failed && groups.length === 0;
 
+  // A time picked earlier can slide inside the floor while the page sits open; it is no longer on offer.
+  const pickedLive = picked > 0 && picked >= leadFloor ? picked : 0;
+  useEffect(() => { if (picked > 0 && picked < leadFloor) setPicked(0); }, [picked, leadFloor]);
+
   async function book() {
-    if (!picked) return;
+    if (!pickedLive) return;
     setBusy(true); setErr("");
     try {
-      await onBook(picked);
+      await onBook(pickedLive);
     } catch (e) {
-      setErr(errText(e, "That time couldn’t be booked — it may have just gone. Here is what is still free."));
+      // too_soon carries the server's own reason — for ArtaCast, the 60-minute floor — so show it
+      // rather than the generic "may have just gone", which would send the guest looking for a clash.
+      setErr(e instanceof ApiError && e.code === "too_soon" && e.message
+        ? e.message
+        : errText(e, "That time couldn’t be booked — it may have just gone. Here is what is still free."));
       setPicked(0);
       load(true);
     } finally { setBusy(false); }
@@ -335,7 +356,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
         </div>
       )}
 
-      {picked > 0 && (
+      {pickedLive > 0 && (
         <section aria-label="The time you pick" className="mt-4 rounded-card border border-yang/40 bg-yang/[0.06] p-4">
           <p className="text-[15px] font-semibold text-ink" data-ay-skip="1">{longInstant(picked, tz)}</p>
           {hostTz && hostTz !== tz && (

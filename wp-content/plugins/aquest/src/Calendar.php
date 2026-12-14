@@ -375,8 +375,7 @@ final class Calendar {
 	 * that tracks the row's own last change keeps an unchanged event byte-identical on every poll.
 	 */
 	private static function vevent( $i ) {
-		// ArtaMeet builds a richer meeting VEVENT (the host's zone spelled out, the seat count, the
-		// end-to-end-encryption promise) but keeps it private. Defer to it the moment it is public —
+		// ArtaMeet builds a richer meeting VEVENT (the host's zone spelled out, the seat count) but keeps it private. Defer to it the moment it is public —
 		// two implementations of one event is how one of them goes stale.
 		if ( 'meeting' === $i['kind'] && is_callable( [ Meetings::class, 'vevent' ] ) ) {
 			$row = Data::one( 'SELECT * FROM ' . Data::t( 'aq_meets' ) . ' WHERE id = %d', [ (int) $i['id'] ] );

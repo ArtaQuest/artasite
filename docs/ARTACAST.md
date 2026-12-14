@@ -18,10 +18,20 @@ asks the questions.
    (`Cast::schedule` → `Booking::take`). That creates an ordinary ArtaMeet (`aq_meets`, two seats),
    gives the episode its audience-room key (the `artacast` rule is not listed on the host's public
    /book page, and `book/take` refuses it unless the show itself books — no one skips the application), and **creates the YouTube live event**
+   **At least 60 minutes ahead** (`Booking::SHOW_MIN_LEAD_S`, in `Booking::bounds` for the `artacast`
+   rule only): the relay VM starts 35 min before the episode and a cold VM's first encode can take
+   ~2× longer, so the floor leaves ≥ 25 min of slack. It applies even if the host lowers the rule's
+   `notice_h` (default 24 h; a longer notice still wins). `book/slots` and the show-page picker do
+   not offer starts inside it (the picker also drops a start that slides inside while the page is
+   open), and a refusal says so. Ordinary ArtaMeet rules keep the 5-minute floor.
+   Moving a booked episode keeps the same floor: the host's edit (`Meetings::update`), a guest's
+   proposal (`Meetings::retime`) and accepting one (`Meetings::retime_respond`) all refuse a new
+   start inside it, for any meeting linked to a live ArtaCast request (couples-era rows included); after a move, an episode inside T-35 + 5 wakes the relay at once, as a
+   short-notice booking does.
    (`CastLive::on_scheduled`: `liveBroadcasts.insert` + `liveStreams.insert` + `liveBroadcasts.bind`).
    If YouTube fails, the booking still stands; the reason is stored (`yt_state`, `yt_note`), shown
    to the guest and host, and the five-minute tick retries (up to 5 times, then Go live retries).
-4. **The interview** — the E2EE meeting room. The host's browser composes the picture (guest + host
+4. **The interview** — the ArtaMeet room (ArtaChat and rooms are not encrypted — see "ArtaChat is plain text" in ARCHITECTURE.md). The host's browser composes the picture (guest + host
    side by side, names, department · honour, topic; `lib/episode-frame.ts` academic mode) and can
    record it locally as before (EpisodeRecorder → Kaggle finishing).
 5. **Go live** — one button under the recorder (`components/cast/LivePanel.tsx`), with a per-episode

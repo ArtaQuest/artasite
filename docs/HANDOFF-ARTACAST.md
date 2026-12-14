@@ -34,7 +34,7 @@ guest applies ──▶ host confirms ──▶ guest books a slot ──▶ You
                                        └▶ Booking::take = an ordinary ArtaMeet (aq_meets, 2 seats)
 
 T-35 min  CastRelay starts the Azure VM ─▶ checks ─▶ "Relay ready ✓" badge in the room
-interview in the E2EE ArtaMeet room ─▶ host's browser draws ONE 1920×1080 canvas (cameras + overlays)
+interview in the ArtaMeet room ─▶ host's browser draws ONE 1920×1080 canvas (cameras + overlays)
 Go live ─▶ CastLive::start seals a ticket ─▶ browser ─WebM/wss─▶ relay VM ─ffmpeg─RTMPS─▶ YouTube
 audience room /artacast/live/<key>/  (chat, questions, upvotes)  ◀─ host: Ask now / Answered / Hide
 End live ─▶ broadcast completed ─▶ T-end+30 min CastRelay deallocates the VM
@@ -109,7 +109,7 @@ secrets live only in the encrypted vault or in env.
 | Where | What (names) |
 |---|---|
 | **AQ Security vault** (wp-admin → AQ Security; see `docs/SECRETS.md`) | `YOUTUBE_LIVE_CLIENT_ID`, `YOUTUBE_LIVE_CLIENT_SECRET`, `YOUTUBE_LIVE_REFRESH_TOKEN` (written by **Connect YouTube**, never typed), `CAST_LIVE_RELAY_URL`, `CAST_LIVE_RELAY_SECRET` (32+ chars, same value on the relay), `CAST_RELAY_AZ_TENANT`, `CAST_RELAY_AZ_CLIENT_ID`, `CAST_RELAY_AZ_CLIENT_SECRET`, `CAST_RELAY_AZ_SUBSCRIPTION`, optional `CAST_RELAY_AZ_RG` / `CAST_RELAY_AZ_VM` |
-| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast) |
+| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `neon-google.env` (rebuilt by `tools/neon-creds.sh`, §7.1), `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast) |
 | **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
 
 The Google OAuth consent screen must stay **published** (in *Testing* the refresh token expires after
@@ -205,8 +205,8 @@ YouTube**, choose the @artafather brand account.
 
 Arta's standing instruction (2026-12-13): a fresh manager signs in to **all five** Neon Google
 accounts by itself, just by reading this section, without asking Arash for the passwords again
-while the browser sessions or the box file below still exist. Asking Arash is only a last resort
-(see "Recovery order" below).
+while the browser sessions or the box file below still exist, and, if they are gone, by running
+`tools/neon-creds.sh` once GitHub is logged in. Asking Arash is only a last resort (see "Recovery order" below).
 Emails are listed here; passwords are not, and never go in the repo.
 
 **What a Neon is.** A Neon is a Gemini session on the **"Deeper analysis – 4 Neon"** model. Each runs on its own Google account, and the Neons act as
@@ -232,20 +232,39 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
   (plus a `NEON_C_NOTE` about the 2-Step approval). Read it with the shell. **Never print, echo,
   log, commit or paste its values in chat** — not even to check them. Pass a value only to the
   browser sign-in step.
-- **Master copy:** artaquest.com wp-admin → **AQ Security → OTHER** → `NEON_GOOGLE_U0` …
-  `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). `U0`/`U1` are the two artaquest.org accounts
-  and `U2`–`U4` the gmail ones. That page is **write-only, with no reveal**, so it cannot be read
-  back from the browser; do not try to extract it another way.
-  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` (for example, the
-  vault's `U0`/`U1` are the artaquest.org accounts, while on 2026-12-13 browser `/u/0` and `/u/1`
-  were Neon D and E).
+- **Master copy:** artaquest.com wp-admin → **AQ Security → Neon logins** → `NEON_GOOGLE_U0` …
+  `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). The numbering is only a slot: the server matches each pair to
+  Neon A–E **by email**, so the order does not matter. The wp-admin page is **write-only, with no
+  reveal**, so do not try to read it from the browser. Instead, **any machine logged in to GitHub as
+  `artafather` or `ArtaCEO` (or another login in `NEON_GITHUB_LOGINS`) with write access to `ArtaQuest/artasite`
+  can rebuild the box file with one command:**
+
+  ```bash
+  gh auth login            # once per fresh machine, as artafather or ArtaCEO
+  tools/neon-creds.sh      # writes /home/box/.secrets/neon-google.env (mode 600)
+  ```
+
+  How it works: the script sends the machine's GitHub token (`gh auth token`, passed to curl on stdin,
+  never in argv) to `GET https://artaquest.com/wp-json/aq/v1/secret/neon`. The server asks GitHub who the
+  token belongs to, checks the login against the allowlist (default `artafather` and `ArtaCEO`) and that the user can
+  push to `ArtaQuest/artasite`, then returns the five logins. It is HTTPS-only, `no-store`, limited to
+  5 requests/hour/IP and 20/hour overall, and every attempt is audited (result, IP, GitHub login; never the
+  token or a password). It is the second and last secret served over HTTP (the other is Titan, for
+  ArtaMail); there is deliberately no generic `secret/{name}` route. The script prints only the emails and
+  a status, never a password, and keeps a `/u/N` mapping block already in the file. If the vault
+  reply is missing some Neons, the script **merges**: a letter missing from the reply keeps the value
+  already in the file, so a partial reply never drops a working login. Code:
+  `Vault::rest_neon`, tests: `wp-content/plugins/aquest/tools/test-secret-neon.php`.
+  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` (for example, on 2026-12-13
+  browser `/u/0` and `/u/1` were Neon D and E).
 - **Recovery order** when a Neon is not signed in:
   1. **Existing live sessions** in the main browser: open each `https://gemini.google.com/u/N/app`
      and check the account switcher. If all five are signed in, nothing else is needed.
   2. **The box file** `/home/box/.secrets/neon-google.env`: sign in the missing accounts as below.
-  3. **Ask Arash once**, only as a **last resort**, when both the sessions and the box file are gone
-     (for example, the box was replaced). Then recreate `/home/box/.secrets/neon-google.env` with
-     the same variable names, and `chmod 600` it.
+  3. **Run `tools/neon-creds.sh`** (needs only `gh auth login` as artafather or ArtaCEO, no password from Arash). It
+     recreates the box file with the same variable names and `chmod 600`. If it answers 404, the vault
+     entries are missing; 403, the GitHub login is not allowed or lacks write access; 429, wait an hour.
+  4. **Ask Arash**, only if step 3 fails.
 
 **How to sign in** (this worked on 2026-12-13)
 
@@ -353,10 +372,20 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
    - in the meeting room as host, with the VM running: the pill for ready ✓, starting, not ready ✗ (with the
      reason), checking again, status unknown and off, colours included, updating within about 10 s;
    - on the admin page: click each of the four buttons (Stop asks for confirmation) and read the messages.
-4. **Decide on the optional 60-minute booking rule** (Arta's call). Today the `artacast` rule has
+4. **The 60-minute booking rule** (decided by Arash, 2026-12-13: at least 60 minutes of prep time). Today the `artacast` rule has
    `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
    relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute
    floor on `Cast::schedule` would guarantee ≥ 25 min of slack. Not implemented.
+   **Decided (Arash, 2026-12-13): there must be at least 60 minutes of prep time, and moves keep the
+   floor.** Builder C's PR #149 adds the 60-minute floor
+   (`Booking::SHOW_MIN_LEAD_S`, applied in `Booking::bounds` for the `artacast` rule only, plus a
+   named refusal in `Cast::schedule`). It holds whatever `notice_h` the host sets; `book/slots` and
+   the show-page picker stop offering starts inside it; ordinary ArtaMeet rules keep the 5-minute
+   floor. Tests: `wp-content/plugins/aquest/tools/test-cast-lead.php`. A separate commit in the same
+   PR (kept, per the decision) applies the same floor when a booked episode is moved — the host's
+   `Meetings::update`, a guest's `Meetings::retime`, and accepting a proposal
+   (`Meetings::retime_respond`) — for any meeting linked to a live ArtaCast request, couples-era
+   rows included; test `wp-content/plugins/aquest/tools/test-cast-move.php`.
 5. **YouTube Studio branding upload — pending on Arta.** The files are in
    `artaquest-web/public/artacast/brand/` (and on the live site, §5). In YouTube Studio:
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.

@@ -240,7 +240,7 @@ export function CallPanel({
           rather than competing with them for a phone's width. */}
       <div className="flex flex-col gap-1.5 px-3 py-2">
         <p className="text-[12px] leading-relaxed text-ink-3" aria-live="polite">
-          {state === "live" ? "Encrypted end-to-end · direct, no server in between" : status}
+          {state === "live" ? "Direct, no server in between" : status}
         </p>
         <LinkNote link={link} mode={effMode} />
         {showQuality && quality && (
@@ -290,8 +290,8 @@ export function CallPanel({
 /**
  * The incoming-call banner, shown wherever the member happens to be.
  *
- * The server's ring beacon carries WHO is calling but nothing else — the offer itself is a sealed
- * message in the conversation. So "Answer" opens the thread, where the handshake is; that
+ * The server's ring beacon carries WHO is calling but nothing else — the offer itself is a message
+ * in the conversation. So "Answer" opens the thread, where the handshake is; that
  * indirection is not a limitation to route around, it is the reason a public database can hold
  * the fact of a call without holding the means to join one.
  */

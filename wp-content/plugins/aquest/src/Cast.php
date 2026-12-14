@@ -1007,6 +1007,13 @@ final class Cast {
 		}
 
 		$start = Rest::pint( $req, 'start', 0 );
+		// THE 60-MINUTE FLOOR. The relay VM starts 35 min before the episode, and a cold VM can need
+		// ~2× longer, so an academic episode is never booked less than an hour ahead even when the host
+		// lowered the rule's notice_h. Booking::bounds enforces the same floor for the picker
+		// (book/slots) and for take(); this names it plainly before the booking lock is taken.
+		if ( $academic && $start > 0 && $start < Data::now() + Booking::SHOW_MIN_LEAD_S ) {
+			return Rest::err( 'too_soon', Booking::SHOW_TOO_SOON_MSG, 409 );
+		}
 		$sub   = new \WP_REST_Request();
 		$sub->set_param( 'user',  (string) $h->ID );
 		$sub->set_param( 'type',  self::RULE_SLUG );
@@ -1102,6 +1109,38 @@ final class Cast {
 	}
 
 	// ── The recording ──────────────────────────────────────────────────────
+
+	/**
+	 * MOVES. Meetings::update (the host), Meetings::retime (a guest's proposal) and
+	 * Meetings::retime_respond (the host accepts it) only know ArtaMeet's 5-minute rule, so without
+	 * this a booked episode could be moved to inside the 60-minute floor that Cast::schedule keeps.
+	 * Returns the refusal for a meeting linked to a live ArtaCast request — academic or couples-era,
+	 * since both book through the 'artacast' rule and Booking::bounds floors both — when $start is
+	 * inside Booking::SHOW_MIN_LEAD_S; null for any other meeting.
+	 */
+	public static function move_floor_error( $mid, $start ) {
+		$r = self::by_meet( (int) $mid );
+		if ( ! $r || ! class_exists( '\AQ\Booking' ) ) { return null; }
+		if ( (int) $start > 0 && (int) $start < Data::now() + Booking::SHOW_MIN_LEAD_S ) {
+			return Rest::err( 'too_soon', 'An ArtaCast interview must start at least 60 minutes from now — the live relay needs that time to start. Pick a later time.', 409 );
+		}
+		return null;
+	}
+
+	/**
+	 * After an academic episode is moved: wake the relay VM now if the new start is inside its
+	 * T-35 window (+5 min), exactly as Cast::schedule does for a short-notice booking. With the
+	 * 60-minute floor in force a move cannot land there; this stays for episodes booked before the
+	 * floor existed and in case the floor is ever lifted, so the VM never waits for the next tick.
+	 */
+	public static function moved( $mid ) {
+		$r = self::by_meet( (int) $mid );
+		if ( ! self::is_academic( $r ) || ! class_exists( '\AQ\CastRelay' ) ) { return; }
+		$m = Data::one( 'SELECT start_ts FROM ' . Data::t( 'aq_meets' ) . ' WHERE id = %d', [ (int) $mid ] );
+		if ( $m && (int) $m['start_ts'] - Data::now() <= CastRelay::LEAD_S + 300 ) {
+			try { CastRelay::tick( true ); } catch ( \Throwable $e ) {}
+		}
+	}
 
 	/** The live request behind a meeting, or null. */
 	private static function by_meet( $mid ) {

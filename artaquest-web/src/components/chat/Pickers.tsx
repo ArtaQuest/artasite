@@ -159,8 +159,8 @@ function StickerTab({ onPick }: { onPick: (id: string) => void }) {
  * from a member's browser — on a platform whose whole pitch is that it does not do that. So the two
  * honest routes are supported instead: a file from this device, or a link, which the BACKEND
  * fetches (SSRF-fenced, see Chat::fetch_url) so the source host learns nothing about the member and
- * the recipient's browser never touches it at all. Either way the bytes end up sealed in our own
- * blob store, indistinguishable from any other attachment.
+ * the recipient's browser never touches it at all. Either way the bytes end up in our own
+ * blob store, like any other attachment.
  */
 function GifTab({ onPick }: { onPick: (bytes: ArrayBuffer, mime: string) => void }) {
   const [url, setUrl] = useState("");

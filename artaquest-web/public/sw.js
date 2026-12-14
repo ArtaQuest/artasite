@@ -410,7 +410,10 @@
 // v73: ArtaCast end-to-end pipeline completion — paired 12 Mbit/s master recording on Go live / End live,
 // automatic & 1-click YouTube final master upload (resumable videos.insert + Orbit v2 thumbnail + WebVTT captions),
 // and auto-shutdown safeguards; bump so SW-cached devices reload onto 1.25.60 / 1.8.246.
-const VERSION = "aq-sw-v73";
+// v74: ArtaChat is plain text (plugin 1.25.69 / theme 1.8.247). The chat and room API changed shape
+// (no keys, a `body` instead of iv/ct), so a cached older SPA would break against it — bump so every
+// SW-cached device purges its shell/asset caches and reloads onto the new build.
+const VERSION = "aq-sw-v74";
 const SHELL = "aq-shell-v45";   // last good app-shell HTML (any route boots the SPA offline)
 const ASSETS = "aq-assets-v45"; // hashed JS/CSS from the theme's app/ build dir
 const IMG = "aq-img-v4";

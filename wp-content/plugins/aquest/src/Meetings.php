@@ -6,26 +6,25 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 /**
  * ArtaMeet — scheduled meetings.
  *
- * A meeting is a PROMISE about a future time. The end-to-end encrypted ArtaRooms room that carries
- * it is bound at T-15m by whoever arrives first and thrown away afterwards, so a week-old invitation
- * never depends on a week-old key epoch: the room is never older than the meeting. That separation
- * is the whole design. It is what lets a guest be invited before they have ever opened ArtaChat, it
- * is what lets a cryptographically dead room be replaced rather than mourned, and it is what gives a
- * calendar client a plaintext SUMMARY and a stable UID without contaminating aq_rooms.
+ * A meeting is a PROMISE about a future time. The ArtaRooms room that carries it is bound at T-15m
+ * by whoever arrives first and thrown away afterwards, so the room is never older than the
+ * meeting. That separation is the whole design. It is what lets a guest be invited before they
+ * have ever opened ArtaChat, and it is what gives a calendar client a SUMMARY and a stable UID
+ * without contaminating aq_rooms. (Rooms are plain text since 2026-12-14: no room key, no device
+ * keys. holds_key() and has_device() survive as always-answerable shims so the lobby payload and
+ * the seating flow keep their shape.)
  *
  * Three rules this class exists to enforce:
  *
- *  1. `meet/open` binds a room containing EXACTLY ONE member — the binder. Nothing else may add
- *     members before that browser has minted the room key (see open()).
- *  2. Only somebody who can already open the room may seat anyone into it (see seat()). The server
- *     never holds a key and can never hand one over; it can only decide who is allowed to be sealed
- *     to, and recruit the members who actually can.
+ *  1. `meet/open` binds a room containing EXACTLY ONE member — the binder; everyone else is
+ *     seated afterwards through meet/seat (see open()).
+ *  2. Only somebody who is already in the room may seat anyone into it (see seat()).
  *  3. Nothing that admits you to a call ever rides inside a calendar file or an email. Every .ics
  *     and every notification points at /meet/<id>, which is session-gated and guest-gated.
  *
  * WRITES to a room go through the Rooms public API (create / invite / leave), never around it, so
  * ArtaRooms keeps deciding who may be in a room and on what terms. READS of the room substrate are
- * done here as plain projections (who is a member, who holds a usable key) because a guest waiting
+ * done here as plain projections (who is a member) because a guest waiting
  * to be let in is not yet a room member and cannot ask Rooms about it on their own behalf.
  */
 final class Meetings {
@@ -232,36 +231,18 @@ final class Meetings {
 	}
 
 	/**
-	 * Does this member hold a USABLE copy of the room key right now?
-	 *
-	 * Not "is there a sealed row" — the row names the two device keys it was sealed under, so a
-	 * member who has since cleared their browser holds a blob they can never open. A stale seal
-	 * therefore counts as NOT holding the key, which is what puts them back in rooms/pending and
-	 * lets a present holder re-seal to them. This is the same comparison Rooms::has_usable_key
-	 * makes; it defers to the public wrapper the moment Rooms exposes one, because two copies of
-	 * seal logic is how seal logic drifts.
-	 */
-	/**
-	 * Can this member open the room at all — on any of their devices?
-	 *
-	 * It used to compare the single sealed row against whichever key we believed was theirs right
-	 * now, so a member who had opened the room in a second browser stopped counting as a key-holder
-	 * in a room they could still open in the first. That is what emptied `present_holders` and left
-	 * the other guest reading "their browser is sealing the key to this device" about nobody.
-	 * Rooms::has_usable_key answers the same question for the same reason; keep them agreeing.
+	 * Can this member open the room? Rooms are plain text now (2026-12-14), so that is simply
+	 * "are they in it" — there is no key to hold. The name and the holders/present_holders fields
+	 * it feeds are kept so the meet/lobby payload keeps its shape.
 	 */
 	private static function holds_key( $rid, $uid, $epoch ) {
-		if ( is_callable( [ Rooms::class, 'holds_key' ] ) ) { return (bool) Rooms::holds_key( $rid, $uid, $epoch ); }
-		return (bool) Data::col(
-			'SELECT id FROM ' . Data::t( 'aq_room_keys' ) . ' WHERE room_id = %d AND user_id = %d AND epoch = %d LIMIT 1',
-			[ (int) $rid, (int) $uid, (int) $epoch ]
-		);
+		return in_array( (int) $uid, self::room_member_ids( (int) $rid ), true );
 	}
 
-	/** Has this member ever registered a device key? Somebody with none cannot be sealed to at all
-	 *  yet — which is a reason to seat them later, never a reason to refuse the invitation. */
+	/** Every member has "a device" now: there is nothing to register. Kept so seating and the
+	 *  lobby payload keep their shape; always true. */
 	private static function has_device( $uid ) {
-		return (bool) Data::col( 'SELECT 1 FROM ' . Data::t( 'aq_chat_keys' ) . ' WHERE user_id = %d LIMIT 1', [ (int) $uid ] );
+		return true;
 	}
 
 	// ── Calendar signature ──────────────────────────────────────────────────
@@ -462,8 +443,8 @@ final class Meetings {
 			'warnings' => $warnings,
 			'cal'      => self::cal_urls( $uid ),
 			// Everything the page needs to walk in without a second round trip: where to go, which room
-			// it landed in, and — the one that matters — whether THIS browser is the one that must mint
-			// the room key, which is true for exactly one caller and can never be inferred client-side.
+			// it landed in, and whether THIS caller bound it (`mint`: true for exactly one caller; the
+			// page no longer needs it, and it is kept so the payload keeps its shape).
 			'url'      => '/meet/' . $mid,
 			'room_id'  => $rid,
 			'epoch'    => $epoch,
@@ -475,11 +456,8 @@ final class Meetings {
 	/**
 	 * Resolve a member and record the invitation. Shared by create() and invite().
 	 *
-	 * DELIBERATELY ABSENT: any check for a device key. Rooms::invite refuses somebody who has never
-	 * opened ArtaChat, and it is right to — a room member who can never be sealed to is a member who
-	 * can never read. But being invited to a MEETING touches no key material at all, so ArtaMeet
-	 * records them with seated = 0 and every meet/seat call re-attempts. Opening /meet/<id> registers
-	 * a device key on its own, which is why this resolves itself seconds after they arrive.
+	 * Being invited to a MEETING touches no room at all, so ArtaMeet records the guest with
+	 * seated = 0 and every meet/seat call seats them once the room is bound.
 	 *
 	 * DELIBERATELY ABSENT: free-text email addresses. Guests are members, resolved by uid or
 	 * nicename — which removes the whole open-relay abuse class from a DKIM-signed sending identity.
@@ -587,7 +565,7 @@ final class Meetings {
 		// REMOVED DIRECTLY, not through rooms/leave. That route only lets a non-self target be removed
 		// by the room's OWNER, and the owner of a meeting's room is whoever arrived first — so a host
 		// removing a guest from a room a different guest had bound got a silent 403, and this endpoint
-		// answered ok while the person stayed in the sealed room they had just been told they were out
+		// answered ok while the person stayed in the room they had just been told they were out
 		// of. `left_room` is now the truth rather than the absence of an error.
 		$left = false;
 		if ( (int) $m['room_id'] > 0 ) {
@@ -628,6 +606,8 @@ final class Meetings {
 		if ( $start < $now + 300 )      { return Rest::err( 'too_soon', 'Suggest a time at least five minutes out.', 400 ); }
 		if ( $start > $now + 31536000 ) { return Rest::err( 'too_far', 'Suggest a time within the next year.', 400 ); }
 		if ( $start === (int) $m['start_ts'] ) { return Rest::err( 'same_time', 'That is when it is already.', 400 ); }
+		// An ArtaCast episode keeps its 60-minute floor when it moves (Cast::move_floor_error).
+		if ( class_exists( '\AQ\Cast' ) && ( $cast_floor = Cast::move_floor_error( $mid, $start ) ) ) { return $cast_floor; }
 		// ONE proposal at a time, and it belongs to whoever made it. A second guest's ask used to
 		// overwrite the first in silence, and the first guest then read the other person's time as
 		// their own.
@@ -671,6 +651,10 @@ final class Meetings {
 		$asker = (int) $m['retime_by'];
 		$accept = (bool) Rest::pint( $req, 'accept', 0 );
 
+		// An accepted proposal is a move: an ArtaCast episode keeps its 60-minute floor, checked
+		// BEFORE the proposal is cleared so a refusal leaves it for the host to decline.
+		if ( $accept && class_exists( '\AQ\Cast' ) && ( $cast_floor = Cast::move_floor_error( $mid, $want ) ) ) { return $cast_floor; }
+
 		// Clear the proposal either way: it has been answered, and a stale one on the page is a
 		// question the host has already dealt with asking itself again.
 		Data::update( 'aq_meets', [ 'retime_ts' => 0, 'retime_by' => 0, 'updated' => time() ], [ 'id' => $mid ] );
@@ -699,6 +683,7 @@ final class Meetings {
 		], [ 'id' => $mid ] );
 		$after = self::row( $mid );
 		self::tell_guests( $after, 'changed', $after['title'] . ' was moved', 'no' );
+		if ( class_exists( '\AQ\Cast' ) ) { Cast::moved( $mid ); }
 		return [ 'ok' => true, 'accepted' => true, 'meet' => self::meet_payload( $after ) ];
 	}
 
@@ -793,6 +778,9 @@ final class Meetings {
 		// Still written when only the LENGTH moved — that is a real change to the promise — but the
 		// word "rescheduled" and the letter are earned by an actual difference, not by a form submit.
 		if ( $start !== $was_start || $mins !== $was_mins ) { $timed = true; }
+		// An ArtaCast episode keeps its 60-minute floor when its start moves (Cast::move_floor_error).
+		// Only an actual change of start is checked: the edit panel posts the current start on every save.
+		if ( $start !== $was_start && class_exists( '\AQ\Cast' ) && ( $cast_floor = Cast::move_floor_error( $mid, $start ) ) ) { return $cast_floor; }
 		if ( $timed ) {
 			$fields['start_ts'] = $start;
 			$fields['end_ts']   = $start + ( $mins * 60 );
@@ -814,6 +802,7 @@ final class Meetings {
 				'no'
 			);
 		}
+		if ( $retimed && $start !== $was_start && class_exists( '\AQ\Cast' ) ) { Cast::moved( $mid ); }
 		return [ 'ok' => true, 'meet' => self::meet_payload( $after ), 'guests' => self::guest_cards( $mid ) ];
 	}
 
@@ -1037,12 +1026,11 @@ final class Meetings {
 	}
 
 	/**
-	 * GET meet/lobby?id= — the join-window poll, and the only route that computes key state.
+	 * GET meet/lobby?id= — the join-window poll.
 	 *
-	 * `holders` is the load-bearing field: it is who could seal the room key to a newcomer RIGHT NOW,
-	 * computed by comparing each seal against that member's current device key. The server works it
-	 * out without ever seeing a key. It is two indexed reads per guest, seats are capped at five, and
-	 * it is only computed while a room is bound — a ~45-minute window per meeting.
+	 * `holders` is who is in the bound room right now (it used to be who held its key). It is one
+	 * indexed read per bound room, seats are capped at five, and it is only computed while a room is
+	 * bound — a ~45-minute window per meeting.
 	 */
 	public static function lobby( $req ) {
 		$uid = Rest::uid();
@@ -1120,12 +1108,8 @@ final class Meetings {
 	/**
 	 * POST meet/open {id} — bind a disposable room to this meeting, atomically and exactly once.
 	 *
-	 * THIS ROUTE NEVER ADDS A MEMBER TO AN EXISTING ROOM. The binder must be ALONE in the room when
-	 * their browser first calls roomKey(), because lib/rooms.ts mints the room key only under
-	 * `room.count === 1 && room.members[0].id === me`. Seat anybody here and the mint refuses,
-	 * nobody ever holds the key, and the meeting is dead on an empty room that cannot be opened.
-	 * All seating goes through meet/seat, which is refused unless the caller can prove they already
-	 * hold the key. This is the single most fragile invariant in ArtaMeet.
+	 * THIS ROUTE NEVER ADDS A MEMBER TO AN EXISTING ROOM. The binder is alone in the room it binds.
+	 * All seating goes through meet/seat, which is refused unless the caller is already in the room.
 	 */
 	public static function open( $req ) {
 		if ( Rest::throttle( 'aq_meet_open', 20, 300 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
@@ -1173,7 +1157,7 @@ final class Meetings {
 				'ok'      => true,
 				'room_id' => $rid,
 				'epoch'   => (int) ( $made['room']['epoch'] ?? 1 ),
-				'mint'    => true,   // you are alone in this room: call roomKey() now
+				'mint'    => true,   // you bound this room (kept for the payload shape)
 				'seated'  => true,
 				'meet'    => self::meet_payload( self::row( $mid ) ),
 			];
@@ -1198,10 +1182,8 @@ final class Meetings {
 	/**
 	 * POST meet/seat {id} — let the people who are still outside in.
 	 *
-	 * Gated on the caller ALREADY holding the room key, which is the only honest gate available: the
-	 * server cannot seal anything to anybody, so adding a member is only useful when somebody in the
-	 * room can follow it with a seal. Idempotent, and called from the lobby poll by every present
-	 * key-holder, so a guest who registers a device key mid-meeting is seated within one tick.
+	 * Gated on the caller ALREADY being in the room. Idempotent, and called from the lobby poll by
+	 * every guest who is in it, so a guest who arrives mid-meeting is seated within one tick.
 	 */
 	/** Forget who was seated. Called wherever a room is let go: the flag records membership of a
 	 *  room that no longer exists, and leaving it set is what used to lock a guest out of the next one. */
@@ -1217,7 +1199,7 @@ final class Meetings {
 	 *
 	 * ArtaMeet does its own seating because the room is MANAGED: Rooms refuses member-initiated
 	 * invites there, which is exactly the point — a seated guest used to be able to call rooms/invite
-	 * on the meeting's room and put a stranger inside a sealed meeting, going around the host-only
+	 * on the meeting's room and put a stranger inside a meeting, going around the host-only
 	 * rule by not using it. The checks below are the ones Rooms::invite makes for an ordinary room,
 	 * kept because they are about whether the seating can WORK, not about who is allowed to ask.
 	 *
@@ -1229,23 +1211,18 @@ final class Meetings {
 		if ( ! $rid || ! $target ) { return false; }
 		if ( in_array( $target, self::room_member_ids( $rid ), true ) ) { return true; }
 		if ( count( self::room_member_ids( $rid ) ) >= Rooms::MAX_MEMBERS ) { return false; }
-		// Nobody can seal a room key to a member who has never registered a device key.
-		if ( ! self::has_device( $target ) ) { return false; }
 		return (bool) Data::insert( 'aq_room_members', [
 			'room_id' => $rid, 'user_id' => $target, 'role' => 'member', 'joined' => Data::now(),
 		] );
 	}
 
-	/** Take a member out of the meeting's room, and out of its key list with them. */
+	/** Take a member out of the meeting's room. */
 	private static function unseat_from_room( $rid, $target ) {
 		global $wpdb;
 		$rid    = (int) $rid;
 		$target = (int) $target;
 		if ( ! $rid || ! $target ) { return false; }
 		$wpdb->delete( Data::t( 'aq_room_members' ), [ 'room_id' => $rid, 'user_id' => $target ] );
-		// Their sealed copy of the room key goes with them. It is worthless without their device key,
-		// but leaving it behind would say they are still expected in a room they are not in.
-		$wpdb->delete( Data::t( 'aq_room_keys' ), [ 'room_id' => $rid, 'user_id' => $target ] );
 		return ! in_array( $target, self::room_member_ids( $rid ), true );
 	}
 
@@ -1671,13 +1648,13 @@ final class Meetings {
 		// THE ROOM IS ACTUALLY THROWN AWAY, because the page says it is. The sweep used to null
 		// `room_id` and stop, which unbound the room without disposing of it — so a meeting told its
 		// members "the room is made fifteen minutes before and thrown away after" while the room and
-		// every sealed message in it stayed in ArtaChat indefinitely. A promise about what happens to
+		// every message in it stayed in ArtaChat indefinitely. A promise about what happens to
 		// people's words is not a thing to be approximately right about. Emptying it is the disposal:
 		// Rooms deletes a room when its last member leaves, so removing each member in turn is what
 		// makes the sentence true.
 		// THE TWO STATEMENTS MUST AGREE ON WHICH ROWS. The disposal was capped at 100 while the UPDATE
 		// below cleared room_id on EVERY expired meeting — so the hundred-and-first kept a live room,
-		// its members, their keys and every sealed message in it, with nothing left pointing at it
+		// its members and every message in it, with nothing left pointing at it
 		// from any code path. Both now run off the same id list, oldest first, so a backlog is worked
 		// through a hundred at a time instead of being silently abandoned.
 		$due = Data::all(

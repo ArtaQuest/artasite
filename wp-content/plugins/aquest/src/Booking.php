@@ -66,6 +66,20 @@ final class Booking {
 	/** Meetings::create refuses a start inside five minutes — a meeting promised to somebody who
 	 *  cannot get there is a broken promise. Nothing on the grid may be nearer than that. */
 	const MIN_LEAD_S = 300;
+	/** …but a show's episode needs longer. The ArtaCast relay VM starts 35 min before the booked
+	 *  start (CastRelay::LEAD_S), and a cold VM's first encode can take ~2× longer, so an ArtaCast
+	 *  episode is never booked less than 60 min ahead — whatever notice_h the host set (0 included).
+	 *  That leaves ≥ 25 min of slack after the relay should be ready. ArtaCast only: ordinary
+	 *  ArtaMeet rules keep MIN_LEAD_S. Applied in bounds(), so book/slots (the show page's picker)
+	 *  never OFFERS such a time and take() (Cast::schedule) never ACCEPTS one. */
+	const SHOW_MIN_LEAD_S = 3600;
+	/** Said to a guest who picks an ArtaCast time inside SHOW_MIN_LEAD_S (Cast::schedule says the same). */
+	const SHOW_TOO_SOON_MSG = 'An ArtaCast interview must be booked at least 60 minutes ahead — the live relay needs that time to start. Pick a later time.';
+
+	/** The hard lead floor for one rule: SHOW_MIN_LEAD_S for a show's rule, MIN_LEAD_S otherwise. */
+	public static function min_lead_s( $slug ) {
+		return in_array( (string) $slug, self::SHOW_SLUGS, true ) ? self::SHOW_MIN_LEAD_S : self::MIN_LEAD_S;
+	}
 	/** …and it refuses a start more than a year out. 364 days keeps every offered slot a full day
 	 *  inside that ceiling, so a rule with a 365-day horizon still never advertises a refusal. */
 	const AHEAD_MAX_S = 31449600;
@@ -308,9 +322,10 @@ final class Booking {
 	}
 
 	/** The earliest instant this rule may be booked at, and the latest. Both are the rule's own
-	 *  words (notice, horizon) floored/capped by what ArtaMeet will actually accept. */
+	 *  words (notice, horizon) floored/capped by what ArtaMeet will actually accept — and, for a
+	 *  show's rule, by SHOW_MIN_LEAD_S (the relay's warm-up). */
 	private static function bounds( $r, $now ) {
-		$earliest = $now + max( (int) $r['notice_h'] * 3600, self::MIN_LEAD_S );
+		$earliest = $now + max( (int) $r['notice_h'] * 3600, self::min_lead_s( $r['slug'] ?? '' ) );
 		$latest   = $now + min( (int) $r['horizon_d'] * 86400, self::AHEAD_MAX_S );
 		return [ $earliest, $latest ];
 	}
@@ -544,7 +559,13 @@ final class Booking {
 		// Each refusal names the thing that is actually wrong, because "unavailable" on a booking
 		// page is indistinguishable from a broken page.
 		if ( $start <= 0 )        { return Rest::err( 'bad_start', 'Pick a time.', 400 ); }
-		if ( $start < $earliest ) { return Rest::err( 'too_soon', 'That is inside the notice this member asks for — pick a later time.', 409 ); }
+		if ( $start < $earliest ) {
+			// A show's floor can be the reason even when the host asks for no notice at all: say so.
+			if ( in_array( (string) $r['slug'], self::SHOW_SLUGS, true ) && (int) $r['notice_h'] * 3600 < self::SHOW_MIN_LEAD_S ) {
+				return Rest::err( 'too_soon', self::SHOW_TOO_SOON_MSG, 409 );
+			}
+			return Rest::err( 'too_soon', 'That is inside the notice this member asks for — pick a later time.', 409 );
+		}
 		if ( $start > $latest )   { return Rest::err( 'too_far', 'That is beyond how far ahead this member is booking.', 409 ); }
 		// ON THE GRID, checked with grid() itself rather than by re-deriving the arithmetic: a second
 		// implementation of the timezone walk is a second chance to disagree with the page, and the

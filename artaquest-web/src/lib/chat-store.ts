@@ -1,30 +1,27 @@
 /**
  * ONE chat session, shared by every surface that shows it.
  *
- * ArtaChat now appears in two places at once: the dock that rides along on every page, and the
- * full /messages page. Each used to own its own bootstrap — device identity, key registration,
- * the conversation-list poller, the preview decryption cache — so having both mounted meant two
- * identities loaded, two key registrations, two pollers hitting `chat/list` every 15s, and every
- * preview decrypted twice. This module is the single owner of all of it.
+ * ArtaChat appears in two places at once: the dock that rides along on every page, and the full
+ * /messages page. This module is the single owner of the conversation-list poller and the preview
+ * cache, so having both mounted costs one poller, not two.
+ *
+ * ArtaChat is NOT encrypted (ArtaQuest is radically transparent): there are no keys to load, no
+ * recovery to set up, and every member can be messaged. Rows from before that are flagged
+ * `legacy` by the server and shown as "Older encrypted message".
  *
  * Shape: a module-level store with a subscriber set. The poller runs only while at least one
  * component is subscribed AND the tab is visible, so a collapsed dock on a page nobody is looking
- * at costs nothing. Identity is promise-cached, so N simultaneous callers share one boot.
+ * at costs nothing.
  *
- * Everything here is on-device. The private key is non-extractable and never leaves the browser
- * (see lib/e2ee.ts); previews are decrypted here and handed to the UI as plain strings, which is
- * why every element that renders one must carry `data-ay-skip="1"` — the i18n mesh publishes any
- * string it can reach into the PUBLIC aq_translations table.
+ * Previews are plain strings drawn from message text, so every element that renders one must carry
+ * `data-ay-skip="1"` — the i18n mesh publishes any string it can reach into the PUBLIC
+ * aq_translations table.
  */
 import {
-  chatGetVault, chatList, chatRegisterKey, chatSetVault, chatUnread,
-  type ChatBox, type ChatKey, type ChatListPage, type ChatRing,
+  chatList, chatUnread,
+  type ChatBox, type ChatListPage, type ChatRing,
 } from "./api";
-import {
-  adoptIdentity, decodePayload, deriveChatKey, e2eeSupported, ensureIdentity, hasIdentity, importPeerPub,
-  newIdentity, newRecoveryCode, openMessage, rememberKid, unwrapIdentity, wrapIdentity,
-  type ChatPayload, type Identity,
-} from "./e2ee";
+import { decodePayload, type ChatPayload } from "./chatpayload";
 import { isLoggedIn } from "./wp";
 
 /** How often the conversation LIST refreshes while a surface is actually showing it. */
@@ -38,10 +35,8 @@ const POLL_MS = 15000;
 const BADGE_MS = 30000;
 
 export type ChatState = {
-  identity: Identity | null;
-  myKey: ChatKey | null;
   page: ChatListPage | null;
-  /** chat id → decrypted one-line preview ("You: …" when it was ours). */
+  /** chat id → one-line preview ("You: …" when it was ours). */
   previews: Record<number, string>;
   /** Total unread across every conversation — what the dock's badge shows. Excludes muted,
    *  archived and un-accepted conversations: see Chat::unread for why a badge must not count them. */
@@ -53,23 +48,15 @@ export type ChatState = {
   ring: ChatRing | null;
   /** Which list `page` currently holds. Boxes share one poller, so switching box re-fetches. */
   box: ChatBox;
-  /** A hard failure that leaves messaging unusable (no WebCrypto, boot failed). */
-  fatal: string | null;
-  /** What this device needs from the member before its history is complete.
-   *  "none"    — the key here matches the escrowed one; nothing to do.
-   *  "restore" — the member HAS an escrow and this device does not hold that key: entering the
-   *              recovery code opens the whole history instead of starting a fresh epoch.
-   *  "backup"  — no escrow exists yet, so this key is one cleared browser away from being gone. */
-  recovery: "none" | "restore" | "backup";
-  /** True once a conversation list has actually arrived — not merely once the key was registered. */
+  /** True once a conversation list has actually arrived. */
   ready: boolean;
   /** The list has never loaded and the last attempt failed (offline, timeout, 5xx). */
   listError: boolean;
 };
 
 let state: ChatState = {
-  identity: null, myKey: null, page: null, previews: {}, unread: 0, requests: 0, ring: null,
-  box: "chats", fatal: null, recovery: "none", ready: false, listError: false,
+  page: null, previews: {}, unread: 0, requests: 0, ring: null,
+  box: "chats", ready: false, listError: false,
 };
 
 const subs = new Set<() => void>();
@@ -91,81 +78,22 @@ export function getChatState(): ChatState {
 let bootPromise: Promise<void> | null = null;
 
 /**
- * Load this device's identity and PUBLISH its public half.
- *
- * Deliberately NOT called just because the dock is on screen. Registering a public key is a
- * consequential act: the server treats a new key as a rotation, and every message sealed to the
- * previous one becomes unopenable to this member forever. Before the dock, that only happened when
- * someone opened ArtaChat. If merely rendering a badge did it, then reading the feed in a private
- * window — or on a colleague's browser, or after clearing site data — would silently retire the
- * member's real device key and strand their history.
- *
- * So this runs only when a surface genuinely needs to DECRYPT something: watchList() (the
- * conversation list, which shows decrypted previews) or opening a thread. The badge needs no
- * identity at all — it is a count from the server.
+ * Load the first conversation list. There is nothing else to set up — no keys, no recovery — so
+ * this is just "fetch the list once"; it is kept as an entry point so a surface can await it.
  */
 export function bootChat(): Promise<void> {
   if (bootPromise) return bootPromise;
   bootPromise = (async () => {
-    if (!isLoggedIn()) return;
-    if (!e2eeSupported()) {
-      set({ fatal: "This browser can’t run the encryption (WebCrypto unavailable). Try a current browser over HTTPS." });
-      return;
-    }
-    try {
-      // ── RESTORE BEFORE MINTING ────────────────────────────────────────────────────────────
-      // The old boot generated a key whenever this browser had none, and `Chat::active_key` makes
-      // the newest key THE key — so simply opening ArtaChat on a second device silently took the
-      // conversation with it and orphaned everything sealed to the first. Ask what the member
-      // already has BEFORE creating anything: if an escrow exists and this device does not hold
-      // that key, we say so and wait for the recovery code rather than starting a new epoch behind
-      // their back. Creating a key is now something a member is told about, not a side effect of
-      // opening a page.
-      const vault = await chatGetVault().catch(() => ({ blob: null, fp: "", at: 0 }));
-      // A DEVICE WITH SOMETHING TO RESTORE MINTS NOTHING. Creating a key here would register it, and
-      // the newest registered key IS the member's key — so the throwaway this device made while
-      // waiting for a recovery code would become the one peers seal to, and the restore that
-      // followed would be a THIRD epoch. The member restores first, or writes nothing yet; that is
-      // the correct order and it is why this asks before it creates.
-      if (vault.blob && !(await hasIdentity())) {
-        set({ recovery: "restore" });
-        await refresh(true);
-        return;
-      }
-      const identity = await ensureIdentity();
-      const reg = await chatRegisterKey(identity.pubB64);
-      // This device's key IS the escrowed one when the fingerprints agree.
-      const recovery: ChatState["recovery"] = !vault.blob ? "backup" : (vault.fp === identity.fp ? "none" : "restore");
-      set({ identity, myKey: reg.key, recovery }); // `ready` waits for the first list — see refresh()
-      // Remember the key under the id it registered as, so this device keeps opening messages
-      // sealed to it even after a later restore replaces the active identity.
-      if (reg.key?.kid) await rememberKid(reg.key.kid, { privateKey: identity.priv, publicKey: identity.pub });
-      await refresh(true);
-    } catch (e) {
-      // A RATE LIMIT IS NOT A BROKEN DEVICE. It is the server saying "not this second", and the right
-      // answer is to try again in a moment — not a full-page "Couldn't set up encrypted messaging"
-      // over an empty screen, which is what a 429 on the key registration produced. Back off and
-      // re-boot; the fatal is reserved for failures a retry cannot fix.
-      const status = (e as { status?: number })?.status ?? 0;
-      bootPromise = null; // retryable either way: a transient failure must not disable messaging for the visit
-      if (status === 429 || status === 503) {
-        set({ fatal: null });
-        window.setTimeout(() => { void bootChat(); }, 2500 + Math.random() * 1500);
-        return;
-      }
-      set({ fatal: "Couldn’t set up encrypted messaging — refresh to try again." });
-    }
+    if (!isLoggedIn()) { bootPromise = null; return; }
+    await refresh(true);
   })();
   return bootPromise;
 }
 
-// ── the conversation list + decrypted previews ───────────────────────────────
+// ── the conversation list + previews ─────────────────────────────────────────
 
-/** Derived conversation keys, cached per (akid,bkid) epoch so a refresh re-derives nothing. */
-const keyCache = new Map<string, CryptoKey>();
-/** chat id → the message id its cached preview was decrypted from, so an unchanged
- *  conversation is never decrypted twice. */
-const previewFor = new Map<number, number>();
+/** The text a legacy (pre-plain-text) row is shown as. */
+export const LEGACY_LINE = "Older encrypted message";
 
 let refreshing = false;
 let lastRefresh = 0;
@@ -185,9 +113,9 @@ export function setBox(box: ChatBox): void {
   void refresh(true);
 }
 
-/** Pull the conversation list and decrypt any preview that actually changed. */
+/** Pull the conversation list and draw a preview for every conversation. */
 export async function refresh(force = false): Promise<void> {
-  if (refreshing || !state.myKey) return;
+  if (refreshing || !isLoggedIn()) return;
   if (!force && state.page && Date.now() - lastRefresh < FRESH_MS) return;
   refreshing = true;
   lastRefresh = Date.now();
@@ -204,48 +132,20 @@ export async function refresh(force = false): Promise<void> {
     // looking at any more, and the newer request will land shortly.
     if (state.box !== box) return;
     const previews: Record<number, string> = {};
-    const identity = state.identity;
-    const myKid = state.myKey?.kid;
     for (const c of page.items) {
       const m = c.last;
-      if (!m || !identity || myKid === undefined) continue;
-      // Unchanged conversation → keep the preview we already decrypted.
-      if (previewFor.get(c.id) === m.id && state.previews[c.id] !== undefined) {
-        previews[c.id] = state.previews[c.id];
+      if (!m) continue;
+      if (m.legacy) { previews[c.id] = LEGACY_LINE; continue; }
+      const payload = decodePayload(m.body);
+      // A CALL HANDSHAKE IS NOT A MESSAGE. `rtc` rows are the newest thing in the conversation
+      // for a moment after every call, and they describe nothing a person would want to read —
+      // so the list keeps whatever it was showing rather than replacing it with a blank.
+      if (payload.t === "rtc") {
+        if (state.previews[c.id] !== undefined) previews[c.id] = state.previews[c.id];
         continue;
       }
-      const mine = page.me === c.low_uid;
-      const mineKid = mine ? m.akid : m.bkid;
-      const peerPub = page.keys[mine ? m.bkid : m.akid]?.pub;
-      if (mineKid !== myKid || !peerPub) continue; // sealed to a retired device key
-      const low = Math.min(page.me, c.peer.id);
-      const high = Math.max(page.me, c.peer.id);
-      const ck = `${m.akid}:${m.bkid}`;
-      try {
-        let key = keyCache.get(ck);
-        if (!key) {
-          key = await deriveChatKey(identity.priv, await importPeerPub(peerPub), low, high, m.akid, m.bkid);
-          keyCache.set(ck, key);
-        }
-        const plain = await openMessage(key, m.iv, m.ct, low, high, m.sender);
-        if (plain !== null) {
-          const payload = decodePayload(plain);
-          // A CALL HANDSHAKE IS NOT A MESSAGE. `rtc` rows are the newest thing in the conversation
-          // for a moment after every call, and they describe nothing a person would want to read —
-          // so the list keeps whatever it was showing rather than replacing it with a blank (which
-          // then fell through to the generic "Encrypted message", making a chat you can read look
-          // like one you cannot).
-          if (payload.t === "rtc") {
-            if (state.previews[c.id] !== undefined) previews[c.id] = state.previews[c.id];
-            continue;
-          }
-          const line = previewOf(payload);
-          if (line) {
-            previews[c.id] = m.sender === page.me ? `You: ${line}` : line;
-            previewFor.set(c.id, m.id);
-          }
-        }
-      } catch { /* unopenable row — the list just shows its timestamp */ }
+      const line = previewOf(payload);
+      if (line) previews[c.id] = m.sender === page.me ? `You: ${line}` : line;
     }
     // Only the INBOX carries the badge. Summing whichever list happens to be open would make the
     // badge read 0 the moment somebody looked at their archive, and jump when they looked back.
@@ -272,7 +172,7 @@ export async function refresh(force = false): Promise<void> {
   }
 }
 
-/** One line describing a decrypted payload — the summary every messenger's list is made of. */
+/** One line describing a payload — the summary every messenger's list is made of. */
 export function previewOf(p: ChatPayload): string {
   switch (p.t) {
     case "text": return p.body;
@@ -399,10 +299,10 @@ let badgeTimer: ReturnType<typeof setInterval> | undefined;
 let subscribers = 0;   // anyone at all (drives the badge)
 let listWatchers = 0;  // surfaces actually rendering the conversation list
 
-/** Refresh the badge state — unread, waiting requests, and any inbound ring. No presence, no
- *  ciphertext, no decryption: a server-side count and a 75-second beacon. */
+/** Refresh the badge state — unread, waiting requests, and any inbound ring. No presence: a
+ *  server-side count and a 75-second beacon. */
 async function refreshBadge(): Promise<void> {
-  if (!isLoggedIn()) return; // no identity needed: this is a server-side count, not a decryption
+  if (!isLoggedIn()) return;
   try {
     const r = await chatUnread();
     const ring = acceptRing(r.ring);
@@ -449,8 +349,7 @@ if (typeof document !== "undefined") {
 export function subscribeChat(fn: () => void): () => void {
   subs.add(fn);
   subscribers++;
-  // Badge only. Emphatically NOT bootChat() — see its docblock: publishing a device key merely
-  // because a number is on screen would rotate the member's real key from any incidental browser.
+  // Badge only. NOT the list: reading the list marks presence (see the pollers note above).
   if (subscribers === 1) void refreshBadge();
   sync();
   return () => {
@@ -475,65 +374,3 @@ export function watchList(): () => void {
   };
 }
 
-
-/**
- * Turn on recovery: mint a code, seal THIS device's key under it, and store the sealed blob.
- *
- * Returns the code, which is shown once and never stored anywhere — not here, not on the server,
- * not in the database. If the member loses it, the escrow is a blob nobody can open, which is the
- * same position they are in today, and the reason the UI insists they write it down first.
- */
-export async function enableRecovery(): Promise<{ code: string; migrated: boolean }> {
-  const cur = getChatState().identity;
-  if (!cur) throw new Error("no identity");
-  const code = newRecoveryCode();
-
-  // KEYS MADE BEFORE RECOVERY EXISTED CANNOT BE ESCROWED. They were generated non-extractable —
-  // deliberately, and irreversibly: `exportKey` throws InvalidAccessError and no flag changes that.
-  // So for those members this mints a key that CAN travel, and says so. Their existing history is
-  // not lost: boot filed the old key under the id it registered as, so this device keeps reading
-  // what was sealed to it. What it cannot do is carry that part to a new device, because the key
-  // that opens it was built never to leave.
-  let identity = cur;
-  let migrated = false;
-  let blob;
-  try {
-    blob = await wrapIdentity(identity.priv, code);
-  } catch {
-    identity = await newIdentity();
-    const reg = await chatRegisterKey(identity.pubB64);
-    if (reg.key?.kid) await rememberKid(reg.key.kid, { privateKey: identity.priv, publicKey: identity.pub });
-    set({ identity, myKey: reg.key });
-    blob = await wrapIdentity(identity.priv, code);
-    migrated = true;
-  }
-  await chatSetVault(blob, identity.fp);
-  set({ recovery: "none" });
-  return { code, migrated };
-}
-
-/**
- * Restore the member's key on this device from their recovery code.
- *
- * On success this device adopts the SAME private key the escrow holds, re-registers its public half
- * — which `Chat::set_key` recognises as already-current, so nothing rotates — and every message
- * sealed to that key becomes readable here. The previously-held device key is kept under its own
- * kid, so anything sealed to THAT stays readable too rather than turning into a wall of apology.
- */
-export async function restoreFromCode(code: string): Promise<boolean> {
-  const vault = await chatGetVault().catch(() => ({ blob: null, fp: "", at: 0 }));
-  if (!vault.blob) return false;
-  const pair = await unwrapIdentity(vault.blob, code);
-  if (!pair) return false;                       // wrong code — GCM refused to authenticate
-  const identity = await adoptIdentity(pair);
-  const reg = await chatRegisterKey(identity.pubB64);
-  if (reg.key?.kid) await rememberKid(reg.key.kid, pair);
-  set({ identity, myKey: reg.key, recovery: "none" });
-  // RELOAD, deliberately. Everything already on screen was decrypted — or failed to be — with the
-  // key this device had a moment ago: the open thread's messages, its derived-key cache, and the
-  // list's previews are all downstream of an identity that has just been replaced. Re-deriving each
-  // of those in place is several caches to invalidate correctly and one to forget; a member who has
-  // just typed a recovery code is not in a hurry, and this way every surface comes back correct.
-  if (typeof window !== "undefined") window.location.reload();
-  return true;
-}
