@@ -476,6 +476,14 @@ namespace AQ {
 	file_put_contents( Vault::$neon_audit_path, "<?php exit; ?>\n" . str_repeat( 'x', Vault::NEON_AUDIT_MAX_BYTES ) . "\n" );
 	$r5 = Vault::rest_neon( null );
 
+	// 6) Failed rotation (target exists as a directory) must not deadlock and falls back to appending (F2)
+	$rf = $_SERVER['argv'][3] . '.norot.php';
+	@mkdir( $_SERVER['argv'][3] . '.norot.1.php' );
+	file_put_contents( $rf, "<?php exit; ?>\n" . str_repeat( 'x', Vault::NEON_AUDIT_MAX_BYTES ) . "\n" );
+	Vault::$neon_audit_path = $rf;
+	Vault::rest_neon( null );
+	Vault::$neon_audit_path = $_SERVER['argv'][3];
+
 	echo json_encode( [
 		'r1' => [ 'status' => $r1->status, 'data' => $r1->data, 'cc' => $r1->headers['Cache-Control'] ?? '' ],
 		'r2' => [ 'status' => $r2->status ],
@@ -505,6 +513,13 @@ PHP;
 			'F2: unwritable audit path does not break route'              => ( $res['r4']['status'] ?? 0 ) === 200 && ! empty( $res['r4']['has_a'] ),
 			'F2: rotation creates .1.php (not .php.1) with PHP exit guard' => ( $res['r5']['status'] ?? 0 ) === 200 && is_file( $rot_bak ) && ! is_file( $rot . '.1' ) && strpos( $rot_old, "<?php exit; ?>\n" ) === 0 && strlen( $rot_old ) >= Vault::NEON_AUDIT_MAX_BYTES,
 			'F2: rotation creates fresh active file with PHP exit guard'   => strpos( $rot_new, "<?php exit; ?>\n" ) === 0 && strlen( $rot_new ) < Vault::NEON_AUDIT_MAX_BYTES && strpos( $rot_new, 'secret/neon ok n=1 ip=198.51.100.7 github=artafather' ) !== false,
+			'F2: failed rotation does not deadlock and appends to active file' => ( static function ( $f, $d ) {
+				$raw = is_file( $f ) ? (string) @file_get_contents( $f ) : '';
+				$ok  = is_dir( $d ) && strlen( $raw ) > Vault::NEON_AUDIT_MAX_BYTES + 16 && strpos( $raw, 'secret/neon ' ) !== false;
+				@unlink( $f );
+				@rmdir( $d );
+				return $ok;
+			} )( $rot . '.norot.php', $rot . '.norot.1.php' ),
 		];
 		foreach ( $checks as $label => $passed ) {
 			echo ( $passed ? 'PASS' : 'FAIL' ) . ': ' . $label . "\n";
