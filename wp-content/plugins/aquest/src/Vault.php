@@ -411,22 +411,27 @@ final class Vault {
 				if ( is_array( $st ) && (int) $st['size'] >= self::NEON_AUDIT_MAX_BYTES ) {
 					clearstatcache( true, $path );
 					$cur = @stat( $path );
+					$need_new = true;
 					if ( is_array( $cur ) && $cur['ino'] === $st['ino'] && $cur['dev'] === $st['dev'] ) {
 						$rotated = ( substr( $path, -4 ) === '.php' ) ? substr( $path, 0, -4 ) . '.1.php' : $path . '.1';
-						@rename( $path, $rotated );
+						$need_new = @rename( $path, $rotated );
 					}
-					$nfh = @fopen( $path, 'ab' );
-					if ( $nfh ) {
-						if ( @flock( $nfh, LOCK_EX ) ) {
-							$nst = @fstat( $nfh );
-							if ( is_array( $nst ) && (int) $nst['size'] === 0 ) {
-								@fwrite( $nfh, "<?php exit; ?>\n" );
-								@chmod( $path, 0600 );
+					if ( $need_new ) {
+						$nfh = @fopen( $path, 'ab' );
+						if ( $nfh ) {
+							if ( @flock( $nfh, LOCK_EX ) ) {
+								$nst = @fstat( $nfh );
+								if ( is_array( $nst ) && (int) $nst['size'] === 0 ) {
+									@fwrite( $nfh, "<?php exit; ?>\n" );
+									@chmod( $path, 0600 );
+								}
+								@fwrite( $nfh, $line );
+								@flock( $nfh, LOCK_UN );
 							}
-							@fwrite( $nfh, $line );
-							@flock( $nfh, LOCK_UN );
+							@fclose( $nfh );
 						}
-						@fclose( $nfh );
+					} else {
+						@fwrite( $fh, $line );
 					}
 				} else {
 					if ( is_array( $st ) && (int) $st['size'] === 0 ) {
