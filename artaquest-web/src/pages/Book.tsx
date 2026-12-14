@@ -644,7 +644,7 @@ function MetaList({ type, className }: { type: BookRule; className?: string }) {
   return (
     <ul className={cx("flex flex-col gap-2 text-[13px] text-ink-2", className)}>
       <li className="flex items-start gap-2.5"><span className="text-ink-3"><CameraGlyph /></span>
-        <span>Encrypted video call on ArtaMeet</span></li>
+        <span>Video call on ArtaMeet</span></li>
       <li className="flex items-start gap-2.5"><span className="text-ink-3"><PeopleGlyph /></span>
         <span>{seats <= 2 ? "Just the two of you" : <>Up to <span data-ay-skip="1">{seats}</span> people</>}</span></li>
       <li className="flex items-start gap-2.5"><span className="text-ink-3"><CalGlyph /></span>
@@ -1112,7 +1112,7 @@ function VisitorPage({ handle }: { handle: string }) {
               signing in re-opens itself (`useState(!!entry.note)`), so nothing is ever hidden. */}
           <div className={cx("mt-3", noteOpen ? "block" : "hidden")}>
             <Field label="What would you like to talk about?" optional
-                hint="They’ll see this before the call. Unlike the call itself, this note isn’t encrypted — we can read it, so keep anything private for the conversation">
+                hint="They’ll see this before the call. This note isn’t encrypted — we can read it, so keep anything private for the conversation">
               <Textarea ref={noteBox} rows={3} value={note} maxLength={500}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="A sentence is plenty" />
@@ -1268,7 +1268,7 @@ function VisitorPage({ handle }: { handle: string }) {
 
   const heroLede = type?.blurb
     ? <span data-ay-skip="1">{type.blurb}</span>
-    : "Pick a time that suits you — it becomes an encrypted ArtaMeet in both calendars";
+    : "Pick a time that suits you — it becomes an ArtaMeet in both calendars";
 
   return frame(
     <PageHero eyebrow="Time with" title={<span data-ay-skip="1">{owner.name}</span>} lede={heroLede} />,
@@ -1770,7 +1770,7 @@ function ShareCard({ handle, url: given }: { handle: string; url?: string }) {
 function HowPanel() {
   const rows: { label: string; body: ReactNode }[] = [
     { label: "Nobody sees your diary", body: "A visitor is told which times are free and nothing else — never what you are busy with, never who with, never how much of it there is" },
-    { label: "A booking is a meeting", body: "When somebody takes a time it becomes an ordinary meeting with both of you on it: in your calendar, in your subscription feed, in the encrypted room when it starts" },
+    { label: "A booking is a meeting", body: "When somebody takes a time it becomes an ordinary meeting with both of you on it: in your calendar, in your subscription feed, in the room when it starts" },
     { label: "It is a rule, not a diary", body: "You are describing hours of your own week. Anything already in your calendar takes those hours out of it automatically" },
   ];
   return (

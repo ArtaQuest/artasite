@@ -9,7 +9,7 @@
  * THE CONSTRAINT THIS IS BUILT AROUND. MessageBody is explicitly not a Markdown renderer: message
  * text comes from the other party, so every feature is an attack surface, and it allows no links,
  * no images, no HTML. A plot that arrived as Plotly HTML or a `<script>` would hand that away for a
- * chart, on a platform whose whole promise is that a sealed message is only ever read.
+ * chart, on a platform whose messages are only ever meant to be read.
  *
  * So a plot is a JSON spec and nothing else. It is JSON.parse'd, every field is validated and
  * coerced, and the numbers are handed to uPlot — which is already how the research pages draw. No

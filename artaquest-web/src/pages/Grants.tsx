@@ -115,7 +115,7 @@ function GrantDetail({ g, loggedIn, onChanged }: { g: OutreachGrant; loggedIn: b
           )}
         </div>
 
-        {/* scheduled working sessions — ArtaMeet, on ArtaQuest, end-to-end encrypted */}
+        {/* scheduled working sessions — ArtaMeet, on ArtaQuest */}
         {g.meetings.length > 0 && (
           <div>
             <h4 className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-ink-3">Working sessions (1 hr · Meet)</h4>
@@ -134,7 +134,7 @@ function GrantDetail({ g, loggedIn, onChanged }: { g: OutreachGrant; loggedIn: b
                 </li>
               ))}
             </ul>
-            <p className="mt-1.5 text-[12px] text-ink-3">Held here on ArtaQuest, end-to-end encrypted, up to five people to a session</p>
+            <p className="mt-1.5 text-[12px] text-ink-3">Held here on ArtaQuest, up to five people to a session</p>
           </div>
         )}
         {g.meetings.length === 0 && g.deadline && (

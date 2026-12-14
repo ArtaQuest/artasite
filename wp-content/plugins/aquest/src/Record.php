@@ -16,7 +16,7 @@
  * Cast keeps its own, proven, untouched. The two agree where it matters: the same script, the same
  * Kaggle account, the same judging, the same shelf grants, the same words to the host.
  *
- * Consent is not implicit: the host presses Record, and the sealed `rec` payload the room already
+ * Consent is not implicit: the host presses Record, and the `rec` payload the room already
  * carries puts a red line in front of every other member for as long as it is on.
  */
 
@@ -162,7 +162,7 @@ class Record {
 
 	/**
 	 * POST meet/recorded {id, seconds, bytes, format} — the host's device finished writing. Nothing
-	 * about the file reaches the server (it cannot: the room is sealed); the row remembers THAT it
+	 * about the file reaches the server (the recording stays on the host's device); the row remembers THAT it
 	 * happened, and how long, so the meeting page can say so.
 	 */
 	public static function recorded( $req ) {

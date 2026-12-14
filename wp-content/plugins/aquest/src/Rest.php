@@ -539,25 +539,22 @@ final class Rest {
 		[ 'POST', 'relay/anim/poll',                         'Motion::anim_poll',      'worker' ],
 		[ 'POST', 'relay/anim/complete',                     'Motion::anim_complete',  'worker' ],
 
-		// ── ArtaChat — end-to-end encrypted DMs (src/Chat.php). The server stores ONLY public keys
-		//    and AES-256-GCM ciphertext (the whole DB is public; content is sealed by construction —
-		//    private keys are non-extractable, device-bound, and never leave the member's browser). ──
-		[ 'GET',  'chat/keys',                     'Chat::get_key',    'public' ], // ?user=<slug|id> → their active public key (same bytes as the open DB)
-		[ 'POST', 'chat/keys',                     'Chat::set_key',    'user'   ], // register/rotate the caller's device public key
+		// ── ArtaChat — direct messages (src/Chat.php), stored and served as plain text. No keys and no
+		//    sealing: ArtaQuest is radically transparent (2026-12-14). aq_chats and aq_chat_msgs stay on Extra::PRIVATE_TABLES. ──
+		[ 'GET',  'chat/peer',                     'Chat::peer',       'user'   ], // ?user=<slug|id> → that member's card, to open a conversation
 		// ── ArtaMeet — scheduled meetings (src/Meetings.php) ────────────────────
-		// A meeting is a PROMISE about a future time. The end-to-end encrypted room that carries
-		// it is bound at T-15m by whoever arrives first and released afterwards, so a week-old
-		// invitation never depends on a week-old key epoch. Deliberately NONE of these is in
+		// A meeting is a PROMISE about a future time. The room that carries it is bound at T-15m by
+		// whoever arrives first and released afterwards. Deliberately NONE of these is in
 		// Api::TOKEN_ROUTES, for the same reason no rooms/* route is: a bearer token must not be
-		// able to book a human's time or seat itself in a sealed room.
+		// able to book a human's time or seat itself in a meeting's room.
 		// ── ArtaCalendar — everything dated, in one place (src/Calendar.php) ────
 		[ 'GET',  'calendar/agenda',               'Calendar::agenda',    'user' ], // ?from=&to= → meetings + deadlines + challenges
 		[ 'GET',  'calendar/cal',                  'Calendar::cal',       'user' ], // my signed subscription URLs
 		// ── Booking — a member's own "when am I free" page (src/Booking.php) ────
 		// The first two are PUBLIC on purpose: someone deciding whether to ask for your time should
 		// not need an account to see when you are free. They return FREE/BUSY ONLY and never a
-		// meeting's title. Taking a slot needs a session, because the meeting it creates is
-		// end-to-end encrypted and a room has to be sealed to somebody.
+		// meeting's title. Taking a slot needs a session, because the meeting it creates needs a
+		// member on the other side of it.
 		[ 'GET',  'book/page',                     'Booking::page',       'public' ], // ?user=<slug> → their bookable types
 		[ 'GET',  'book/slots',                    'Booking::slots',      'public' ], // ?user=&type=&from=&to= → free starts
 		[ 'POST', 'book/take',                     'Booking::take',       'user'   ], // claim one → becomes an ArtaMeet
@@ -626,14 +623,11 @@ final class Rest {
 		[ 'POST', 'meet/cal',                      'Meetings::cal_rotate','user' ], // rotate the key in those URLs
 		[ 'GET',  'meet/email-prefs',              'Meetings::email_prefs','user' ], // am I emailed about my meetings?
 		[ 'POST', 'meet/email-prefs',              'Meetings::email_prefs','user' ], // …and turn it off/on
-		[ 'GET',  'chat/vault',                    'Chat::get_vault',  'user'   ], // my own sealed key blob (restores history on a new device)
-		[ 'POST', 'chat/vault',                    'Chat::set_vault',  'user'   ], // store it — sealed in the browser under a code we never see
 		[ 'GET',  'chat/list',                     'Chat::list_chats', 'user'   ], // ?box=chats|requests|archived|blocked → conversations + unread counts
 		[ 'GET',  'chat/members',                  'Chat::members',    'user'   ], // the member directory + live presence (online first)
 		[ 'GET',  'chat/unread',                   'Chat::unread',     'user'   ], // badge only (+waiting requests, +inbound call) — deliberately does NOT mark presence (see Chat::mark_presence)
-		[ 'POST', 'chat/knock',                    'Chat::knock',      'user'   ], // {to} — "I'd like to talk" to somebody with no device key yet; rings + emails, stores no text
 		[ 'POST', 'chat/relation',                 'Chat::relation',   'user'   ], // accept|decline|block|unblock|mute|unmute|pin|unpin|archive|unarchive one conversation
-		[ 'POST', 'chat/call',                     'Chat::call',       'user'   ], // ring/stop ringing a peer; the ROOM never reaches the server (it rides inside the sealed message)
+		[ 'POST', 'chat/call',                     'Chat::call',       'user'   ], // ring/stop ringing a peer
 		[ 'POST', 'chat/fetch',                    'Chat::fetch_url',  'user'   ],
 
 		// ── ArtaRooms — group conversations and group calls (src/Rooms.php). Same bargain as a DM:
@@ -642,24 +636,21 @@ final class Rest {
 		[ 'POST', 'rooms/create',                  'Rooms::create',       'user' ], // open a room (personal=1 → "your room", one per member)
 		[ 'GET',  'rooms/list',                    'Rooms::list_rooms',   'user' ], // every room the caller is in
 		[ 'GET',  'rooms/get',                     'Rooms::get',          'user' ], // ?id= → one room + its members
-		[ 'POST', 'rooms/invite',                  'Rooms::invite',       'user' ], // add a member (they still need the key sealed to them)
+		[ 'POST', 'rooms/invite',                  'Rooms::invite',       'user' ], // add a member
 		[ 'POST', 'rooms/leave',                   'Rooms::leave',        'user' ], // leave, or {user} to remove (owner only)
-		[ 'POST', 'rooms/key',                     'Rooms::put_key',      'user' ], // store the room key SEALED to one member
-		[ 'GET',  'rooms/key',                     'Rooms::get_key',      'user' ], // …and fetch my own sealed copy
-		[ 'GET',  'rooms/pending',                 'Rooms::pending_keys', 'user' ], // members still missing the current key, with their device pubs
 		[ 'GET',  'rooms/messages',                'Rooms::messages',     'user' ], // ?id=&after=|&cursor=
-		[ 'POST', 'rooms/send',                    'Rooms::send',         'user' ], // append one sealed row
+		[ 'POST', 'rooms/send',                    'Rooms::send',         'user' ], // append one message ({id, body}: a JSON payload, validated by Chat::clean_payload)
 		[ 'POST', 'rooms/call',                    'Rooms::call',         'user' ], // join/leave the call roster (the handshake rides the room's own messages)
 		[ 'GET',  'rooms/ice',                     'Rooms::ice',          'user' ], // STUN + (from the Vault) a TURN relay for the pairs STUN cannot join
 		[ 'POST', 'rooms/mute',                    'Rooms::mute',         'user' ], // pull a remote GIF/image server-side so the browser can seal it — SSRF-fenced
 		[ 'GET',  'chat/email-prefs',             'Chat::email_prefs', 'user'  ], // is this member emailed about messages that arrive while away?
 		[ 'POST', 'chat/email-prefs',             'Chat::email_prefs', 'user'  ], // …and turn it off/on
-		[ 'GET',  'chat/messages',                 'Chat::messages',   'user'   ], // ?with=&cursor=|&after= → ciphertext rows + the key material to open them
-		[ 'POST', 'chat/send',                     'Chat::send',       'user'   ], // append one sealed message (envelope validated; content opaque to the server)
-		[ 'POST', 'chat/blob',                     'Chat::blob',       'user'   ], // store one already-sealed attachment (image/voice); key travels only inside the message
+		[ 'GET',  'chat/messages',                 'Chat::messages',   'user'   ], // ?with=&cursor=|&after= → message rows (plain JSON payload in body; legacy = pre-2026-12-14 ciphertext, no body)
+		[ 'POST', 'chat/send',                     'Chat::send',       'user'   ], // append one message: {to, body} where body is a JSON payload, validated by Chat::clean_payload
+		[ 'POST', 'chat/blob',                     'Chat::blob',       'user'   ], // store one attachment (image/voice/file) as an opaque .bin; the message payload names it
 		[ 'POST', 'chat/typing',                   'Chat::typing',     'user'   ], // 6s "typing…" beacon (transient only, nothing stored)
 		[ 'POST', 'chat/ttl',                      'Chat::set_ttl',    'user'   ], // disappearing-message timer; expiry hard-deletes rows + blobs
-		[ 'POST', 'chat/unsend',                   'Chat::unsend',     'user'   ], // sender hard-deletes one of their rows (+ its attachment) from the public record
+		[ 'POST', 'chat/unsend',                   'Chat::unsend',     'user'   ], // sender hard-deletes one of their rows (+ its attachment)
 
 		// The autonomous worker (tools/ticket-agent/) — authenticated by BOT_WORKER_TOKEN.
 		[ 'GET',  'agent/queue',                   'Tickets::agent_queue',   'worker' ],
@@ -798,6 +789,12 @@ final class Rest {
 		// it then enforces the dedicated BOT_ARTAMAIL_TOKEN, HTTPS, Cache-Control: no-store, a 10/hour/IP
 		// rate limit and the 404-when-unset. There is deliberately NO generic secret/{name} route.
 		[ 'GET',    'secret/titan',                      'Vault::rest_titan', 'public' ],
+		// ── Neon Google logins (src/Vault.php) ───────────────────────────────
+		// The only other secret served over HTTP: the five Neon Google logins, to a caller whose GitHub token
+		// proves a NEON_GITHUB_LOGINS user (default artafather and ArtaCEO) with write access to ArtaQuest/artasite.
+		// 'public' so the handler runs for every caller and audits each attempt; it enforces HTTPS, no-store,
+		// 5/hour/IP + 20/hour overall, and 404-when-unset. Still NO generic secret/{name} route.
+		[ 'GET',    'secret/neon',                       'Vault::rest_neon',  'public' ],
 		// Arash acceptance research (public /data tables; sync token can read plot series).
 		[ 'GET',    'arash/acceptance',                  'ArashAcceptance::acceptance',  'user' ],
 		[ 'GET',    'arash/acceptance/plot-data',         'ArashAcceptance::plot_data',   'user' ],
@@ -878,7 +875,7 @@ final class Rest {
 		'I18n::resolve', 'I18n::translate', 'I18n::save', // the translation mesh gates first paint
 		'Notify::mark_read',
 		// Turning OFF a notification must never be gated. An account that predates the birthday
-		// rule can still be messaged (it already has a device key), so it can still be emailed —
+		// rule can still be messaged (anyone can be), so it can still be emailed —
 		// and blocking the opt-out would mean receiving mail you are not allowed to stop.
 		'Chat::email_prefs',
 		// A booking is somebody taking an hour of your week, so it is emailed by default — which

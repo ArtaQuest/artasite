@@ -559,7 +559,7 @@ export default function Profile() {
                           they sit on the secondary row below so the avatar baseline stays clean. */}
                       <span className="hidden sm:contents">
                         <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
-                          className="h-10 bg-space-2 px-4 text-[14px]" title="Send an encrypted message">Message</Button>
+                          className="h-10 bg-space-2 px-4 text-[14px]" title="Send a message">Message</Button>
                         <SendCoins slug={p.slug} name={p.fullName?.trim() || p.name} onSent={() => undefined} />
                       </span>
                     </>
@@ -578,7 +578,7 @@ export default function Profile() {
             {!isOwn && isLoggedIn() ? (
               <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 sm:hidden">
                 <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
-                  className="h-9 bg-space-2 px-3.5 text-[13.5px] font-semibold" title="Send an encrypted message">Message</Button>
+                  className="h-9 bg-space-2 px-3.5 text-[13.5px] font-semibold" title="Send a message">Message</Button>
                 <SendCoins slug={p.slug} name={p.fullName?.trim() || p.name} onSent={() => undefined} />
               </div>
             ) : null}
