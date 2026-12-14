@@ -184,4 +184,5 @@ namespace {
 	t_ok( [] === CastRelay::$ticks, 'a moved episode days ahead does not' );
 
 	echo "\n" . ( $fails ? "✗ $fails FAILED" : '✓ ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
+	exit( $fails ? 1 : 0 );
 }
