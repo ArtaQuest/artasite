@@ -58,6 +58,20 @@ import {
   type AudioJitterCounters,
   type AudioLatencyBreakdown,
 } from "./webrtc-audio";
+import {
+  ABR_AUDIO_RESERVE_ORDINARY_KBPS,
+  ABR_AUDIO_RESERVE_STUDIO_KBPS,
+  computeHarmonicAbr,
+  createAbrState,
+  decodeBwPacket,
+  encodeBwPacket,
+  isPeerBwFresh,
+  measureDownKbps,
+  perPeerMaxVideoKbps,
+  stepAbrState,
+  type AbrState,
+  type BwPacket,
+} from "./webrtc-abr";
 
 export {
   AUDIO_CAPTURE_FIXED_MS,
@@ -67,6 +81,7 @@ export {
   AUDIO_PACKETIZE_FIXED_MS,
   AUDIO_PLAYOUT_FIXED_MS,
   computeAudioLatencyMs,
+  readAudioJitterCounters,
   setStudioAudio,
   type AudioJitterCounters,
   type AudioLatencyBreakdown,
@@ -74,6 +89,36 @@ export {
   type AudioTrackLike,
   type StatsReportLike,
 } from "./webrtc-audio";
+export {
+  ABR_AUDIO_RESERVE_ORDINARY_KBPS,
+  ABR_AUDIO_RESERVE_STUDIO_KBPS,
+  ABR_CAP_FACTOR,
+  ABR_DOWN_SAMPLES,
+  ABR_DOWNLINK_HEADROOM,
+  ABR_H_FACTOR,
+  ABR_HEADROOM_MAX_LOSS_PCT,
+  ABR_HYSTERESIS_RATIO,
+  ABR_PEER_STALE_MS,
+  ABR_RTT_STABLE_DELTA_MS,
+  ABR_UP_SAMPLES,
+  ABR_VIDEO_FLOOR_KBPS,
+  computeHarmonicAbr,
+  createAbrState,
+  decodeBwPacket,
+  encodeBwPacket,
+  isPeerBwFresh,
+  isRttStable,
+  measureDownKbps,
+  perPeerMaxVideoKbps,
+  stepAbrState,
+  type AbrGovernor,
+  type AbrInput,
+  type AbrResult,
+  type AbrState,
+  type AbrStepOutput,
+  type BwPacket,
+  type DownlinkSampleInput,
+} from "./webrtc-abr";
 
 const STUN_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -247,7 +292,7 @@ export function setStudio(on: boolean): void {
 /** Below this a picture is not a picture, so rather than starve four streams we shrink them. */
 const VIDEO_FLOOR_KBPS = 60;
 
-/* ART-V2 harmonic-mean ABR constants (ABR_H_FACTOR, cap factor) will live here. */
+/** Harmonic-mean ABR constants (ABR_H_FACTOR, ABR_CAP_FACTOR, etc.) live in `./webrtc-abr` and are re-exported above. */
 
 /** Video rails written into the SDP (see `tuneSdp`). These are safety ceilings fixed at negotiation
  *  time, never the working limit — the working limit is `setParameters`, which adapts every 2s. */
@@ -688,6 +733,10 @@ export class Call {
   private lastAudioLatency: AudioLatencyBreakdown | null = null;
   private lastLatencyLogAt = 0;
   private prevJitter: AudioJitterCounters | null = null;
+  private prevIn: { bytes: number; videoBytes: number; pkts: number; lost: number } | null = null;
+  private prevRtt = 0;
+  private peerBw: (BwPacket & { receivedAt: number }) | null = null;
+  private abr: AbrState = createAbrState();
 
   constructor(sid: string, h: CallHandlers, mode: CallMode = "auto") {
     this.sid = sid;
@@ -727,6 +776,7 @@ export class Call {
     this.bad = this.hurt = this.good = 0;
     this.recoverAt = RECOVER_SAMPLES;
     this.climbed = false;
+    this.abr = createAbrState();
     this.send = m === "auto" ? (suggestedMode() as SendMode) : m;
     void this.applySend();
     Call.retune();
@@ -819,7 +869,14 @@ export class Call {
       const dc = pc.createDataChannel("arta", { negotiated: true, id: 0, ordered: true });
       dc.onmessage = (e) => {
         if (this.done) return;
-        if (typeof e.data === "string") this.h.onData?.(e.data);
+        if (typeof e.data === "string") {
+          const bw = decodeBwPacket(e.data);
+          if (bw) {
+            this.peerBw = { ...bw, receivedAt: Date.now() };
+            return;
+          }
+          this.h.onData?.(e.data);
+        }
       };
       dc.onerror = () => { /* closed during teardown */ };
       this.dc = dc;
@@ -922,7 +979,7 @@ export class Call {
         try { await this.videoSender.replaceTrack(want); } catch { /* stale sender; the next pass retries */ }
       }
       if (mode !== "audio") {
-        const plan = Call.videoPlan(mode);
+        const plan = Call.videoPlan(mode, this.abr.appliedVideoKbps);
         try {
           const p = this.videoSender.getParameters();
           if (p.encodings && p.encodings.length) {
@@ -946,9 +1003,12 @@ export class Call {
   }
 
   /** The video budget, divided by however many peers this device is uploading to right now. */
-  private static videoPlan(mode: "low" | "full"): { bps: number; fps: number; scale: number } {
+  private static videoPlan(mode: "low" | "full", abrKbps?: number | null): { bps: number; fps: number; scale: number } {
     const peers = Math.max(1, Call.live.size);
-    const kbps = Math.max(VIDEO_FLOOR_KBPS, Math.round(VIDEO_BUDGET[mode] / peers));
+    const maxKbps = perPeerMaxVideoKbps(VIDEO_BUDGET[mode], peers);
+    const kbps = abrKbps !== null && abrKbps !== undefined && abrKbps >= VIDEO_FLOOR_KBPS
+      ? Math.min(maxKbps, Math.round(abrKbps))
+      : maxKbps;
     // 360p at 90 kbit/s is a smear of blocks. Halve the pixels and spend the bits on what is left.
     const scale = mode === "full" && kbps < 150 ? 2 : 1;
     return { bps: kbps * 1000, fps: mode === "full" ? (studioOn ? 30 : 24) : 12, scale };
@@ -1102,6 +1162,8 @@ export class Call {
     const pc = this.pc;
     if (!pc || this.done || pc.signalingState !== "stable") return "";
     this.prev = null;                                    // the old path's counters mean nothing now
+    this.prevIn = null;
+    this.prevRtt = 0;
     await this.setLocal(pc, await pc.createOffer({ iceRestart: true }));
     await this.gathered(pc);
     this.h.onState("connecting");
@@ -1121,6 +1183,8 @@ export class Call {
     await this.setLocal(pc, await pc.createAnswer());
     await this.gathered(pc);
     this.prev = null;
+    this.prevIn = null;
+    this.prevRtt = 0;
     this.h.onState("connecting");
     return JSON.stringify(pc.localDescription);
   }
@@ -1164,18 +1228,24 @@ export class Call {
     try { stats = await pc.getStats(); } catch { return; }
     if (this.done) return;
 
-    let rtt = 0, avail = 0, bytes = 0, sent = 0, lost = 0;
+    let rtt = 0, avail = 0, availIn = 0, bytes = 0, inBytes = 0, inVideoBytes = 0, inPkts = 0, inLost = 0, sent = 0, lost = 0;
     stats.forEach((raw) => {
       const r = raw as unknown as Record<string, unknown>;
       const type = String(r.type);
       if (type === "outbound-rtp") {
         bytes += num(r.bytesSent);
         sent += num(r.packetsSent);
+      } else if (type === "inbound-rtp") {
+        inBytes += num(r.bytesReceived);
+        if (r.kind === "video" || r.mediaType === "video") inVideoBytes += num(r.bytesReceived);
+        inPkts += num(r.packetsReceived);
+        inLost += num(r.packetsLost);
       } else if (type === "remote-inbound-rtp") {
         lost += num(r.packetsLost);
         rtt = Math.max(rtt, num(r.roundTripTime) * 1000);
       } else if (type === "candidate-pair" && (r.nominated === true || r.state === "succeeded")) {
         avail = Math.max(avail, num(r.availableOutgoingBitrate) / 1000);
+        availIn = Math.max(availIn, num(r.availableIncomingBitrate) / 1000);
         if (rtt === 0) rtt = num(r.currentRoundTripTime) * 1000;
       }
     });
@@ -1183,7 +1253,11 @@ export class Call {
     const at = Date.now();
     const prev = this.prev;
     this.prev = { at, bytes, sent, lost };
-    if (!prev) return;                                   // one sample is a number, not a trend
+    if (!prev) {
+      this.prevIn = { bytes: inBytes, videoBytes: inVideoBytes, pkts: inPkts, lost: inLost };
+      this.prevRtt = rtt;
+      return;                                            // one sample is a number, not a trend
+    }
     const secs = Math.max(0.5, (at - prev.at) / 1000);
     const dSent = Math.max(0, sent - prev.sent);
     // packetsLost is allowed to go DOWN (a late packet arrives), and a negative loss rate is not a
@@ -1198,6 +1272,23 @@ export class Call {
     const seen = dSent + dLost;
     const lossPct = seen >= LOSS_FLOOR ? (dLost / seen) * 100 : 0;
     const kbps = avail > 0 ? avail : measured;
+    const prevIn = this.prevIn;
+    const receivingVideo = prevIn !== null && inVideoBytes > prevIn.videoBytes;
+    const dInPkts = prevIn ? Math.max(0, inPkts - prevIn.pkts) : 0;
+    const dInLost = prevIn ? Math.max(0, inLost - prevIn.lost) : 0;
+    const inSeen = dInPkts + dInLost;
+    const inLossPct = inSeen >= LOSS_FLOOR ? (dInLost / inSeen) * 100 : 0;
+    const downKbps = measureDownKbps({
+      bytesReceived: inBytes,
+      prevBytesReceived: prevIn ? prevIn.bytes : null,
+      elapsedSec: secs,
+      availInKbps: availIn,
+      lossPct: inLossPct,
+      rttMs: rtt,
+      prevRttMs: this.prevRtt,
+    });
+    this.prevIn = { bytes: inBytes, videoBytes: inVideoBytes, pkts: inPkts, lost: inLost };
+    this.prevRtt = rtt;
 
     this.lastRtt = rtt; this.lastLoss = lossPct; this.lastKbps = kbps;
     const audioTrack = this.local?.getAudioTracks()[0];
@@ -1220,11 +1311,13 @@ export class Call {
     // to stay voice-only forever, which is exactly the bug that makes automatic quality hated.
     // Loss and round trip stay meaningful with no video, so recovery is decided on those.
     const carrying = this.send !== "audio" && !!this.videoSender?.track;
+    this.sendData(encodeBwPacket({ upKbps: kbps, downKbps, carryingVideo: receivingVideo || availIn > 0, lossPct, rttMs: rtt }));
+
     // In the studio the plan is a CEILING (6 Mbit/s) the encoder grows into as the bandwidth
     // estimate ramps up; judging the link against it would call a healthy 3 Mbit/s uplink "short"
     // and shed the guest's picture. Below ~600 kbit/s is where a studio picture stops being one, so
     // it is judged against 1.2 Mbit/s; in between, the encoder itself trades resolution for frames.
-    const plan = carrying && this.send !== "audio" ? Call.videoPlan(this.send).bps / 1000 : 0;
+    const plan = carrying && this.send !== "audio" ? Call.videoPlan(this.send, this.abr.appliedVideoKbps).bps / 1000 : 0;
     const wantKbps = studioOn ? Math.min(plan, 1200) : plan;
     const level = classify(rtt, lossPct, carrying ? kbps : 0, wantKbps);
     this.bad = level >= 2 ? this.bad + 1 : 0;
@@ -1239,6 +1332,29 @@ export class Call {
     else if (this.good >= this.recoverAt && now < top) target = now + 1;   // earn it back, slowly
     if (target > top) target = top;
 
+    let abrChanged = false;
+    const freshPeer = this.peerBw && isPeerBwFresh(this.peerBw.receivedAt, at) ? this.peerBw : null;
+    if ((carrying || this.abr.shedActive) && freshPeer) {
+      const audioReserveKbps = studioOn
+        ? ABR_AUDIO_RESERVE_STUDIO_KBPS
+        : ABR_AUDIO_RESERVE_ORDINARY_KBPS;
+      const maxVideoKbps = perPeerMaxVideoKbps(VIDEO_BUDGET[this.send === "full" ? "full" : "low"], Call.live.size);
+      const abrRes = computeHarmonicAbr({
+        localUpKbps: kbps,
+        peerDownKbps: freshPeer.downKbps,
+        peerCarryingVideo: freshPeer.carryingVideo,
+        audioReserveKbps,
+        maxVideoKbps,
+      });
+      const step = stepAbrState(this.abr, abrRes);
+      this.abr = step.state;
+      abrChanged = step.changed;
+      if (step.state.shedActive && target > 0) target = 0;
+    } else if (!freshPeer && (this.abr.appliedVideoKbps !== null || this.abr.shedActive)) {
+      this.abr = createAbrState();
+      abrChanged = true;
+    }
+
     if (target !== now) {
       if (target < now && this.climbed) {
         // We put this back once and the link took it away again: assume the next recovery is also
@@ -1248,8 +1364,11 @@ export class Call {
       if (target > now) this.climbed = true;
       this.send = BY_RUNG[target];
       this.bad = this.hurt = this.good = 0;
+      if (!this.abr.shedActive && (target === 0 || now === 0)) this.abr = createAbrState();
       await this.applySend();
       Call.retune();
+    } else if (abrChanged) {
+      await this.applySend();
     }
     this.emit(rtt, lossPct, kbps);
   }
@@ -1341,6 +1460,10 @@ export class Call {
     this.lastAudioLatency = null;
     this.lastLatencyLogAt = 0;
     this.prevJitter = null;
+    this.prevIn = null;
+    this.prevRtt = 0;
+    this.peerBw = null;
+    this.abr = createAbrState();
     this.h.onLocal(null);
     this.h.onRemote(null);
     this.h.onState("ended");
