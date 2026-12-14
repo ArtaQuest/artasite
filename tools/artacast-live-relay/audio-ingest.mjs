@@ -217,10 +217,6 @@ export function createAudioIngestManager(opts = {}) {
       setBroadcastFallback(bc, `rtf-overrun:${enhancerRtf.toFixed(2)}`);
       return;
     }
-    if (bc.decoderError) {
-      setBroadcastFallback(bc, bc.decoderError);
-      return;
-    }
     const bcQueueMs = computeBroadcastQueueMs(bc.reqId);
     bc.queueMs = bcQueueMs;
     if (bcQueueMs > maxQueueMs) {
@@ -236,6 +232,10 @@ export function createAudioIngestManager(opts = {}) {
 
     let freshLegs = 0;
     for (const leg of legs.values()) {
+      if (leg.decoderError) {
+        setBroadcastFallback(bc, leg.decoderError);
+        return;
+      }
       if (now - leg.lastAt > legStaleMs) {
         setBroadcastFallback(bc, `stale-leg:${leg.role}`);
         return;
@@ -579,18 +579,18 @@ export function createAudioIngestManager(opts = {}) {
               ffmpeg: ffmpegBin,
               onPcm: (pcm, meta) => submitToEnhancer(leg, pcm, meta),
               onError: () => {
+                leg.decoderError = `decoder-error:${leg.role}`;
                 const bc = broadcasts.get(leg.reqId);
                 if (bc) {
-                  bc.decoderError = `decoder-error:${leg.role}`;
-                  setBroadcastFallback(bc, bc.decoderError);
+                  setBroadcastFallback(bc, leg.decoderError);
                 }
               },
             });
           } catch {
+            leg.decoderError = `decoder-unavailable:${leg.role}`;
             const bc = broadcasts.get(leg.reqId);
             if (bc) {
-              bc.decoderError = `decoder-unavailable:${leg.role}`;
-              setBroadcastFallback(bc, bc.decoderError);
+              setBroadcastFallback(bc, leg.decoderError);
             }
             return;
           }
@@ -650,12 +650,14 @@ export function createAudioIngestManager(opts = {}) {
       if (bc.webmTap === proc) {
         bc.webmTap = null;
         bc.webmTapFailed = true;
+        console.warn("[audio-ingest] host webmTap error; fallback audio disabled for broadcast");
       }
     });
     proc.on("exit", () => {
       if (bc.webmTap === proc) {
         bc.webmTap = null;
         bc.webmTapFailed = true;
+        console.warn("[audio-ingest] host webmTap exited; fallback audio disabled for broadcast");
       }
     });
     bc.webmTap = proc;
@@ -667,7 +669,13 @@ export function createAudioIngestManager(opts = {}) {
     if (!bc || bc.webmTapFailed) return;
     if (!bc.webmTap) _startHostWebmTap(bc);
     if (bc.webmTap && bc.webmTap.stdin && !bc.webmTap.stdin.destroyed && bc.webmTap.stdin.writable) {
-      if (bc.webmTap.stdin.writableNeedDrain) return;
+      if (bc.webmTap.stdin.writableNeedDrain) {
+        if (!bc.webmTapBackpressureWarned) {
+          bc.webmTapBackpressureWarned = true;
+          console.warn("[audio-ingest] host webmTap backpressure; dropping WebM chunk");
+        }
+        return;
+      }
       try { bc.webmTap.stdin.write(webmChunk); } catch { /* ignore */ }
     }
   }
@@ -749,6 +757,7 @@ export function createAudioIngestManager(opts = {}) {
       delayLine: new FrameDelayLine(2000),
       webmTap: null,
       webmTapFailed: false,
+      webmTapBackpressureWarned: false,
       webmQueue: [],
       lastOut: null,
       usingFallback: true,
@@ -759,7 +768,6 @@ export function createAudioIngestManager(opts = {}) {
       avSyncOffsetMs: 0,
       avSyncConfidence: 0,
       queueMs: 0,
-      decoderError: null,
       expectedSpeakers: norm.expectedSpeakers,
       expectedSpeakerUids: norm.expectedSpeakerUids,
       nextTickAt: 0,

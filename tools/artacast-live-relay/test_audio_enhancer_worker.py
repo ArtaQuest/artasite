@@ -128,6 +128,15 @@ def _build_mock_df3_runtime():
         def squeeze(self, dim):
             return _Tensor(np.squeeze(self._arr, axis=dim))
 
+        @property
+        def device(self):
+            return None
+
+        def view(self, *shape):
+            if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
+                shape = tuple(shape[0])
+            return _Tensor(self._arr.reshape(shape))
+
         def permute(self, *dims):
             return _Tensor(np.transpose(self._arr, dims))
 
@@ -198,9 +207,62 @@ def _build_mock_df3_runtime():
         def __exit__(self, *_a):
             return False
 
+    class _FakeConv2d:
+        def __init__(self, kernel_size):
+            self.kernel_size = kernel_size
+
+    class _FakeDfConvp:
+        """Matches Conv2dNormAct(..., kernel_size=(5, 1)) in deepfilternet==0.5.6."""
+
+        def __init__(self, df_out_ch: int = 10, kernel_size_t: int = 5):
+            self._df_out_ch = df_out_ch
+            self._kt = kernel_size_t
+            self._pre = []
+            self._post = []
+            self.seen_input_t = []
+            self.seen_inputs = []
+            self._submodules = [self, _FakeConv2d((kernel_size_t, 1)), _FakeConv2d((1, 1))]
+
+        def modules(self):
+            return iter(self._submodules)
+
+        def register_forward_pre_hook(self, fn):
+            self._pre.append(fn)
+            return _Handle(self._pre, fn)
+
+        def register_forward_hook(self, fn):
+            self._post.append(fn)
+            return _Handle(self._post, fn)
+
+        def __call__(self, x):
+            args = (x,)
+            for fn in self._pre:
+                res = fn(self, args)
+                if res is not None:
+                    args = res
+            x_in = args[0]
+            arr = x_in.numpy()
+            self.seen_input_t.append(int(arr.shape[2]))
+            self.seen_inputs.append(arr.copy())
+            # Causal 5-tap temporal conv with ConstantPad2d((0, 0, kt - 1, 0), 0.0).
+            padded = np.pad(arr, ((0, 0), (0, 0), (self._kt - 1, 0), (0, 0)), mode="constant")
+            t_len = arr.shape[2]
+            out_arr = np.zeros((arr.shape[0], self._df_out_ch, t_len, arr.shape[3]), dtype=np.float32)
+            for t in range(t_len):
+                # Sum the 5 causal taps of channel 0 into center-tap real channel (index 4).
+                win_mean = padded[:, 0, t : t + self._kt, :].mean(axis=1)
+                out_arr[:, 4, t, :] = win_mean * 0.01
+            out = _Tensor(out_arr)
+            for fn in self._post:
+                r = fn(self, args, out)
+                if r is not None:
+                    out = r
+            return out
+
     class _FakeTorch:
         class nn:
             GRU = _FakeGRU
+            Conv2d = _FakeConv2d
 
         @staticmethod
         def no_grad():
@@ -209,6 +271,14 @@ def _build_mock_df3_runtime():
         @staticmethod
         def from_numpy(arr):
             return _Tensor(arr)
+
+        @staticmethod
+        def zeros(shape, dtype=np.float32, device=None):
+            return _Tensor(np.zeros(shape, dtype=dtype))
+
+        @staticmethod
+        def cat(tensors, dim=0):
+            return _Tensor(np.concatenate([t.numpy() for t in tensors], axis=dim))
 
         @staticmethod
         def empty(shape, dtype=np.complex64):
@@ -248,16 +318,21 @@ def _build_mock_df3_runtime():
     class _FakeDfDec:
         def __init__(self):
             self.df_order = 5
+            self.df_out_ch = self.df_order * 2
+            self.df_convp = _FakeDfConvp(df_out_ch=self.df_out_ch, kernel_size_t=5)
             self.df_gru = _FakeGRU()
 
-        def __call__(self, emb, _c0):
+        def __call__(self, emb, c0):
             emb_out, h_out = self.df_gru(emb)
             hops = emb_out.shape[1]
-            # Put a state-dependent gain on the center tap (index 2 of 5) so output reflects GRU state.
+            # Matches DfDecoder.forward: c0 = self.df_convp(c0).permute(0, 2, 3, 1) -> [B, T, F, O*2].
+            c0_p = self.df_convp(c0).permute(0, 2, 3, 1)
+            # Put a state-dependent gain on the center tap (index 2 of 5 -> real channel 4).
             gain = min(1.0, 0.25 + 0.05 * float(h_out.numpy().ravel()[0]))
-            coefs = np.zeros((1, hops, 96, self.df_order, 2), dtype=np.float32)
-            coefs[:, :, :, 2, 0] = gain
-            return _Tensor(coefs), _Tensor(np.ones((1, hops, 1), dtype=np.float32))
+            coefs = np.zeros((1, hops, 96, self.df_out_ch), dtype=np.float32)
+            coefs[:, :, :, 4] = gain
+            coefs = coefs + c0_p.numpy()
+            return _Tensor(coefs)
 
     class _FakeDfNet:
         def __init__(self):
@@ -268,12 +343,21 @@ def _build_mock_df3_runtime():
             self.enc = _FakeEnc()
             self.erb_dec = _FakeErbDec()
             self.df_dec = _FakeDfDec()
+            self.df_out_transform_calls = 0
 
         def eval(self):
             return self
 
         def mask(self, spec_ri, _m):
             return spec_ri
+
+        def df_out_transform(self, coefs):
+            # Matches DfOutputReshapeMF.forward: [B, T, F, O*2] -> [B, O, T, F, 2].
+            self.df_out_transform_calls += 1
+            new_shape = list(coefs.shape)
+            new_shape[-1] = -1
+            new_shape.append(2)
+            return coefs.view(new_shape).permute(0, 3, 1, 2, 4)
 
         def named_modules(self):
             return [
@@ -342,6 +426,14 @@ def _build_mock_df3_runtime():
         "erb": _erb,
     }
     return runtime, model, created_dfs
+
+
+def _has_numpy() -> bool:
+    try:
+        import numpy  # noqa: F401
+        return True
+    except Exception:
+        return False
 
 
 def _has_real_df3() -> bool:
@@ -433,10 +525,22 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
             self.assertEqual(reason, "ok")
             self.assertEqual(got, digest)
 
+    def test_server_wires_expected_speakers_to_audio_ingest(self):
+        server_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.mjs")
+        with open(server_path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("export function resolveExpectedSpeakers(", text)
+        self.assertIn("audioIngest.attachBroadcast(rid, ff.stdio[4], { expectedSpeakers })", text)
+        self.assertIn("audioIngest.setExpectedSpeakers(rid, expectedSpeakers)", text)
+        self.assertIn("body.expected_speaker_uids", text)
+        self.assertIn("body.expected_speakers", text)
+
+    @unittest.skipUnless(_has_numpy(), "numpy not installed")
     def test_df3_streaming_state_persists_across_frames_and_isolates_speakers(self):
         with tempfile.TemporaryDirectory() as tmp:
             model_dir, _ = _make_fake_model_dir(tmp, ckpt_name="model_120.ckpt.best")
             runtime, model, created_dfs = _build_mock_df3_runtime()
+            np = runtime["np"]
             enh = DeepFilterNet3Enhancer(model_dir=model_dir, max_speakers=2, _runtime=runtime)
             try:
                 frame = struct.pack("<960h", *([8000] * 960))
@@ -454,6 +558,22 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
                 # Conv0 received H + lookahead = 4 hops on every 20 ms frame.
                 self.assertEqual(model.enc.erb_conv0.seen_input_t, [4, 4, 4, 4])
                 self.assertEqual(model.enc.df_conv0.seen_input_t, [4, 4, 4, 4])
+
+                # df_out_transform was invoked on every frame to reshape 4D -> 5D [B, O, T, F, 2].
+                self.assertEqual(model.df_out_transform_calls, 4)
+
+                # df_convp (5-tap causal conv) received 4 past hops + 2 current hops = 6 on every frame.
+                self.assertEqual(model.df_dec.df_convp.seen_input_t, [6, 6, 6, 6])
+                # Speaker 1 frame 0 starts with 4 zero past hops; frame 1 carries frame 0's 2 hops in slots [2:4].
+                self.assertTrue(np.all(model.df_dec.df_convp.seen_inputs[0][:, :, :4, :] == 0))
+                self.assertTrue(
+                    np.allclose(
+                        model.df_dec.df_convp.seen_inputs[1][:, :, 2:4, :],
+                        model.df_dec.df_convp.seen_inputs[0][:, :, 4:6, :],
+                    )
+                )
+                # Speaker 2 frame 0 starts with fresh zero past hops (isolated from speaker 1).
+                self.assertTrue(np.all(model.df_dec.df_convp.seen_inputs[2][:, :, :4, :] == 0))
 
                 # Persistent GRU hidden states: speaker 1 advances 0 -> 2 -> 4; speaker 2 starts at 0 independently.
                 self.assertEqual(model.enc.emb_gru.received_h, [0.0, 2.0, 0.0, 4.0])
@@ -473,6 +593,21 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
                 # Adding speaker 3 evicts LRU speaker 2 (since speaker 1 was used most recently).
                 enh.process(3, frame)
                 self.assertEqual(set(enh._states.keys()), {1, 3})
+            finally:
+                enh.close()
+
+    @unittest.skipUnless(_has_numpy(), "numpy not installed")
+    def test_df3_unexpected_df_coefs_shape_raises_instead_of_bypassing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir, _ = _make_fake_model_dir(tmp, ckpt_name="model_120.ckpt.best")
+            runtime, model, _ = _build_mock_df3_runtime()
+            # Force df_out_transform to return unreshaped 4D tensor; worker must raise, not bypass DF.
+            model.df_out_transform = lambda coefs: coefs
+            enh = DeepFilterNet3Enhancer(model_dir=model_dir, max_speakers=1, _runtime=runtime)
+            try:
+                frame = struct.pack("<960h", *([8000] * 960))
+                with self.assertRaisesRegex(RuntimeError, "unexpected-df-coefs-shape"):
+                    enh.process(1, frame)
             finally:
                 enh.close()
 

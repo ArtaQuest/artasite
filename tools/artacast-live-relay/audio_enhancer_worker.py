@@ -202,6 +202,7 @@ class _Df3SpeakerState:
         "erb_la_buf",
         "spec_feat_la_buf",
         "spec_ring",
+        "df_convp_buf",
         "gru_states",
     )
 
@@ -214,7 +215,27 @@ class _Df3SpeakerState:
         self.erb_la_buf = np_mod.zeros((1, 1, lookahead, nb_bands), dtype=np_mod.float32)
         self.spec_feat_la_buf = np_mod.zeros((1, 2, lookahead, nb_df), dtype=np_mod.float32)
         self.spec_ring = np_mod.zeros((1, df_past + lookahead, nb_freqs), dtype=np_mod.complex64)
+        self.df_convp_buf = None
         self.gru_states: dict = {}
+
+
+def _detect_conv_time_kernel(mod, conv2d_cls) -> int:
+    if mod is None:
+        return 1
+    kt = 1
+    if conv2d_cls is not None and hasattr(mod, "modules"):
+        for sub in mod.modules():
+            if isinstance(sub, conv2d_cls):
+                ks = getattr(sub, "kernel_size", (1, 1))
+                t_k = int(ks[0]) if isinstance(ks, (tuple, list)) else int(ks)
+                if t_k > kt:
+                    kt = t_k
+    elif hasattr(mod, "kernel_size"):
+        ks = getattr(mod, "kernel_size", (1, 1))
+        t_k = int(ks[0]) if isinstance(ks, (tuple, list)) else int(ks)
+        if t_k > kt:
+            kt = t_k
+    return kt
 
 
 class DeepFilterNet3Enhancer:
@@ -291,6 +312,9 @@ class DeepFilterNet3Enhancer:
         self._conv_lookahead = int(getattr(model, "conv_lookahead", 2))
         self._lookahead = max(self._conv_lookahead, self._df_lookahead)
         self._df_past = max(0, self._df_order - 1 - self._df_lookahead)
+        conv2d_cls = getattr(getattr(torch, "nn", None), "Conv2d", None)
+        df_convp = getattr(getattr(model, "df_dec", None), "df_convp", None)
+        self._df_convp_past = max(0, _detect_conv_time_kernel(df_convp, conv2d_cls) - 1)
         # Matches libdf default norm_tau = 1.0 s.
         self._norm_alpha = float(math.exp(-self._hop_size / float(self._sr)))
 
@@ -341,6 +365,41 @@ class DeepFilterNet3Enhancer:
                             return output[:, :, :hops, :]
                         return output
                     self._hook_handles.append(conv_mod.register_forward_hook(_trim_lookahead))
+
+        df_dec = getattr(self._base_model, "df_dec", None)
+        df_convp = getattr(df_dec, "df_convp", None) if df_dec is not None else None
+        if (
+            self._df_convp_past > 0
+            and df_convp is not None
+            and hasattr(df_convp, "register_forward_pre_hook")
+            and hasattr(df_convp, "register_forward_hook")
+        ):
+            past = self._df_convp_past
+
+            def _df_convp_pre(_m, args):
+                st = self._active_speaker_state
+                if st is None or not args:
+                    return None
+                x = args[0]
+                if st.df_convp_buf is None:
+                    st.df_convp_buf = torch.zeros(
+                        (x.shape[0], x.shape[1], past, x.shape[3]),
+                        dtype=x.dtype,
+                        device=getattr(x, "device", None),
+                    )
+                x_cat = torch.cat([st.df_convp_buf, x], dim=2)
+                buf = x_cat[:, :, -past:, :]
+                st.df_convp_buf = buf.detach() if hasattr(buf, "detach") else buf
+                return (x_cat, *args[1:])
+
+            def _df_convp_post(_m, _args, output):
+                hops = self._active_hops
+                if hops > 0 and getattr(output, "ndim", 0) >= 3 and output.shape[2] > hops:
+                    return output[:, :, -hops:, :]
+                return output
+
+            self._hook_handles.append(df_convp.register_forward_pre_hook(_df_convp_pre))
+            self._hook_handles.append(df_convp.register_forward_hook(_df_convp_post))
 
     def _get_speaker_state(self, speaker_id: int) -> _Df3SpeakerState:
         if speaker_id in self._states:
@@ -447,16 +506,35 @@ class DeepFilterNet3Enhancer:
 
                 df_out = model.df_dec(emb, c0)
                 df_coefs = df_out[0] if isinstance(df_out, tuple) else df_out
-                if df_coefs.ndim == 5 and df_coefs.shape[-1] == 2:
-                    if df_coefs.shape[2] == self._nb_df and df_coefs.shape[3] == self._df_order:
-                        df_coefs = df_coefs.permute(0, 1, 3, 2, 4)
-                    df_coefs_c = torch.view_as_complex(df_coefs.contiguous())
-                    spec_full_df_c = torch.from_numpy(np.ascontiguousarray(spec_full[:, :, : self._nb_df]))
-                    spec_df_out = torch.empty((1, n_hops, self._nb_df), dtype=spec_enh_c.dtype)
-                    for i in range(n_hops):
-                        win = spec_full_df_c[:, i : i + self._df_order, :]
-                        spec_df_out[:, i, :] = (win * df_coefs_c[:, i, :, :]).sum(dim=1)
-                    spec_enh_c[:, :, : self._nb_df] = spec_df_out
+                if hasattr(model, "df_out_transform"):
+                    df_coefs = model.df_out_transform(df_coefs)
+                if df_coefs.ndim != 5 or df_coefs.shape[-1] != 2:
+                    raise RuntimeError(f"unexpected-df-coefs-shape:{tuple(df_coefs.shape)}")
+                if (
+                    df_coefs.shape[1] == self._df_order
+                    and df_coefs.shape[2] == n_hops
+                    and df_coefs.shape[3] == self._nb_df
+                ):
+                    df_coefs = df_coefs.permute(0, 2, 1, 3, 4)
+                elif (
+                    df_coefs.shape[1] == n_hops
+                    and df_coefs.shape[2] == self._nb_df
+                    and df_coefs.shape[3] == self._df_order
+                ):
+                    df_coefs = df_coefs.permute(0, 1, 3, 2, 4)
+                elif not (
+                    df_coefs.shape[1] == n_hops
+                    and df_coefs.shape[2] == self._df_order
+                    and df_coefs.shape[3] == self._nb_df
+                ):
+                    raise RuntimeError(f"unexpected-df-coefs-shape:{tuple(df_coefs.shape)}")
+                df_coefs_c = torch.view_as_complex(df_coefs.contiguous())
+                spec_full_df_c = torch.from_numpy(np.ascontiguousarray(spec_full[:, :, : self._nb_df]))
+                spec_df_out = torch.empty((1, n_hops, self._nb_df), dtype=spec_enh_c.dtype)
+                for i in range(n_hops):
+                    win = spec_full_df_c[:, i : i + self._df_order, :]
+                    spec_df_out[:, i, :] = (win * df_coefs_c[:, i, :, :]).sum(dim=1)
+                spec_enh_c[:, :, : self._nb_df] = spec_df_out
 
                 spec_enh_np = spec_enh_c.detach().cpu().numpy().astype(np.complex64)
         finally:

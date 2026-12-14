@@ -72,6 +72,17 @@ export function hasValidBearerAuth(authHeader, secret = SECRET) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** Normalize an expected-speaker count or UID list; returns null when unknown (fail-safe). */
+export function resolveExpectedSpeakers(input) {
+  if (input === null || input === undefined || input === "") return null;
+  if (Array.isArray(input)) {
+    const uids = [...new Set(input.map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+    return uids.length > 0 ? uids : null;
+  }
+  const n = Math.floor(Number(input));
+  return Number.isFinite(n) && n >= 1 ? n : null;
+}
+
 /** Fetch the RTMPS ingest URL from WordPress using the relay secret (no stream key in browser tickets). */
 export async function fetchIngestUrl({ requestId, meetId, wpApiBase = WP_API_BASE, secret = SECRET, fetchImpl = fetch }) {
   if (!secret || secret.length < 32) throw new Error("CAST_LIVE_RELAY_SECRET not configured");
@@ -89,12 +100,16 @@ export async function fetchIngestUrl({ requestId, meetId, wpApiBase = WP_API_BAS
   if (!res.ok || !body?.rtmps_url) {
     throw new Error(`WP ingest fetch failed (${res.status}): ${body?.message || body?.error || "unknown"}`);
   }
+  const expectedSpeakers = resolveExpectedSpeakers(
+    body.expected_speaker_uids ?? body.participant_uids ?? body.expected_speakers
+  );
   return {
     rtmpsUrl: String(body.rtmps_url),
     requestId: Number(body.request_id) || 0,
     roomId: Number(body.room_id) || 0,
     broadcastId: String(body.broadcast_id || ""),
     streamId: String(body.stream_id || ""),
+    expectedSpeakers,
   };
 }
 
@@ -181,6 +196,7 @@ wss.on("connection", (ws, req) => {
   let asr = null;
   let rid = 0;
   let roomId = 0;
+  let expectedSpeakers = null;
   let target = ""; // the ingest, once WordPress has handed it over
   let handshaking = false;
   let bytes = 0, lastBytes = 0, lastAt = Date.now();
@@ -206,9 +222,21 @@ wss.on("connection", (ws, req) => {
 
   ws.on("message", async (data, isBinary) => {
     if (!isBinary) {
-      if (ff || target || handshaking) return; // one hello per connection
       let m;
-      try { m = JSON.parse(String(data)); } catch { bail("Bad hello."); return; }
+      try { m = JSON.parse(String(data)); } catch {
+        if (ff || target || handshaking) return;
+        bail("Bad hello.");
+        return;
+      }
+      if (m?.t === "speakers") {
+        if (!target || !rid) return;
+        const raw = m.expected_speaker_uids ?? m.expectedSpeakerUids
+          ?? m.expected_speakers ?? m.expectedSpeakers ?? m.expected;
+        expectedSpeakers = resolveExpectedSpeakers(raw);
+        audioIngest.setExpectedSpeakers(rid, expectedSpeakers);
+        return;
+      }
+      if (ff || target || handshaking) return; // one hello per connection
       if (m?.t === "selftest") {
         const st = openTicket(m.ticket, SECRET);
         if (!st || st.s !== "selftest") { bail("This ticket is not valid — press Go live again."); return; }
@@ -254,6 +282,11 @@ wss.on("connection", (ws, req) => {
       if (!targetAllowed(resolved.rtmpsUrl, TARGETS)) { handshaking = false; bail("WordPress returned an ingest the relay does not forward to."); return; }
       rid = resolved.requestId || reqId;
       roomId = resolved.roomId || 0;
+      const helloExpected = resolveExpectedSpeakers(
+        m.expected_speaker_uids ?? m.expectedSpeakerUids ?? m.expected_speakers ?? m.expectedSpeakers
+      );
+      const envExpected = resolveExpectedSpeakers(process.env.CAST_AUDIO_EXPECTED_SPEAKERS);
+      expectedSpeakers = resolved.expectedSpeakers ?? helloExpected ?? envExpected;
       const prev = sessions.get(rid);
       if (prev) { log(`request ${rid}: replaced by a new connection`); try { prev.ws.close(1000, "replaced"); } catch { /* gone */ } }
       if (!prev && sessions.size >= MAX_STREAMS) { handshaking = false; bail("The relay is at capacity — try again in a minute."); return; }
@@ -360,7 +393,7 @@ wss.on("connection", (ws, req) => {
       ff = spawn(FFMPEG, ffArgs, { stdio: ffStdio });
       if (useServerAudio && ff.stdio[4]) {
         ff.stdio[4].on("error", () => { /* closed */ });
-        audioIngest.attachBroadcast(rid, ff.stdio[4]);
+        audioIngest.attachBroadcast(rid, ff.stdio[4], { expectedSpeakers });
       }
       if (overlayPath) {
         const pipe = overlayPath;
