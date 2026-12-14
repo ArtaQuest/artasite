@@ -733,7 +733,7 @@ export class Call {
   private lastAudioLatency: AudioLatencyBreakdown | null = null;
   private lastLatencyLogAt = 0;
   private prevJitter: AudioJitterCounters | null = null;
-  private prevIn: { bytes: number; pkts: number; lost: number } | null = null;
+  private prevIn: { bytes: number; videoBytes: number; pkts: number; lost: number } | null = null;
   private prevRtt = 0;
   private peerBw: (BwPacket & { receivedAt: number }) | null = null;
   private abr: AbrState = createAbrState();
@@ -1228,7 +1228,7 @@ export class Call {
     try { stats = await pc.getStats(); } catch { return; }
     if (this.done) return;
 
-    let rtt = 0, avail = 0, availIn = 0, bytes = 0, inBytes = 0, inPkts = 0, inLost = 0, sent = 0, lost = 0;
+    let rtt = 0, avail = 0, availIn = 0, bytes = 0, inBytes = 0, inVideoBytes = 0, inPkts = 0, inLost = 0, sent = 0, lost = 0;
     stats.forEach((raw) => {
       const r = raw as unknown as Record<string, unknown>;
       const type = String(r.type);
@@ -1237,6 +1237,7 @@ export class Call {
         sent += num(r.packetsSent);
       } else if (type === "inbound-rtp") {
         inBytes += num(r.bytesReceived);
+        if (r.kind === "video" || r.mediaType === "video") inVideoBytes += num(r.bytesReceived);
         inPkts += num(r.packetsReceived);
         inLost += num(r.packetsLost);
       } else if (type === "remote-inbound-rtp") {
@@ -1253,7 +1254,7 @@ export class Call {
     const prev = this.prev;
     this.prev = { at, bytes, sent, lost };
     if (!prev) {
-      this.prevIn = { bytes: inBytes, pkts: inPkts, lost: inLost };
+      this.prevIn = { bytes: inBytes, videoBytes: inVideoBytes, pkts: inPkts, lost: inLost };
       this.prevRtt = rtt;
       return;                                            // one sample is a number, not a trend
     }
@@ -1272,6 +1273,7 @@ export class Call {
     const lossPct = seen >= LOSS_FLOOR ? (dLost / seen) * 100 : 0;
     const kbps = avail > 0 ? avail : measured;
     const prevIn = this.prevIn;
+    const receivingVideo = prevIn !== null && inVideoBytes > prevIn.videoBytes;
     const dInPkts = prevIn ? Math.max(0, inPkts - prevIn.pkts) : 0;
     const dInLost = prevIn ? Math.max(0, inLost - prevIn.lost) : 0;
     const inSeen = dInPkts + dInLost;
@@ -1285,7 +1287,7 @@ export class Call {
       rttMs: rtt,
       prevRttMs: this.prevRtt,
     });
-    this.prevIn = { bytes: inBytes, pkts: inPkts, lost: inLost };
+    this.prevIn = { bytes: inBytes, videoBytes: inVideoBytes, pkts: inPkts, lost: inLost };
     this.prevRtt = rtt;
 
     this.lastRtt = rtt; this.lastLoss = lossPct; this.lastKbps = kbps;
@@ -1309,7 +1311,7 @@ export class Call {
     // to stay voice-only forever, which is exactly the bug that makes automatic quality hated.
     // Loss and round trip stay meaningful with no video, so recovery is decided on those.
     const carrying = this.send !== "audio" && !!this.videoSender?.track;
-    this.sendData(encodeBwPacket({ upKbps: kbps, downKbps, carryingVideo: carrying, lossPct, rttMs: rtt }));
+    this.sendData(encodeBwPacket({ upKbps: kbps, downKbps, carryingVideo: receivingVideo || availIn > 0, lossPct, rttMs: rtt }));
 
     // In the studio the plan is a CEILING (6 Mbit/s) the encoder grows into as the bandwidth
     // estimate ramps up; judging the link against it would call a healthy 3 Mbit/s uplink "short"
@@ -1332,11 +1334,11 @@ export class Call {
 
     let abrChanged = false;
     const freshPeer = this.peerBw && isPeerBwFresh(this.peerBw.receivedAt, at) ? this.peerBw : null;
-    if (carrying && freshPeer) {
+    if ((carrying || this.abr.shedActive) && freshPeer) {
       const audioReserveKbps = studioOn
         ? ABR_AUDIO_RESERVE_STUDIO_KBPS
         : ABR_AUDIO_RESERVE_ORDINARY_KBPS;
-      const maxVideoKbps = perPeerMaxVideoKbps(VIDEO_BUDGET[this.send === "low" ? "low" : "full"], Call.live.size);
+      const maxVideoKbps = perPeerMaxVideoKbps(VIDEO_BUDGET[this.send === "full" ? "full" : "low"], Call.live.size);
       const abrRes = computeHarmonicAbr({
         localUpKbps: kbps,
         peerDownKbps: freshPeer.downKbps,
@@ -1362,7 +1364,7 @@ export class Call {
       if (target > now) this.climbed = true;
       this.send = BY_RUNG[target];
       this.bad = this.hurt = this.good = 0;
-      if (target === 0 || now === 0) this.abr = createAbrState();
+      if (!this.abr.shedActive && (target === 0 || now === 0)) this.abr = createAbrState();
       await this.applySend();
       Call.retune();
     } else if (abrChanged) {
