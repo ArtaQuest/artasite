@@ -1,17 +1,13 @@
 /**
- * Channel 2: Participant -> Relay raw audio sender (Phase 2).
+ * Channel 2: Participant -> Relay raw audio sender (Phase 2a).
  * Transport-agnostic interface (`RawLegSender`) with WSS + Opus implementation so WHIP can
  * replace WSS later without touching the capture graph or server enhancer.
- *
- * TODO(phase-2b): Wire `WssRawAudioSender` into `RoomCall.tsx` / `LivePanel.tsx` when an
- * ArtaCast episode transitions to `starting`/`live`, fetch ticket via `POST artacast/live/audio-ticket`,
- * and display the raw-audio consent disclosure banner. Closing test: integration test in
- * `artaquest-web/src/lib/raw-audio-sender.test.ts` covering host+guest lifecycle.
  */
 
 import type { RawLegMode } from "./edge-audio.ts";
 
 export const RAW_AUDIO_MAX_BUFFERED_BYTES = 512 * 1024;
+export const RAW_AUDIO_MAX_FRAME_BYTES = 32 * 1024;
 export const RAW_AUDIO_STORAGE_FLAG = "arta.rawAudioEnabled";
 
 export type RawSenderState = "idle" | "connecting" | "streaming" | "reconnecting" | "stopped" | "error";
@@ -62,6 +58,14 @@ export function packAudioFrame(seq: number, sampleOffset: number, payload: Uint8
   return out;
 }
 
+export interface WssRawAudioSenderDeps {
+  createSocket?: (url: string) => WebSocketLike;
+  maxBufferedBytes?: number;
+  maxFrameBytes?: number;
+  onClose?: (ev: { code?: number; reason?: string; byUser: boolean }) => void;
+  onError?: (err: Error) => void;
+}
+
 export class WssRawAudioSender implements RawLegSender {
   private ws: WebSocketLike | null = null;
   private state: RawSenderState = "idle";
@@ -71,10 +75,16 @@ export class WssRawAudioSender implements RawLegSender {
   private closedByUser = false;
   private readonly createSocket: (url: string) => WebSocketLike;
   private readonly maxBufferedBytes: number;
+  private readonly maxFrameBytes: number;
+  private readonly onCloseCb?: (ev: { code?: number; reason?: string; byUser: boolean }) => void;
+  private readonly onErrorCb?: (err: Error) => void;
 
-  constructor(deps: { createSocket?: (url: string) => WebSocketLike; maxBufferedBytes?: number } = {}) {
+  constructor(deps: WssRawAudioSenderDeps = {}) {
     this.createSocket = deps.createSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike);
     this.maxBufferedBytes = deps.maxBufferedBytes ?? RAW_AUDIO_MAX_BUFFERED_BYTES;
+    this.maxFrameBytes = deps.maxFrameBytes ?? RAW_AUDIO_MAX_FRAME_BYTES;
+    this.onCloseCb = deps.onClose;
+    this.onErrorCb = deps.onError;
   }
 
   async start(opts: { url: string; ticket: string; rawLegMode: RawLegMode; codec: "opus" | "webm-opus" }): Promise<void> {
@@ -103,20 +113,28 @@ export class WssRawAudioSender implements RawLegSender {
           settled = true;
           this.state = "streaming";
           resolve();
-        } else if (msg?.t === "error" && !settled) {
-          settled = true;
+        } else if (msg?.t === "error") {
+          const err = new Error(msg.message || "relay-audio-error");
           this.state = "error";
-          reject(new Error(msg.message || "relay-audio-error"));
+          if (!settled) {
+            settled = true;
+            reject(err);
+          } else {
+            this.onErrorCb?.(err);
+          }
         }
       };
       ws.onerror = () => {
+        const err = new Error("relay-audio-socket-error");
         if (!settled) {
           settled = true;
           this.state = "error";
-          reject(new Error("relay-audio-socket-error"));
+          reject(err);
+        } else {
+          this.onErrorCb?.(err);
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (!settled) {
           settled = true;
           this.state = "error";
@@ -125,15 +143,22 @@ export class WssRawAudioSender implements RawLegSender {
         }
         if (this.closedByUser) {
           this.state = "stopped";
+          this.onCloseCb?.({ code: ev?.code, reason: ev?.reason, byUser: true });
           return;
         }
         this.state = "error";
+        this.onCloseCb?.({ code: ev?.code, reason: ev?.reason, byUser: false });
       };
     });
   }
 
   sendFrame(seq: number, sampleOffset: number, payload: Uint8Array): boolean {
     if (!this.ws || this.state !== "streaming" || this.ws.readyState !== 1) {
+      this.droppedFrames++;
+      return false;
+    }
+    if (12 + payload.byteLength > this.maxFrameBytes) {
+      // Respect relay maxFrameBytes (32 KiB) so oversized chunks never close the socket.
       this.droppedFrames++;
       return false;
     }

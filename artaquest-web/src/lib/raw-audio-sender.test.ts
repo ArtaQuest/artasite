@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isRawAudioEnabled, packAudioFrame, WssRawAudioSender, type WebSocketLike } from "./raw-audio-sender.ts";
+import {
+  isRawAudioEnabled,
+  packAudioFrame,
+  RAW_AUDIO_MAX_FRAME_BYTES,
+  WssRawAudioSender,
+  type WebSocketLike,
+} from "./raw-audio-sender.ts";
 
 function makeMockWs(): WebSocketLike & { sent: Array<string | Uint8Array> } {
   const ws: WebSocketLike & { sent: Array<string | Uint8Array> } = {
@@ -12,7 +18,7 @@ function makeMockWs(): WebSocketLike & { sent: Array<string | Uint8Array> } {
     onclose: null,
     sent: [],
     send(d) { this.sent.push(d); },
-    close() { this.readyState = 3; this.onclose?.({ code: 1000 }); },
+    close(code = 1000, reason = "") { this.readyState = 3; this.onclose?.({ code, reason }); },
   };
   return ws;
 }
@@ -34,13 +40,21 @@ describe("WssRawAudioSender", () => {
 
   it("completes hello/ready handshake and drops frames under backpressure", async () => {
     const ws = makeMockWs();
-    const sender = new WssRawAudioSender({ createSocket: () => ws, maxBufferedBytes: 100 });
+    const closes: Array<{ byUser: boolean }> = [];
+    const sender = new WssRawAudioSender({
+      createSocket: () => ws,
+      maxBufferedBytes: 100,
+      onClose: (ev) => closes.push({ byUser: ev.byUser }),
+    });
     const p = sender.start({ url: "wss://relay.invalid/audio", ticket: "tk", rawLegMode: "aec", codec: "opus" });
     ws.onopen?.();
     const hello = JSON.parse(String(ws.sent[0]));
     assert.equal(hello.kind, "raw-audio");
     assert.equal(hello.sampleRate, 48000);
-    ws.onmessage?.({ data: JSON.stringify({ t: "ready" }) });
+    assert.equal(hello.channels, 1);
+    assert.equal(hello.codec, "opus");
+    assert.equal(hello.rawLegMode, "aec");
+    ws.onmessage?.({ data: JSON.stringify({ t: "ready", backend: "df3", role: "guest" }) });
     await p;
 
     assert.equal(sender.sendFrame(1, 0, new Uint8Array(10)), true);
@@ -51,5 +65,28 @@ describe("WssRawAudioSender", () => {
 
     sender.stop();
     assert.equal(sender.getStats().state, "stopped");
+    assert.deepEqual(closes, [{ byUser: true }]);
+  });
+
+  it("drops frames exceeding maxFrameBytes and reports unexpected socket closes", async () => {
+    const ws = makeMockWs();
+    const closes: Array<{ code?: number; byUser: boolean }> = [];
+    const sender = new WssRawAudioSender({
+      createSocket: () => ws,
+      onClose: (ev) => closes.push({ code: ev.code, byUser: ev.byUser }),
+    });
+    const p = sender.start({ url: "wss://relay.invalid/audio", ticket: "tk", rawLegMode: "none", codec: "webm-opus" });
+    ws.onopen?.();
+    ws.onmessage?.({ data: JSON.stringify({ t: "ready" }) });
+    await p;
+
+    // 12 + payload > 32 KiB must be dropped locally rather than tripping relay 1009.
+    assert.equal(sender.sendFrame(1, 0, new Uint8Array(RAW_AUDIO_MAX_FRAME_BYTES)), false);
+    assert.equal(sender.getStats().droppedFrames, 1);
+    assert.equal(ws.sent.length, 1); // only hello
+
+    ws.onclose?.({ code: 1006, reason: "network-drop" });
+    assert.equal(sender.getStats().state, "error");
+    assert.deepEqual(closes, [{ code: 1006, byUser: false }]);
   });
 });
