@@ -8,6 +8,13 @@
  * helpers. Exit codes: 0 = pass, 1 = fail, 2 = skip.
  */
 
+namespace {
+	if ( PHP_SAPI !== 'cli' ) {
+		http_response_code( 403 );
+		exit( 1 );
+	}
+}
+
 namespace AQ {
 	class CastLive {
 		public static $url = '';
@@ -163,6 +170,11 @@ namespace {
 	$assert(
 		! in_array( 'wss:', $live_tokens, true ) && ! in_array( '*', $live_tokens, true ),
 		'configured connect-src has no bare wss: and no *'
+	);
+	$assert(
+		1 === substr_count( $live_hdr, 'wss://artacast-live.spaincentral.cloudapp.azure.com' )
+		&& str_replace( ' wss://artacast-live.spaincentral.cloudapp.azure.com', '', $live_hdr ) === $baseline_hdr,
+		'relay origin is added to connect-src only and leaves all other directives unchanged'
 	);
 
 	$assert(

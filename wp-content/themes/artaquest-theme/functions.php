@@ -719,7 +719,7 @@ if ( ! function_exists( 'aq_csp_relay_origin' ) ) {
 	 */
 	function aq_csp_relay_origin( $relay_url = null ) {
 		if ( null === $relay_url ) {
-			if ( ! class_exists( '\AQ\CastLive' ) ) {
+			if ( ! class_exists( '\AQ\CastLive' ) || ! method_exists( '\AQ\CastLive', 'relay_url' ) ) {
 				return '';
 			}
 			$relay_url = (string) \AQ\CastLive::relay_url();
@@ -765,6 +765,9 @@ if ( ! function_exists( 'aq_build_csp_header' ) ) {
 	 */
 	function aq_build_csp_header() {
 		$aq_cdn = '';
+		// Read from AQ\Media::cdn_base() rather than hardcoded: the bucket id is a Vault secret and can
+		// be rotated, and cdn_base() falls back to this origin's uploads URL when R2 is unset — in which
+		// case 'self' already covers it and this adds nothing, which is the correct behaviour.
 		if ( class_exists( '\AQ\Media' ) ) {
 			$aq_base = (string) \AQ\Media::cdn_base();
 			$aq_host = $aq_base ? wp_parse_url( $aq_base, PHP_URL_HOST ) : '';
@@ -873,10 +876,6 @@ add_action( 'send_headers', function () {
 	// cross-origin host that is not allowlisted is simply refused: without this a published game is
 	// a permanently blank box, the music kind's player is dead, and every text/CSV preview falls to
 	// its error branch. None of it is visible in dev, because Vite's dev server sends no CSP at all.
-	//
-	// Read from AQ\Media::cdn_base() rather than hardcoded: the bucket id is a Vault secret and can
-	// be rotated, and cdn_base() falls back to this origin's uploads URL when R2 is unset — in which
-	// case 'self' already covers it and this adds nothing, which is the correct behaviour.
 	header( aq_build_csp_header() );
 
 	// Privacy: sensitive routes (account dashboard, cart, checkout, any WC
