@@ -711,6 +711,127 @@ add_action( 'wp_head', function () {
 
 // 7) HTTP security headers — added on every frontend response. wp.com Atomic
 //    sets HSTS for us; we add the rest.
+if ( ! function_exists( 'aq_csp_relay_origin' ) ) {
+	/**
+	 * Derive a single CSP connect-src origin ("wss://host[:port]") from the
+	 * configured ArtaCast live relay URL (Vault key CAST_LIVE_RELAY_URL).
+	 * Returns '' when unset, malformed, non-wss, or containing unsafe characters.
+	 */
+	function aq_csp_relay_origin( $relay_url = null ) {
+		if ( null === $relay_url ) {
+			if ( ! class_exists( '\AQ\CastLive' ) ) {
+				return '';
+			}
+			$relay_url = (string) \AQ\CastLive::relay_url();
+		} else {
+			$relay_url = (string) $relay_url;
+		}
+		$relay_url = trim( $relay_url );
+		if ( '' === $relay_url ) {
+			return '';
+		}
+		// Reject whitespace, control chars, and CSP/header delimiters up front.
+		if ( preg_match( '/[\x00-\x20\x7f;\'",*\\\\]/', $relay_url ) ) {
+			return '';
+		}
+		$p = wp_parse_url( $relay_url );
+		if ( ! is_array( $p ) || empty( $p['scheme'] ) || empty( $p['host'] ) ) {
+			return '';
+		}
+		if ( 'wss' !== strtolower( (string) $p['scheme'] ) ) {
+			return '';
+		}
+		$host = strtolower( (string) $p['host'] );
+		if ( strlen( $host ) > 253 || ! preg_match( '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/', $host ) ) {
+			return '';
+		}
+		$port_part = '';
+		if ( isset( $p['port'] ) ) {
+			$port = (int) $p['port'];
+			if ( $port < 1 || $port > 65535 ) {
+				return '';
+			}
+			if ( 443 !== $port ) {
+				$port_part = ':' . $port;
+			}
+		}
+		return 'wss://' . $host . $port_part;
+	}
+}
+
+if ( ! function_exists( 'aq_build_csp_header' ) ) {
+	/**
+	 * Build the frontend Content-Security-Policy header line.
+	 */
+	function aq_build_csp_header() {
+		$aq_cdn = '';
+		if ( class_exists( '\AQ\Media' ) ) {
+			$aq_base = (string) \AQ\Media::cdn_base();
+			$aq_host = $aq_base ? wp_parse_url( $aq_base, PHP_URL_HOST ) : '';
+			if ( $aq_host && wp_parse_url( $aq_base, PHP_URL_SCHEME ) === 'https' && $aq_host !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+				$aq_cdn = ' https://' . $aq_host;
+			}
+		}
+		$aq_relay     = aq_csp_relay_origin();
+		$aq_relay_src = '' !== $aq_relay ? ' ' . $aq_relay : '';
+		return "Content-Security-Policy: "
+			. "default-src 'self'; "
+			. "base-uri 'self'; "
+			. "object-src 'none'; "
+			. "frame-ancestors 'self'; "
+			. "form-action 'self' https://accounts.google.com; "
+			// 'wasm-unsafe-eval' + cdn.jsdelivr.net + worker-src: the Lab (/lab, pages/Lab.tsx) runs
+			// Python on-device — Pyodide is WebAssembly in a blob module worker, served self-hosted from
+			// /wp-content/lite/static/pyodide/ with jsDelivr as the resilience fallback. worker-src is
+			// scoped to workers only, so <script> elements gain nothing from blob: here.
+			. "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://accounts.google.com https://apis.google.com https://www.gstatic.com https://www.youtube.com https://s.ytimg.com https://s0.wp.com https://stats.wp.com https://www.google.com; "
+			. "worker-src 'self' blob:; "
+			// media-src: without it <audio>/<video> fall back to default-src 'self', which BLOCKS blob: —
+			// and ArtaTTS plays every neural/cloud clip from a blob: URL (plus a data: silent wav that
+			// unlocks iOS audio inside the first tap). Self-hosted narrations/teasers stay covered by 'self'.
+			. "media-src 'self' blob: data:" . $aq_cdn . "; "
+			. "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://s0.wp.com https://fonts.wp.com; "
+			. "font-src 'self' data: https://fonts.gstatic.com https://fonts.wp.com https://s0.wp.com; "
+			// img-src blob:: an ArtaChat photo is fetched as bytes and handed to <img> as an
+			// object URL (lib/chatpayload.ts openAttachment). Without blob: here it fell back to the https:/self
+			// allowlist, which does NOT cover blob: — so every image attachment and the lightbox were
+			// refused in production while working perfectly in dev. Same fix media-src already carries.
+			. "img-src 'self' data: blob: https:; "
+			// KAGGLE HOSTS — every model the browser runs on-device (ArtaTTS's Kokoro voices, the NLLB
+			// reading translator, Florence-2 figure captioning, texify2 equation OCR) is downloaded from a
+			// public Kaggle dataset owned by `artafather` (operator 2026-08-02, the HuggingFace purge).
+			//
+			// BOTH HOSTS ARE LOAD-BEARING. www.kaggle.com answers the download API and immediately 302s to
+			// storage.googleapis.com, where the bytes actually live — and CSP validates EVERY HOP of a
+			// redirect chain, so listing only the first one fails at the second, after the request looked
+			// like it was working. That is the same trap the old HuggingFace entries were written around
+			// (huggingface.co → cdn-lfs*.hf.co → cas-bridge.xethub.hf.co); Kaggle's chain is two hops
+			// rather than three, and terminates at storage.googleapis.com.
+			//
+			// REMOVED with the purge: huggingface.co, *.huggingface.co, *.hf.co, *.xethub.hf.co — and also
+			// fal.media / *.fal.media / *.replicate.delivery, which the comment here claimed served audio
+			// for `lib/tts-hf.ts`. THAT FILE DOES NOT EXIST and has no successor, so those three were
+			// allow-listing three third-party origins for a feature that was not there: straight
+			// attack-surface reduction, independent of the Kaggle move.
+			// stun:: CSP3 governs an RTCPeerConnection's ICE server URLs under connect-src, and Firefox
+			// enforces it. A call cannot discover its own public address without STUN, so without this
+			// grant ICE would silently find only host candidates and every call outside a single LAN
+			// would fail to connect — with no error naming the cause. Scheme-source, not a host list:
+			// which STUN servers are used is a client concern (lib/webrtc.ts), and STUN carries no media,
+			// no identity and no conversation.
+			// ArtaCast live relay ($aq_relay_src): derived from Vault CAST_LIVE_RELAY_URL via
+			// AQ\CastLive::relay_url() (never hardcoded, never bare wss: or *). wss://*.azurecontainerapps.io
+			// stays for the ArtaShell member terminal WebSocket.
+			. "connect-src 'self' stun: wss://*.azurecontainerapps.io https://cdn.jsdelivr.net https://translate.googleapis.com https://accounts.google.com https://s0.wp.com https://stats.wp.com https://public-api.wordpress.com https://zenodo.org https://www.kaggle.com https://storage.googleapis.com" . $aq_cdn . $aq_relay_src . "; "
+			// NO CALL ORIGIN HERE ANY MORE. ArtaChat calls were briefly an embedded meet.jit.si room and
+			// are now peer-to-peer WebRTC (artaquest-web/src/lib/webrtc.ts): the two browsers connect
+			// directly, so there is no frame to allow and no third-party bridge that could see the media.
+			// The grant was removed with the dependency — an origin allow-listed for a feature that no
+			// longer uses it is pure attack surface.
+			. "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com https://www.google.com" . $aq_cdn . "; "
+			. "upgrade-insecure-requests";
+	}
+}
 add_action( 'send_headers', function () {
 	if ( is_admin() ) return;
 	// Clickjacking — sameorigin lets our own embeds work.
@@ -756,69 +877,7 @@ add_action( 'send_headers', function () {
 	// Read from AQ\Media::cdn_base() rather than hardcoded: the bucket id is a Vault secret and can
 	// be rotated, and cdn_base() falls back to this origin's uploads URL when R2 is unset — in which
 	// case 'self' already covers it and this adds nothing, which is the correct behaviour.
-	$aq_cdn = '';
-	if ( class_exists( '\AQ\Media' ) ) {
-		$aq_base = (string) \AQ\Media::cdn_base();
-		$aq_host = $aq_base ? wp_parse_url( $aq_base, PHP_URL_HOST ) : '';
-		if ( $aq_host && wp_parse_url( $aq_base, PHP_URL_SCHEME ) === 'https' && $aq_host !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
-			$aq_cdn = ' https://' . $aq_host;
-		}
-	}
-	header(
-		"Content-Security-Policy: "
-		. "default-src 'self'; "
-		. "base-uri 'self'; "
-		. "object-src 'none'; "
-		. "frame-ancestors 'self'; "
-		. "form-action 'self' https://accounts.google.com; "
-		// 'wasm-unsafe-eval' + cdn.jsdelivr.net + worker-src: the Lab (/lab, pages/Lab.tsx) runs
-		// Python on-device — Pyodide is WebAssembly in a blob module worker, served self-hosted from
-		// /wp-content/lite/static/pyodide/ with jsDelivr as the resilience fallback. worker-src is
-		// scoped to workers only, so <script> elements gain nothing from blob: here.
-		. "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://accounts.google.com https://apis.google.com https://www.gstatic.com https://www.youtube.com https://s.ytimg.com https://s0.wp.com https://stats.wp.com https://www.google.com; "
-		. "worker-src 'self' blob:; "
-		// media-src: without it <audio>/<video> fall back to default-src 'self', which BLOCKS blob: —
-		// and ArtaTTS plays every neural/cloud clip from a blob: URL (plus a data: silent wav that
-		// unlocks iOS audio inside the first tap). Self-hosted narrations/teasers stay covered by 'self'.
-		. "media-src 'self' blob: data:" . $aq_cdn . "; "
-		. "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://s0.wp.com https://fonts.wp.com; "
-		. "font-src 'self' data: https://fonts.gstatic.com https://fonts.wp.com https://s0.wp.com; "
-		// img-src blob:: an ArtaChat photo is fetched as bytes and handed to <img> as an
-		// object URL (lib/chatpayload.ts openAttachment). Without blob: here it fell back to the https:/self
-		// allowlist, which does NOT cover blob: — so every image attachment and the lightbox were
-		// refused in production while working perfectly in dev. Same fix media-src already carries.
-		. "img-src 'self' data: blob: https:; "
-		// KAGGLE HOSTS — every model the browser runs on-device (ArtaTTS's Kokoro voices, the NLLB
-		// reading translator, Florence-2 figure captioning, texify2 equation OCR) is downloaded from a
-		// public Kaggle dataset owned by `artafather` (operator 2026-08-02, the HuggingFace purge).
-		//
-		// BOTH HOSTS ARE LOAD-BEARING. www.kaggle.com answers the download API and immediately 302s to
-		// storage.googleapis.com, where the bytes actually live — and CSP validates EVERY HOP of a
-		// redirect chain, so listing only the first one fails at the second, after the request looked
-		// like it was working. That is the same trap the old HuggingFace entries were written around
-		// (huggingface.co → cdn-lfs*.hf.co → cas-bridge.xethub.hf.co); Kaggle's chain is two hops
-		// rather than three, and terminates at storage.googleapis.com.
-		//
-		// REMOVED with the purge: huggingface.co, *.huggingface.co, *.hf.co, *.xethub.hf.co — and also
-		// fal.media / *.fal.media / *.replicate.delivery, which the comment here claimed served audio
-		// for `lib/tts-hf.ts`. THAT FILE DOES NOT EXIST and has no successor, so those three were
-		// allow-listing three third-party origins for a feature that was not there: straight
-		// attack-surface reduction, independent of the Kaggle move.
-		// stun:: CSP3 governs an RTCPeerConnection's ICE server URLs under connect-src, and Firefox
-		// enforces it. A call cannot discover its own public address without STUN, so without this
-		// grant ICE would silently find only host candidates and every call outside a single LAN
-		// would fail to connect — with no error naming the cause. Scheme-source, not a host list:
-		// which STUN servers are used is a client concern (lib/webrtc.ts), and STUN carries no media,
-		// no identity and no conversation.
-		. "connect-src 'self' stun: wss://*.azurecontainerapps.io https://cdn.jsdelivr.net https://translate.googleapis.com https://accounts.google.com https://s0.wp.com https://stats.wp.com https://public-api.wordpress.com https://zenodo.org https://www.kaggle.com https://storage.googleapis.com" . $aq_cdn . "; "
-		// NO CALL ORIGIN HERE ANY MORE. ArtaChat calls were briefly an embedded meet.jit.si room and
-		// are now peer-to-peer WebRTC (artaquest-web/src/lib/webrtc.ts): the two browsers connect
-		// directly, so there is no frame to allow and no third-party bridge that could see the media.
-		// The grant was removed with the dependency — an origin allow-listed for a feature that no
-		// longer uses it is pure attack surface.
-		. "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com https://www.google.com" . $aq_cdn . "; "
-		. "upgrade-insecure-requests"
-	);
+	header( aq_build_csp_header() );
 
 	// Privacy: sensitive routes (account dashboard, cart, checkout, any WC
 	// endpoint) must never be cached publicly. Without this, an edge or
