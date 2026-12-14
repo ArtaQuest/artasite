@@ -400,6 +400,26 @@ if [ -f artaquest-web/src/pages/ArtaCast.hostView.test.ts ] && command -v node >
   if [ $hrc -eq 0 ]; then ok "artacast host view: $(printf '%s' "$hv" | tail -1)"
   else printf '%s\n' "$hv" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "artacast host view tests failed"; mark; fi
 fi
+if [ -f artaquest-web/src/lib/edge-audio.test.ts ] && command -v node >/dev/null 2>&1; then
+  ea=$(node --test artaquest-web/src/lib/edge-audio.test.ts 2>&1); earc=$?
+  if [ $earc -eq 0 ]; then ok "edge audio: $(printf '%s' "$ea" | tail -1)"
+  else printf '%s\n' "$ea" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "edge audio tests failed"; mark; fi
+fi
+if [ -f artaquest-web/src/lib/rnnoise-worklet.test.ts ] && command -v node >/dev/null 2>&1; then
+  rw=$(node --test artaquest-web/src/lib/rnnoise-worklet.test.ts 2>&1); rwrc=$?
+  if [ $rwrc -eq 0 ]; then ok "rnnoise worklet: $(printf '%s' "$rw" | tail -1)"
+  else printf '%s\n' "$rw" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "rnnoise worklet tests failed"; mark; fi
+fi
+if [ -f artaquest-web/src/lib/raw-audio-sender.test.ts ] && command -v node >/dev/null 2>&1; then
+  ra=$(node --test artaquest-web/src/lib/raw-audio-sender.test.ts 2>&1); rarc=$?
+  if [ $rarc -eq 0 ]; then ok "raw audio sender: $(printf '%s' "$ra" | tail -1)"
+  else printf '%s\n' "$ra" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "raw audio sender tests failed"; mark; fi
+fi
+if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command -v php >/dev/null 2>&1; then
+  at=$(php wp-content/plugins/aquest/tools/test-cast-audio-ticket.php 2>&1); atrc=$?
+  if [ $atrc -eq 0 ]; then ok "cast audio ticket: $(printf '%s' "$at" | tail -1)"
+  else printf '%s\n' "$at" | sed 's/^/    /'; fail "cast audio ticket tests failed"; mark; fi
+fi
 
 # Fractional WPM is a REST number (integer rejects 148.3 with 400). The ship
 # gate must fail closed when it has no freshness epoch, and the live cue

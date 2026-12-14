@@ -6,6 +6,7 @@
 // over RTMPS to the ingest address WordPress returns for this episode. The stream key is never
 // logged and never sealed into the browser ticket.
 //
+import { createAudioIngestManager } from "./audio-ingest.mjs";
 // {"t":"selftest","ticket":…} (ticket payload {s:"selftest",e}) instead runs selftest.mjs — a
 // short synthetic 1080p30 encode to a local RTMP listener — and answers {"t":"selftest",ok,…}.
 // WordPress asks for it before every episode. Refused while a real stream is on.
@@ -152,9 +153,24 @@ const server = http.createServer((req, res) => {
   res.writeHead(404); res.end();
 });
 
-const wss = new WebSocketServer({
-  server, path: "/ingest", maxPayload: MAX_CHUNK,
-  verifyClient: ({ origin }) => !origin || ORIGINS.includes(origin) || ORIGINS.includes("*"),
+const originOk = (origin) => !origin || ORIGINS.includes(origin) || ORIGINS.includes("*");
+const audioOriginOk = (origin) => Boolean(origin) && (ORIGINS.includes(origin) || ORIGINS.includes("*"));
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CHUNK });
+const audioWss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
+const audioIngest = createAudioIngestManager({ env: process.env, secret: SECRET });
+audioWss.on("connection", (ws, req) => audioIngest.handleConnection(ws, req));
+
+server.on("upgrade", (req, socket, head) => {
+  const pathname = new URL(req.url || "/", "http://localhost").pathname;
+  if (pathname === "/ingest") {
+    if (!originOk(req.headers.origin)) { socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+  } else if (pathname === "/audio") {
+    if (!audioOriginOk(req.headers.origin)) { socket.destroy(); return; }
+    audioWss.handleUpgrade(req, socket, head, (ws) => audioWss.emit("connection", ws, req));
+  } else {
+    socket.destroy();
+  }
 });
 
 wss.on("connection", (ws, req) => {

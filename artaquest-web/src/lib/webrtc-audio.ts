@@ -61,15 +61,34 @@ export type AudioLatencyBreakdown = {
  * AGC is enabled for ordinary calls and disabled when opening a mic during an active
  * ArtaCast studio episode so the opening seconds never pump before `setStudioAudio()` lands.
  */
-export function micConstraints(studio: boolean): MediaTrackConstraints {
-  return {
+export type MicConstraintOpts = {
+  /** True when the browser edge ML denoiser is active: disables native NS to avoid double-processing. */
+  edgeEnhancer?: boolean;
+  /** Optional platform ML voice isolation hint (only when native NS is active). */
+  voiceIsolation?: boolean;
+};
+
+export function micConstraints(studio: boolean, opts: MicConstraintOpts = {}): MediaTrackConstraints {
+  const useEdge = Boolean(opts.edgeEnhancer);
+  const c: Record<string, unknown> = {
     echoCancellation: true,
-    noiseSuppression: true,
+    noiseSuppression: !useEdge,
     autoGainControl: !studio,
     channelCount: { ideal: 1 },
     sampleRate: { ideal: 48000 },
     latency: { ideal: 0.01 },
-  } as MediaTrackConstraints;
+  };
+  if (!useEdge && opts.voiceIsolation) {
+    c.voiceIsolation = { ideal: true };
+  }
+  return c as MediaTrackConstraints;
+}
+
+/** Additional algorithmic + AudioWorklet quantum latency (ms) for the edge denoiser. */
+export function edgeEnhancerLatencyMs(mode: "off" | "rnnoise" | "dfn3" | "auto"): number {
+  if (mode === "rnnoise" || mode === "auto") return 13;
+  if (mode === "dfn3") return 40;
+  return 0;
 }
 
 /**

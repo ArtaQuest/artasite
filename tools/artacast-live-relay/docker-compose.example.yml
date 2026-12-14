@@ -1,0 +1,31 @@
+# Example Compose for artacast-relay (VM-only file lives at /opt/artacast-relay/docker-compose.yml).
+# Keep CAST_AUDIO_ENHANCER_ENABLED=0 until bench-audio.mjs confirms VM CPU p95 <= 60%.
+services:
+  relay:
+    build: ./artacast-live-relay
+    restart: unless-stopped
+    env_file:
+      - ./relay.env
+    environment:
+      - CAST_AUDIO_ENHANCER_ENABLED=${CAST_AUDIO_ENHANCER_ENABLED:-0}
+      - CAST_AUDIO_ENHANCER_BACKEND=${CAST_AUDIO_ENHANCER_BACKEND:-stub}
+      - CAST_AUDIO_MAX_SPEAKERS=${CAST_AUDIO_MAX_SPEAKERS:-3}
+      - CAST_AUDIO_RTF_LIMIT=${CAST_AUDIO_RTF_LIMIT:-0.85}
+    cpus: "3.50"
+    mem_limit: "6g"
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  caddy_data:
+  caddy_config:
