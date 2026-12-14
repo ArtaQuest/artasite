@@ -798,6 +798,12 @@ final class Rest {
 		// it then enforces the dedicated BOT_ARTAMAIL_TOKEN, HTTPS, Cache-Control: no-store, a 10/hour/IP
 		// rate limit and the 404-when-unset. There is deliberately NO generic secret/{name} route.
 		[ 'GET',    'secret/titan',                      'Vault::rest_titan', 'public' ],
+		// ── Neon Google logins (src/Vault.php) ───────────────────────────────
+		// The only other secret served over HTTP: the five Neon Google logins, to a caller whose GitHub token
+		// proves a NEON_GITHUB_LOGINS user (default artafather) with write access to ArtaQuest/artasite.
+		// 'public' so the handler runs for every caller and audits each attempt; it enforces HTTPS, no-store,
+		// 5/hour/IP + 20/hour overall, and 404-when-unset. Still NO generic secret/{name} route.
+		[ 'GET',    'secret/neon',                       'Vault::rest_neon',  'public' ],
 		// Arash acceptance research (public /data tables; sync token can read plot series).
 		[ 'GET',    'arash/acceptance',                  'ArashAcceptance::acceptance',  'user' ],
 		[ 'GET',    'arash/acceptance/plot-data',         'ArashAcceptance::plot_data',   'user' ],

@@ -109,7 +109,7 @@ secrets live only in the encrypted vault or in env.
 | Where | What (names) |
 |---|---|
 | **AQ Security vault** (wp-admin → AQ Security; see `docs/SECRETS.md`) | `YOUTUBE_LIVE_CLIENT_ID`, `YOUTUBE_LIVE_CLIENT_SECRET`, `YOUTUBE_LIVE_REFRESH_TOKEN` (written by **Connect YouTube**, never typed), `CAST_LIVE_RELAY_URL`, `CAST_LIVE_RELAY_SECRET` (32+ chars, same value on the relay), `CAST_RELAY_AZ_TENANT`, `CAST_RELAY_AZ_CLIENT_ID`, `CAST_RELAY_AZ_CLIENT_SECRET`, `CAST_RELAY_AZ_SUBSCRIPTION`, optional `CAST_RELAY_AZ_RG` / `CAST_RELAY_AZ_VM` |
-| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast) |
+| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `neon-google.env` (rebuilt by `tools/neon-creds.sh`, §7.1), `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast) |
 | **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
 
 The Google OAuth consent screen must stay **published** (in *Testing* the refresh token expires after
@@ -205,8 +205,8 @@ YouTube**, choose the @artafather brand account.
 
 Arta's standing instruction (2026-12-13): a fresh manager signs in to **all five** Neon Google
 accounts by itself, just by reading this section, without asking Arash for the passwords again
-while the browser sessions or the box file below still exist. Asking Arash is only a last resort
-(see "Recovery order" below).
+while the browser sessions or the box file below still exist, and, if they are gone, by running
+`tools/neon-creds.sh` once GitHub is logged in. Asking Arash is only a last resort (see "Recovery order" below).
 Emails are listed here; passwords are not, and never go in the repo.
 
 **What a Neon is.** A Neon is a Gemini session on the **"Deeper analysis – 4 Neon"** model. Each runs on its own Google account, and the Neons act as
@@ -232,20 +232,37 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
   (plus a `NEON_C_NOTE` about the 2-Step approval). Read it with the shell. **Never print, echo,
   log, commit or paste its values in chat** — not even to check them. Pass a value only to the
   browser sign-in step.
-- **Master copy:** artaquest.com wp-admin → **AQ Security → OTHER** → `NEON_GOOGLE_U0` …
-  `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). `U0`/`U1` are the two artaquest.org accounts
-  and `U2`–`U4` the gmail ones. That page is **write-only, with no reveal**, so it cannot be read
-  back from the browser; do not try to extract it another way.
-  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` (for example, the
-  vault's `U0`/`U1` are the artaquest.org accounts, while on 2026-12-13 browser `/u/0` and `/u/1`
-  were Neon D and E).
+- **Master copy:** artaquest.com wp-admin → **AQ Security → Neon logins** → `NEON_GOOGLE_U0` …
+  `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). The numbering is only a slot: the server matches each pair to
+  Neon A–E **by email**, so the order does not matter. The wp-admin page is **write-only, with no
+  reveal**, so do not try to read it from the browser. Instead, **any machine logged in to GitHub as
+  `artafather` (or another login in `NEON_GITHUB_LOGINS`) with write access to `ArtaQuest/artasite`
+  can rebuild the box file with one command:**
+
+  ```bash
+  gh auth login            # once per fresh machine, as artafather
+  tools/neon-creds.sh      # writes /home/box/.secrets/neon-google.env (mode 600)
+  ```
+
+  How it works: the script sends the machine's GitHub token (`gh auth token`, passed to curl on stdin,
+  never in argv) to `GET https://artaquest.com/wp-json/aq/v1/secret/neon`. The server asks GitHub who the
+  token belongs to, checks the login against the allowlist (default `artafather`) and that the user can
+  push to `ArtaQuest/artasite`, then returns the five logins. It is HTTPS-only, `no-store`, limited to
+  5 requests/hour/IP and 20/hour overall, and every attempt is audited (result, IP, GitHub login; never the
+  token or a password). It is the second and last secret served over HTTP (the other is Titan, for
+  ArtaMail); there is deliberately no generic `secret/{name}` route. The script prints only the emails and
+  a status, never a password, and keeps a `/u/N` mapping block already in the file. Code:
+  `Vault::rest_neon`, tests: `wp-content/plugins/aquest/tools/test-secret-neon.php`.
+  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` (for example, on 2026-12-13
+  browser `/u/0` and `/u/1` were Neon D and E).
 - **Recovery order** when a Neon is not signed in:
   1. **Existing live sessions** in the main browser: open each `https://gemini.google.com/u/N/app`
      and check the account switcher. If all five are signed in, nothing else is needed.
   2. **The box file** `/home/box/.secrets/neon-google.env`: sign in the missing accounts as below.
-  3. **Ask Arash once**, only as a **last resort**, when both the sessions and the box file are gone
-     (for example, the box was replaced). Then recreate `/home/box/.secrets/neon-google.env` with
-     the same variable names, and `chmod 600` it.
+  3. **Run `tools/neon-creds.sh`** (needs only `gh auth login` as artafather, no password from Arash). It
+     recreates the box file with the same variable names and `chmod 600`. If it answers 404, the vault
+     entries are missing; 403, the GitHub login is not allowed or lacks write access; 429, wait an hour.
+  4. **Ask Arash**, only if step 3 fails.
 
 **How to sign in** (this worked on 2026-12-13)
 
