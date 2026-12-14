@@ -217,6 +217,11 @@ export class SpeakerJitterBuffer {
       }
       return { pcm: out, concealed: true, primed: true };
     }
+    if (this.slots.size === 0) {
+      // Network stall or client encoder restart: reset priming so resumed audio is not droppedLate.
+      this.primed = false;
+      this.nextSlot = null;
+    }
     return { pcm: Buffer.alloc(this.frameBytes), concealed: true, primed: true };
   }
 
@@ -325,9 +330,10 @@ export class AudioBusMixer {
 
     for (let i = 0; i < FRAME_SAMPLES; i++) {
       let v = acc[i];
-      // Soft knee above 0.92 before hard clip to avoid harsh digital wrap
+      // Continuous C1 soft knee above 0.92 asymptotically approaching +-1.0
       if (Math.abs(v) > 0.92) {
-        v = Math.tanh(v);
+        const s = Math.sign(v);
+        v = s * (0.92 + 0.08 * Math.tanh((Math.abs(v) - 0.92) / 0.08));
       }
       out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v * 32767))), i * 2);
     }
@@ -339,7 +345,7 @@ export class AudioBusMixer {
 /**
  * A/V sync offset estimator (docs/ARTACAST-AUDIO.md section 6):
  * Cross-correlates 10 ms RMS envelopes of the host's Channel 2 raw leg against the decoded host
- * WebM audio, clamped to +-2000 ms, EMA-smoothed, with a 0.35 confidence gate.
+ * WebM audio on a shared time axis, clamped to +-2000 ms, EMA-smoothed, with a 0.35 confidence gate.
  *
  * Sign convention: positive offsetMs means Channel 2 raw audio arrives EARLIER than host WebM
  * audio by `offsetMs`, so delaying the Channel 2 mix by `offsetMs` aligns it with the WebM video.
@@ -358,44 +364,94 @@ export class AvSyncEstimator {
     this.maxLagBins = Math.round(maxLagMs / binMs);
     this.emaAlpha = emaAlpha;
     this.minConfidence = minConfidence;
-    this.rawEnv = [];
-    this.webmEnv = [];
+    this.rawEnv = new Map(); // binIdx -> rms
+    this.webmEnv = new Map(); // binIdx -> rms
+    this._rawSeqBin = 0;
+    this._webmSeqBin = 0;
+    this._rawMaxBin = -Infinity;
+    this._webmMaxBin = -Infinity;
     this.offsetMs = 0;
     this.confidence = 0;
     this.locked = false;
     this.initialized = false;
   }
 
-  _appendEnv(arr, pcm) {
+  _appendEnv(map, pcm, endMs, isRaw) {
     const nSamples = pcm.length >> 1;
-    for (let off = 0; off + this.binSamples <= nSamples; off += this.binSamples) {
+    const binCount = Math.floor(nSamples / this.binSamples);
+    if (binCount <= 0) return;
+
+    let startBin;
+    if (Number.isFinite(endMs)) {
+      const endBin = Math.round(endMs / this.binMs);
+      startBin = endBin - binCount + 1;
+    } else if (isRaw) {
+      startBin = this._rawSeqBin;
+      this._rawSeqBin += binCount;
+    } else {
+      startBin = this._webmSeqBin;
+      this._webmSeqBin += binCount;
+    }
+
+    for (let b = 0; b < binCount; b++) {
+      const off = b * this.binSamples;
       let sumSq = 0;
       for (let i = 0; i < this.binSamples; i++) {
         const s = pcm.readInt16LE((off + i) * 2) / 32768;
         sumSq += s * s;
       }
-      arr.push(Math.sqrt(sumSq / this.binSamples));
+      const binIdx = startBin + b;
+      map.set(binIdx, Math.sqrt(sumSq / this.binSamples));
+      if (isRaw && binIdx > this._rawMaxBin) this._rawMaxBin = binIdx;
+      if (!isRaw && binIdx > this._webmMaxBin) this._webmMaxBin = binIdx;
     }
-    if (arr.length > this.maxBins) {
-      arr.splice(0, arr.length - this.maxBins);
+
+    const maxBin = isRaw ? this._rawMaxBin : this._webmMaxBin;
+    const cutoff = maxBin - this.maxBins;
+    if (map.size > this.maxBins + 16) {
+      for (const k of map.keys()) {
+        if (k <= cutoff) map.delete(k);
+      }
     }
   }
 
-  pushRawPcm(pcm) {
-    this._appendEnv(this.rawEnv, pcm);
+  pushRawPcm(pcm, endMs = null) {
+    this._appendEnv(this.rawEnv, pcm, endMs, true);
   }
 
-  pushHostWebmPcm(pcm) {
-    this._appendEnv(this.webmEnv, pcm);
+  pushHostWebmPcm(pcm, endMs = null) {
+    this._appendEnv(this.webmEnv, pcm, endMs, false);
   }
 
   estimate() {
-    const n = Math.min(this.rawEnv.length, this.webmEnv.length);
-    if (n < 50) {
+    if (this.rawEnv.size < 50 || this.webmEnv.size < 50) {
       return { offsetMs: this.offsetMs, confidence: 0, locked: false };
     }
-    const raw = this.rawEnv.slice(this.rawEnv.length - n);
-    const webm = this.webmEnv.slice(this.webmEnv.length - n);
+
+    const tEnd = Math.min(this._rawMaxBin, this._webmMaxBin);
+    const tStart = tEnd - this.maxBins + 1;
+
+    // Build dense aligned arrays on the shared 10 ms time axis over the overlapping window.
+    let firstOverlap = null;
+    let lastOverlap = null;
+    for (let t = tStart; t <= tEnd; t++) {
+      if (this.rawEnv.has(t) && this.webmEnv.has(t)) {
+        if (firstOverlap === null) firstOverlap = t;
+        lastOverlap = t;
+      }
+    }
+    if (firstOverlap === null || lastOverlap - firstOverlap + 1 < 50) {
+      return { offsetMs: this.offsetMs, confidence: 0, locked: false };
+    }
+
+    const n = lastOverlap - firstOverlap + 1;
+    const raw = new Float64Array(n);
+    const webm = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = firstOverlap + i;
+      raw[i] = this.rawEnv.get(t) ?? 0;
+      webm[i] = this.webmEnv.get(t) ?? 0;
+    }
 
     // Zero-mean both envelopes so DC noise floor does not inflate correlation
     let meanR = 0, meanW = 0;

@@ -9,14 +9,14 @@
  *   - Levels (-50 dBFS gate, slow -18 LUFS leveler, >2-speaker -3 dB ducking) and mixes via `AudioBusMixer`.
  *   - Estimates A/V sync offset against the host's decoded WebM audio (`AvSyncEstimator`) with confidence gating.
  *   - Feeds ffmpeg `pipe:4` with automatic clickless fallback to host WebM audio and hysteresis recovery.
- *   - Exposes `/healthz` audio status without leaking secrets or tickets.
+ *   - Enforces per-broadcast expectedSpeakers gating so a host-only leg can never silence a guest on air.
+ *   - Exposes `/healthz` audio status without leaking secrets, tickets, reqId, or uid.
  */
 
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { openTicket } from "./ticket.mjs";
-import { audioFilter } from "./encode.mjs";
 import {
   AUDIO_HEADER_BYTES,
   AudioBusMixer,
@@ -50,6 +50,7 @@ export function validateRawAudioTicket(ticket, secret, nowSec = Date.now() / 100
 /**
  * Spawns an ffmpeg subprocess that decodes either raw Opus packets (wrapped in OggOpus) or
  * MediaRecorder `audio/webm;codecs=opus` chunks into 48 kHz mono s16le PCM frames.
+ * Maintains monotonic seq/sampleOffset cursors so multi-frame webm-opus chunks advance cleanly.
  */
 export function createFfmpegOpusDecoder({ codec = "opus", ffmpeg = process.env.FFMPEG || "ffmpeg", onPcm, onError }) {
   const muxer = codec === "opus" ? new OggOpusMuxer({ sampleRate: SAMPLE_RATE, channels: 1 }) : null;
@@ -62,6 +63,8 @@ export function createFfmpegOpusDecoder({ codec = "opus", ffmpeg = process.env.F
 
   let pcmCarry = Buffer.alloc(0);
   const metaQueue = []; // [{ seq, sampleOffset }]
+  let seqCursor = -1;
+  let sampleCursor = -FRAME_SAMPLES;
   let closed = false;
 
   proc.stdout.on("data", (chunk) => {
@@ -69,14 +72,21 @@ export function createFfmpegOpusDecoder({ codec = "opus", ffmpeg = process.env.F
     while (pcmCarry.length >= FRAME_BYTES) {
       const frame = pcmCarry.subarray(0, FRAME_BYTES);
       pcmCarry = pcmCarry.subarray(FRAME_BYTES);
-      const meta = metaQueue.shift() || { seq: 0, sampleOffset: -1 };
-      onPcm(frame, meta);
+      const queued = metaQueue.shift();
+      if (queued && Number.isFinite(queued.sampleOffset) && queued.sampleOffset >= 0 && queued.sampleOffset > sampleCursor) {
+        sampleCursor = queued.sampleOffset;
+        seqCursor = Number.isFinite(queued.seq) ? queued.seq : Math.round(sampleCursor / FRAME_SAMPLES);
+      } else {
+        seqCursor += 1;
+        sampleCursor += FRAME_SAMPLES;
+      }
+      onPcm(frame, { seq: seqCursor, sampleOffset: sampleCursor });
     }
   });
   proc.stdin.on("error", () => { /* decoder exited */ });
   proc.on("error", (err) => { if (!closed) onError?.(err); });
-  proc.on("exit", (code) => {
-    if (!closed && code !== 0 && code !== null) onError?.(new Error(`decoder-exit-${code}`));
+  proc.on("exit", (code, signal) => {
+    if (!closed && (code !== 0 || signal)) onError?.(new Error(`decoder-exit-${signal || code}`));
   });
 
   return {
@@ -101,12 +111,30 @@ export function createFfmpegOpusDecoder({ codec = "opus", ffmpeg = process.env.F
   };
 }
 
+function normalizeExpectedSpeakers(expected) {
+  if (expected === null || expected === undefined) {
+    return { expectedSpeakers: null, expectedSpeakerUids: null };
+  }
+  if (Array.isArray(expected) || expected instanceof Set) {
+    const uids = new Set([...expected].map(Number).filter((n) => Number.isFinite(n) && n > 0));
+    return uids.size > 0
+      ? { expectedSpeakers: uids.size, expectedSpeakerUids: uids }
+      : { expectedSpeakers: null, expectedSpeakerUids: null };
+  }
+  const n = Math.floor(Number(expected));
+  if (Number.isFinite(n) && n >= 1) {
+    return { expectedSpeakers: n, expectedSpeakerUids: null };
+  }
+  return { expectedSpeakers: null, expectedSpeakerUids: null };
+}
+
 export function createAudioIngestManager(opts = {}) {
   const env = opts.env || process.env;
   const secret = String(opts.secret || "").trim();
   const enabled = String(env.CAST_AUDIO_ENHANCER_ENABLED || "0") === "1";
   const backend = String(env.CAST_AUDIO_ENHANCER_BACKEND || "stub");
-  const maxSpeakers = Number(env.CAST_AUDIO_MAX_SPEAKERS || 3);
+  const maxSpeakers = Math.max(1, Number(env.CAST_AUDIO_MAX_SPEAKERS || 3));
+  const maxStreams = Math.max(1, Number(opts.maxStreams ?? env.MAX_STREAMS ?? 1));
   const rtfLimit = Number(env.CAST_AUDIO_RTF_LIMIT || 0.85);
   const maxQueueMs = Number(opts.maxQueueMs ?? env.CAST_AUDIO_MAX_QUEUE_MS ?? 200);
   const legStaleMs = Number(opts.legStaleMs ?? env.CAST_AUDIO_LEG_STALE_MS ?? 1500);
@@ -126,20 +154,18 @@ export function createAudioIngestManager(opts = {}) {
 
   // reqId -> Map<uid, legState>
   const sessions = new Map();
-  // reqId -> broadcastState ({ pipe4, timer, mixer, avSync, delayLine, webmTap, webmQueue, lastOut, usingFallback, lastSyncCheckAt })
+  // reqId -> per-broadcast state (isolated fallback, A/V sync, mixer, delay line, expectedSpeakers)
   const broadcasts = new Map();
   const connectionsByIp = new Map();
 
+  // Process-wide shared worker & telemetry state
   let activeConnections = 0;
   let activeBackend = backend;
   let enhancerRtf = 0;
-  let queueMs = 0;
-  let avSyncOffsetMs = 0;
-  let avSyncConfidence = 0;
-  let fallbackActive = !enabled;
-  let fallbackReason = enabled ? null : "feature-flag-off";
-  let healthySince = 0;
+  let globalQueueMs = 0;
   let enhancerCrashed = false;
+  let enhancerCrashReason = null;
+  let closing = false;
   let worker = null;
   let workerOutCarry = Buffer.alloc(0);
   let workerErrCarry = "";
@@ -149,63 +175,127 @@ export function createAudioIngestManager(opts = {}) {
   const speakerRoutes = new Map();
   let nextSpeakerKey = 1;
 
-  function setFallback(reason) {
-    fallbackActive = true;
-    fallbackReason = reason;
-    healthySince = 0;
+  function setBroadcastFallback(bc, reason) {
+    bc.fallbackActive = true;
+    bc.fallbackReason = reason;
+    bc.healthySince = 0;
   }
 
-  function evaluateHealth(now = nowFn(), { reqId = null } = {}) {
+  function computeBroadcastQueueMs(reqId) {
+    let maxQ = 0;
+    const legs = sessions.get(reqId);
+    if (legs) {
+      for (const leg of legs.values()) {
+        const q = leg.jitter.getQueueMs();
+        if (q > maxQ) maxQ = q;
+      }
+    }
+    return maxQ;
+  }
+
+  function computeMaxQueueMs() {
+    let maxQ = 0;
+    for (const legs of sessions.values()) {
+      for (const leg of legs.values()) {
+        const q = leg.jitter.getQueueMs();
+        if (q > maxQ) maxQ = q;
+      }
+    }
+    return maxQ;
+  }
+
+  function evaluateBroadcastHealth(bc, now = nowFn()) {
     if (!enabled) {
-      setFallback("feature-flag-off");
+      setBroadcastFallback(bc, "feature-flag-off");
       return;
     }
     if (enhancerCrashed) {
-      setFallback("enhancer-crash");
+      setBroadcastFallback(bc, enhancerCrashReason || "enhancer-crash");
       return;
     }
     if (enhancerRtf > rtfLimit) {
-      setFallback(`rtf-overrun:${enhancerRtf.toFixed(2)}`);
+      setBroadcastFallback(bc, `rtf-overrun:${enhancerRtf.toFixed(2)}`);
       return;
     }
-    if (queueMs > maxQueueMs) {
-      setFallback(`queue-overrun:${Math.round(queueMs)}ms`);
+    if (bc.decoderError) {
+      setBroadcastFallback(bc, bc.decoderError);
+      return;
+    }
+    const bcQueueMs = computeBroadcastQueueMs(bc.reqId);
+    bc.queueMs = bcQueueMs;
+    if (bcQueueMs > maxQueueMs) {
+      setBroadcastFallback(bc, `queue-overrun:${Math.round(bcQueueMs)}ms`);
       return;
     }
 
-    if (reqId !== null) {
-      const legs = sessions.get(reqId);
-      if (!legs || legs.size === 0) {
-        setFallback("no-raw-legs");
+    const legs = sessions.get(bc.reqId);
+    if (!legs || legs.size === 0) {
+      setBroadcastFallback(bc, "no-raw-legs");
+      return;
+    }
+
+    let freshLegs = 0;
+    for (const leg of legs.values()) {
+      if (now - leg.lastAt > legStaleMs) {
+        setBroadcastFallback(bc, `stale-leg:${leg.role}`);
         return;
       }
-      for (const leg of legs.values()) {
-        if (now - leg.lastAt > legStaleMs) {
-          setFallback(`stale-leg:${leg.uid}`);
+      freshLegs++;
+    }
+
+    // Never switch off fallback unless all expected speakers have fresh raw legs.
+    if (bc.expectedSpeakers === null || !(bc.expectedSpeakers >= 1)) {
+      setBroadcastFallback(bc, "missing-speaker-leg");
+      return;
+    }
+    if (bc.expectedSpeakerUids) {
+      for (const uid of bc.expectedSpeakerUids) {
+        const leg = legs.get(uid);
+        if (!leg || now - leg.lastAt > legStaleMs) {
+          setBroadcastFallback(bc, "missing-speaker-leg");
           return;
         }
       }
-      if (requireAvSync && avSyncConfidence < 0.35) {
-        setFallback("av-sync-low-confidence");
-        return;
-      }
+    }
+    if (freshLegs < bc.expectedSpeakers) {
+      setBroadcastFallback(bc, "missing-speaker-leg");
+      return;
+    }
+
+    if (requireAvSync && bc.avSyncConfidence < 0.35) {
+      setBroadcastFallback(bc, "av-sync-low-confidence");
+      return;
     }
 
     // Recovery hysteresis: require safety margin + sustained hold before leaving fallback.
-    if (fallbackActive) {
+    if (bc.fallbackActive) {
       const rtfRecovered = enhancerRtf <= rtfLimit * 0.85;
-      const queueRecovered = queueMs <= maxQueueMs * 0.5;
-      const syncRecovered = !requireAvSync || avSyncConfidence >= 0.45;
+      const queueRecovered = bcQueueMs <= maxQueueMs * 0.5;
+      const syncRecovered = !requireAvSync || bc.avSyncConfidence >= 0.45;
       if (rtfRecovered && queueRecovered && syncRecovered) {
-        if (!healthySince) healthySince = now;
-        if (now - healthySince >= recoveryHoldMs) {
-          fallbackActive = false;
-          fallbackReason = null;
-          healthySince = 0;
+        if (!bc.healthySince) bc.healthySince = now;
+        if (now - bc.healthySince >= recoveryHoldMs) {
+          bc.fallbackActive = false;
+          bc.fallbackReason = null;
+          bc.healthySince = 0;
         }
       } else {
-        healthySince = 0;
+        bc.healthySince = 0;
       }
+    }
+  }
+
+  function clearAllRouteMetaQueues() {
+    for (const route of speakerRoutes.values()) {
+      route.metaQueue.length = 0;
+    }
+  }
+
+  function tripGlobalEnhancerCrash(reason) {
+    enhancerCrashed = true;
+    enhancerCrashReason = reason;
+    for (const bc of broadcasts.values()) {
+      setBroadcastFallback(bc, reason);
     }
   }
 
@@ -218,10 +308,16 @@ export function createAudioIngestManager(opts = {}) {
     lastWorkerRestartAt = now;
     workerRestarts++;
 
+    const workerMaxSpeakers = Math.max(maxSpeakers, maxSpeakers * maxStreams);
+    const workerEnv = {
+      ...env,
+      CAST_AUDIO_ENHANCER_BACKEND: backend,
+      CAST_AUDIO_MAX_SPEAKERS: String(workerMaxSpeakers),
+    };
     const proc = opts.enhancerProcessFactory
-      ? opts.enhancerProcessFactory({ pythonBin, workerScript: WORKER_SCRIPT, env, backend })
+      ? opts.enhancerProcessFactory({ pythonBin, workerScript: WORKER_SCRIPT, env: workerEnv, backend })
       : spawn(pythonBin, [WORKER_SCRIPT], {
-        env: { ...env, CAST_AUDIO_ENHANCER_BACKEND: backend },
+        env: workerEnv,
         stdio: ["pipe", "pipe", "pipe"],
       });
 
@@ -254,6 +350,7 @@ export function createAudioIngestManager(opts = {}) {
           if (ev.event === "ready" && ev.backend) {
             activeBackend = String(ev.backend);
             enhancerCrashed = false;
+            enhancerCrashReason = null;
           } else if (ev.event === "fallback" && ev.to) {
             activeBackend = String(ev.to);
           } else if (ev.event === "telemetry" && typeof ev.rtf === "number") {
@@ -268,16 +365,16 @@ export function createAudioIngestManager(opts = {}) {
     proc.on("error", () => {
       if (worker === proc) {
         worker = null;
-        enhancerCrashed = true;
-        setFallback("enhancer-crash");
+        clearAllRouteMetaQueues();
+        if (!closing) tripGlobalEnhancerCrash("enhancer-crash");
       }
     });
-    proc.on("exit", (code) => {
+    proc.on("exit", (code, signal) => {
       if (worker === proc) {
         worker = null;
-        if (code !== 0 && code !== null) {
-          enhancerCrashed = true;
-          setFallback("enhancer-crash");
+        clearAllRouteMetaQueues();
+        if (!closing && (code !== 0 || signal)) {
+          tripGlobalEnhancerCrash(`enhancer-crash:${signal || code}`);
         }
       }
     });
@@ -291,19 +388,25 @@ export function createAudioIngestManager(opts = {}) {
     if (!leg) return;
     const meta = route.metaQueue.shift() || { seq, sampleOffset: seq * FRAME_SAMPLES };
     leg.jitter.push({ seq: meta.seq, sampleOffset: meta.sampleOffset, pcm, now: nowFn() });
-    queueMs = computeMaxQueueMs();
+    globalQueueMs = computeMaxQueueMs();
   }
 
   function submitToEnhancer(leg, pcm, meta) {
     if (opts.directEnhance) {
       const enhanced = opts.directEnhance(leg.speakerKey, pcm);
       leg.jitter.push({ seq: meta.seq, sampleOffset: meta.sampleOffset, pcm: enhanced, now: nowFn() });
-      queueMs = computeMaxQueueMs();
+      globalQueueMs = computeMaxQueueMs();
       return;
     }
     const proc = ensureEnhancerWorker();
     if (!proc || !proc.stdin || proc.stdin.destroyed || !proc.stdin.writable) {
-      setFallback("enhancer-crash");
+      tripGlobalEnhancerCrash(enhancerCrashReason || "enhancer-crash");
+      return;
+    }
+    // Backpressure protection: drop frame and trip broadcast fallback instead of unbounded buffering.
+    if (proc.stdin.writableNeedDrain) {
+      const bc = broadcasts.get(leg.reqId);
+      if (bc) setBroadcastFallback(bc, "enhancer-backpressure");
       return;
     }
     const route = speakerRoutes.get(leg.speakerKey);
@@ -316,22 +419,14 @@ export function createAudioIngestManager(opts = {}) {
     hdr.writeUInt32LE(meta.seq >>> 0, 4);
     hdr.writeUInt32LE(pcm.length >>> 0, 8);
     try {
-      proc.stdin.write(Buffer.concat([hdr, pcm]));
-    } catch {
-      enhancerCrashed = true;
-      setFallback("enhancer-crash");
-    }
-  }
-
-  function computeMaxQueueMs() {
-    let maxQ = 0;
-    for (const legs of sessions.values()) {
-      for (const leg of legs.values()) {
-        const q = leg.jitter.getQueueMs();
-        if (q > maxQ) maxQ = q;
+      const ok = proc.stdin.write(Buffer.concat([hdr, pcm]));
+      if (!ok) {
+        const bc = broadcasts.get(leg.reqId);
+        if (bc) setBroadcastFallback(bc, "enhancer-backpressure");
       }
+    } catch {
+      tripGlobalEnhancerCrash("enhancer-crash");
     }
-    return maxQ;
   }
 
   function cleanupLeg(leg) {
@@ -382,9 +477,10 @@ export function createAudioIngestManager(opts = {}) {
         let m;
         try { m = JSON.parse(String(data)); } catch { ws.close(1008, "bad-hello"); return; }
         if (m?.t !== "hello" || m?.kind !== "raw-audio") { ws.close(1008, "bad-hello"); return; }
-        const codec = m.codec ? String(m.codec) : "opus";
-        if (!SUPPORTED_CODECS.has(codec)) {
-          ws.send(JSON.stringify({ t: "error", message: `unsupported-codec:${codec}` }));
+        const rawCodec = m.codec ? String(m.codec) : "opus";
+        const safeCodec = rawCodec.slice(0, 32);
+        if (!SUPPORTED_CODECS.has(rawCodec)) {
+          ws.send(JSON.stringify({ t: "error", message: `unsupported-codec:${safeCodec}` }));
           ws.close(1008, "unsupported-codec");
           return;
         }
@@ -425,7 +521,7 @@ export function createAudioIngestManager(opts = {}) {
           reqId: v.reqId,
           uid: v.uid,
           role: v.role,
-          codec,
+          codec: rawCodec,
           rawLegMode,
           speakerKey,
           frames: 0,
@@ -482,10 +578,20 @@ export function createAudioIngestManager(opts = {}) {
               codec: leg.codec,
               ffmpeg: ffmpegBin,
               onPcm: (pcm, meta) => submitToEnhancer(leg, pcm, meta),
-              onError: () => setFallback(`decoder-error:${leg.uid}`),
+              onError: () => {
+                const bc = broadcasts.get(leg.reqId);
+                if (bc) {
+                  bc.decoderError = `decoder-error:${leg.role}`;
+                  setBroadcastFallback(bc, bc.decoderError);
+                }
+              },
             });
           } catch {
-            setFallback(`decoder-unavailable:${leg.uid}`);
+            const bc = broadcasts.get(leg.reqId);
+            if (bc) {
+              bc.decoderError = `decoder-unavailable:${leg.role}`;
+              setBroadcastFallback(bc, bc.decoderError);
+            }
             return;
           }
         }
@@ -513,45 +619,63 @@ export function createAudioIngestManager(opts = {}) {
   }
 
   function _startHostWebmTap(bc) {
-    if (bc.webmTap || opts.disableHostWebmTap) return;
+    if (bc.webmTap || bc.webmTapFailed || opts.disableHostWebmTap) return;
     const proc = spawn(ffmpegBin, [
       "-hide_banner", "-loglevel", "error",
       "-i", "pipe:0",
       "-vn",
-      "-af", audioFilter(env),
       "-f", "s16le", "-ar", String(SAMPLE_RATE), "-ac", "1", "pipe:1",
     ], { stdio: ["pipe", "pipe", "ignore"] });
     let carry = Buffer.alloc(0);
     proc.stdout.on("data", (chunk) => {
       carry = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+      const frames = [];
       while (carry.length >= FRAME_BYTES) {
-        const frame = carry.subarray(0, FRAME_BYTES);
+        frames.push(carry.subarray(0, FRAME_BYTES));
         carry = carry.subarray(FRAME_BYTES);
-        bc.avSync.pushHostWebmPcm(frame);
-        bc.webmQueue.push(frame);
-        if (bc.webmQueue.length > 50) bc.webmQueue.shift(); // cap 1 s of fallback buffer
+      }
+      if (frames.length > 0) {
+        const now = nowFn();
+        for (let i = 0; i < frames.length; i++) {
+          const frame = frames[i];
+          const ts = now - (frames.length - 1 - i) * FRAME_MS;
+          bc.avSync.pushHostWebmPcm(frame, ts);
+          bc.webmQueue.push(frame);
+          if (bc.webmQueue.length > 50) bc.webmQueue.shift(); // cap 1 s of fallback buffer
+        }
       }
     });
     proc.stdin.on("error", () => { /* closed */ });
-    proc.on("error", () => { if (bc.webmTap === proc) bc.webmTap = null; });
-    proc.on("exit", () => { if (bc.webmTap === proc) bc.webmTap = null; });
+    proc.on("error", () => {
+      if (bc.webmTap === proc) {
+        bc.webmTap = null;
+        bc.webmTapFailed = true;
+      }
+    });
+    proc.on("exit", () => {
+      if (bc.webmTap === proc) {
+        bc.webmTap = null;
+        bc.webmTapFailed = true;
+      }
+    });
     bc.webmTap = proc;
   }
 
   function ingestHostWebm(reqId, webmChunk) {
     if (!enabled) return;
     const bc = broadcasts.get(reqId);
-    if (!bc) return;
+    if (!bc || bc.webmTapFailed) return;
     if (!bc.webmTap) _startHostWebmTap(bc);
     if (bc.webmTap && bc.webmTap.stdin && !bc.webmTap.stdin.destroyed && bc.webmTap.stdin.writable) {
+      if (bc.webmTap.stdin.writableNeedDrain) return;
       try { bc.webmTap.stdin.write(webmChunk); } catch { /* ignore */ }
     }
   }
 
-  function pushHostWebmPcm(reqId, pcm) {
+  function pushHostWebmPcm(reqId, pcm, nowMs = null) {
     const bc = broadcasts.get(reqId);
     if (!bc) return;
-    bc.avSync.pushHostWebmPcm(pcm);
+    bc.avSync.pushHostWebmPcm(pcm, nowMs);
     bc.webmQueue.push(pcm);
     if (bc.webmQueue.length > 50) bc.webmQueue.shift();
   }
@@ -567,7 +691,7 @@ export function createAudioIngestManager(opts = {}) {
         if (popped.primed) {
           speakerFrames.push({ uid: leg.uid, pcm: popped.pcm });
           if (leg.role === "host") {
-            bc.avSync.pushRawPcm(popped.pcm);
+            bc.avSync.pushRawPcm(popped.pcm, now);
           }
         }
       }
@@ -576,21 +700,21 @@ export function createAudioIngestManager(opts = {}) {
     if (now - bc.lastSyncCheckAt >= (bc.avSync.initialized ? avSyncCheckIntervalMs : 2000)) {
       bc.lastSyncCheckAt = now;
       const est = bc.avSync.estimate();
-      avSyncOffsetMs = est.offsetMs;
-      avSyncConfidence = est.confidence;
+      bc.avSyncOffsetMs = est.offsetMs;
+      bc.avSyncConfidence = est.confidence;
       if (est.locked) {
         bc.delayLine.setDelayMs(Math.max(0, est.offsetMs));
       }
     }
 
-    queueMs = computeMaxQueueMs();
-    evaluateHealth(now, { reqId });
+    globalQueueMs = computeMaxQueueMs();
+    evaluateBroadcastHealth(bc, now);
 
     const { pcm: rawMixed } = bc.mixer.mixFrame(speakerFrames);
     const alignedMix = bc.delayLine.pushAndPop(rawMixed);
     const hostFallback = bc.webmQueue.shift() || Buffer.alloc(FRAME_BYTES);
 
-    const wantFallback = fallbackActive || speakerFrames.length === 0;
+    const wantFallback = bc.fallbackActive || speakerFrames.length === 0;
     let outFrame = wantFallback ? hostFallback : alignedMix;
     if (wantFallback !== bc.usingFallback && bc.lastOut) {
       outFrame = crossfadePcm(bc.lastOut, outFrame);
@@ -604,8 +728,19 @@ export function createAudioIngestManager(opts = {}) {
     return { pcm: outFrame, usingFallback: wantFallback };
   }
 
-  function attachBroadcast(reqId, pipe4Stream, { startTimer = true } = {}) {
+  function setExpectedSpeakers(reqId, expected) {
+    const bc = broadcasts.get(reqId);
+    if (!bc) return false;
+    const norm = normalizeExpectedSpeakers(expected);
+    bc.expectedSpeakers = norm.expectedSpeakers;
+    bc.expectedSpeakerUids = norm.expectedSpeakerUids;
+    evaluateBroadcastHealth(bc, nowFn());
+    return true;
+  }
+
+  function attachBroadcast(reqId, pipe4Stream, { startTimer = true, expectedSpeakers = null } = {}) {
     detachBroadcast(reqId);
+    const norm = normalizeExpectedSpeakers(expectedSpeakers);
     const bc = {
       reqId,
       pipe4: pipe4Stream || null,
@@ -613,15 +748,37 @@ export function createAudioIngestManager(opts = {}) {
       avSync: new AvSyncEstimator(),
       delayLine: new FrameDelayLine(2000),
       webmTap: null,
+      webmTapFailed: false,
       webmQueue: [],
       lastOut: null,
       usingFallback: true,
       lastSyncCheckAt: 0,
+      fallbackActive: !enabled,
+      fallbackReason: enabled ? null : "feature-flag-off",
+      healthySince: 0,
+      avSyncOffsetMs: 0,
+      avSyncConfidence: 0,
+      queueMs: 0,
+      decoderError: null,
+      expectedSpeakers: norm.expectedSpeakers,
+      expectedSpeakerUids: norm.expectedSpeakerUids,
+      nextTickAt: 0,
       timer: null,
     };
     broadcasts.set(reqId, bc);
     if (startTimer) {
-      bc.timer = setInterval(() => stepBroadcast(reqId), FRAME_MS);
+      bc.nextTickAt = nowFn() + FRAME_MS;
+      const tick = () => {
+        if (broadcasts.get(reqId) !== bc) return;
+        stepBroadcast(reqId);
+        if (broadcasts.get(reqId) !== bc) return;
+        const now = nowFn();
+        bc.nextTickAt += FRAME_MS;
+        if (bc.nextTickAt < now - 200) bc.nextTickAt = now + FRAME_MS;
+        bc.timer = setTimeout(tick, Math.max(0, bc.nextTickAt - now));
+        if (typeof bc.timer.unref === "function") bc.timer.unref();
+      };
+      bc.timer = setTimeout(tick, FRAME_MS);
       if (typeof bc.timer.unref === "function") bc.timer.unref();
     }
     return bc;
@@ -630,28 +787,25 @@ export function createAudioIngestManager(opts = {}) {
   function detachBroadcast(reqId) {
     const bc = broadcasts.get(reqId);
     if (!bc) return;
-    if (bc.timer) clearInterval(bc.timer);
+    if (bc.timer) clearTimeout(bc.timer);
     if (bc.webmTap) {
-      try { bc.webmTap.stdin.end(); } catch { /* ignore */ }
-      try { bc.webmTap.kill("SIGTERM"); } catch { /* ignore */ }
+      const tap = bc.webmTap;
       bc.webmTap = null;
+      try { tap.stdin.end(); } catch { /* ignore */ }
+      try { tap.kill("SIGTERM"); } catch { /* ignore */ }
+    }
+    if (bc.pipe4) {
+      try { bc.pipe4.end(); } catch { /* ignore */ }
+      bc.pipe4 = null;
     }
     broadcasts.delete(reqId);
   }
 
   function updateEnhancerTelemetry({ rtf = 0, qMs = 0, now = nowFn() }) {
     enhancerRtf = rtf;
-    queueMs = qMs;
-    if (!enabled) {
-      setFallback("feature-flag-off");
-    } else if (rtf > rtfLimit) {
-      setFallback(`rtf-overrun:${rtf.toFixed(2)}`);
-    } else if (qMs > maxQueueMs) {
-      setFallback(`queue-overrun:${Math.round(qMs)}ms`);
-    } else if (!fallbackActive) {
-      fallbackReason = null;
-    } else {
-      evaluateHealth(now);
+    globalQueueMs = qMs;
+    for (const bc of broadcasts.values()) {
+      evaluateBroadcastHealth(bc, now);
     }
   }
 
@@ -659,12 +813,10 @@ export function createAudioIngestManager(opts = {}) {
     const now = nowFn();
     let rawLegs = 0;
     const legs = [];
-    for (const [reqId, map] of sessions.entries()) {
+    for (const map of sessions.values()) {
       for (const leg of map.values()) {
         rawLegs++;
         legs.push({
-          reqId,
-          uid: leg.uid,
           role: leg.role,
           codec: leg.codec,
           rawLegMode: leg.rawLegMode,
@@ -675,31 +827,84 @@ export function createAudioIngestManager(opts = {}) {
         });
       }
     }
+
+    const broadcastSummaries = [];
+    let anyBcFallback = false;
+    let firstBcFallbackReason = null;
+    let repOffsetMs = 0;
+    let repConfidence = 0;
+    let hasRepSync = false;
+
+    for (const bc of broadcasts.values()) {
+      const bcLegs = sessions.get(bc.reqId)?.size || 0;
+      broadcastSummaries.push({
+        fallbackActive: bc.fallbackActive,
+        fallbackReason: bc.fallbackReason,
+        avSyncOffsetMs: bc.avSyncOffsetMs,
+        avSyncConfidence: bc.avSyncConfidence,
+        queueMs: bc.queueMs,
+        expectedSpeakers: bc.expectedSpeakers,
+        rawLegs: bcLegs,
+      });
+      if (bc.fallbackActive && !anyBcFallback) {
+        anyBcFallback = true;
+        firstBcFallbackReason = bc.fallbackReason;
+      }
+      if (!hasRepSync) {
+        repOffsetMs = bc.avSyncOffsetMs;
+        repConfidence = bc.avSyncConfidence;
+        hasRepSync = true;
+      }
+    }
+
+    let aggFallbackActive = false;
+    let aggFallbackReason = null;
+    if (!enabled) {
+      aggFallbackActive = true;
+      aggFallbackReason = "feature-flag-off";
+    } else if (enhancerCrashed) {
+      aggFallbackActive = true;
+      aggFallbackReason = enhancerCrashReason || "enhancer-crash";
+    } else if (enhancerRtf > rtfLimit) {
+      aggFallbackActive = true;
+      aggFallbackReason = `rtf-overrun:${enhancerRtf.toFixed(2)}`;
+    } else if (broadcasts.size > 0) {
+      aggFallbackActive = anyBcFallback;
+      aggFallbackReason = firstBcFallbackReason;
+    } else if (globalQueueMs > maxQueueMs) {
+      aggFallbackActive = true;
+      aggFallbackReason = `queue-overrun:${Math.round(globalQueueMs)}ms`;
+    }
+
     return {
       enabled,
       backend,
       activeBackend,
       rawLegs,
       legs,
+      broadcasts: broadcastSummaries,
       enhancerRtf,
-      queueMs,
-      fallbackActive,
-      fallbackReason,
-      avSyncOffsetMs,
-      avSyncConfidence,
+      queueMs: globalQueueMs,
+      fallbackActive: aggFallbackActive,
+      fallbackReason: aggFallbackReason,
+      avSyncOffsetMs: repOffsetMs,
+      avSyncConfidence: repConfidence,
     };
   }
 
   function close() {
+    closing = true;
     for (const reqId of [...broadcasts.keys()]) detachBroadcast(reqId);
     for (const legs of sessions.values()) {
       for (const leg of legs.values()) cleanupLeg(leg);
     }
     sessions.clear();
+    speakerRoutes.clear();
     if (worker) {
-      try { worker.stdin?.end(); } catch { /* ignore */ }
-      try { worker.kill("SIGTERM"); } catch { /* ignore */ }
+      const proc = worker;
       worker = null;
+      try { proc.stdin?.end(); } catch { /* ignore */ }
+      try { proc.kill("SIGTERM"); } catch { /* ignore */ }
     }
   }
 
@@ -708,6 +913,7 @@ export function createAudioIngestManager(opts = {}) {
     handleConnection,
     attachBroadcast,
     detachBroadcast,
+    setExpectedSpeakers,
     ingestHostWebm,
     pushHostWebmPcm,
     stepBroadcast,

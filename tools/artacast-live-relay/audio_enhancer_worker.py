@@ -7,18 +7,21 @@ Framing protocol on stdin/stdout:
 
 Backends:
   - stub (default / CI): identity pass-through, zero model download.
-  - df3: per-speaker DeepFilterNet3 on CPU (deepfilternet==0.5.6 + torch==2.2.2+cpu),
+  - df3: per-speaker streaming DeepFilterNet3 on CPU (deepfilternet==0.5.6 + torch==2.2.2+cpu),
          loaded strictly from a pre-baked local model directory with SHA-256 verification.
+         Maintains per-speaker libdf STFT overlap-add state (reset=False), stateful feature
+         normalization, lookahead/DF-order ring buffers, and persistent GRU hidden states
+         across 20 ms frames without cloning model weights.
          Automatically falls back to rnnoise (if available) or stub on missing runtime,
-         checksum mismatch, runtime error, or sustained RTF overrun.
+         checksum mismatch, runtime error, or sustained aggregate RTF overrun.
   - rnnoise: optional CPU RNNoise fallback (pyrnnoise / librnnoise.so) with stub fallback.
 """
 from collections import OrderedDict
-import copy
 import ctypes
 import ctypes.util
 import hashlib
 import json
+import math
 import os
 import struct
 import sys
@@ -36,7 +39,7 @@ PINNED_TORCH_PACKAGE = "torch==2.2.2+cpu"
 PINNED_TORCHAUDIO_PACKAGE = "torchaudio==2.2.2+cpu"
 PINNED_DF3_MODEL_NAME = "DeepFilterNet3"
 DEFAULT_DF3_MODEL_DIR = "/app/models/DeepFilterNet3"
-WEIGHT_EXTENSIONS = (".ckpt", ".pth", ".pt", ".onnx", ".safetensors")
+WEIGHT_EXTENSIONS = (".ckpt", ".ckpt.best", ".pth", ".pt", ".onnx", ".safetensors")
 
 
 def _sha256_file(path: str) -> str:
@@ -188,8 +191,41 @@ class RnnoiseEnhancer:
         self._states.clear()
 
 
+class _Df3SpeakerState:
+    """Lightweight per-speaker streaming state for DeepFilterNet3 (no weight cloning)."""
+
+    __slots__ = (
+        "df_state",
+        "erb_norm_state",
+        "unit_norm_state",
+        "pcm_carry",
+        "erb_la_buf",
+        "spec_feat_la_buf",
+        "spec_ring",
+        "gru_states",
+    )
+
+    def __init__(self, np_mod, df_state, nb_bands: int, nb_df: int, nb_freqs: int, lookahead: int, df_past: int):
+        self.df_state = df_state
+        # Matches libDF/src/lib.rs mean_norm_init (-60..-90 dB) and unit_norm_init (1e-3..1e-4).
+        self.erb_norm_state = np_mod.linspace(-60.0, -90.0, nb_bands, dtype=np_mod.float32)
+        self.unit_norm_state = np_mod.linspace(0.001, 0.0001, nb_df, dtype=np_mod.float32)
+        self.pcm_carry = np_mod.zeros((0,), dtype=np_mod.float32)
+        self.erb_la_buf = np_mod.zeros((1, 1, lookahead, nb_bands), dtype=np_mod.float32)
+        self.spec_feat_la_buf = np_mod.zeros((1, 2, lookahead, nb_df), dtype=np_mod.float32)
+        self.spec_ring = np_mod.zeros((1, df_past + lookahead, nb_freqs), dtype=np_mod.complex64)
+        self.gru_states: dict = {}
+
+
 class DeepFilterNet3Enhancer:
-    """Per-speaker streaming DeepFilterNet3 on CPU with isolated state per speaker_id."""
+    """Per-speaker stateful streaming DeepFilterNet3 on CPU (deepfilternet==0.5.6).
+
+    Shares a single read-only DfNet instance across speakers and preserves per-speaker:
+      - libdf.DF STFT analysis/synthesis overlap-add state (reset=False),
+      - exponential running-mean ERB and complex unit normalizer state,
+      - conv_lookahead + df_order STFT/feature ring buffers (eliminating 50 Hz boundary cuts),
+      - persistent nn.GRU hidden states across enc, erb_dec, and df_dec.
+    """
 
     name = "df3"
 
@@ -199,6 +235,7 @@ class DeepFilterNet3Enhancer:
         expected_sha256: str = "",
         max_speakers: int = 3,
         threads: int = 1,
+        _runtime: dict | None = None,
     ):
         ok, reason, digest = verify_model_dir(model_dir, expected_sha256=expected_sha256)
         if not ok:
@@ -207,24 +244,31 @@ class DeepFilterNet3Enhancer:
         self.model_dir = model_dir
         self._max_speakers = max(1, int(max_speakers))
 
-        try:
-            import numpy as np
-            import torch
-            from df.enhance import enhance, init_df
-            from libdf import DF
-        except Exception as exc:
-            raise RuntimeError(f"df3-runtime-unavailable:{type(exc).__name__}") from exc
+        if _runtime is not None:
+            np = _runtime["np"]
+            torch = _runtime["torch"]
+            init_df = _runtime["init_df"]
+            DF = _runtime["DF"]
+            erb_fn = _runtime["erb"]
+        else:
+            try:
+                import numpy as np
+                import torch
+                from df.enhance import init_df
+                from libdf import DF, erb as erb_fn
+            except Exception as exc:
+                raise RuntimeError(f"df3-runtime-unavailable:{type(exc).__name__}") from exc
 
-        torch.set_num_threads(max(1, int(threads)))
-        try:
-            torch.set_num_interop_threads(1)
-        except RuntimeError:
-            pass
+            torch.set_num_threads(max(1, int(threads)))
+            try:
+                torch.set_num_interop_threads(1)
+            except RuntimeError:
+                pass
 
         self._np = np
         self._torch = torch
-        self._enhance = enhance
         self._df_cls = DF
+        self._erb_fn = erb_fn
 
         # Load strictly from the local pre-baked directory (no runtime download).
         model, df_state, _ = init_df(
@@ -239,37 +283,210 @@ class DeepFilterNet3Enhancer:
         self._fft_size = int(df_state.fft_size())
         self._hop_size = int(df_state.hop_size())
         self._nb_bands = int(df_state.nb_bands())
-        self._states: OrderedDict[int, tuple] = OrderedDict()
+        self._nb_freqs = self._fft_size // 2 + 1
+        self._erb_widths = df_state.erb_widths()
+        self._nb_df = int(getattr(model, "nb_df", 96))
+        self._df_order = int(getattr(getattr(model, "df_dec", None), "df_order", getattr(model, "df_order", 5)))
+        self._df_lookahead = int(getattr(getattr(model, "df_op", None), "df_lookahead", getattr(model, "df_lookahead", 2)))
+        self._conv_lookahead = int(getattr(model, "conv_lookahead", 2))
+        self._lookahead = max(self._conv_lookahead, self._df_lookahead)
+        self._df_past = max(0, self._df_order - 1 - self._df_lookahead)
+        # Matches libdf default norm_tau = 1.0 s.
+        self._norm_alpha = float(math.exp(-self._hop_size / float(self._sr)))
 
-    def _get_speaker_state(self, speaker_id: int):
+        self._states: OrderedDict[int, _Df3SpeakerState] = OrderedDict()
+        self._active_speaker_state: _Df3SpeakerState | None = None
+        self._active_hops: int = 0
+        self._hook_handles: list = []
+        self._install_streaming_hooks()
+
+    def _install_streaming_hooks(self) -> None:
+        torch = self._torch
+        gru_cls = getattr(getattr(torch, "nn", None), "GRU", None)
+        if gru_cls is not None and hasattr(self._base_model, "named_modules"):
+            for mod_name, mod in self._base_model.named_modules():
+                if isinstance(mod, gru_cls):
+                    def _make_pre(key):
+                        def _pre(_m, args):
+                            st = self._active_speaker_state
+                            if st is None:
+                                return None
+                            prev_h = st.gru_states.get(key)
+                            if prev_h is None:
+                                return None
+                            if len(args) >= 2:
+                                return (args[0], prev_h, *args[2:])
+                            return (args[0], prev_h)
+                        return _pre
+
+                    def _make_post(key):
+                        def _post(_m, _args, output):
+                            st = self._active_speaker_state
+                            if st is not None and isinstance(output, tuple) and len(output) >= 2 and output[1] is not None:
+                                h_out = output[1]
+                                st.gru_states[key] = h_out.detach() if hasattr(h_out, "detach") else h_out
+                        return _post
+
+                    self._hook_handles.append(mod.register_forward_pre_hook(_make_pre(mod_name)))
+                    self._hook_handles.append(mod.register_forward_hook(_make_post(mod_name)))
+
+        enc = getattr(self._base_model, "enc", None)
+        if enc is not None:
+            for conv_name in ("erb_conv0", "df_conv0"):
+                conv_mod = getattr(enc, conv_name, None)
+                if conv_mod is not None and hasattr(conv_mod, "register_forward_hook"):
+                    def _trim_lookahead(_m, _args, output):
+                        hops = self._active_hops
+                        if hops > 0 and getattr(output, "ndim", 0) >= 3 and output.shape[2] > hops:
+                            return output[:, :, :hops, :]
+                        return output
+                    self._hook_handles.append(conv_mod.register_forward_hook(_trim_lookahead))
+
+    def _get_speaker_state(self, speaker_id: int) -> _Df3SpeakerState:
         if speaker_id in self._states:
             self._states.move_to_end(speaker_id)
             return self._states[speaker_id]
         while len(self._states) >= self._max_speakers:
             self._states.popitem(last=False)
-        spk_model = copy.deepcopy(self._base_model)
-        spk_model.eval()
         spk_df = self._df_cls(
             sr=self._sr,
             fft_size=self._fft_size,
             hop_size=self._hop_size,
             nb_bands=self._nb_bands,
         )
-        self._states[speaker_id] = (spk_model, spk_df)
-        return self._states[speaker_id]
+        st = _Df3SpeakerState(
+            self._np,
+            spk_df,
+            nb_bands=self._nb_bands,
+            nb_df=self._nb_df,
+            nb_freqs=self._nb_freqs,
+            lookahead=self._lookahead,
+            df_past=self._df_past,
+        )
+        self._states[speaker_id] = st
+        return st
+
+    def _extract_streaming_features(self, spk_state: _Df3SpeakerState, spec_new):
+        """Stateful ERB + complex unit normalization matching libdf across 20 ms chunks."""
+        np = self._np
+        alpha = self._norm_alpha
+        one_minus = 1.0 - alpha
+
+        # Log-ERB energies: shape (1, H, nb_bands)
+        erb_raw = np.asarray(self._erb_fn(spec_new, self._erb_widths), dtype=np.float32)
+        if erb_raw.ndim == 2:
+            erb_raw = erb_raw[None, :, :]
+        n_hops = erb_raw.shape[1]
+
+        feat_erb = np.empty((1, 1, n_hops, self._nb_bands), dtype=np.float32)
+        erb_st = spk_state.erb_norm_state
+        for t in range(n_hops):
+            x = erb_raw[0, t]
+            erb_st = x * one_minus + erb_st * alpha
+            feat_erb[0, 0, t] = (x - erb_st) / 40.0
+        spk_state.erb_norm_state = erb_st
+
+        # Complex DF-band unit normalization: shape (1, 2, H, nb_df)
+        spec_df = spec_new[0, :, : self._nb_df]
+        feat_spec = np.empty((1, 2, n_hops, self._nb_df), dtype=np.float32)
+        unit_st = spk_state.unit_norm_state
+        for t in range(n_hops):
+            z = spec_df[t]
+            mag = np.abs(z).astype(np.float32)
+            unit_st = mag * one_minus + unit_st * alpha
+            normed = z / np.sqrt(np.maximum(unit_st, 1e-12))
+            feat_spec[0, 0, t] = normed.real
+            feat_spec[0, 1, t] = normed.imag
+        spk_state.unit_norm_state = unit_st
+
+        return feat_erb, feat_spec
+
+    def _process_hops(self, spk_state: _Df3SpeakerState, audio_f32):
+        np = self._np
+        torch = self._torch
+        model = self._base_model
+
+        # Stateful STFT analysis (preserves overlap buffer across frames).
+        spec_new = np.asarray(spk_state.df_state.analysis(audio_f32[None, :], reset=False), dtype=np.complex64)
+        if spec_new.ndim == 2:
+            spec_new = spec_new[None, :, :]
+        n_hops = spec_new.shape[1]
+        if n_hops == 0:
+            return np.zeros((0,), dtype=np.float32)
+
+        feat_erb_new, feat_spec_new = self._extract_streaming_features(spk_state, spec_new)
+        la = self._lookahead
+        if la > 0:
+            feat_erb_win = np.concatenate([spk_state.erb_la_buf, feat_erb_new], axis=2)
+            feat_spec_win = np.concatenate([spk_state.spec_feat_la_buf, feat_spec_new], axis=2)
+            spk_state.erb_la_buf = feat_erb_win[:, :, -la:, :].copy()
+            spk_state.spec_feat_la_buf = feat_spec_win[:, :, -la:, :].copy()
+        else:
+            feat_erb_win = feat_erb_new
+            feat_spec_win = feat_spec_new
+
+        spec_full = np.concatenate([spk_state.spec_ring, spec_new], axis=1)
+        ring_len = self._df_past + la
+        if ring_len > 0:
+            spk_state.spec_ring = spec_full[:, -ring_len:, :].copy()
+        spec_target = spec_full[:, self._df_past : self._df_past + n_hops, :]
+
+        self._active_speaker_state = spk_state
+        self._active_hops = n_hops
+        try:
+            with torch.no_grad():
+                feat_erb_t = torch.from_numpy(np.ascontiguousarray(feat_erb_win))
+                feat_spec_t = torch.from_numpy(np.ascontiguousarray(feat_spec_win))
+                e0, e1, e2, e3, emb, c0, _lsnr = model.enc(feat_erb_t, feat_spec_t)
+                m = model.erb_dec(emb, e3, e2, e1, e0)
+
+                spec_target_c = torch.from_numpy(np.ascontiguousarray(spec_target))
+                spec_target_ri = torch.view_as_real(spec_target_c).unsqueeze(1)
+                spec_m_ri = model.mask(spec_target_ri, m)
+                spec_enh_c = torch.view_as_complex(spec_m_ri.squeeze(1).contiguous())
+
+                df_out = model.df_dec(emb, c0)
+                df_coefs = df_out[0] if isinstance(df_out, tuple) else df_out
+                if df_coefs.ndim == 5 and df_coefs.shape[-1] == 2:
+                    if df_coefs.shape[2] == self._nb_df and df_coefs.shape[3] == self._df_order:
+                        df_coefs = df_coefs.permute(0, 1, 3, 2, 4)
+                    df_coefs_c = torch.view_as_complex(df_coefs.contiguous())
+                    spec_full_df_c = torch.from_numpy(np.ascontiguousarray(spec_full[:, :, : self._nb_df]))
+                    spec_df_out = torch.empty((1, n_hops, self._nb_df), dtype=spec_enh_c.dtype)
+                    for i in range(n_hops):
+                        win = spec_full_df_c[:, i : i + self._df_order, :]
+                        spec_df_out[:, i, :] = (win * df_coefs_c[:, i, :, :]).sum(dim=1)
+                    spec_enh_c[:, :, : self._nb_df] = spec_df_out
+
+                spec_enh_np = spec_enh_c.detach().cpu().numpy().astype(np.complex64)
+        finally:
+            self._active_speaker_state = None
+            self._active_hops = 0
+
+        # Stateful STFT synthesis (preserves overlap-add buffer across frames).
+        out_f32 = np.asarray(spk_state.df_state.synthesis(spec_enh_np, reset=False), dtype=np.float32)
+        if out_f32.ndim == 2:
+            out_f32 = out_f32[0]
+        return out_f32
 
     def process(self, speaker_id: int, pcm_bytes: bytes) -> bytes:
         n_samples = len(pcm_bytes) // BYTES_PER_SAMPLE
         if n_samples == 0:
             return pcm_bytes
-        spk_model, spk_df = self._get_speaker_state(speaker_id)
+        spk_state = self._get_speaker_state(speaker_id)
         np = self._np
-        torch = self._torch
         arr = np.frombuffer(pcm_bytes[: n_samples * 2], dtype=np.int16).astype(np.float32) / 32768.0
-        audio = torch.from_numpy(arr).unsqueeze(0)
-        with torch.no_grad():
-            enhanced = self._enhance(spk_model, spk_df, audio, pad=False)
-        out_arr = enhanced.squeeze(0).detach().cpu().numpy()
+        if spk_state.pcm_carry.size > 0:
+            buf = np.concatenate([spk_state.pcm_carry, arr])
+        else:
+            buf = arr
+
+        usable = (buf.size // self._hop_size) * self._hop_size
+        spk_state.pcm_carry = buf[usable:].copy()
+        if usable == 0:
+            return bytes(n_samples * BYTES_PER_SAMPLE)
+
+        out_arr = self._process_hops(spk_state, buf[:usable])
         if len(out_arr) < n_samples:
             out_arr = np.pad(out_arr, (0, n_samples - len(out_arr)))
         elif len(out_arr) > n_samples:
@@ -278,6 +495,12 @@ class DeepFilterNet3Enhancer:
         return out_i16.tobytes()
 
     def close(self) -> None:
+        for h in self._hook_handles:
+            try:
+                h.remove()
+            except Exception:
+                pass
+        self._hook_handles.clear()
         self._states.clear()
 
 
@@ -356,6 +579,7 @@ def process_stream(
 
     frames = 0
     win_frames = 0
+    win_speaker_ids: set[int] = set()
     sum_dt = 0.0
     sum_audio_sec = 0.0
     max_dt = 0.0
@@ -395,16 +619,21 @@ def process_stream(
             outp.flush()
             frames += 1
             win_frames += 1
+            win_speaker_ids.add(speaker_id)
             sum_dt += dt
             sum_audio_sec += audio_sec
             if dt > max_dt:
                 max_dt = dt
             if win_frames >= 50:
-                win_rtf = round(sum_dt / max(sum_audio_sec, 1e-6), 4)
+                win_speakers = max(1, len(win_speaker_ids))
+                win_rtf = round(sum_dt / max(sum_audio_sec / win_speakers, 1e-6), 4)
+                win_rtf_per_speaker = round(sum_dt / max(sum_audio_sec, 1e-6), 4)
                 _emit_err(errp, {
                     "event": "telemetry",
                     "backend": enhancer.name,
                     "rtf": win_rtf,
+                    "rtf_per_speaker": win_rtf_per_speaker,
+                    "speakers": win_speakers,
                     "frame_ms": round((sum_dt / win_frames) * 1000.0, 2),
                     "max_frame_ms": round(max_dt * 1000.0, 2),
                 })
@@ -417,6 +646,7 @@ def process_stream(
                 else:
                     overrun_windows = 0
                 win_frames = 0
+                win_speaker_ids.clear()
                 sum_dt = 0.0
                 sum_audio_sec = 0.0
                 max_dt = 0.0

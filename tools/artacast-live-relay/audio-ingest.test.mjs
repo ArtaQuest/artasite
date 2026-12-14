@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import { PassThrough } from "node:stream";
-import { createAudioIngestManager, validateRawAudioTicket } from "./audio-ingest.mjs";
+import { fileURLToPath } from "node:url";
+import { createAudioIngestManager, createFfmpegOpusDecoder, validateRawAudioTicket } from "./audio-ingest.mjs";
 import {
   AudioBusMixer,
   AvSyncEstimator,
@@ -15,6 +17,7 @@ import {
 import { audioFilter, audioFilterEnhanced, ffmpegArgs, findInputIndex, withNeonCOverlay } from "./encode.mjs";
 import { sealTicket } from "./ticket.mjs";
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SECRET = "test-only-ephemeral-secret";
 
 function makeWs() {
@@ -43,6 +46,13 @@ function makeTonePcm(amp, freq = 440, samples = FRAME_SAMPLES) {
     const v = Math.round(Math.sin((2 * Math.PI * freq * i) / 48000) * amp);
     buf.writeInt16LE(Math.max(-32768, Math.min(32767, v)), i * 2);
   }
+  return buf;
+}
+
+function makeConstPcm(sampleVal, samples = FRAME_SAMPLES) {
+  const buf = Buffer.alloc(samples * 2);
+  const clamped = Math.max(-32768, Math.min(32767, Math.round(sampleVal)));
+  for (let i = 0; i < samples; i++) buf.writeInt16LE(clamped, i * 2);
   return buf;
 }
 
@@ -115,13 +125,15 @@ timeoutMgr.handleConnection(wsSlow);
 await new Promise((r) => setTimeout(r, 60));
 assert.equal(wsSlow.closed?.reason, "hello-timeout");
 
-// 3c. Codec negotiation rejects unsupported codec cleanly at hello
+// 3c. Codec negotiation rejects unsupported codec cleanly at hello and caps echoed codec length (SHOULD 5)
 const codecMgr = createAudioIngestManager({ env: { CAST_AUDIO_ENHANCER_ENABLED: "1" }, secret: SECRET });
 const wsBadCodec = makeWs();
 codecMgr.handleConnection(wsBadCodec);
-wsBadCodec.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: good, codec: "aac", sampleRate: 48000, channels: 1 }), false);
+const longCodec = "aac-" + "x".repeat(200);
+wsBadCodec.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: good, codec: longCodec, sampleRate: 48000, channels: 1 }), false);
 assert.equal(wsBadCodec.sent[0].t, "error");
-assert.match(wsBadCodec.sent[0].message, /unsupported-codec:aac/);
+assert.match(wsBadCodec.sent[0].message, /^unsupported-codec:aac-x+/);
+assert.ok(wsBadCodec.sent[0].message.length <= "unsupported-codec:".length + 32, "echoed codec must be capped at 32 chars");
 assert.equal(wsBadCodec.closed?.code, 1008);
 
 // 4. Binary frame parser & OggOpus muxer sanity
@@ -169,6 +181,26 @@ assert.ok(page1.includes(Buffer.from("OpusTags")));
   assert.deepEqual(p3.pcm, f3);
 }
 
+// 5b. Jitter buffer re-primes cleanly after a >3-frame stall + client encoder restart (SHOULD 2)
+{
+  const jb = new SpeakerJitterBuffer({ targetDepthMs: 40, maxDepthMs: 120 });
+  const tone = makeTonePcm(6000, 440);
+  jb.push({ seq: 10, sampleOffset: 10 * FRAME_SAMPLES, pcm: tone });
+  jb.push({ seq: 11, sampleOffset: 11 * FRAME_SAMPLES, pcm: tone });
+  assert.equal(jb.pop().concealed, false);
+  assert.equal(jb.pop().concealed, false);
+  // 4 consecutive underruns -> stall resets priming so restarted sampleOffset=0 is accepted
+  for (let i = 0; i < 4; i++) jb.pop();
+  assert.equal(jb.primed, false);
+  assert.equal(jb.push({ seq: 0, sampleOffset: 0, pcm: tone }), true);
+  assert.equal(jb.push({ seq: 1, sampleOffset: FRAME_SAMPLES, pcm: tone }), true);
+  assert.equal(jb.droppedLate, 0);
+  const resumed = jb.pop();
+  assert.equal(resumed.primed, true);
+  assert.equal(resumed.concealed, false);
+  assert.deepEqual(resumed.pcm, tone);
+}
+
 // 6. AudioBusMixer: -50 dBFS noise gate, -18 LUFS leveler (max +12 dB), >2-speaker -3 dB ducking
 {
   const mixer = new AudioBusMixer();
@@ -194,6 +226,26 @@ assert.ok(page1.includes(Buffer.from("OpusTags")));
   const res3 = m3.mixFrame([{ uid: 1, pcm: s1 }, { uid: 2, pcm: s2 }, { uid: 3, pcm: s3 }]);
   assert.equal(res3.activeSpeakers, 3);
   assert.equal(res3.ducked, true);
+}
+
+// 6b. AudioBusMixer soft-clipper is continuous and monotonic across the 0.92 knee (MUST 8)
+{
+  const runKnee = (targetLevel) => {
+    const m = new AudioBusMixer({ targetLufs: 0, maxBoostDb: 0, maxCutDb: 0 });
+    // Pre-open gate to 1.0 by seeding state directly for an exact amplitude probe.
+    m.speakerState.set(1, { envDb: 0, gainLin: 1.0, gateLin: 1.0 });
+    // Two identical half-amplitude speakers sum to targetLevel without leveler cut.
+    const half = makeConstPcm(Math.round((targetLevel / 2) * 32768));
+    m.speakerState.set(2, { envDb: 0, gainLin: 1.0, gateLin: 1.0 });
+    const res = m.mixFrame([{ uid: 1, pcm: half }, { uid: 2, pcm: half }]);
+    return res.pcm.readInt16LE(0) / 32767;
+  };
+  const yLow = runKnee(0.919);
+  const yHigh = runKnee(0.921);
+  const yHot = runKnee(1.5);
+  assert.ok(yHigh >= yLow, `soft-clipper must be monotonic across 0.92: ${yLow} -> ${yHigh}`);
+  assert.ok(Math.abs(yHigh - yLow) < 0.01, `soft-clipper must be continuous across 0.92: ${yLow} -> ${yHigh}`);
+  assert.ok(yHot > yHigh && yHot <= 1.0, `soft-clipper must saturate smoothly below 1.0: ${yHot}`);
 }
 
 // 7. AvSyncEstimator: clap/tone burst skew test (<= +-45 ms error) and low-confidence rejection
@@ -222,7 +274,31 @@ assert.ok(page1.includes(Buffer.from("OpusTags")));
   assert.equal(estLow.estimate().locked, false);
 }
 
-// 8. Multi-speaker mix + automatic fallback to host WebM audio + hysteresis recovery + /healthz safety
+// 7b. AvSyncEstimator: timestamp-aligned 500 ms MediaRecorder bursts vs 20 ms raw ticks (SHOULD 1)
+{
+  const est = new AvSyncEstimator();
+  const silence = Buffer.alloc(FRAME_BYTES);
+  const clap = makeTonePcm(16000, 1000);
+  const baseMs = 100000;
+  // Push raw frames at 20 ms ticks; push WebM frames in 500 ms (25-frame) bursts with 140 ms lag.
+  const webmFrames = [];
+  for (let f = 0; f < 100; f++) {
+    const tMs = baseMs + f * 20;
+    const rawFrame = (f === 15 || f === 16 || f === 38 || f === 39 || f === 70 || f === 71) ? clap : silence;
+    const webmFrame = (f === 22 || f === 23 || f === 45 || f === 46 || f === 77 || f === 78) ? clap : silence;
+    est.pushRawPcm(rawFrame, tMs);
+    webmFrames.push({ frame: webmFrame, tMs });
+    if (webmFrames.length === 25) {
+      for (const item of webmFrames) est.pushHostWebmPcm(item.frame, item.tMs);
+      webmFrames.length = 0;
+    }
+  }
+  const r = est.estimate();
+  assert.equal(r.locked, true);
+  assert.ok(Math.abs(r.offsetMs - 140) <= 45, `expected burst-aligned offset near 140 ms, got ${r.offsetMs}`);
+}
+
+// 8. Multi-speaker mix + automatic fallback to host WebM audio + hysteresis recovery + /healthz privacy (SHOULD 5)
 {
   let fakeNow = 10000;
   const hostTicket = sealTicket({ r: 77, uid: 1, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
@@ -245,7 +321,7 @@ assert.ok(page1.includes(Buffer.from("OpusTags")));
     }),
   });
 
-  mgr.attachBroadcast(77, pipe4, { startTimer: false });
+  mgr.attachBroadcast(77, pipe4, { startTimer: false, expectedSpeakers: 2 });
   const wsHost = makeWs();
   const wsGuest = makeWs();
   mgr.handleConnection(wsHost);
@@ -261,7 +337,7 @@ assert.ok(page1.includes(Buffer.from("OpusTags")));
   for (let i = 0; i < 4; i++) {
     wsHost.emit("message", packFrame(i, i * FRAME_SAMPLES, hostPcm), true);
     wsGuest.emit("message", packFrame(i, i * FRAME_SAMPLES, guestPcm), true);
-    mgr.pushHostWebmPcm(77, fallbackPcm);
+    mgr.pushHostWebmPcm(77, fallbackPcm, fakeNow);
   }
 
   // Healthy step -> uses enhanced Channel 2 mix (not fallback)
@@ -290,24 +366,28 @@ assert.ok(page1.includes(Buffer.from("OpusTags")));
 
   // Stale leg (> legStaleMs = 1500 ms) triggers automatic fallback within 2.5 s budget
   fakeNow += 1600;
-  mgr.pushHostWebmPcm(77, fallbackPcm);
+  mgr.pushHostWebmPcm(77, fallbackPcm, fakeNow);
   const stepStale = mgr.stepBroadcast(77, fakeNow);
   assert.equal(stepStale.usingFallback, true);
   assert.match(mgr.getHealthz().fallbackReason, /stale-leg/);
 
-  // /healthz exposes structured audio telemetry and never leaks tickets or secrets
+  // /healthz exposes structured audio telemetry and NEVER leaks secret, ticket, reqId, or uid (SHOULD 5)
   const hz = mgr.getHealthz();
   const hzJson = JSON.stringify(hz);
   assert.equal(hz.enabled, true);
   assert.equal(hz.rawLegs, 2);
   assert.equal(hz.legs.length, 2);
+  assert.ok(!("reqId" in hz.legs[0]), "/healthz leg must not expose reqId");
+  assert.ok(!("uid" in hz.legs[0]), "/healthz leg must not expose uid");
+  assert.ok(!hzJson.includes('"reqId"'), "/healthz must not expose reqId anywhere");
+  assert.ok(!hzJson.includes('"uid"'), "/healthz must not expose uid anywhere");
   assert.ok(!hzJson.includes(SECRET), "/healthz never leaks secret");
   assert.ok(!hzJson.includes(hostTicket), "/healthz never leaks ticket");
 
   mgr.close();
 }
 
-// 8b. Real ffmpeg WebM-Opus decode smoke test (runs when ffmpeg is installed)
+// 8b. Real ffmpeg WebM-Opus multi-frame decode -> SpeakerJitterBuffer pops ALL frames cleanly (MUST 4)
 if (spawnSync("ffmpeg", ["-version"]).status === 0) {
   const gen = spawnSync("ffmpeg", [
     "-hide_banner", "-loglevel", "error",
@@ -315,21 +395,197 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
     "-t", "0.3", "-c:a", "libopus", "-ac", "1", "-ar", "48000", "-f", "webm", "pipe:1",
   ], { maxBuffer: 4 * 1024 * 1024 });
   assert.equal(gen.status, 0);
-  const decodedFrames = [];
-  const tkt = sealTicket({ r: 88, uid: 5, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
-  const realMgr = createAudioIngestManager({
+
+  const jb = new SpeakerJitterBuffer({ targetDepthMs: 60, maxDepthMs: 600 });
+  const metas = [];
+  const dec = createFfmpegOpusDecoder({
+    codec: "webm-opus",
+    onPcm: (pcm, meta) => {
+      metas.push(meta);
+      jb.push({ seq: meta.seq, sampleOffset: meta.sampleOffset, pcm });
+    },
+  });
+  dec.write(gen.stdout, { seq: 0, sampleOffset: 0 });
+  await new Promise((r) => setTimeout(r, 350));
+  dec.close();
+
+  assert.ok(metas.length >= 10, `expected >=10 decoded 20 ms frames from 300 ms WebM-Opus, got ${metas.length}`);
+  for (let i = 1; i < metas.length; i++) {
+    assert.equal(metas[i].sampleOffset, metas[i - 1].sampleOffset + FRAME_SAMPLES, "sampleOffset must advance monotonically");
+    assert.equal(metas[i].seq, metas[i - 1].seq + 1, "seq must advance monotonically");
+  }
+  assert.equal(jb.droppedLate, 0, "multi-frame webm-opus chunk must not drop frames as late/duplicate");
+  let poppedCount = 0;
+  while (true) {
+    const p = jb.pop();
+    if (!p.primed || p.concealed) break;
+    assert.equal(p.pcm.length, FRAME_BYTES);
+    poppedCount++;
+  }
+  assert.equal(poppedCount, metas.length, `all ${metas.length} decoded frames must pop cleanly from SpeakerJitterBuffer`);
+}
+
+// 8c. Host-only leg must NEVER silence a guest whose leg is missing or disconnected (MUST 6)
+{
+  let fakeNow = 20000;
+  const hostTicket = sealTicket({ r: 91, uid: 10, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const guestTicket = sealTicket({ r: 91, uid: 11, role: "guest", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const mgr = createAudioIngestManager({
     env: { CAST_AUDIO_ENHANCER_ENABLED: "1" },
     secret: SECRET,
-    directEnhance: (_spk, pcm) => { decodedFrames.push(pcm); return pcm; },
+    now: () => fakeNow,
+    recoveryHoldMs: 1000,
+    disableHostWebmTap: true,
+    directEnhance: (_spk, pcm) => pcm,
+    decoderFactory: ({ onPcm }) => ({ write(p, m) { onPcm(p, m); return true; }, close() {} }),
   });
-  const wsReal = makeWs();
-  realMgr.handleConnection(wsReal);
-  wsReal.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: tkt, codec: "webm-opus" }), false);
-  wsReal.emit("message", packFrame(0, 0, gen.stdout), true);
-  await new Promise((r) => setTimeout(r, 350));
-  assert.ok(decodedFrames.length >= 3, `expected >=3 decoded 20 ms PCM frames from WebM-Opus, got ${decodedFrames.length}`);
-  assert.equal(decodedFrames[0].length, FRAME_BYTES);
-  realMgr.close();
+
+  // Unknown expectedSpeakers -> fail-safe fallback even with fresh host leg
+  mgr.attachBroadcast(91, new PassThrough(), { startTimer: false });
+  const wsHost = makeWs();
+  mgr.handleConnection(wsHost);
+  wsHost.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: hostTicket }), false);
+  const hostPcm = makeTonePcm(5000, 300);
+  const guestPcm = makeTonePcm(5000, 600);
+  const webmPcm = makeTonePcm(8000, 900);
+  for (let i = 0; i < 4; i++) {
+    wsHost.emit("message", packFrame(i, i * FRAME_SAMPLES, hostPcm), true);
+    mgr.pushHostWebmPcm(91, webmPcm, fakeNow);
+  }
+  let res = mgr.stepBroadcast(91, fakeNow);
+  assert.equal(res.usingFallback, true, "unknown expectedSpeakers must stay on host WebM fallback");
+  assert.equal(mgr.getHealthz().fallbackReason, "missing-speaker-leg");
+
+  // Room reports 2 speakers; only host connected -> still fallback
+  mgr.setExpectedSpeakers(91, [10, 11]);
+  res = mgr.stepBroadcast(91, fakeNow);
+  assert.equal(res.usingFallback, true, "host-only leg with 2 expected speakers must stay on fallback");
+  assert.equal(mgr.getHealthz().fallbackReason, "missing-speaker-leg");
+
+  // Guest connects and primes -> recovers after recoveryHoldMs
+  const wsGuest = makeWs();
+  mgr.handleConnection(wsGuest);
+  wsGuest.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: guestTicket }), false);
+  for (let i = 0; i < 4; i++) {
+    wsGuest.emit("message", packFrame(i, i * FRAME_SAMPLES, guestPcm), true);
+  }
+  mgr.stepBroadcast(91, fakeNow); // starts healthySince
+  fakeNow += 1100;
+  wsHost.emit("message", packFrame(4, 4 * FRAME_SAMPLES, hostPcm), true);
+  wsGuest.emit("message", packFrame(4, 4 * FRAME_SAMPLES, guestPcm), true);
+  res = mgr.stepBroadcast(91, fakeNow);
+  assert.equal(res.usingFallback, false, "both expected speakers fresh -> leaves fallback");
+
+  // Guest disconnects cleanly -> immediately returns to fallback so guest in host WebM is not silenced
+  wsGuest.close(1000, "bye");
+  mgr.pushHostWebmPcm(91, webmPcm, fakeNow);
+  res = mgr.stepBroadcast(91, fakeNow);
+  assert.equal(res.usingFallback, true, "guest disconnect must immediately trip fallback");
+  assert.equal(mgr.getHealthz().fallbackReason, "missing-speaker-leg");
+
+  mgr.close();
+}
+
+// 8d. Multi-broadcast isolation: fault on broadcast A must not force broadcast B into fallback (MUST 7)
+{
+  let fakeNow = 30000;
+  const tktA = sealTicket({ r: 101, uid: 1, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const tktB = sealTicket({ r: 202, uid: 2, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const mgr = createAudioIngestManager({
+    env: { CAST_AUDIO_ENHANCER_ENABLED: "1", MAX_STREAMS: "2" },
+    secret: SECRET,
+    now: () => fakeNow,
+    legStaleMs: 1000,
+    disableHostWebmTap: true,
+    directEnhance: (_spk, pcm) => pcm,
+    decoderFactory: ({ onPcm }) => ({ write(p, m) { onPcm(p, m); return true; }, close() {} }),
+  });
+
+  mgr.attachBroadcast(101, new PassThrough(), { startTimer: false, expectedSpeakers: 1 });
+  mgr.attachBroadcast(202, new PassThrough(), { startTimer: false, expectedSpeakers: 1 });
+  const wsA = makeWs();
+  const wsB = makeWs();
+  mgr.handleConnection(wsA);
+  mgr.handleConnection(wsB);
+  wsA.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: tktA }), false);
+  wsB.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: tktB }), false);
+
+  const tone = makeTonePcm(5000, 440);
+  for (let i = 0; i < 4; i++) {
+    wsA.emit("message", packFrame(i, i * FRAME_SAMPLES, tone), true);
+    wsB.emit("message", packFrame(i, i * FRAME_SAMPLES, tone), true);
+  }
+  assert.equal(mgr.stepBroadcast(101, fakeNow).usingFallback, false);
+  assert.equal(mgr.stepBroadcast(202, fakeNow).usingFallback, false);
+
+  // Advance clock past legStaleMs; refresh ONLY broadcast B.
+  fakeNow += 1200;
+  wsB.emit("message", packFrame(4, 4 * FRAME_SAMPLES, tone), true);
+  const resA = mgr.stepBroadcast(101, fakeNow);
+  const resB = mgr.stepBroadcast(202, fakeNow);
+  assert.equal(resA.usingFallback, true, "stale broadcast A must enter fallback");
+  assert.equal(resB.usingFallback, false, "healthy broadcast B must stay off fallback");
+  assert.equal(mgr.getHealthz().broadcasts.length, 2);
+
+  mgr.close();
+}
+
+// 8e. Enhancer worker killed by SIGKILL (OOM) sets fallbackActive=true (MUST 9) & sizes maxSpeakers (SHOULD 6)
+{
+  let spawnedEnv = null;
+  let fakeProc = null;
+  const mgr = createAudioIngestManager({
+    env: { CAST_AUDIO_ENHANCER_ENABLED: "1", CAST_AUDIO_MAX_SPEAKERS: "3", MAX_STREAMS: "2" },
+    secret: SECRET,
+    disableHostWebmTap: true,
+    decoderFactory: ({ onPcm }) => ({ write(p, m) { onPcm(p, m); return true; }, close() {} }),
+    enhancerProcessFactory: ({ env }) => {
+      spawnedEnv = env;
+      fakeProc = new EventEmitter();
+      fakeProc.killed = false;
+      fakeProc.exitCode = null;
+      fakeProc.stdin = new PassThrough();
+      fakeProc.stdout = new PassThrough();
+      fakeProc.stderr = new PassThrough();
+      fakeProc.kill = () => { fakeProc.killed = true; };
+      return fakeProc;
+    },
+  });
+
+  const tkt = sealTicket({ r: 303, uid: 1, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  mgr.attachBroadcast(303, new PassThrough(), { startTimer: false, expectedSpeakers: 1 });
+  const ws = makeWs();
+  mgr.handleConnection(ws);
+  ws.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: tkt }), false);
+  ws.emit("message", packFrame(0, 0, makeTonePcm(4000, 440)), true);
+
+  assert.ok(fakeProc, "enhancer worker should have been spawned");
+  assert.equal(spawnedEnv.CAST_AUDIO_MAX_SPEAKERS, "6", "worker max speakers should scale by MAX_STREAMS");
+
+  // Simulate OOM SIGKILL (code === null, signal === "SIGKILL")
+  fakeProc.emit("exit", null, "SIGKILL");
+  const hz = mgr.getHealthz();
+  assert.equal(hz.fallbackActive, true, "SIGKILL must trigger fallback");
+  assert.equal(hz.fallbackReason, "enhancer-crash:SIGKILL");
+
+  mgr.close();
+}
+
+// 8f. bench-audio.mjs reports aggregate wall-clock RTF (MUST 5) and excludedProductionLoads (SHOULD 4)
+{
+  const run = spawnSync(process.execPath, [
+    path.join(HERE, "bench-audio.mjs"),
+    "--speakers", "3",
+    "--seconds", "1",
+    "--backend", "stub",
+  ], { encoding: "utf8" });
+  assert.equal(run.status, 0, `bench-audio stub run failed: ${run.stderr}`);
+  const report = JSON.parse(run.stdout.trim());
+  assert.equal(report.verdict, "GO");
+  assert.equal(report.speakers, 3);
+  assert.ok(Math.abs(report.rtf - report.elapsedSec / report.seconds) < 0.01, "rtf must be aggregate elapsedSec / seconds");
+  assert.ok(Math.abs(report.rtfPerSpeaker - report.rtf / 3) < 0.005, "rtfPerSpeaker must be rtf / speakers");
+  assert.ok(Array.isArray(report.excludedProductionLoads) && report.excludedProductionLoads.includes("faster-whisper-asr"));
 }
 
 // 9. encode.mjs: dynamic pipe:4 input index (SHOULD 3) + byte-identical default

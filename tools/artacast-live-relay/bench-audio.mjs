@@ -3,13 +3,14 @@
 //
 // Usage:
 //   node bench-audio.mjs [--speakers 2] [--sweep 1,2,3] [--seconds 30] [--backend df3|rnnoise|stub]
-//                        [--with-x264] [--video-recording <path.webm>]
+//                        [--with-x264] [--video-recording <path.webm>] [--realtime]
 //                        [--max-rtf 0.65] [--max-cpu 60] [--allow-fallback]
 //
 // Gate (docs/ARTACAST-AUDIO.md section 12):
 //   GO iff every tested speaker count exits 0, returns all expected PCM bytes, honors the requested
-//   backend (unless --allow-fallback), holds p95 RTF <= --max-rtf (default 0.65), and (when
-//   --with-x264 or --video-recording or --check-cpu is active) holds VM CPU p95 <= --max-cpu (60%).
+//   backend (unless --allow-fallback), holds aggregate wall-clock RTF & p95 RTF <= --max-rtf
+//   (default 0.65), and (when --with-x264 or --video-recording or --check-cpu is active) keeps the
+//   video load process healthy and holds VM CPU p95 <= --max-cpu (60%).
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import os from "node:os";
@@ -32,6 +33,7 @@ const seconds = Number(getArg("--seconds", "30"));
 const backend = String(getArg("--backend", process.env.CAST_AUDIO_ENHANCER_BACKEND || "stub"));
 const withX264 = hasFlag("--with-x264");
 const videoRecording = getArg("--video-recording", "");
+const realtime = hasFlag("--realtime");
 const checkCpu = withX264 || Boolean(videoRecording) || hasFlag("--check-cpu");
 const allowFallback = hasFlag("--allow-fallback");
 const maxRtf = Number(getArg("--max-rtf", "0.65"));
@@ -94,7 +96,22 @@ function startVideoLoad(durationSec) {
 
 function runSingleCase(speakers) {
   return new Promise((resolve) => {
+    let workerDone = false;
+    let videoFailedReason = null;
     const videoProc = startVideoLoad(seconds);
+    if (videoProc) {
+      videoProc.on("error", (err) => {
+        if (!workerDone && !videoFailedReason) {
+          videoFailedReason = `video-load-error:${err?.code || err?.message || "spawn"}`;
+        }
+      });
+      videoProc.on("exit", (code, signal) => {
+        if (!workerDone && !videoFailedReason) {
+          videoFailedReason = `video-load-exit:${signal ?? code ?? "unknown"}`;
+        }
+      });
+    }
+
     const worker = spawn(process.env.PYTHON || "python3", [path.join(dir, "audio_enhancer_worker.py")], {
       env: { ...process.env, CAST_AUDIO_ENHANCER_BACKEND: backend, CAST_AUDIO_MAX_SPEAKERS: String(Math.max(3, speakers)) },
       stdio: ["pipe", "pipe", "pipe"],
@@ -145,11 +162,12 @@ function runSingleCase(speakers) {
     });
 
     worker.on("close", (code) => {
+      workerDone = true;
       clearInterval(cpuTimer);
       if (videoProc) { try { videoProc.kill("SIGTERM"); } catch { /* gone */ } }
       const elapsedSec = (performance.now() - t0) / 1000;
-      const totalAudioSec = speakers * seconds;
-      const rtf = elapsedSec / Math.max(totalAudioSec, 1e-6);
+      // Aggregate wall-clock RTF of the single-threaded worker across all active speakers.
+      const rtf = elapsedSec / Math.max(seconds, 1e-6);
       const rtfPerSpeaker = rtf / Math.max(1, speakers);
       const p95Rtf = windowRtfs.length ? pct(windowRtfs, 0.95) : rtf;
       const cpuMeanPct = cpuSamples.length
@@ -161,7 +179,9 @@ function runSingleCase(speakers) {
       if (code !== 0) reasons.push(`worker-exit-${code}`);
       if (received !== expectedBytes) reasons.push(`byte-mismatch:${received}/${expectedBytes}`);
       if (!allowFallback && (fellBack || activeBackend !== backend)) reasons.push(`backend-fallback:${activeBackend}`);
+      if (videoFailedReason) reasons.push(videoFailedReason);
       if (p95Rtf > maxRtf) reasons.push(`p95-rtf:${p95Rtf.toFixed(4)}>${maxRtf}`);
+      if (!realtime && rtf > maxRtf) reasons.push(`agg-rtf:${rtf.toFixed(4)}>${maxRtf}`);
       if (checkCpu && cpuP95Pct > maxCpu) reasons.push(`cpu-p95:${cpuP95Pct.toFixed(1)}>${maxCpu}`);
 
       resolve({
@@ -173,7 +193,9 @@ function runSingleCase(speakers) {
         fallbackReason,
         speakers,
         seconds,
+        realtime,
         withVideoLoad: Boolean(videoProc),
+        excludedProductionLoads: ["faster-whisper-asr", "neon-c-overlay", "opus-decoders", "host-webm-tap"],
         x264Preset: withX264 || videoRecording ? x264Preset : null,
         cpus: os.cpus().length,
         elapsedSec: Number(elapsedSec.toFixed(3)),
@@ -199,6 +221,15 @@ function runSingleCase(speakers) {
           ok = worker.stdin.write(Buffer.concat([hdr, pcm]));
         }
         f++;
+        if (realtime && f < TOTAL_FRAMES) {
+          const waitMs = Math.max(0, t0 + f * 20 - performance.now());
+          if (!ok) {
+            worker.stdin.once("drain", () => setTimeout(pump, Math.max(0, t0 + f * 20 - performance.now())));
+          } else {
+            setTimeout(pump, waitMs);
+          }
+          return;
+        }
         if (!ok) {
           worker.stdin.once("drain", pump);
           return;
@@ -223,7 +254,7 @@ if (results.length === 1) {
   const allGo = results.every((r) => r.verdict === "GO");
   console.log(JSON.stringify({
     verdict: allGo ? "GO" : "NO-GO",
-    gate: { maxRtf, maxCpu, checkCpu, allowFallback },
+    gate: { maxRtf, maxCpu, checkCpu, allowFallback, realtime },
     results,
   }));
   process.exit(allGo ? 0 : 1);
