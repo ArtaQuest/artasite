@@ -8,6 +8,7 @@ import type { RawLegMode } from "./edge-audio.ts";
 
 export const RAW_AUDIO_MAX_BUFFERED_BYTES = 512 * 1024;
 export const RAW_AUDIO_MAX_FRAME_BYTES = 32 * 1024;
+export const RAW_AUDIO_HANDSHAKE_TIMEOUT_MS = 10_000;
 export const RAW_AUDIO_STORAGE_FLAG = "arta.rawAudioEnabled";
 
 export type RawSenderState = "idle" | "connecting" | "streaming" | "reconnecting" | "stopped" | "error";
@@ -58,10 +59,22 @@ export function packAudioFrame(seq: number, sampleOffset: number, payload: Uint8
   return out;
 }
 
+function isAllowedRelayUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "wss:") return true;
+  return parsed.protocol === "ws:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+}
+
 export interface WssRawAudioSenderDeps {
   createSocket?: (url: string) => WebSocketLike;
   maxBufferedBytes?: number;
   maxFrameBytes?: number;
+  handshakeTimeoutMs?: number;
   onClose?: (ev: { code?: number; reason?: string; byUser: boolean }) => void;
   onError?: (err: Error) => void;
 }
@@ -76,6 +89,7 @@ export class WssRawAudioSender implements RawLegSender {
   private readonly createSocket: (url: string) => WebSocketLike;
   private readonly maxBufferedBytes: number;
   private readonly maxFrameBytes: number;
+  private readonly handshakeTimeoutMs: number;
   private readonly onCloseCb?: (ev: { code?: number; reason?: string; byUser: boolean }) => void;
   private readonly onErrorCb?: (err: Error) => void;
 
@@ -83,11 +97,16 @@ export class WssRawAudioSender implements RawLegSender {
     this.createSocket = deps.createSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike);
     this.maxBufferedBytes = deps.maxBufferedBytes ?? RAW_AUDIO_MAX_BUFFERED_BYTES;
     this.maxFrameBytes = deps.maxFrameBytes ?? RAW_AUDIO_MAX_FRAME_BYTES;
+    this.handshakeTimeoutMs = deps.handshakeTimeoutMs ?? RAW_AUDIO_HANDSHAKE_TIMEOUT_MS;
     this.onCloseCb = deps.onClose;
     this.onErrorCb = deps.onError;
   }
 
   async start(opts: { url: string; ticket: string; rawLegMode: RawLegMode; codec: "opus" | "webm-opus" }): Promise<void> {
+    if (!isAllowedRelayUrl(opts.url)) {
+      this.state = "error";
+      throw new Error("insecure-relay-url");
+    }
     this.closedByUser = false;
     this.state = "connecting";
     return new Promise<void>((resolve, reject) => {
@@ -95,6 +114,25 @@ export class WssRawAudioSender implements RawLegSender {
       this.ws = ws;
       ws.binaryType = "arraybuffer";
       let settled = false;
+      let handshakeSucceeded = false;
+      let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearHandshakeTimer = () => {
+        if (handshakeTimer !== null) {
+          clearTimeout(handshakeTimer);
+          handshakeTimer = null;
+        }
+      };
+      if (this.handshakeTimeoutMs > 0) {
+        handshakeTimer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          handshakeTimer = null;
+          this.state = "error";
+          try { ws.close(1000, "handshake-timeout"); } catch { /* closed */ }
+          if (this.ws === ws) this.ws = null;
+          reject(new Error("relay-audio-handshake-timeout"));
+        }, this.handshakeTimeoutMs);
+      }
       ws.onopen = () => {
         ws.send(JSON.stringify({
           t: "hello",
@@ -111,6 +149,8 @@ export class WssRawAudioSender implements RawLegSender {
         try { msg = JSON.parse(String(ev.data)); } catch { return; }
         if (msg?.t === "ready" && !settled) {
           settled = true;
+          handshakeSucceeded = true;
+          clearHandshakeTimer();
           this.state = "streaming";
           resolve();
         } else if (msg?.t === "error") {
@@ -118,8 +158,9 @@ export class WssRawAudioSender implements RawLegSender {
           this.state = "error";
           if (!settled) {
             settled = true;
+            clearHandshakeTimer();
             reject(err);
-          } else {
+          } else if (handshakeSucceeded) {
             this.onErrorCb?.(err);
           }
         }
@@ -128,19 +169,22 @@ export class WssRawAudioSender implements RawLegSender {
         const err = new Error("relay-audio-socket-error");
         if (!settled) {
           settled = true;
+          clearHandshakeTimer();
           this.state = "error";
           reject(err);
-        } else {
+        } else if (handshakeSucceeded) {
           this.onErrorCb?.(err);
         }
       };
       ws.onclose = (ev) => {
         if (!settled) {
           settled = true;
+          clearHandshakeTimer();
           this.state = "error";
           reject(new Error("relay-audio-closed-before-ready"));
           return;
         }
+        if (!handshakeSucceeded) return;
         if (this.closedByUser) {
           this.state = "stopped";
           this.onCloseCb?.({ code: ev?.code, reason: ev?.reason, byUser: true });

@@ -19,7 +19,7 @@ import { MeetingRecorder } from "./MeetingRecorder";
 import { Appearance } from "./Appearance";
 import { reshapeCapture, setStudio } from "../../lib/webrtc";
 import {
-  getEdgeAudioMode, persistEdgeAudioMode, releaseAudioTrack, setStreamMicEnabled, type EdgeAudioMode,
+  getEdgeAudioMode, getEdgeHandle, persistEdgeAudioMode, releaseAudioTrack, setStreamMicEnabled, type EdgeAudioMode,
 } from "../../lib/edge-audio";
 import { RAW_AUDIO_CONSENT_COPY, RawAudioLegController, type RawLegState } from "../../lib/raw-audio-leg";
 import { useLiveTranscript } from "../../lib/live-transcript";
@@ -366,13 +366,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     rawLegRef.current?.setMuted(!micOn);
   }, [micOn]);
 
-  const episodeId = episode
-    ? Number(
-        (episode as EpisodeSpec & { id?: number; request_id?: number }).request_id
-        ?? (episode as EpisodeSpec & { id?: number; request_id?: number }).id
-        ?? 0,
-      )
-    : 0;
+  const episodeId = Number(episode?.request_id ?? 0);
 
   useEffect(() => {
     if (!liveOn || !(episodeId > 0)) {
@@ -400,6 +394,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     const s = media.current;
     if (!s || sourceTrack.readyState === "ended") return;
     const curAudio = s.getAudioTracks();
+    if (!curAudio.some((t) => (getEdgeHandle(t)?.sourceTrack as unknown) === sourceTrack)) return;
     if (curAudio.length === 1 && curAudio[0] === sourceTrack) return;
     for (const t of curAudio) {
       if (t !== sourceTrack) s.removeTrack(t);
@@ -425,8 +420,10 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         if (!prefMic) throw e;
         track = await openDevice("mic", "", modeRef.current, { onEdgeFallback: handleEdgeFallback });
       }
-      s.getAudioTracks().forEach((t) => { void releaseAudioTrack(t); s.removeTrack(t); });
-      s.addTrack(track);
+      s.getAudioTracks().forEach((t) => {
+        if (t !== track) { void releaseAudioTrack(t); s.removeTrack(t); }
+      });
+      if (!s.getAudioTracks().includes(track)) s.addTrack(track);
       setStreamMicEnabled(s, micOnRef.current);
       for (const c of calls.current.values()) c.replaceAudio(track);
       setLocal(new MediaStream(s.getTracks()));
@@ -883,9 +880,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     try {
       const track = await openDevice(kind, deviceId, modeRef.current, { onEdgeFallback: handleEdgeFallback });
       if (kind === "mic") {
-        setEdgeFallback(null);
-        s.getAudioTracks().forEach((t) => { void releaseAudioTrack(t); s.removeTrack(t); });
-        s.addTrack(track);
+        if (getEdgeHandle(track)?.getMetrics().activeMode !== "native-fallback") setEdgeFallback(null);
+        s.getAudioTracks().forEach((t) => {
+          if (t !== track) { void releaseAudioTrack(t); s.removeTrack(t); }
+        });
+        if (!s.getAudioTracks().includes(track)) s.addTrack(track);
         setStreamMicEnabled(s, micOn);
         for (const c of calls.current.values()) c.replaceAudio(track);
         void rawLegRef.current?.switchDevice(deviceId);

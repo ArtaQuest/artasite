@@ -27,6 +27,7 @@ export const RAW_RECONNECT_BASE_MS = 1000;
 export const RAW_RECONNECT_MAX_MS = 16000;
 export const RAW_NOT_LIVE_MAX_RETRIES = 3;
 export const RAW_TICKET_STALE_MS = 60_000;
+export const RAW_AUDIO_TICKET_URL = "/wp-json/aq/v1/artacast/live/audio-ticket";
 
 export const RAW_AUDIO_CONSENT_COPY = {
   title: "Studio voice enhancement is available for this live show",
@@ -178,99 +179,92 @@ type FetchLike = (url: string, init: {
   body: string;
 }) => Promise<FetchLikeResponse>;
 
-function resolveRestConfig(): { roots: string[]; nonce: string } {
-  const g = globalThis as unknown as {
-    wpApiSettings?: { root?: string; nonce?: string };
-    AQUEST?: { rest?: string; api?: string; nonce?: string };
-    ARTA?: { rest?: string; nonce?: string };
-    document?: { querySelector?: (sel: string) => { getAttribute?: (a: string) => string | null } | null };
-  };
-  const nonce =
-    g.wpApiSettings?.nonce
-    || g.AQUEST?.nonce
-    || g.ARTA?.nonce
-    || g.document?.querySelector?.('meta[name="aq-rest-nonce"]')?.getAttribute?.("content")
-    || "";
-  const explicit = g.AQUEST?.rest || g.AQUEST?.api || g.ARTA?.rest || "";
-  if (explicit) {
-    return { roots: [explicit.replace(/\/+$/, "")], nonce };
-  }
-  const wpRoot = (g.wpApiSettings?.root || "/wp-json/").replace(/\/+$/, "");
-  return {
-    roots: [`${wpRoot}/aquest/v1`, `${wpRoot}/aq/v1`],
-    nonce,
-  };
+async function parseJsonObject(res: FetchLikeResponse): Promise<Record<string, unknown>> {
+  try {
+    const parsed = await res.json();
+    if (parsed && typeof parsed === "object") return parsed as Record<string, unknown>;
+  } catch { /* non-JSON error body */ }
+  return {};
 }
 
 export async function fetchRawAudioTicket(
   episodeId: number,
-  deps: { fetchFn?: FetchLike; endpointUrl?: string; nonce?: string } = {},
+  deps: {
+    postTicket?: (episodeId: number) => Promise<FetchLikeResponse>;
+    fetchFn?: FetchLike;
+    endpointUrl?: string;
+    nonce?: string;
+    getNonce?: () => string;
+    refreshNonce?: () => Promise<string>;
+  } = {},
 ): Promise<RawAudioTicketResult> {
-  const fetchFn: FetchLike | undefined =
-    deps.fetchFn ?? (typeof fetch === "function" ? (fetch as unknown as FetchLike) : undefined);
-  if (!fetchFn) {
-    return { ok: false, kind: "error", message: "fetch-unavailable" };
-  }
+  try {
+    let res: FetchLikeResponse;
+    let body: Record<string, unknown> | null = null;
 
-  const cfg = resolveRestConfig();
-  const urls = deps.endpointUrl
-    ? [deps.endpointUrl]
-    : cfg.roots.map((r) => `${r}/artacast/live/audio-ticket`);
-  const nonce = deps.nonce ?? cfg.nonce;
+    if (deps.postTicket) {
+      res = await deps.postTicket(episodeId);
+    } else if (deps.fetchFn) {
+      const url = deps.endpointUrl ?? RAW_AUDIO_TICKET_URL;
+      const attempt = (n: string) => {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (n) headers["X-WP-Nonce"] = n;
+        return deps.fetchFn!(url, {
+          method: "POST",
+          credentials: "include",
+          headers,
+          body: JSON.stringify({ id: episodeId }),
+        });
+      };
+      const initialNonce = deps.nonce ?? deps.getNonce?.() ?? "";
+      res = await attempt(initialNonce);
+      if (res.status === 403 && initialNonce && deps.refreshNonce) {
+        body = await parseJsonObject(res);
+        if (body.code === "rest_cookie_invalid_nonce") {
+          const fresh = await deps.refreshNonce();
+          if (fresh) {
+            res = await attempt(fresh);
+            body = null;
+          }
+        }
+      }
+    } else {
+      const { castLiveAudioTicketResponse } = await import("./api");
+      res = await castLiveAudioTicketResponse(episodeId);
+    }
 
-  for (let i = 0; i < urls.length; i++) {
-    try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (nonce) headers["X-WP-Nonce"] = nonce;
-      const res = await fetchFn(urls[i], {
-        method: "POST",
-        credentials: "same-origin",
-        headers,
-        body: JSON.stringify({ id: episodeId }),
-      });
-      let body: Record<string, unknown> = {};
-      try {
-        const parsed = await res.json();
-        if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
-      } catch { /* non-JSON error body */ }
+    if (!body) body = await parseJsonObject(res);
+    const code = typeof body.code === "string" ? body.code : undefined;
+    const message = typeof body.message === "string" ? body.message : undefined;
 
-      const code = typeof body.code === "string" ? body.code : undefined;
-      const message = typeof body.message === "string" ? body.message : undefined;
-
-      if (res.status === 404 && code === "rest_no_route" && i + 1 < urls.length) {
-        continue;
-      }
-      if (res.ok && typeof body.url === "string" && typeof body.ticket === "string") {
-        const role = body.role === "host" || body.role === "guest" ? body.role : undefined;
-        const expiresAt = typeof body.expires_at === "number" ? body.expires_at : undefined;
-        return {
-          ok: true,
-          ticket: { url: body.url, ticket: body.ticket, role, expires_at: expiresAt },
-        };
-      }
-      if (res.status === 403 && code === "cast_raw_audio_disabled") {
-        return { ok: false, kind: "disabled", status: 403, code, message };
-      }
-      if (res.status === 409 && code === "cast_not_live") {
-        return { ok: false, kind: "not_live", status: 409, code, message };
-      }
-      if (res.status === 403) {
-        return { ok: false, kind: "forbidden", status: 403, code, message };
-      }
-      if (res.status === 503) {
-        return { ok: false, kind: "unconfigured", status: 503, code, message };
-      }
-      return { ok: false, kind: "error", status: res.status, code, message };
-    } catch (err) {
+    if (res.ok && typeof body.url === "string" && typeof body.ticket === "string") {
+      const role = body.role === "host" || body.role === "guest" ? body.role : undefined;
+      const expiresAt = typeof body.expires_at === "number" ? body.expires_at : undefined;
       return {
-        ok: false,
-        kind: "error",
-        message: err instanceof Error ? err.message : "network-error",
+        ok: true,
+        ticket: { url: body.url, ticket: body.ticket, role, expires_at: expiresAt },
       };
     }
+    if (res.status === 403 && code === "cast_raw_audio_disabled") {
+      return { ok: false, kind: "disabled", status: 403, code, message };
+    }
+    if (res.status === 409 && code === "cast_not_live") {
+      return { ok: false, kind: "not_live", status: 409, code, message };
+    }
+    if (res.status === 403) {
+      return { ok: false, kind: "forbidden", status: 403, code, message };
+    }
+    if (res.status === 503) {
+      return { ok: false, kind: "unconfigured", status: 503, code, message };
+    }
+    return { ok: false, kind: "error", status: res.status, code, message };
+  } catch (err) {
+    return {
+      ok: false,
+      kind: "error",
+      message: err instanceof Error ? err.message : "network-error",
+    };
   }
-
-  return { ok: false, kind: "error", message: "ticket-fetch-failed" };
 }
 
 interface EncodedAudioChunkLike {
@@ -419,13 +413,16 @@ export async function selectRawAudioEncoder(
         stopped = false;
         startedAt = now();
         recorder = new RecorderCtor(wrap(track), { mimeType: mime, audioBitsPerSecond: 128_000 });
+        let chain = Promise.resolve();
         recorder.ondataavailable = (ev) => {
           if (stopped || !ev?.data || ev.data.size <= 0) return;
+          const blob = ev.data;
           const elapsedMs = Math.max(0, now() - startedAt);
           const offset = Math.round((elapsedMs / 1000) * RAW_AUDIO_SAMPLE_RATE);
-          void ev.data.arrayBuffer().then((ab) => {
-            if (!stopped) onFrame(new Uint8Array(ab), offset);
-          }).catch(() => undefined);
+          chain = chain
+            .then(() => blob.arrayBuffer())
+            .then((ab) => { if (!stopped) onFrame(new Uint8Array(ab), offset); })
+            .catch(() => undefined);
         };
         recorder.onerror = (ev) => {
           if (!stopped) onError(ev?.error instanceof Error ? ev.error : new Error("mediarecorder-error"));
@@ -714,9 +711,10 @@ export class RawAudioLegController {
 
   private async handleDisconnect(g: number): Promise<void> {
     if (g !== this.gen || !this.consented) return;
+    const nextG = ++this.gen;
     await this.teardownTransport();
-    if (g !== this.gen) return;
-    this.scheduleReconnect(g);
+    if (nextG !== this.gen) return;
+    this.scheduleReconnect(nextG);
   }
 
   private scheduleReconnect(g: number): void {
