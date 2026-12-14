@@ -194,7 +194,17 @@ class TestCliAndChecklist(unittest.TestCase):
         self.assertEqual(out["request_id"], 42)
         self.assertEqual(out["broadcast_id"], "ytVid123456")
         self.assertIn("studio.youtube.com/video/ytVid123456/edit", out["studio_url"])
-        self.assertEqual(len(out["steps"]), 5)
+        self.assertEqual(len(out["steps"]), 6)
+        self.assertEqual([s["step"] for s in out["steps"]], [1, 2, 3, 4, 5, 6])
+        self.assertIn("End live", out["steps"][0]["action"])
+        self.assertIn("withdraw", out["steps"][1]["action"].lower())
+        self.assertIn("--next-start-ts", out["steps"][2]["action"])
+        self.assertIn("vm-guard", out["steps"][3]["verify"])
+        self.assertIn("--no-episode-state", out["steps"][3]["verify"])
+        self.assertIn("--check-healthz", out["steps"][3]["verify"])
+        self.assertIn("az vm deallocate", out["steps"][4]["command"])
+        self.assertIn("Stop relay", out["steps"][4]["action"])
+        self.assertIn("YouTube Studio", out["steps"][5]["action"])
 
         buf_txt = io.StringIO()
         with redirect_stdout(buf_txt):

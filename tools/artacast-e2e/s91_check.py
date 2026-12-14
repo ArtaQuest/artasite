@@ -325,26 +325,35 @@ def build_cleanup_checklist(request_id: int, broadcast_id: str, room_key: str = 
             "step": 3,
             "owner": "browser_operator (host/admin)",
             "action": (
-                "Open wp-admin -> AQ Security -> ArtaCast Live, check for any other upcoming booked episodes "
-                "(collect their timestamps for --next-start-ts / --next-window), and if 'Start relay now' "
-                "(CastRelay::HOLD_S = 7200s) was used in Step 4, click 'Stop relay' to clear hold_until."
+                "Open wp-admin -> AQ Security -> ArtaCast Live and check for any other upcoming booked episodes "
+                "(collect their timestamps for --next-start-ts / --next-window). Note whether 'Start relay now' "
+                "(CastRelay::HOLD_S = 7200s) was used in Step 4, but do not click 'Stop relay' until after "
+                "vm-guard --check-healthz in Step 4 (Stop relay deallocates the VM and clears hold_until)."
             ),
         },
         {
             "step": 4,
             "owner": "vm_operator",
-            "action": "Confirm no episode is live and no other booking is within T-35 or active/tail before deallocating.",
+            "action": (
+                "Confirm no episode is live (/healthz) and no other booking is within T-35 or active/tail before "
+                "stopping/deallocating. After Step 2 withdraws the episode (status='cancelled'), "
+                "GET artacast/live/state returns 404, so pass --no-episode-state (or --state-file "
+                "<saved_live_state.json> captured before withdraw) with --check-healthz."
+            ),
             "verify": (
-                f"python3 tools/artacast-e2e/s91_check.py vm-guard "
-                f"--request-id {request_id} --check-healthz [--next-start-ts <ts> ...]"
+                "python3 tools/artacast-e2e/s91_check.py vm-guard "
+                "--no-episode-state --check-healthz [--next-start-ts <ts> ...]"
             ),
         },
         {
             "step": 5,
             "owner": "vm_operator",
             "action": (
-                f"Deallocate {RELAY_VM_NAME} (never stop-without-deallocate), confirm PowerState/deallocated, "
-                "and re-check after the next 5-minute artacast-relay-ticker run to confirm it stays deallocated."
+                f"Deallocate {RELAY_VM_NAME} (never stop-without-deallocate): if 'Start relay now' was used in "
+                "Step 4, click 'Stop relay' in wp-admin -> AQ Security -> ArtaCast Live (CastRelay::stop_now() "
+                "refuses while live, clears hold_until, sets suppress_until if inside a window, and calls "
+                "power_op('deallocate')); otherwise run az vm deallocate. Confirm PowerState/deallocated and "
+                "re-check after the next 5-minute artacast-relay-ticker run to confirm it stays deallocated."
             ),
             "command": f"/home/box/azcli/bin/az vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
             "verify": (

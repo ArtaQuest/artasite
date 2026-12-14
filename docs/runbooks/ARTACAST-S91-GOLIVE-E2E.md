@@ -126,18 +126,23 @@
         * As test **guest** (in the separate incognito/guest profile), open `/artacast/` and click **Withdraw** (`POST artacast/withdraw`), which cancels the application (`status = 'cancelled'`) and deletes uploaded portraits.
         * If the booked meeting is still open, cancel it as **host** at `/meet/<meet_id>`.
         * *Why before deallocating:* `CastRelay::episodes()` keeps the relay VM scheduled while `aq_cast_requests.status = 'scheduled'` and `aq_meets.status IN ('scheduled', 'live')` through `end_ts + CastRelay::TAIL_S` (30 min); deallocating first risks `artacast-relay-ticker` booting the VM back up on the next 5-minute tick.
-     4. **Check other bookings & clear manual relay hold if used (Browser operator — host/admin):**
+     4. **Check other bookings before stopping/deallocating (Browser operator — host/admin):**
         * Open `wp-admin → AQ Security → ArtaCast Live` as **host/admin** and check for any other active or upcoming booked episodes; pass their timestamps to the VM operator for `--next-start-ts` (or `--next-window <start_ts>:<end_ts>`).
-        * If **Start relay now** (`CastRelay::HOLD_S = 7200 s`) was clicked in Step 4, click **Stop relay** in `wp-admin → AQ Security → ArtaCast Live` so `hold_until` is cleared before deallocating (out-of-band `az vm deallocate` alone does not clear `hold_until`, and `artacast-relay-ticker` would re-boot the VM).
-     5. **Guard check before deallocating VM (VM operator):** Using any upcoming booking timestamps reported by the host/admin above, run:
+        * Note whether **Start relay now** (`CastRelay::HOLD_S = 7200 s`) was clicked in Step 4, **but do not click Stop relay yet**: run Step 7.5 (`vm-guard --check-healthz`) first, because **Stop relay** (`CastRelay::stop_now()`) immediately deallocates the VM and `/healthz` will no longer answer once deallocation starts.
+     5. **Guard check before stopping/deallocating VM (VM operator):** After Step 7.3 withdraws the episode (`status = 'cancelled'`), `CastLive::controlled()` answers `GET artacast/live/state?id=<request_id>` with `404 not_found`, so `vm-guard --request-id <request_id>` fails closed. Because Step 7.2 already verified `yt_state == 'complete'` and Step 7.3 withdrew the episode, run `vm-guard` with `--no-episode-state` (or pass `--state-file <live_state.json>` with the raw `GET artacast/live/state?id=<request_id>` JSON saved before Step 7.3) while keeping `--check-healthz` and any upcoming booking timestamps reported above:
         ```bash
         python3 tools/artacast-e2e/s91_check.py vm-guard \
-          --request-id <request_id> --check-healthz [--next-start-ts <ts> ...]
+          --no-episode-state --check-healthz [--next-start-ts <ts> ...]
         ```
-        Proceed to deallocate **only** if `safe_to_deallocate` is `true` (exit `0`). Never stop or deallocate while live or within T-35 of another booking.
-     6. **Deallocate relay VM & verify it holds past the next ticker run (VM operator — Rule §3):**
+        Proceed to stop/deallocate **only** if `safe_to_deallocate` is `true` (exit `0`). Never stop or deallocate while live or within T-35 of another booking.
+     6. **Deallocate relay VM (clearing any manual hold) & verify it holds past the next ticker run (Browser operator — host/admin + VM operator — Rule §3):**
+        * **If Start relay now (`CastRelay::HOLD_S = 7200 s`) was clicked in Step 4:** click **Stop relay** in `wp-admin → AQ Security → ArtaCast Live`. After confirming no stream is live (via DB and `/healthz`), `CastRelay::stop_now()` calls `power_op('deallocate')` to deallocate the VM, clears `hold_until` (plus `grace_until`/`needed_at`), and sets `suppress_until` to the end of the current episode window if inside one. (Out-of-band `az vm deallocate` alone does not clear `hold_until`, so `artacast-relay-ticker` would re-boot the VM.)
+        * **Otherwise (no manual hold):** deallocate the VM directly from the box:
         ```bash
         /home/box/azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+        ```
+        * **Verify deallocation holds:**
+        ```bash
         /home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
           --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code" -o tsv
         ```
@@ -145,7 +150,7 @@
      7. **Delete test YouTube broadcast (Browser operator — YouTube Studio):** Open `https://studio.youtube.com/video/<broadcast_id>/edit` (or YouTube Studio → Content → Live), choose **Delete forever**, and confirm deletion.
    * **Expected state:**
      * `aq_cast_requests`: `yt_state = 'complete'`, `yt_note = 'The live stream has ended; YouTube keeps the recording.'`, `live_end > 0`, and after withdraw `status = 'cancelled'`.
-     * Booked test meeting is cancelled and any manual `Start relay now` hold is cleared before deallocate.
+     * Booked test meeting is cancelled and any manual `Start relay now` hold is cleared (via **Stop relay**, which also deallocates the VM).
      * `/healthz` returns `streams: 0` before deallocate; `az vm get-instance-view` returns **`PowerState/deallocated`** (never `PowerState/stopped`) and stays `PowerState/deallocated` after the next 5-minute ticker run.
      * Test broadcast is deleted in YouTube Studio.
    * **PASS/FAIL:** PASS if `yt_state == 'complete'`, test episode is withdrawn/cancelled before deallocate, `vm-guard` passed, VM stays `PowerState/deallocated` past the next 5-minute ticker run, and YouTube broadcast is deleted. FAIL if VM remains running, re-boots on the next ticker run, or is stopped-not-deallocated, or if the test broadcast remains on YouTube.
