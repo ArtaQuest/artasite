@@ -11,6 +11,7 @@ RUN python3 -c "from faster_whisper import WhisperModel; WhisperModel('base', de
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.mjs ticket.mjs encode.mjs selftest.mjs wpm.mjs wpm-constants.json neonCStats.mjs neonCOverlayGenerator.mjs asr_worker.py finish-job.mjs artacast-finish.py finish-config.json ./
+COPY audio-ingest.mjs audio_enhancer_worker.py ./
 USER node
 ENV PORT=8790
 EXPOSE 8790

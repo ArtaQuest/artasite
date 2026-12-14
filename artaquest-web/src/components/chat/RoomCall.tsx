@@ -18,6 +18,7 @@ import { WpmSpeedPill } from "../cast/WpmSpeedometer";
 import { MeetingRecorder } from "./MeetingRecorder";
 import { Appearance } from "./Appearance";
 import { reshapeCapture, setStudio } from "../../lib/webrtc";
+import { releaseAudioTrack, setStreamMicEnabled } from "../../lib/edge-audio";
 import { useLiveTranscript } from "../../lib/live-transcript";
 import { isAcademicSpec, type EpisodeSpec } from "../../lib/episode-frame";
 import { NeonCMeters } from "../../features/golive/NeonCMeters";
@@ -476,7 +477,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     const p = (async () => {
       try {
         const s = await openCallMedia(modeRef.current);
-        if (torn.current) { s.getTracks().forEach((t) => t.stop()); return null; }   // we left while it opened
+        if (torn.current) { s.getTracks().forEach((t) => { if (t.kind === "audio") void releaseAudioTrack(t); else t.stop(); }); return null; }   // we left while it opened
         media.current = s;
         setLocal(s);
         setCamOn(s.getVideoTracks().length > 0);
@@ -874,7 +875,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
       torn.current = true;
-      mine.current?.getTracks().forEach((t2) => t2.stop());
+      mine.current?.getTracks().forEach((t2) => { if (t2.kind === "audio") void releaseAudioTrack(t2); else t2.stop(); });
       mine.current = null;
     };
   }, [room.id]);

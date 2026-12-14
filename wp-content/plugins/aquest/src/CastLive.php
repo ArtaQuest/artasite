@@ -1131,7 +1131,8 @@ final class CastLive {
 	 * active (starting|live) ArtaCast episode may obtain a ticket.
 	 */
 	public static function audio_ticket( \WP_REST_Request $req ) {
-		$enabled = defined( 'CAST_RAW_AUDIO_ENABLED' ) ? (bool) CAST_RAW_AUDIO_ENABLED : (bool) getenv( 'CAST_RAW_AUDIO_ENABLED' );
+		$raw_flag = defined( 'CAST_RAW_AUDIO_ENABLED' ) ? constant( 'CAST_RAW_AUDIO_ENABLED' ) : getenv( 'CAST_RAW_AUDIO_ENABLED' );
+		$enabled  = filter_var( $raw_flag, FILTER_VALIDATE_BOOLEAN );
 		if ( ! $enabled ) {
 			return new \WP_Error( 'cast_raw_audio_disabled', 'Server raw audio is disabled.', [ 'status' => 403 ] );
 		}
@@ -1148,17 +1149,26 @@ final class CastLive {
 		if ( ! in_array( $state, [ 'starting', 'live' ], true ) ) {
 			return new \WP_Error( 'cast_not_live', 'Episode is not live.', [ 'status' => 409 ] );
 		}
-		$host_id  = (int) ( $r['host_user_id'] ?? $r['user_id'] ?? 0 );
-		$guest_id = (int) ( $r['guest_user_id'] ?? 0 );
-		$role     = ( $uid === $host_id ) ? 'host' : ( ( $uid === $guest_id ) ? 'guest' : '' );
+		$requester_id = (int) ( $r['requester_id'] ?? 0 );
+		$partner_id   = (int) ( $r['partner_id'] ?? 0 );
+		$role         = ( $uid === $requester_id ) ? 'host' : ( ( $uid === $partner_id ) ? 'guest' : '' );
 		if ( '' === $role ) {
 			return new \WP_Error( 'cast_forbidden', 'Not a participant of this episode.', [ 'status' => 403 ] );
+		}
+		$secret = (string) self::relay_secret();
+		$relay  = (string) self::relay_url();
+		if ( '' === $secret || '' === $relay ) {
+			return new \WP_Error( 'cast_relay_unconfigured', 'Live relay is not configured.', [ 'status' => 503 ] );
+		}
+		$audio_url = preg_replace( '#/ingest/?$#', '/audio', $relay );
+		if ( ! is_string( $audio_url ) || '' === $audio_url ) {
+			return new \WP_Error( 'cast_relay_unconfigured', 'Live relay URL is invalid.', [ 'status' => 503 ] );
 		}
 		$now     = time();
 		$payload = [ 'r' => $rid, 'uid' => $uid, 'role' => $role, 'e' => $now + self::TICKET_TTL_S, 'kind' => 'raw-audio' ];
 		return rest_ensure_response( [
-			'url'    => preg_replace( '#/ingest/?$#', '/audio', (string) self::relay_url() ),
-			'ticket' => self::seal( $payload, self::relay_secret() ),
+			'url'    => $audio_url,
+			'ticket' => self::seal( $payload, $secret ),
 			'role'   => $role,
 		] );
 	}

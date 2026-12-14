@@ -97,7 +97,7 @@ export class WssRawAudioSender implements RawLegSender {
         }));
       };
       ws.onmessage = (ev) => {
-        let msg: { t?: string; message?: string } | null = null;
+        let msg: { t?: string; message?: string } | null;
         try { msg = JSON.parse(String(ev.data)); } catch { return; }
         if (msg?.t === "ready" && !settled) {
           settled = true;
@@ -117,12 +117,17 @@ export class WssRawAudioSender implements RawLegSender {
         }
       };
       ws.onclose = () => {
+        if (!settled) {
+          settled = true;
+          this.state = "error";
+          reject(new Error("relay-audio-closed-before-ready"));
+          return;
+        }
         if (this.closedByUser) {
           this.state = "stopped";
           return;
         }
-        this.state = "reconnecting";
-        this.reconnects++;
+        this.state = "error";
       };
     });
   }

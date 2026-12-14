@@ -7,7 +7,7 @@ Framing protocol on stdin/stdout:
 
 Backends:
   - stub (default / CI): identity pass-through, zero model download.
-  - df3: DeepFilterNet3 CPU streaming enhancer (falls back to stub if unavailable).
+  - df3: not yet implemented in Phase 1; logs explicit fallback event and uses stub.
 """
 import json
 import os
@@ -19,6 +19,7 @@ HEADER_FMT = "<III"
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
 SAMPLE_RATE = 48000
 BYTES_PER_SAMPLE = 2
+MAX_FRAME_BYTES = SAMPLE_RATE * BYTES_PER_SAMPLE * 2  # 2 s @ 48 kHz s16le mono (192000 bytes)
 
 
 class StubEnhancer:
@@ -28,22 +29,23 @@ class StubEnhancer:
         return pcm_bytes
 
 
-def build_enhancer(backend: str):
+def build_enhancer(backend: str, errp=None):
+    out_err = errp if errp is not None else sys.stderr
     if backend == "df3":
-        try:
-            # TODO(phase-2b): instantiate DeepFilterNet3 per-speaker streaming state
-            # when `deepfilternet` is baked into tools/artacast-live-relay/Dockerfile.
-            import df  # noqa: F401
-        except Exception as exc:
-            sys.stderr.write(json.dumps({"event": "fallback", "reason": str(exc)}) + "\n")
-            sys.stderr.flush()
-            return StubEnhancer()
+        # Phase 2b: DF3 streaming integration is deferred pending 4-vCPU relay headroom benchmarks.
+        out_err.write(json.dumps({"event": "fallback", "reason": "df3-not-implemented"}) + "\n")
+        out_err.flush()
+        return StubEnhancer()
     return StubEnhancer()
 
 
 def process_stream(inp, outp, errp, backend: str = "stub") -> int:
-    enhancer = build_enhancer(backend)
+    enhancer = build_enhancer(backend, errp=errp)
     frames = 0
+    win_frames = 0
+    sum_dt = 0.0
+    sum_audio_sec = 0.0
+    max_dt = 0.0
     while True:
         hdr = inp.read(HEADER_SIZE)
         if not hdr:
@@ -51,6 +53,8 @@ def process_stream(inp, outp, errp, backend: str = "stub") -> int:
         if len(hdr) < HEADER_SIZE:
             raise ValueError("truncated-header")
         speaker_id, seq, nbytes = struct.unpack(HEADER_FMT, hdr)
+        if nbytes > MAX_FRAME_BYTES:
+            raise ValueError("frame-too-large")
         pcm = inp.read(nbytes)
         if len(pcm) < nbytes:
             raise ValueError("truncated-payload")
@@ -62,14 +66,24 @@ def process_stream(inp, outp, errp, backend: str = "stub") -> int:
         outp.write(out_pcm)
         outp.flush()
         frames += 1
-        if frames % 50 == 0:
+        win_frames += 1
+        sum_dt += dt
+        sum_audio_sec += audio_sec
+        if dt > max_dt:
+            max_dt = dt
+        if win_frames >= 50:
             errp.write(json.dumps({
                 "event": "telemetry",
                 "backend": enhancer.name,
-                "rtf": round(dt / audio_sec, 4),
-                "frame_ms": round(dt * 1000.0, 2),
+                "rtf": round(sum_dt / max(sum_audio_sec, 1e-6), 4),
+                "frame_ms": round((sum_dt / win_frames) * 1000.0, 2),
+                "max_frame_ms": round(max_dt * 1000.0, 2),
             }) + "\n")
             errp.flush()
+            win_frames = 0
+            sum_dt = 0.0
+            sum_audio_sec = 0.0
+            max_dt = 0.0
 
 
 def main() -> int:

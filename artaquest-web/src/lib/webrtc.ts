@@ -59,6 +59,12 @@ import {
   type AudioLatencyBreakdown,
 } from "./webrtc-audio";
 import {
+  createEdgeAudioPipeline,
+  getEdgeAudioMode,
+  registerEdgeHandle,
+  type TrackControlLike,
+} from "./edge-audio";
+import {
   ABR_AUDIO_RESERVE_ORDINARY_KBPS,
   ABR_AUDIO_RESERVE_STUDIO_KBPS,
   computeHarmonicAbr,

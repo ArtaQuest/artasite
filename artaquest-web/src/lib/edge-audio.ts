@@ -15,8 +15,8 @@ import { edgeEnhancerLatencyMs, type AudioTrackLike } from "./webrtc-audio.ts";
 export type EdgeAudioMode = "off" | "rnnoise" | "dfn3" | "auto";
 export type RawLegMode = "aec" | "none";
 
-export const EDGE_WORKLET_URL = "/wp-content/lite/static/audio/rnnoise-worklet.js";
-export const EDGE_WASM_URL = "/wp-content/lite/static/audio/rnnoise.wasm";
+export const EDGE_WORKLET_URL = "/wp-content/themes/artaquest-theme/app/audio/rnnoise-worklet.js";
+export const EDGE_WASM_URL = "/wp-content/themes/artaquest-theme/app/audio/rnnoise.wasm";
 export const EDGE_FRAME_BUDGET_MS = 6.0; // 60% of 10 ms (480 samples @ 48 kHz)
 export const EDGE_OVERRUN_WINDOW_MS = 3000;
 
@@ -124,12 +124,25 @@ export interface EdgeAudioHandle {
   destroy(): Promise<void>;
 }
 
+async function verifySha256Hex(bytes: ArrayBuffer, expectedHex: string): Promise<void> {
+  if (typeof crypto === "undefined" || !crypto.subtle) {
+    throw new Error("wasm-checksum-unavailable");
+  }
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const actual = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (actual !== expectedHex.toLowerCase()) {
+    throw new Error("wasm-checksum-mismatch");
+  }
+}
+
 export async function createEdgeAudioPipeline(
   sourceTrack: TrackControlLike,
   opts: {
     mode?: EdgeAudioMode;
     workletUrl?: string;
     wasmUrl?: string;
+    expectedSha256?: string;
+    resumeTimeoutMs?: number;
     onFallback?: (reason: string) => void;
     deps?: EdgePipelineDeps;
   } = {},
@@ -164,7 +177,7 @@ export async function createEdgeAudioPipeline(
   }
 
   // Phase 1b opt-in dfn3 falls back to rnnoise until non-blob dfn3 worklet is shipped.
-  const resolvedEngine: "rnnoise" = "rnnoise";
+  const resolvedEngine = "rnnoise" as const;
 
   const restoreNativeNs = async () => {
     if (typeof sourceTrack.applyConstraints === "function" && sourceTrack.readyState !== "ended") {
@@ -172,7 +185,7 @@ export async function createEdgeAudioPipeline(
     }
   };
 
-  let ctx: AudioContextLike;
+  let ctx: AudioContextLike | null = null;
   try {
     ctx = opts.deps?.createContext
       ? opts.deps.createContext()
@@ -180,8 +193,24 @@ export async function createEdgeAudioPipeline(
           sampleRate: 48000,
           latencyHint: "interactive",
         });
-    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
-      void ctx.resume().catch(() => undefined);
+    if (ctx.state === "suspended") {
+      if (typeof ctx.resume === "function") {
+        const timeoutMs = opts.resumeTimeoutMs ?? 1500;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            ctx.resume(),
+            new Promise<void>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("audiocontext-resume-timeout")), timeoutMs);
+            }),
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      }
+      if (ctx.state === "suspended") {
+        throw new Error("audiocontext-suspended");
+      }
     }
     if (!ctx.audioWorklet || typeof ctx.audioWorklet.addModule !== "function") {
       throw new Error("AudioWorklet unsupported");
@@ -191,9 +220,17 @@ export async function createEdgeAudioPipeline(
     const fetchWasm = opts.deps?.fetchWasm ?? (async (u: string) => {
       const res = await fetch(u, { credentials: "same-origin" });
       if (!res.ok) throw new Error(`WASM fetch HTTP ${res.status}`);
-      return res.arrayBuffer();
+      const buf = await res.arrayBuffer();
+      const hdr = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+      if (hdr.length < 4 || hdr[0] !== 0x00 || hdr[1] !== 0x61 || hdr[2] !== 0x73 || hdr[3] !== 0x6d) {
+        throw new Error("invalid-wasm-magic");
+      }
+      return buf;
     });
     const [, wasmBytes] = await Promise.all([ctx.audioWorklet.addModule(workletUrl), fetchWasm(wasmUrl)]);
+    if (opts.expectedSha256) {
+      await verifySha256Hex(wasmBytes, opts.expectedSha256);
+    }
 
     const wrap = opts.deps?.wrapTrack ?? ((t: TrackControlLike) => new MediaStream([t as unknown as MediaStreamTrack]));
     const src = ctx.createMediaStreamSource(wrap(sourceTrack));
@@ -214,8 +251,8 @@ export async function createEdgeAudioPipeline(
     src.connect(worklet);
     worklet.connect(outDest);
 
-    const outputTrack = outDest.stream.getAudioTracks()[0] ?? sourceTrack;
     const rawTapTrack = rawDest.stream.getAudioTracks()[0] ?? null;
+    const outputTrack = outDest.stream.getAudioTracks()[0] ?? sourceTrack;
     outputTrack.enabled = sourceTrack.enabled;
 
     let activeMode: "rnnoise" | "native-fallback" = resolvedEngine;
@@ -275,16 +312,24 @@ export async function createEdgeAudioPipeline(
         };
       },
       async destroy() {
+        try { worklet.port.postMessage({ t: "destroy" }); } catch { /* ignore */ }
         try { src.disconnect?.(); } catch { /* ignore */ }
         try { worklet.disconnect?.(); } catch { /* ignore */ }
         try { rawGain.disconnect?.(); } catch { /* ignore */ }
         sourceTrack.stop();
         if (outputTrack !== sourceTrack) outputTrack.stop();
         if (rawTapTrack && rawTapTrack !== sourceTrack) rawTapTrack.stop();
-        await ctx.close().catch(() => undefined);
+        if (ctx) {
+          await ctx.close().catch(() => undefined);
+          ctx = null;
+        }
       },
     };
   } catch (err) {
+    if (ctx) {
+      await ctx.close().catch(() => undefined);
+      ctx = null;
+    }
     const reason = err instanceof Error ? err.message : "edge-init-failed";
     await restoreNativeNs();
     opts.onFallback?.(reason);
