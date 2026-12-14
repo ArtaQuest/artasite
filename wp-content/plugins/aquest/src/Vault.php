@@ -423,7 +423,7 @@ final class Vault {
 
 	/**
 	 * Serve ONLY the five Neon Google logins, to a caller holding a GitHub token whose user is on the
-	 * allowlist (NEON_GITHUB_LOGINS, default artafather) AND has write/admin on ArtaQuest/artasite.
+	 * allowlist (NEON_GITHUB_LOGINS, default artafather and ArtaCEO) AND has write/admin on ArtaQuest/artasite.
 	 * HTTPS required; Cache-Control: no-store; 5 requests/hour/IP (every attempt) and 20/hour overall
 	 * (only requests carrying a shape-valid token, so token-less traffic cannot lock the owner out); every attempt is
 	 * audited (result, ip, GitHub login — never the token or a password). 401 no token, 403 bad token /
@@ -484,10 +484,10 @@ final class Vault {
 		}
 		$login = $who;
 
-		// Allowlist: NEON_GITHUB_LOGINS (comma/space separated) or, when unset, artafather.
+		// Allowlist: NEON_GITHUB_LOGINS (comma/space separated) or, when unset, artafather and ArtaCEO.
 		$list    = (string) Secrets::get( 'NEON_GITHUB_LOGINS' );
 		$allowed = array_values( array_filter( array_map( 'strtolower', preg_split( '/[\s,]+/', $list ) ?: [] ) ) );
-		if ( ! $allowed ) { $allowed = [ 'artafather' ]; }
+		if ( ! $allowed ) { $allowed = [ 'artafather', 'artaceo' ]; }
 		if ( ! in_array( $who, $allowed, true ) ) {
 			$audit( 'fail:not-allowlisted' );
 			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );

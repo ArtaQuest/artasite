@@ -341,10 +341,10 @@ final class SecretRegistry {
 			'accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.',
 			'That Neon cannot be signed in on a fresh bot machine without asking the owner.' ],
 		'NEON_GITHUB_LOGINS' => [ 'Neon logins', 'none', 'optional',
-			'GitHub logins allowed to read the Neon logins, comma-separated. Unset = artafather only. The caller also needs write access to ArtaQuest/artasite.',
+			'GitHub logins allowed to read the Neon logins, comma-separated. Unset = artafather and ArtaCEO. The caller also needs write access to ArtaQuest/artasite.',
 			'Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh',
 			'Type the logins here; no secret.',
-			'Only artafather can read the route.' ],
+			'Only artafather and ArtaCEO can read the route.' ],
 
 		// ── Encryption ──────────────────────────────────────────────────────────────────────────
 		'TASK_SYNC_KEY' => [ 'Encryption', 'none', 'optional',

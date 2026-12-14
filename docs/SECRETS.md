@@ -840,12 +840,12 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GITHUB_LOGINS`
 
-- **Purpose:** GitHub logins allowed to read the Neon logins, comma-separated. Unset = artafather only. The caller also needs write access to ArtaQuest/artasite.
+- **Purpose:** GitHub logins allowed to read the Neon logins, comma-separated. Unset = artafather and ArtaCEO. The caller also needs write access to ArtaQuest/artasite.
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
 - **Get / rotate:** Type the logins here; no secret.
 - **Rotation:** no rotation
 - **Need:** optional
-- **If missing:** Only artafather can read the route.
+- **If missing:** Only artafather and ArtaCEO can read the route.
 
 ## Encryption
 
