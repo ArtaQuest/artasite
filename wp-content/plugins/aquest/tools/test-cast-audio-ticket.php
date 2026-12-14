@@ -36,6 +36,10 @@ namespace {
 	function rest_ensure_response( $data ) { return $data; }
 	function get_option( string $k, $default = false ) { return $GLOBALS['__test_options'][ $k ] ?? $default; }
 	function is_wp_error( $thing ): bool { return $thing instanceof WP_Error; }
+
+	function wp_json_encode( $data, int $options = 0, int $depth = 512 ) {
+		return json_encode( $data, $options, $depth );
+	}
 }
 
 namespace AQ {
