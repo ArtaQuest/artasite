@@ -13,32 +13,63 @@ function nowMs() {
     : Date.now();
 }
 
-function buildWasmImports(mod, getMemory) {
+/**
+ * Detects the minified Emscripten ABI of `@jitsi/rnnoise-wasm@0.2.1` (`dist/rnnoise.wasm`):
+ *   imports: a.a (_emscripten_resize_heap), a.b (_emscripten_memcpy_big)
+ *   exports: c (memory), d (___wasm_call_ctors), e (_rnnoise_init), f (_rnnoise_create),
+ *            g (_malloc), h (_rnnoise_destroy), i (_free), j (_rnnoise_process_frame), k (table)
+ */
+function isJitsiMinifiedAbi(mod) {
+  const expKinds = Object.create(null);
+  for (const e of WebAssembly.Module.exports(mod)) expKinds[e.name] = e.kind;
+  if (
+    expKinds.c !== "memory"
+    || expKinds.d !== "function"
+    || expKinds.e !== "function"
+    || expKinds.f !== "function"
+    || expKinds.g !== "function"
+    || expKinds.h !== "function"
+    || expKinds.i !== "function"
+    || expKinds.j !== "function"
+    || expKinds.k !== "table"
+  ) {
+    return false;
+  }
+  const imps = WebAssembly.Module.imports(mod);
+  return (
+    imps.length === 2
+    && imps.some((imp) => imp.module === "a" && imp.name === "a" && imp.kind === "function")
+    && imps.some((imp) => imp.module === "a" && imp.name === "b" && imp.kind === "function")
+  );
+}
+
+function buildWasmImports(mod, getMemory, jitsiMinified) {
   let tempRet0 = 0;
+  const memcpyBig = (dest, src, num) => {
+    const mem = getMemory();
+    if (mem) new Uint8Array(mem.buffer).copyWithin(dest, src, src + num);
+  };
+  const resizeHeap = (requestedSize) => {
+    const mem = getMemory();
+    if (!mem) return 0;
+    const req = requestedSize >>> 0;
+    if (req > 2147483648) return 0;
+    const oldSize = mem.buffer.byteLength;
+    if (req <= oldSize) return 1;
+    const pages = Math.ceil((req - oldSize) / 65536);
+    try {
+      mem.grow(pages);
+      return 1;
+    } catch {
+      return 0;
+    }
+  };
   const env = {
     abort() { throw new Error("rnnoise-wasm-abort"); },
     _abort() { throw new Error("rnnoise-wasm-abort"); },
-    emscripten_memcpy_big(dest, src, num) {
-      const mem = getMemory();
-      if (mem) new Uint8Array(mem.buffer).copyWithin(dest, src, src + num);
-    },
-    emscripten_memcpy_js(dest, src, num) {
-      const mem = getMemory();
-      if (mem) new Uint8Array(mem.buffer).copyWithin(dest, src, src + num);
-    },
-    emscripten_resize_heap(requestedSize) {
-      const mem = getMemory();
-      if (!mem) return 0;
-      const oldSize = mem.buffer.byteLength;
-      if (requestedSize <= oldSize) return 1;
-      const pages = Math.ceil((requestedSize - oldSize) / 65536);
-      try {
-        mem.grow(pages);
-        return 1;
-      } catch {
-        return 0;
-      }
-    },
+    emscripten_memcpy_big: memcpyBig,
+    emscripten_memcpy_js: memcpyBig,
+    emscripten_resize_heap: resizeHeap,
     setTempRet0(v) { tempRet0 = v | 0; },
     getTempRet0() { return tempRet0 | 0; },
   };
@@ -49,6 +80,9 @@ function buildWasmImports(mod, getMemory) {
     fd_seek() { return 0; },
   };
   const imports = { env, wasi_snapshot_preview1: wasi };
+  if (jitsiMinified) {
+    imports.a = { a: resizeHeap, b: memcpyBig };
+  }
   for (const imp of WebAssembly.Module.imports(mod)) {
     if (!imports[imp.module]) imports[imp.module] = {};
     if (imports[imp.module][imp.name] === undefined && imp.kind === "function") {
@@ -73,6 +107,7 @@ class ArtaRnnoiseProcessor extends AudioWorkletProcessor {
     this.sumMs = 0;
     this.maxMs = 0;
     this.wasm = null;
+    this.memory = null;
     this.fnCreate = null;
     this.fnProcess = null;
     this.fnDestroy = null;
@@ -103,28 +138,39 @@ class ArtaRnnoiseProcessor extends AudioWorkletProcessor {
 
   async _initWasm(bytes) {
     const mod = await WebAssembly.compile(bytes);
+    const jitsiMinified = isJitsiMinifiedAbi(mod);
     let memoryRef = null;
-    const imports = buildWasmImports(mod, () => memoryRef);
+    const imports = buildWasmImports(mod, () => memoryRef, jitsiMinified);
     const instance = await WebAssembly.instantiate(mod, imports);
     const ex = instance.exports;
-    memoryRef = ex.memory || null;
-    if (typeof ex._initialize === "function") ex._initialize();
-    else if (typeof ex.__wasm_call_ctors === "function") ex.__wasm_call_ctors();
+    const memory = jitsiMinified ? ex.c : (ex.memory || null);
+    memoryRef = memory;
+    if (jitsiMinified) {
+      if (typeof ex.d === "function") ex.d();
+    } else if (typeof ex._initialize === "function") {
+      ex._initialize();
+    } else if (typeof ex.__wasm_call_ctors === "function") {
+      ex.__wasm_call_ctors();
+    } else if (typeof ex.___wasm_call_ctors === "function") {
+      ex.___wasm_call_ctors();
+    }
 
-    const fnCreate = ex.rnnoise_create || ex._rnnoise_create;
-    const fnProcess = ex.rnnoise_process_frame || ex._rnnoise_process_frame;
-    const fnDestroy = ex.rnnoise_destroy || ex._rnnoise_destroy || null;
-    const fnMalloc = ex.malloc || ex._malloc;
-    const fnFree = ex.free || ex._free || null;
+    const fnCreate = jitsiMinified ? ex.f : (ex.rnnoise_create || ex._rnnoise_create);
+    const fnProcess = jitsiMinified ? ex.j : (ex.rnnoise_process_frame || ex._rnnoise_process_frame);
+    const fnDestroy = jitsiMinified ? ex.h : (ex.rnnoise_destroy || ex._rnnoise_destroy || null);
+    const fnMalloc = jitsiMinified ? ex.g : (ex.malloc || ex._malloc);
+    const fnFree = jitsiMinified ? ex.i : (ex.free || ex._free || null);
     if (
       typeof fnCreate !== "function"
       || typeof fnProcess !== "function"
       || typeof fnMalloc !== "function"
-      || !ex.memory
+      || !memory
+      || !memory.buffer
     ) {
       throw new Error("invalid-rnnoise-wasm-exports");
     }
     this.wasm = ex;
+    this.memory = memory;
     this.fnCreate = fnCreate;
     this.fnProcess = fnProcess;
     this.fnDestroy = fnDestroy;
@@ -133,7 +179,7 @@ class ArtaRnnoiseProcessor extends AudioWorkletProcessor {
     this.statePtr = fnCreate(0);
     this.pcmPtr = fnMalloc(FRAME_SIZE * 4);
     if (!this.statePtr || !this.pcmPtr) throw new Error("rnnoise-alloc-failed");
-    this.heapF32 = new Float32Array(ex.memory.buffer, this.pcmPtr, FRAME_SIZE);
+    this.heapF32 = new Float32Array(this.memory.buffer, this.pcmPtr, FRAME_SIZE);
     this.ready = !this.destroyed;
   }
 
@@ -153,8 +199,8 @@ class ArtaRnnoiseProcessor extends AudioWorkletProcessor {
   }
 
   _ensureHeapView() {
-    if (!this.heapF32 || this.heapF32.buffer !== this.wasm.memory.buffer) {
-      this.heapF32 = new Float32Array(this.wasm.memory.buffer, this.pcmPtr, FRAME_SIZE);
+    if (!this.heapF32 || this.heapF32.buffer !== this.memory.buffer) {
+      this.heapF32 = new Float32Array(this.memory.buffer, this.pcmPtr, FRAME_SIZE);
     }
     return this.heapF32;
   }

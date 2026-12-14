@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
@@ -8,6 +9,7 @@ import vm from "node:vm";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORKLET_PATH = resolve(HERE, "../../public/audio/rnnoise-worklet.js");
 const VENDORED_WASM_PATH = resolve(HERE, "../../public/audio/rnnoise.wasm");
+const PINNED_RNNOISE_SHA256 = "677147b9248aedc0a00de79dc090d1ecead37c08c8bb773a790da16109d2c487";
 
 function uleb(v: number): number[] {
   const out: number[] = [];
@@ -180,20 +182,53 @@ test("rnnoise-worklet instantiates real Emscripten/WASI WASM, reports metrics wi
   assert.equal(proc.process([[inQuantum]], [[outQuantum]]), false);
 });
 
-test("rnnoise-worklet instantiates vendored rnnoise.wasm when present on disk", async (t) => {
-  if (!existsSync(VENDORED_WASM_PATH)) {
-    t.skip("rnnoise.wasm not yet fetched via scripts/fetch-rnnoise-wasm.mjs");
-    return;
-  }
+test("rnnoise-worklet instantiates vendored rnnoise.wasm and round-trips a 480-sample frame", async () => {
+  assert.equal(
+    existsSync(VENDORED_WASM_PATH),
+    true,
+    "vendored public/audio/rnnoise.wasm is missing; run `node scripts/fetch-rnnoise-wasm.mjs`",
+  );
   const bytes = readFileSync(VENDORED_WASM_PATH);
+  const actualSha256 = createHash("sha256").update(bytes).digest("hex");
+  assert.equal(actualSha256, PINNED_RNNOISE_SHA256, "vendored rnnoise.wasm SHA-256 mismatch");
+
   const { Ctor, messages } = loadWorkletClass(() => Date.now());
-  const proc = new Ctor({ processorOptions: { wasmBytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } });
+  const proc = new Ctor({
+    processorOptions: {
+      wasmBytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    },
+  });
   for (let i = 0; i < 40 && !proc.ready && messages.length === 0; i++) {
     await new Promise((r) => setTimeout(r, 10));
   }
   assert.equal(proc.ready, true, `vendored wasm failed to init: ${JSON.stringify(messages)}`);
-  const inQ = new Float32Array(128).fill(0.1);
+  assert.equal(proc.bypass, false);
+  assert.equal(
+    messages.some((m) => (m as { t?: string }).t === "error"),
+    false,
+    `unexpected worklet error: ${JSON.stringify(messages)}`,
+  );
+
+  // Feed 8 x 128-sample WebAudio quanta (1024 samples > 2 x 480-sample frames) of a 440 Hz
+  // speech-band sine wave so at least one full 480-sample RNNoise frame is processed and drained.
   const outQ = new Float32Array(128);
-  for (let i = 0; i < 4; i++) assert.equal(proc.process([[inQ]], [[outQ]]), true);
+  let maxAbsOut = 0;
+  let sampleIdx = 0;
+  for (let q = 0; q < 8; q++) {
+    const inQ = new Float32Array(128);
+    for (let i = 0; i < 128; i++, sampleIdx++) {
+      inQ[i] = 0.25 * Math.sin((2 * Math.PI * 440 * sampleIdx) / 48000);
+    }
+    assert.equal(proc.process([[inQ]], [[outQ]]), true);
+    for (let i = 0; i < 128; i++) {
+      assert.ok(Number.isFinite(outQ[i]), `non-finite sample at q=${q}, i=${i}: ${outQ[i]}`);
+      const a = Math.abs(outQ[i]);
+      if (a > maxAbsOut) maxAbsOut = a;
+    }
+  }
+  assert.ok(maxAbsOut > 1e-4, `expected non-zero denoised output from 480-sample frame, got maxAbs=${maxAbsOut}`);
+  assert.ok(maxAbsOut <= 1.5, `expected bounded audio output, got maxAbs=${maxAbsOut}`);
+
   proc.port.onmessage?.({ data: { t: "destroy" } });
+  assert.equal(proc.process([[new Float32Array(128)]], [[outQ]]), false);
 });
