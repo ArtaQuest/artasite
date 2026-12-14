@@ -631,7 +631,7 @@ final class Rest {
 		[ 'POST', 'chat/fetch',                    'Chat::fetch_url',  'user'   ],
 
 		// ── ArtaRooms — group conversations and group calls (src/Rooms.php). Same bargain as a DM:
-		//    the server holds ciphertext and membership, never a room key. A room with one member is
+		//    the server holds plain-text messages and membership. A room with one member is
 		//    a member's own space; the same routes serve one person or five. ──────────────────────
 		[ 'POST', 'rooms/create',                  'Rooms::create',       'user' ], // open a room (personal=1 → "your room", one per member)
 		[ 'GET',  'rooms/list',                    'Rooms::list_rooms',   'user' ], // every room the caller is in
@@ -642,7 +642,7 @@ final class Rest {
 		[ 'POST', 'rooms/send',                    'Rooms::send',         'user' ], // append one message ({id, body}: a JSON payload, validated by Chat::clean_payload)
 		[ 'POST', 'rooms/call',                    'Rooms::call',         'user' ], // join/leave the call roster (the handshake rides the room's own messages)
 		[ 'GET',  'rooms/ice',                     'Rooms::ice',          'user' ], // STUN + (from the Vault) a TURN relay for the pairs STUN cannot join
-		[ 'POST', 'rooms/mute',                    'Rooms::mute',         'user' ], // pull a remote GIF/image server-side so the browser can seal it — SSRF-fenced
+		[ 'POST', 'rooms/mute',                    'Rooms::mute',         'user' ], // pull a remote GIF/image server-side for plain-text room messages — SSRF-fenced
 		[ 'POST', 'rooms/(?P<id>[0-9]+)/wpm-push', 'RoomWpm::push',       'cast_relay' ], // relay-authoritative 60 s combined WPM snapshot
 		[ 'POST', 'rooms/(?P<id>[0-9]+)/wpm-words','RoomWpm::words',      'user' ], // browser fallback word counts when relay VM is deallocated
 		[ 'GET',  'rooms/(?P<id>[0-9]+)/wpm',      'RoomWpm::snapshot',   'user' ], // latest 60 s combined WPM snapshot (1.5 s short-poll)
