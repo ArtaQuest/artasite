@@ -21,7 +21,7 @@ asks the questions.
    (`CastLive::on_scheduled`: `liveBroadcasts.insert` + `liveStreams.insert` + `liveBroadcasts.bind`).
    If YouTube fails, the booking still stands; the reason is stored (`yt_state`, `yt_note`), shown
    to the guest and host, and the five-minute tick retries (up to 5 times, then Go live retries).
-4. **The interview** — the E2EE meeting room. The host's browser composes the picture (guest + host
+4. **The interview** — the ArtaMeet room (ArtaChat and rooms are not encrypted — see "ArtaChat is plain text" in ARCHITECTURE.md). The host's browser composes the picture (guest + host
    side by side, names, department · honour, topic; `lib/episode-frame.ts` academic mode) and can
    record it locally as before (EpisodeRecorder → Kaggle finishing).
 5. **Go live** — one button under the recorder (`components/cast/LivePanel.tsx`), with a per-episode
@@ -309,7 +309,8 @@ student credit in about 19 days — which is why the schedule below deallocates 
 | booked start **− 35 min** | `start` (Azure REST, service principal). Already running = nothing. Times come from the meeting row, so a moved episode moves its start and a cancelled one never starts the VM. |
 | VM up + 1 min (≈ T-33) | **checks**: `/healthz` 200 with `streams 0, max 1` · TLS verifies, > 7 days left · a wss handshake with a ticket sealed by our secret answered "does not forward" (only the same secret can open it) · the relay's **self-test**: 8 s of synthetic 1080p30 (H.264 + Opus, as Chrome sends) through the production encode to an RTMP listener on the VM; pass = ≥ 97 % of frames and finished within ~4 s of real time |
 | failures in the first 5 min after boot | "still starting" — checked again every minute (a cold VM's first encode runs ~2× slower) |
-| still failing | **one** automatic VM restart, then the same again; still failing → **email** to the episode's host and arash@artaquest.org (once); checks continue every 5 min and the badge turns green if it recovers |
+| still failing | **one** automatic VM restart (a restart Azure refuses twice counts as the one), then the same again; still failing → **email** to arash@artaquest.org and the host of each episode in the current window (once per boot: "told" is recorded only after a mail really went out — a failed send is retried up to 3 times, 2 min apart; a relay that recovers and fails again in the same boot is not mailed twice); checks continue every 5 min and the badge turns green if it recovers |
+| `/healthz` silent while the VM runs, nothing booked | might be live (a busy encoder can miss the 8 s timeout) → **not** deallocated; after an hour of silence it is treated as dead and deallocated |
 | passed | quick `/healthz` every 10 min until Go live |
 | booked end **+ 30 min**, nothing live | `deallocate`. **Never while live**: the relay's own `/healthz` stream count and any episode marked starting/live in the DB both block it |
 | episodes < 30 min apart (windows) | one window: the VM stays on between them |
@@ -319,8 +320,8 @@ student credit in about 19 days — which is why the schedule below deallocates 
 The host sees **Relay ready ✓ / Relay not ready ✗ (why) / Relay starting / Relay off** above Go live
 in the meeting room. wp-admin → AQ Security → ArtaCast Live shows the VM state, the last decision,
 the coming windows, every check and the event log, with **Start relay now** (up for 2 h, checked as
-usual), **Run checks now**, **Stop relay** (refused while live; inside a window it stays off for the
-rest of it) and **Evaluate schedule**.
+usual), **Run checks now**, **Stop relay** (refused while live, or while the relay is too silent to say; it reads the VM's real state first; inside a window it stays off for the
+rest of it) and **Evaluate schedule**. **Run checks now** is refused while live too (the self-test would steal the encoder's CPU). Every button runs under the same lock as the tick, and says "try again in a moment" when it is held (a lock older than 3 minutes is a crashed run). The host's badge also says **Relay status unknown** when Azure has not confirmed the VM for 15 minutes, and "checking again" while a failed quick check is being repeated.
 
 **Who ticks it.** WP-Cron every minute — but on WordPress.com WP-Cron only runs when a request
 arrives (visitors, and the Business plan's 5-minute uptime monitor), so it cannot be the only

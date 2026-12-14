@@ -24,16 +24,17 @@
  * what a search engine shows, so leaving it would have kept advertising a city we no longer require.
  *
  * **Applying is one click, not an instruction.** The posting says "Sign up at artaquest.com and
- * message me there with your CV", and the platform can already do that: ArtaChat is end-to-end
- * encrypted with per-attachment keys, and `/messages/?with=<slug>` is its deep link. So a signed-in
+ * message me there with your CV", and the platform can already do that: ArtaChat can
+ * carry a file, and `/messages/?with=<slug>` is its deep link. So a signed-in
  * visitor lands straight in a conversation with Arash and attaches the file there; a signed-out one
  * goes to sign-in with that same destination as the redirect, so they arrive where they were going
  * rather than on the home page. Nobody is asked to find the ArtaChat tab and search for a person.
  *
  * Why a DM and not an upload form: a CV is personal data, and this platform publishes its ENTIRE
  * database. A file posted through any ordinary surface would be public. The chat is the one place
- * on ArtaQuest where bytes are sealed to the two devices in the conversation — so it is not merely
- * a convenient route for the CV, it is the only correct one.
+ * on ArtaQuest where a file is kept out of the public data explorer. (Since 2026-12-14 ArtaChat is
+ * NOT encrypted: the server and admins can read it. It is private from the public, not from us —
+ * and the page says so.)
  *
  * **Where the ask lives (2026-07-31).** The page had ONE action and printed it three times: once
  * under the job paragraph, once at the foot of "To apply", and once in a stray module-scope JSX
@@ -173,9 +174,9 @@ function ApplyCard() {
         CV to it — the paperclip in the composer takes a PDF or a document.
       </p>
       <p className="text-[14px] leading-relaxed text-ink-2">
-        Chat is end-to-end encrypted, so your CV is sealed to your device and mine.
-        That matters more than usual on this platform: every other table is public on purpose,
-        and the chat is the one place your file is not.
+        Chat is not encrypted — ArtaQuest is radically transparent, so the server can read it.
+        It is kept out of the public data explorer though: every other table is public on purpose,
+        and the chat is the one place your file is not published.
       </p>
       <div className="mt-2"><ApplyButtons /></div>
     </section>

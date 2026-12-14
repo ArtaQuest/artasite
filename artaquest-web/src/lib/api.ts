@@ -8,7 +8,6 @@
  *   - GET = public + cacheable; POST = needs the session cookie (+ nonce in prod).
  */
 
-import type { WrappedIdentity } from "./e2ee";
 import { aqFetch } from "./offline/fetch";
 
 const BASE = "/wp-json/aq/v1";
@@ -2253,15 +2252,14 @@ export function nbPubFee(sizeBytes: number) {
 }
 
 
-// ── ArtaChat — end-to-end encrypted DMs (src/Chat.php) ──────────────────────
-// The server (and the public DB) holds only P-256 public keys + AES-256-GCM ciphertext; all
-// sealing/opening happens in lib/e2ee.ts on the member's device.
+// ── ArtaChat — plain-text DMs (src/Chat.php) ────────────────────────────────
+// ArtaChat is NOT encrypted (ArtaQuest is radically transparent): a message is a JSON payload
+// (lib/chatpayload.ts) the server validates and stores as text. Rows from before that have no body
+// and arrive flagged `legacy` — the app shows "Older encrypted message" and nothing more.
 export type ChatUserCard = { id: number; name: string; slug: string; avatar: string };
-export type ChatKey = { kid: number; pub: string; fp: string; created: number };
-/** The newest sealed row of a conversation, shipped with the list so the client can decrypt a
- *  one-line preview on-device. Same ciphertext the public DB already carries — no `blob`, since a
- *  preview never needs the attachment bytes, only the sealed payload naming it. */
-export type ChatLastMsg = { id: number; sender: number; akid: number; bkid: number; iv: string; ct: string; at: number };
+/** The newest row of a conversation, shipped with the list so the client can draw a one-line
+ *  preview. No `blob`: a preview never needs the attachment bytes, only the payload naming it. */
+export type ChatLastMsg = { id: number; sender: number; legacy: boolean; body: string; at: number };
 export type ChatListItem = {
   id: number; peer: ChatUserCard; last_at: number; unread: number; online: boolean;
   low_uid: number; last: ChatLastMsg | null;
@@ -2270,12 +2268,12 @@ export type ChatListItem = {
   pending: boolean; asked: boolean;
   muted: boolean; pinned: boolean; archived: boolean; blocked: boolean;
 };
-export type ChatCipherMsg = { id: number; sender: number; akid: number; bkid: number; iv: string; ct: string; blob: string; at: number };
+export type ChatMsg = { id: number; sender: number; legacy: boolean; body: string; blob: string; at: number };
 export type ChatMessages = {
-  chat_id: number; me: number; peer: ChatUserCard; peer_key: ChatKey | null; my_key: ChatKey | null;
-  low_uid: number; keys: Record<number, { user_id: number; pub: string; fp: string }>;
+  chat_id: number; me: number; peer: ChatUserCard;
+  low_uid: number;
   ttl: number; peer_read: number; peer_online: boolean; peer_typing: boolean;
-  items: ChatCipherMsg[]; next: number | null;
+  items: ChatMsg[]; next: number | null;
   /** Relationship state for the header + composer. `blocked_by` = THEY blocked me (I can read the
    *  history, I cannot write); `request_left` = how many more messages an unanswered request holds. */
   pending: boolean; asked: boolean; will_request: boolean; request_left: number;
@@ -2288,31 +2286,13 @@ export type ChatBox = "chats" | "requests" | "archived" | "blocked";
 export type ChatRelation =
   | "accept" | "decline" | "block" | "unblock"
   | "mute" | "unmute" | "pin" | "unpin" | "archive" | "unarchive";
-export function chatGetKey(user: string | number) {
-  return get<{ user: ChatUserCard; key: ChatKey | null }>("/chat/keys", { user });
-}
-/** "I'd like to talk" to somebody with no device key yet — rings and emails them; stores no text.
- *  `has_key: true` means they DO have one now and the caller should seal and send instead. */
-export function chatKnock(to: string) {
-  return post<{ ok: boolean; has_key: boolean; chat_id?: number; rang?: boolean }>("/chat/knock", { to });
-}
-export function chatRegisterKey(pub: string) {
-  return post<{ ok: boolean; key: ChatKey; rotated: boolean }>("/chat/keys", { pub });
-}
-/** The caller's own sealed key blob — what a new device restores history from. */
-export function chatGetVault() {
-  return get<{ blob: WrappedIdentity | null; fp: string; at: number }>("/chat/vault");
-}
-/** Store (or replace) it. Sealed in the browser first; the server never holds the code. */
-export function chatSetVault(blob: WrappedIdentity, fp: string) {
-  return post<{ ok: boolean; at: number }>("/chat/vault", { blob, fp });
+/** A member's card by slug or id (GET /chat/peer) — for opening a conversation from a link. */
+export function chatPeer(user: string | number) {
+  return get<{ user: ChatUserCard }>("/chat/peer", { user });
 }
 export type ChatListPage = {
   items: ChatListItem[];
   me: number;
-  /** Every device public key the previews reference, so one still opens after a key rotation. */
-  keys: Record<number, { user_id: number; pub: string; fp: string }>;
-  my_key: ChatKey | null;
   box: ChatBox;
   /** Requests waiting on an answer — shipped with every box so the tab that is off-screen can
    *  still carry its badge without a second request. */
@@ -2323,7 +2303,7 @@ export type ChatListPage = {
 };
 export function chatList(box: ChatBox = "chats") { return get<ChatListPage>("/chat/list", { box }); }
 /** Somebody is ringing this member right now. Carries WHO and WHICH conversation — never the room,
- *  which exists only inside the sealed invite message (see lib/e2ee newCallRoom). */
+ *  which exists only inside the invite message. */
 export type ChatRing = { from: ChatUserCard; chat: number; at: number };
 /** Unread total for the dock's badge. A separate route from chatList on purpose: reading the LIST
  *  marks you "active in chat" server-side, which suppresses the peer's bell and away-email — so the
@@ -2331,11 +2311,10 @@ export type ChatRing = { from: ChatUserCard; chat: number; at: number };
 export function chatUnread() {
   return get<{ unread: number; requests: number; ring: ChatRing | null }>("/chat/unread");
 }
-/** One row of the member directory. `has_key` false = they have never opened ArtaChat, so no
- *  device key exists to seal anything to them yet. */
+/** One row of the member directory. Everyone can be messaged. */
 export type ChatMember = {
   id: number; name: string; slug: string; avatar: string; country?: string;
-  online: boolean; has_key: boolean;
+  online: boolean;
 };
 /** One bounded page, no cursor: the sort key is live presence, so a positional cursor would
  *  duplicate and drop members as people come and go between requests. `capped` says when the
@@ -2351,10 +2330,9 @@ export function chatMembers(opts?: { q?: string }) {
 export function chatMessages(withUid: number, opts?: { cursor?: number; after?: number }) {
   return get<ChatMessages>("/chat/messages", { with: withUid, ...(opts?.cursor ? { cursor: opts.cursor } : {}), ...(opts?.after ? { after: opts.after } : {}) });
 }
-/** `notify` tells the server whether this sealed row is a real message (bell + email while the peer
- *  is away) or a reaction/edit/tombstone that should stay silent. The server cannot tell them apart
- *  — every row is shape-identical by design — so the sending client says so. */
-export function chatSend(to: number, b: { iv: string; ct: string; akid: number; bkid: number; blob?: string; notify?: 0 | 1 }) {
+/** `body` is the JSON payload (encodePayload). `notify` tells the server whether this row is a real
+ *  message (bell + email while the peer is away) or a reaction/edit/tombstone that should stay silent. */
+export function chatSend(to: number, b: { body: string; notify?: 0 | 1 }) {
   return post<{ ok: boolean; id: number; chat_id: number; at: number; request: boolean }>("/chat/send", { to, ...b });
 }
 /** Accept / decline / block / mute / pin / archive one conversation (POST /chat/relation). */
@@ -2365,11 +2343,11 @@ export function chatRelation(withUid: number, action: ChatRelation) {
     requests: number;
   }>("/chat/relation", { with: withUid, action });
 }
-/** Ring the other side (or stop). The room itself travels only inside the sealed invite. */
+/** Ring the other side (or stop). The room itself travels inside the invite message. */
 export function chatCall(withUid: number, action: "ring" | "end") {
   return post<{ ok: boolean; ringing?: boolean }>("/chat/call", { with: withUid, action });
 }
-/** Pull a remote image/GIF through the backend so the browser can seal it (POST /chat/fetch).
+/** Pull a remote image/GIF through the backend so the browser can upload it (POST /chat/fetch).
  *  Client-side fetch is not an option: connect-src is 'self', and going direct would also tell the
  *  source host who is looking. Returns the raw bytes. */
 export async function chatFetchMedia(url: string): Promise<{ bytes: ArrayBuffer; mime: string }> {
@@ -2394,10 +2372,10 @@ export function meetEmailPrefs(on?: boolean) {
     ? get<{ ok: boolean; email_on: boolean }>("/meet/email-prefs")
     : post<{ ok: boolean; email_on: boolean }>("/meet/email-prefs", { on: on ? 1 : 0 });
 }
-/** Store one already-sealed attachment; the returned name goes into chatSend's `blob`. */
-export function chatUploadBlob(sealed: Blob) {
+/** Store one attachment's bytes; the returned name goes into the payload's `att.blob`. */
+export function chatUploadBlob(bytes: Blob) {
   const fd = new FormData();
-  fd.append("file", sealed, "a.bin");
+  fd.append("file", bytes, "a.bin");
   return postForm<{ ok: boolean; blob: string; url: string }>("/chat/blob", fd);
 }
 export function chatTyping(withUid: number) {
@@ -2406,7 +2384,7 @@ export function chatTyping(withUid: number) {
 export function chatSetTtl(withUid: number, ttl: number) {
   return post<{ ok: boolean; ttl: number }>("/chat/ttl", { with: withUid, ttl });
 }
-/** Hard-delete one of the caller's own rows (+ sealed attachment) from the public record. */
+/** Hard-delete one of the caller's own rows (+ its attachment). */
 export function chatUnsend(id: number) {
   return post<{ ok: boolean }>("/chat/unsend", { id });
 }
@@ -2647,9 +2625,7 @@ export async function cloudUpload(
 }
 
 // ── ArtaRooms — group conversations and group calls (src/Rooms.php) ─────────
-// A room has ONE symmetric key, handed out by sealing it with the PAIRWISE key two members already
-// share (lib/e2ee sealRoomKey). The server therefore holds ciphertext and membership and never a
-// room key — the same bargain a DM makes. A room with one member is that member's own space.
+// Rooms are plain text like DMs: no keys. A room with one member is that member's own space.
 export type RoomMember = ChatUserCard & { role: string };
 export type Room = {
   id: number; title: string; personal: boolean; owner: number; epoch: number;
@@ -2657,15 +2633,11 @@ export type Room = {
    *  inviting from the room itself is refused, so the UI must not offer either. */
   managed?: boolean;
   members: RoomMember[]; count: number; unread: number; muted: boolean; last_at: number;
-  /** False until this epoch's room key has been sealed to me — I am in the room but cannot read it. */
-  has_key: boolean;
   /** Who is in the room's call right now (presence beacons). */
   in_call: number[];
   max_call: number; max_members: number;
 };
-export type RoomCipherMsg = { id: number; sender: number; epoch: number; iv: string; ct: string; att: string; at: number };
-/** My sealed copy of the room key, plus the device pubs needed to unwrap it. */
-export type RoomKeyBlob = { epoch: number; from: number; akid: number; bkid: number; iv: string; ct: string };
+export type RoomMsg = { id: number; sender: number; legacy: boolean; body: string; att: string; at: number };
 
 export function roomsList() { return get<{ items: Room[]; me: number }>("/rooms/list"); }
 export function roomsCreate(opts?: { title?: string; personal?: boolean }) {
@@ -2680,28 +2652,15 @@ export function roomsInvite(id: number, user: string | number) {
 export function roomsLeave(id: number, user?: number) {
   return post<{ ok: boolean; deleted?: boolean; removed?: number }>("/rooms/leave", { id, ...(user ? { user } : {}) });
 }
-/** Store the room key sealed to ONE member. The server checks the envelope, never the contents. */
-export function roomsPutKey(id: number, b: { for: number; for_kid: number; epoch: number; akid: number; bkid: number; iv: string; ct: string }) {
-  return post<{ ok: boolean }>("/rooms/key", { id, ...b });
-}
-/** `kid` names THIS device. The server keeps one sealed row per device, and a row sealed to another
- *  browser of yours is ciphertext this one cannot open — so it must ask for its own. */
-export function roomsGetKey(id: number, kid = 0) {
-  return get<{ key: RoomKeyBlob | null; sealed?: boolean; keys?: Record<number, { user_id: number; pub: string }>; epoch: number }>("/rooms/key", { id, kid });
-}
-/** Members who do not yet hold this epoch's key, with the device pub to seal it to. */
-export function roomsPending(id: number) {
-  return get<{ items: { user: ChatUserCard; kid: number; pub: string }[]; epoch: number }>("/rooms/pending", { id });
-}
 export function roomsMessages(id: number, opts?: { after?: number; cursor?: number }) {
-  return get<{ room: Room; me: number; items: RoomCipherMsg[]; next: number | null }>("/rooms/messages", {
+  return get<{ room: Room; me: number; items: RoomMsg[]; next: number | null }>("/rooms/messages", {
     id, ...(opts?.after ? { after: opts.after } : {}), ...(opts?.cursor ? { cursor: opts.cursor } : {}),
   });
 }
-export function roomsSend(id: number, b: { iv: string; ct: string; blob?: string; notify?: 0 | 1 }) {
+export function roomsSend(id: number, b: { body: string; notify?: 0 | 1 }) {
   return post<{ ok: boolean; id: number; at: number }>("/rooms/send", { id, ...b });
 }
-/** Join or leave the call roster. The WebRTC handshake itself rides the room's sealed messages. */
+/** Join or leave the call roster. The WebRTC handshake itself rides the room's messages. */
 export function roomsCall(id: number, action: "join" | "leave") {
   return post<{ ok: boolean; in_call: number[] }>("/rooms/call", { id, action });
 }
@@ -2710,11 +2669,11 @@ export function roomsIce() { return get<{ ok: boolean; servers: RTCIceServer[]; 
 export function roomsMute(id: number, on: boolean) { return post<{ ok: boolean }>("/rooms/mute", { id, on: on ? 1 : 0 }); }
 
 // ── ArtaMeet — scheduled meetings (src/Meetings.php) ────────────────────────
-// A meeting is a PROMISE about a future time; the encrypted room that carries it is bound at T-15m
+// A meeting is a PROMISE about a future time; the room that carries it is bound at T-15m
 // by whoever arrives first and thrown away afterwards. That separation is why `room_id` is 0 for
 // almost all of a meeting's life, and why an invitation issued a week ago never depends on a
-// week-old key epoch. Every one of these routes is session-only — none is in Api::TOKEN_ROUTES,
-// deliberately, so a bearer token can neither book a human's time nor seat itself in a sealed room.
+// week-old room. Every one of these routes is session-only — none is in Api::TOKEN_ROUTES,
+// deliberately, so a bearer token can neither book a human's time nor seat itself in a room.
 //
 // PUBLIC vs PRIVATE, stated once so the UI can say it too: the title, agenda, time and guest list
 // are ordinary rows served in full at /data/. What is SAID in the meeting is not — it rides the
@@ -2754,12 +2713,11 @@ export type MeetGuest = {
   role: "host" | "guest";
   rsvp: MeetRsvp;
   /** When this guest was added to the bound room (0 = not yet). A member can be invited long
-   *  before they have a device key, so seating is retried rather than refused. */
+   *  before the room exists, so seating is retried rather than refused. */
   seated: number;
-  /** Whether they have registered a device key at all — the difference between "not here yet" and
-   *  "has never opened anything that makes a key". */
+  /** Always true now (rooms have no device keys); kept so the payload keeps its shape. */
   has_device: boolean;
-  /** Whether they can open the bound room right now. False everywhere no room is bound. */
+  /** Whether they are in the bound room right now. False everywhere no room is bound. */
   holds_key: boolean;
 };
 
@@ -2774,9 +2732,7 @@ export type MeetLobby = {
   /** Uids that beaconed presence within the last few seconds. */
   here: number[];
   room_id: number; epoch: number;
-  /** Who could seal this room's key to a newcomer right now. The server works this out by
-   *  comparing each seal's device-key ids against the member's current one — without ever holding
-   *  a key itself. Empty means nobody present or absent can open the room. */
+  /** Who is in the bound room right now (it used to be who held its key). */
   holders: number[];
   present_holders: number[];
   unseated: number[];
@@ -2865,13 +2821,11 @@ export function meetRsvp(id: number, reply: "yes" | "no" | "maybe") {
 /** The join-window poll. Reading it also beacons presence, which is why there is no separate
  *  presence route to keep in step with it. */
 export function meetLobby(id: number) { return get<MeetLobby>("/meet/lobby", { id }); }
-/** Bind the room. `mint: true` means the caller is ALONE in a brand-new room and must call
- *  roomKey() now — that is the only sequence lib/rooms.ts will mint under. */
+/** Bind the room. `mint: true` means the caller bound a brand-new room (nothing to do with it now). */
 export function meetOpen(id: number) {
   return post<{ ok: boolean; room_id: number; epoch: number; mint: boolean; seated: boolean; meet: Meet }>("/meet/open", { id });
 }
-/** Add the guests who are not in the room yet. Refused unless the caller can already open it —
- *  seating somebody is only useful if there is a key-holder present to seal to them. */
+/** Add the guests who are not in the room yet. Refused unless the caller is already in it. */
 export function meetSeat(id: number) {
   return post<{ ok: boolean; seated: number[]; needs_device: number[]; guests: MeetGuest[] }>("/meet/seat", { id });
 }
@@ -3435,7 +3389,7 @@ export const OutreachApi = {
 export type CastLiveHost = {
   ok: boolean; request_id: number; connected: boolean; relay_ready: boolean; live: CastLive;
   /** The relay VM's pre-show checks (AQ\\CastRelay): started 35 min before, tested by ~T-25. */
-  relay_check?: { state: "ready" | "checking" | "off" | "failed" | "unmanaged"; label: string; at: number } | null;
+  relay_check?: { state: "ready" | "checking" | "off" | "failed" | "unknown" | "unmanaged"; label: string; at: number } | null;
   start_ts: number; end_ts: number; window: [number, number];
   /** Go live: the relay address and a sealed ticket naming only the episode and its expiry. */
   relay?: { url: string; ticket: string };

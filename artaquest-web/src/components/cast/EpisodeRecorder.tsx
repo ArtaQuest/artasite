@@ -22,7 +22,7 @@ import { canStore, deleteRecording, listRecordings, openRecording, recordingFile
  * panel stays mounted (only visually hidden) while it is collapsed, so hiding it never cuts a
  * stream.
  *
- * ArtaMeet is end-to-end encrypted: no server ever holds a frame, so the only place an episode can
+ * ArtaMeet calls are peer-to-peer: no server ever holds a frame, so the only place an episode can
  * be recorded is a participant's browser. This panel, shown to the HOST of an ArtaCast recording,
  * composites the three feeds into the kit's 1920×1080 frame on a canvas (lib/episode-frame), mixes
  * the three voices, and hands the result to MediaRecorder at 30fps — H.264/AAC in MP4 where the
@@ -38,7 +38,7 @@ import { canStore, deleteRecording, listRecordings, openRecording, recordingFile
  *
  * The chapter cursors (the gold on each rail, the kit's "chapter change") are the host's to move
  * during the conversation: one button per spouse. Names (the lower-thirds) can be shown or hidden.
- * Nothing about the recording is a server feature — the room is told through a sealed `rec`
+ * Nothing about the recording is a server feature — the room is told through a `rec`
  * payload so everyone sees "Recording" for as long as it is on.
  */
 

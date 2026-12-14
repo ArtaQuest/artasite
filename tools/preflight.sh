@@ -313,6 +313,17 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-relay.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-relay.php failed"; mark; fi
 else skip "test-cast-relay.php missing"; fi
 
+# The relay alert and admin surface, with the REAL Mailer, Cast and CastRelay: the 'cast_relay_alert' letter
+# (rendering, escaping, delivery, reserved domains), who receives it, a failing pre-show run end to end, and
+# the wp-admin buttons / badge states.
+step "ArtaCast relay — alert letter, recipients, admin buttons"
+if [ -f wp-content/plugins/aquest/tools/test-cast-relay-alert.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-relay-alert.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-relay-alert.php failed"; mark; fi
+else skip "test-cast-relay-alert.php missing"; fi
+
 # Sign-up handle cleaning and the birthday meta fallback (aq_birthday / _aq_birthday).
 step "Sign-up handle and birthday"
 if [ -f wp-content/plugins/aquest/tools/test-identity-handle.php ]; then
@@ -320,6 +331,15 @@ if [ -f wp-content/plugins/aquest/tools/test-identity-handle.php ]; then
   if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-identity-handle.php failed"; mark; fi
 else skip "test-identity-handle.php missing"; fi
+
+# ArtaChat is plain text: send/read round-trip, legacy encrypted rows never shipped, the gates kept.
+step "ArtaChat — plain text, legacy rows, protections"
+if [ -f wp-content/plugins/aquest/tools/test-chat-plain.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-chat-plain.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-plain.php failed"; mark; fi
+else skip "test-chat-plain.php missing"; fi
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
@@ -431,6 +451,20 @@ if [ -f wp-content/plugins/aquest/tools/test-vault-names.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-vault-names.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-vault-names.php failed"; mark; fi
 else skip "test-vault-names.php missing"; fi
+# The Neon Google logins route (Vault::rest_neon): GitHub-token auth, allowlist, write access, rate
+# limits, 404-when-unset, and that no token or password reaches the audit log. GitHub is scripted.
+step "Neon logins route — auth, allowlist, limits, no leaks"
+if [ -f wp-content/plugins/aquest/tools/test-secret-neon.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-secret-neon.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-secret-neon.php failed"; mark; fi
+else skip "test-secret-neon.php missing"; fi
+# tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
+# status messages. Temp files and made-up values only.
+step "Neon credentials script — merge, token failure, bad replies"
+if [ -f tools/test-neon-creds.sh ]; then
+  if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
+else skip "test-neon-creds.sh missing"; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"

@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.63
+ * Version:     1.25.69
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.63' );
+define( 'AQ_VERSION', '1.25.69' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -74,7 +74,7 @@ add_action( 'aq_meet_tick', [ 'AQ\\Record', 'pipeline_tick' ] );
  *  cannot rewrite a filed figure, and publish the year-end CRA package at /foundation/cra. */
 add_action( 'aq_books_year_end', [ 'AQ\\Books', 'year_end_tick' ] );
 
-/** Daily sweep of sealed chat attachments no message references — every abandoned composer (a failed
+/** Daily sweep of chat attachments no message references — every abandoned composer (a failed
  *  send, a closed tab, a change of mind) leaves one on disk, and nothing else would ever unlink them
  *  (AQ\Chat::gc_blobs). Registered the way every other recurring job here is: scheduled on
  *  `plugins_loaded`, and the handler behind Cron::guard so two overlapping runs cannot both sweep. */
