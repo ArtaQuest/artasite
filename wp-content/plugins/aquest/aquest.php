@@ -74,7 +74,7 @@ add_action( 'aq_meet_tick', [ 'AQ\\Record', 'pipeline_tick' ] );
  *  cannot rewrite a filed figure, and publish the year-end CRA package at /foundation/cra. */
 add_action( 'aq_books_year_end', [ 'AQ\\Books', 'year_end_tick' ] );
 
-/** Daily sweep of sealed chat attachments no message references — every abandoned composer (a failed
+/** Daily sweep of chat attachments no message references — every abandoned composer (a failed
  *  send, a closed tab, a change of mind) leaves one on disk, and nothing else would ever unlink them
  *  (AQ\Chat::gc_blobs). Registered the way every other recurring job here is: scheduled on
  *  `plugins_loaded`, and the handler behind Cron::guard so two overlapping runs cannot both sweep. */

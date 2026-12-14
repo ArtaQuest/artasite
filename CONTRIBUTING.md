@@ -51,6 +51,10 @@ The short version of the conventions:
     deliberately so: an earlier version grepped the whole message, rejected the very
     commits that documented it, and taught people to reword honest prose to appease a
     pattern. A check that punishes writing about itself is one people route around.
+  - **Squash-merging with `gh`:** `gh pr merge --squash` can append a `Co-authored-by:`
+    trailer of its own (it did on #156, and the merge to `main` then failed the gate and did
+    not deploy). Pass an explicit `--subject` and `--body` with no trailer, or after merging
+    check `git log -1 --format='%(trailers)' origin/main` before expecting a deploy.
 
 Pull requests start from
 [.github/pull_request_template.md](.github/pull_request_template.md). Name the

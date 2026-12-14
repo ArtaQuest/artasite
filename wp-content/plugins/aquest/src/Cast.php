@@ -899,6 +899,28 @@ final class Cast {
 	}
 
 	/**
+	 * Pure guard for Cast::confirm (ok=1): returns [code, message, http_status] when the row
+	 * cannot be confirmed, or null when it is eligible.
+	 */
+	public static function confirm_guard( $r ) {
+		if ( ! self::is_academic( $r ) ) {
+			return [ 'legacy_format', 'Couples-format requests are retired and can no longer be confirmed. Archive the request instead.', 409 ];
+		}
+		if ( ! self::complete( $r, 'a' ) || ! self::complete( $r, 'b' ) ) {
+			return [ 'incomplete', 'This application is not complete yet — wait for the guest to finish before confirming.', 409 ];
+		}
+		return null;
+	}
+
+	/**
+	 * Silent archive is honoured ONLY for legacy (non-academic) rows; live academic guests
+	 * always receive a decline notification.
+	 */
+	public static function should_silent_archive( $r, $silent_param ) {
+		return (int) $silent_param === 1 && ! self::is_academic( $r );
+	}
+
+	/**
 	 * POST artacast/confirm {id, ok, note?} — THE HOST'S WORD. A couple's request goes to the host
 	 * first; the host looks at the frame and confirms, and only then can a time be booked. Declining
 	 * ends the request (and any recording already booked) with a letter to both, worded plainly.
@@ -921,6 +943,8 @@ final class Cast {
 		$people = array_values( array_filter( [ (int) $r['requester_id'], (int) $r['partner_id'] ] ) );
 		if ( $ok ) {
 			if ( (int) $r['confirmed_at'] > 0 ) { return [ 'ok' => true, 'already' => true, 'request' => self::payload( self::row( (int) $r['id'] ), $uid ) ]; }
+			$guard = self::confirm_guard( $r );
+			if ( null !== $guard ) { return Rest::err( $guard[0], $guard[1], $guard[2] ); }
 			Data::update( 'aq_cast_requests', [ 'confirmed_at' => $now, 'updated' => $now ], [ 'id' => (int) $r['id'] ] );
 			self::ensure_live_key( $r );
 			foreach ( $people as $p ) {
@@ -932,19 +956,22 @@ final class Cast {
 		// Declined: the recording (if booked) is called off by its host — this caller — through
 		// ArtaMeet's own cancel, then the request is closed like a withdrawal.
 		$note = mb_substr( trim( wp_strip_all_tags( (string) Rest::p( $req, 'note', '' ) ) ), 0, 300 );
+		$silent = self::should_silent_archive( $r, Rest::pint( $req, 'silent', 0 ) );
 		// THROUGH Meetings::cancel_for, not the member-facing Meetings::cancel: an operator declining
 		// on the host's behalf is not on the guest list, so that door answered 404 and the recording
 		// stayed booked in both calendars while the request said "declined".
 		if ( (int) $r['meet_id'] > 0 ) {
-			Meetings::cancel_for( (int) $r['meet_id'], 'ArtaCast · ' . $names . ' was called off by the host' );
+			Meetings::cancel_for( (int) $r['meet_id'], 'ArtaCast · ' . $names . ' was called off by the host', $silent );
 		}
 		Data::update( 'aq_cast_requests', [ 'status' => 'cancelled', 'invite_token' => '', 'invite_exp' => 0, 'updated' => $now ], [ 'id' => (int) $r['id'] ] );
 		if ( class_exists( '\\AQ\\CastLive' ) ) { CastLive::on_cancelled( self::row( (int) $r['id'] ) ); }
-		foreach ( $people as $p ) {
-			Notify::push_mail( $p, 'artacast', $hname . ' could not take your ArtaCast episode', $note, '/artacast/',
-				'castno' . (int) $r['id'] . '-' . $p, 'cast_declined', [ 'host' => $hname, 'names' => Mailer::safe_var( $names, 90 ), 'note_line' => '' !== $note ? "\n\nTheir note: " . Mailer::safe_var( $note, 300 ) : '' ] );
+		if ( ! $silent ) {
+			foreach ( $people as $p ) {
+				Notify::push_mail( $p, 'artacast', $hname . ' could not take your ArtaCast episode', $note, '/artacast/',
+					'castno' . (int) $r['id'] . '-' . $p, 'cast_declined', [ 'host' => $hname, 'names' => Mailer::safe_var( $names, 90 ), 'note_line' => '' !== $note ? "\n\nTheir note: " . Mailer::safe_var( $note, 300 ) : '' ] );
+			}
 		}
-		return [ 'ok' => true, 'declined' => true ];
+		return [ 'ok' => true, 'declined' => true, 'archived' => $silent ];
 	}
 
 	public static function schedule( $req ) {
@@ -980,6 +1007,13 @@ final class Cast {
 		}
 
 		$start = Rest::pint( $req, 'start', 0 );
+		// THE 60-MINUTE FLOOR. The relay VM starts 35 min before the episode, and a cold VM can need
+		// ~2× longer, so an academic episode is never booked less than an hour ahead even when the host
+		// lowered the rule's notice_h. Booking::bounds enforces the same floor for the picker
+		// (book/slots) and for take(); this names it plainly before the booking lock is taken.
+		if ( $academic && $start > 0 && $start < Data::now() + Booking::SHOW_MIN_LEAD_S ) {
+			return Rest::err( 'too_soon', Booking::SHOW_TOO_SOON_MSG, 409 );
+		}
 		$sub   = new \WP_REST_Request();
 		$sub->set_param( 'user',  (string) $h->ID );
 		$sub->set_param( 'type',  self::RULE_SLUG );
@@ -1075,6 +1109,38 @@ final class Cast {
 	}
 
 	// ── The recording ──────────────────────────────────────────────────────
+
+	/**
+	 * MOVES. Meetings::update (the host), Meetings::retime (a guest's proposal) and
+	 * Meetings::retime_respond (the host accepts it) only know ArtaMeet's 5-minute rule, so without
+	 * this a booked episode could be moved to inside the 60-minute floor that Cast::schedule keeps.
+	 * Returns the refusal for a meeting linked to a live ArtaCast request — academic or couples-era,
+	 * since both book through the 'artacast' rule and Booking::bounds floors both — when $start is
+	 * inside Booking::SHOW_MIN_LEAD_S; null for any other meeting.
+	 */
+	public static function move_floor_error( $mid, $start ) {
+		$r = self::by_meet( (int) $mid );
+		if ( ! $r || ! class_exists( '\AQ\Booking' ) ) { return null; }
+		if ( (int) $start > 0 && (int) $start < Data::now() + Booking::SHOW_MIN_LEAD_S ) {
+			return Rest::err( 'too_soon', 'An ArtaCast interview must start at least 60 minutes from now — the live relay needs that time to start. Pick a later time.', 409 );
+		}
+		return null;
+	}
+
+	/**
+	 * After an academic episode is moved: wake the relay VM now if the new start is inside its
+	 * T-35 window (+5 min), exactly as Cast::schedule does for a short-notice booking. With the
+	 * 60-minute floor in force a move cannot land there; this stays for episodes booked before the
+	 * floor existed and in case the floor is ever lifted, so the VM never waits for the next tick.
+	 */
+	public static function moved( $mid ) {
+		$r = self::by_meet( (int) $mid );
+		if ( ! self::is_academic( $r ) || ! class_exists( '\AQ\CastRelay' ) ) { return; }
+		$m = Data::one( 'SELECT start_ts FROM ' . Data::t( 'aq_meets' ) . ' WHERE id = %d', [ (int) $mid ] );
+		if ( $m && (int) $m['start_ts'] - Data::now() <= CastRelay::LEAD_S + 300 ) {
+			try { CastRelay::tick( true ); } catch ( \Throwable $e ) {}
+		}
+	}
 
 	/** The live request behind a meeting, or null. */
 	private static function by_meet( $mid ) {

@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { roomsCall, roomsIce, roomsMessages, roomsSend, type Room } from "../../lib/api";
-import {
-  decodePayload, encodePayload, openRoomMessage, sealRoomMessage,
-  type ChatPayload,
-} from "../../lib/e2ee";
+import { decodePayload, encodePayload, type ChatPayload } from "../../lib/chatpayload";
 import {
   Call, callSupported, devicePrefs, hasRelay, listDevices, mediaErrorMessage, newCallSid, openCallMedia,
   openCamera, openDevice, rememberDevices, setIceServers,
@@ -55,9 +52,9 @@ import { useTranscriptSpeechAdapter } from "../../features/golive/speechAdapter"
  * ICE RESTART when a path dies: the lower id restarts, the higher id waits, and if nothing comes
  * the higher id asks for a fresh connection with a `bye … retry`.
  *
- * SIGNALLING rides the room's own sealed messages, so a handshake is as private as the conversation
- * — and `to` addresses each offer at one participant, since in a mesh "an offer" is never for
- * everybody. It is also SLOW and expensive: every signalling message is a sealed row and a poll
+ * SIGNALLING rides the room's own messages (stored as plain text, like all of ArtaChat; the
+ * SDP, with its ICE candidates, is readable by the server) — and `to` addresses each offer at one participant, since in a mesh "an offer" is never for
+ * everybody. It is also SLOW and expensive: every signalling message is a row and a poll
  * interval. NOTHING a member touches here is allowed to need one. Quality is `setMode` (encoder
  * parameters); the camera going off is a track stopping inside a sender that stays; the camera
  * coming back is `replaceTrack` into the sendrecv video transceiver the engine negotiates up front
@@ -255,9 +252,8 @@ function linkGrade(l: LinkReport | undefined): 0 | 1 | 2 | 3 {
   return 1;
 }
 
-export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
+export function RoomCall({ room, me, onLeft, episode, meeting }: {
   room: Room;
-  roomKey: CryptoKey | null;
   me: number;
   onLeft: () => void;
   /** Present when this call IS a meeting and not an ArtaCast episode: the host gets the same
@@ -285,7 +281,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
    * THE STAGE. A teaching session is not a strip of video beside a chat — it is one thing you are
    * all looking at, with faces around it. `focus` expands the call to the whole screen; `view`
    * decides what the middle is: everyone the same size, ONE person (or their screen) large with the
-   * rest along the edge, or the board. Everything else (the tools) is a sealed payload, which is
+   * rest along the edge, or the board. Everything else (the tools) is a payload, which is
    * what keeps the set open-ended: another tool is one more variant and one more button.
    */
   const [focus, setFocus] = useState(false);
@@ -414,7 +410,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
    * has to be clearly better for several rounds running before anything moves.
    */
   useEffect(() => {
-    if (!roomKey || !me) return;
+    if (!me) return;
     let stop = false;
     const beat = window.setInterval(() => {
       if (stop) return;
@@ -428,29 +424,28 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
       publishAnchor(room.id, r.anchor);
       // TWENTY SECONDS, NOT FIVE. The election deliberately moves slowly — a challenger must lead
       // for three rounds — so sampling four times as often buys no faster a decision, and every beat
-      // is a sealed write competing for the same per-minute room budget as whiteboard strokes and
+      // is a write competing for the same per-minute room budget as whiteboard strokes and
       // the call handshake itself.
     }, 20000);
     return () => { stop = true; window.clearInterval(beat); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomKey, me, room.id]);
+  }, [me, room.id]);
 
   /* NOTHING IS SHOWN ABOUT THE ANCHOR, deliberately. Who carries the shared work is not a fact a
      member needs on screen — it changes on its own, it means nothing they can act on, and a line
      naming somebody invites the reading that the others are somehow lesser. It is published to
      lib/anchor.ts, where the code that does the work reads it, and that is the whole of its job. */
 
-  /** Seal one signalling payload into the room, addressed at one participant. */
+  /** Send one signalling payload into the room, addressed at one participant. */
   async function signal(p: ChatPayload) {
-    if (!roomKey) return;
-    const sealed = await sealRoomMessage(roomKey, encodePayload(p), room.id, me);
+    const body = encodePayload(p);
     // A HANDSHAKE IS SENT UNTIL IT IS SENT. One refused write — a rate limit at the edge, a blink of
     // the network — used to lose an offer for good, and the other side then waited on a connection
     // nobody was building. The rtc payloads retry with a backoff; the rest get one more try.
     const tries = p.t === "rtc" ? 4 : 2;
     for (let i = 0; i < tries; i++) {
       // notify 0: a handshake must never ring anybody's bell.
-      const ok = await roomsSend(room.id, { ...sealed, notify: 0 }).then(() => true).catch(() => false);
+      const ok = await roomsSend(room.id, { body, notify: 0 }).then(() => true).catch(() => false);
       if (ok) return;
       await new Promise((r) => window.setTimeout(r, 1500 * 2 ** i));
     }
@@ -580,7 +575,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
       restartTimers.current.set(uid, window.setTimeout(async () => {
         restartTimers.current.delete(uid);
         const live = calls.current.get(uid);
-        if (!live || live.closed || !roomKey) return;
+        if (!live || live.closed) return;
         restarts.current.set(uid, n + 1);
         if (n >= RESTART_WAIT_MS.length) {
           // Restarts have not helped: the connection itself is the problem. Build a new one.
@@ -696,7 +691,6 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
    */
   const HANDSHAKE_MS = 25000;
   useEffect(() => {
-    if (!roomKey) return;
     const t = window.setInterval(() => {
       const now = Date.now();
       for (const [uid, c] of calls.current) {
@@ -713,7 +707,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
     }, 5000);
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomKey, others.join(",")]);
+  }, [others.join(",")]);
 
   /** Hand a call the member's preference. Wrapped because a browser without the encoding API is
    *  supposed to lose the ceiling, not the call. */
@@ -898,7 +892,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
 
   // OFFER to everyone below me in uid order; WAIT for everyone above. That is the whole glare rule.
   useEffect(() => {
-    if (!roomKey || !iceReady) return;
+    if (!iceReady) return;
     for (const uid of others) {
       if (me > uid) continue;                      // they will offer to me
       if (calls.current.has(uid)) continue;
@@ -919,21 +913,18 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [others.join(","), roomKey, iceReady, retryTick]);
+  }, [others.join(","), iceReady, retryTick]);
 
   /** Tell the room where our microphone stands — on arrival and whenever it changes. */
   useEffect(() => {
-    if (!roomKey) return;
     void signal({ v: 2, t: "mic", on: micOn });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [micOn, roomKey]);
+  }, [micOn]);
 
-  // Read the room's signalling — the same rows the thread reads, opened with the same key.
+  // Read the room's signalling — the same rows the thread reads.
   // Fires immediately on mount and runs at a fast 600ms cadence while any peer is still handshaking,
   // relaxing to 1500ms once every peer connection is live.
   useEffect(() => {
-    if (!roomKey) return;
-    const rk = roomKey;
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight = false;
@@ -949,9 +940,8 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
           lastSig.current = Math.max(lastSig.current, m.id);
           if (m.sender === me || seen.current.has(m.id)) continue;
           seen.current.add(m.id);
-          const plain = await openRoomMessage(rk, m.iv, m.ct, room.id, m.sender);
-          if (plain === null) continue;
-          const p = decodePayload(plain);
+          if (m.legacy) continue;
+          const p = decodePayload(m.body);
           if (p.t === "draw") {
             // The board is shared state, so a stroke from anybody applies to everybody.
             if (p.clear) setStrokes([]);
@@ -1054,7 +1044,7 @@ export function RoomCall({ room, roomKey, me, onLeft, episode, meeting }: {
     // the signalling poll on every state change — which drops offers mid-handshake, and is the one
     // thing this loop must never do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room.id, roomKey, me]);
+  }, [room.id, me]);
 
   // The countdown ticks only while there IS one — no idle interval on a call that has no timer.
   useEffect(() => {

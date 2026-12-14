@@ -73,15 +73,15 @@ class Mailer {
 		],
 		/**
 		 * A direct message arrived while the member was away. It deliberately carries NO message
-		 * text — not as a policy choice but as a fact of the system: ArtaChat is end-to-end
-		 * encrypted and the server holds only ciphertext, so there is nothing here to quote even if
-		 * we wanted to. Saying that plainly is also the honest answer to "why is this email empty?".
+		 * text: an email is copied, forwarded and stored by other parties, so the text stays in Chat.
+		 * (ArtaChat messages are not encrypted — the server can read them — so this is a choice, not
+		 * a limit, and the email says so.)
 		 */
 		'dm_received' => [
 			'label'    => 'New direct message',
 			'audience' => 'member',
 			'subject'  => '{{sender}} sent you a message on ArtaQuest',
-			'body'     => "{{sender}} sent you a message, and it's still unread.\n\nWe can't show it here — ArtaQuest messages are end-to-end encrypted, so only your own device holds the key that opens them. Open Chat to read it.\n\nWe only email you when a message has been sitting unread for a few minutes while you're away — read it first and this never arrives — and at most once every 30 minutes per conversation. To stop these, turn off \"Email me when a message arrives\" in Chat.",
+			'body'     => "{{sender}} sent you a message, and it's still unread.\n\nWe don't put message text in email — open Chat to read it. (ArtaChat messages are not encrypted: ArtaQuest is radically transparent, and the server can read them.)\n\nWe only email you when a message has been sitting unread for a few minutes while you're away — read it first and this never arrives — and at most once every 30 minutes per conversation. To stop these, turn off \"Email me when a message arrives\" in Chat.",
 			'cta'      => [ 'Open Chat', '/messages/' ],
 			'vars'     => [ 'sender' ],
 			'sample'   => [ 'sender' => 'Arash' ],
@@ -96,7 +96,7 @@ class Mailer {
 			'label'    => 'Message request from a member you don’t follow',
 			'audience' => 'member',
 			'subject'  => '{{sender}} would like to message you',
-			'body'     => "{{sender}} sent you a message request on ArtaQuest.\n\nThey can't reach your inbox until you accept: a request holds at most three messages and then waits. Accept it and the conversation becomes an ordinary one; decline and they can't write again. Doing nothing is also an answer — the request simply stays where it is.\n\nWe can't show you what they wrote. ArtaQuest messages are end-to-end encrypted, so only your own device holds the key.\n\nThis is the only email a member you don't follow can cause: one per request. To stop them, turn off \"Email me when a message arrives\" in Chat.",
+			'body'     => "{{sender}} sent you a message request on ArtaQuest.\n\nThey can't reach your inbox until you accept: a request holds at most three messages and then waits. Accept it and the conversation becomes an ordinary one; decline and they can't write again. Doing nothing is also an answer — the request simply stays where it is.\n\nWe don't put message text in email — open Chat to see what they wrote. (ArtaChat messages are not encrypted: ArtaQuest is radically transparent, and the server can read them.)\n\nThis is the only email a member you don't follow can cause: one per request. To stop them, turn off \"Email me when a message arrives\" in Chat.",
 			'cta'      => [ 'See the request', '/messages/?box=requests' ],
 			'vars'     => [ 'sender' ],
 			'sample'   => [ 'sender' => 'Arash' ],

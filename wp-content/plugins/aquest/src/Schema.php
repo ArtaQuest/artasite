@@ -930,9 +930,9 @@ final class Schema {
 				KEY user_active (user_id, active)",
 
 			// ── ArtaMeet — scheduled meetings ─────────────────────────────────
-			// A meeting is a PROMISE about a future time; the end-to-end encrypted room that
-			// carries it is bound at T-15m and thrown away after, so a week-old invitation never
-			// depends on a week-old key epoch. room_id is 0 for almost all of a meeting's life.
+			// A meeting is a PROMISE about a future time; the room that carries it
+			// is bound at T-15m and thrown away after, so a week-old invitation never depends
+			// on a week-old room. room_id is 0 for almost all of a meeting's life.
 			// sort_key = start_ts * 10000000 + id: Db::page emits a bare "col > %d" cursor, so
 			// paging on start_ts alone SILENTLY DROPS ties — and grant sittings tie by
 			// construction (all computed at 16:00 ET). title is VARCHAR(255) for a 60-CHARACTER
@@ -965,9 +965,8 @@ final class Schema {
 				KEY ctx (context_type, context_id),
 				KEY sort_key (sort_key)",
 
-			// One row per invited member. `seated` is what makes membership RETRYABLE: Rooms::invite
-			// refuses anyone with no device key, so a guest who has never opened ArtaChat cannot be
-			// added to a room — here they are simply recorded, and seated the moment they show up.
+			// One row per invited member. `seated` is what makes membership RETRYABLE: A guest
+			// is recorded when invited and seated into the room the moment they show up.
 			'aq_meet_guests' => "
 				id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 				meet_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
@@ -1498,7 +1497,7 @@ final class Schema {
 			'aq_grants'         => [ 'desc' => 'Community-sourced grant catalogue (Outreach program).', 'cols' => [ 'fit' => 'relevance score', 'deadline' => 'YYYY-MM-DD (empty = rolling)', 'allows_regranting' => 'whether the funder permits bursary re-granting' ] ],
 			'aq_grant_claims'   => [ 'desc' => 'A member committing to draft a grant application.', 'cols' => [ 'status' => 'claimed → submitted → verified' ] ],
 			'aq_meet_rules' => [ 'desc' => 'When a member is open to being booked. A rule, not a diary — the free/busy answer is computed against aq_meets at read time, and a booking becomes an ordinary meeting.', 'cols' => [ 'days' => '7-char mask, Monday first', 'from_min' => 'minutes from midnight in the owner\'s own tz', 'notice_h' => 'how little warning is acceptable' ] ],
-			'aq_meets' => [ 'desc' => 'ArtaMeet — a scheduled meeting. The E2EE room that carries it is bound at T-15m and released after, so room_id is 0 for almost all of a meeting\'s life.', 'cols' => [ 'room_id' => 'the ArtaRooms room, only while live', 'seq' => 'iCalendar SEQUENCE — clients ignore an updated event without it', 'sort_key' => 'start_ts*1e7+id, a unique keyset cursor (start_ts alone ties)', 'ctx_key' => 'idempotency handle, e.g. grant:12:t-14' ] ],
+			'aq_meets' => [ 'desc' => 'ArtaMeet — a scheduled meeting. The room that carries it is bound at T-15m and released after, so room_id is 0 for almost all of a meeting\'s life.', 'cols' => [ 'room_id' => 'the ArtaRooms room, only while live', 'seq' => 'iCalendar SEQUENCE — clients ignore an updated event without it', 'sort_key' => 'start_ts*1e7+id, a unique keyset cursor (start_ts alone ties)', 'ctx_key' => 'idempotency handle, e.g. grant:12:t-14' ] ],
 			'aq_meet_guests' => [ 'desc' => 'Who is invited to an ArtaMeet, and whether they have been seated in its room yet.', 'cols' => [ 'rsvp' => 'none|yes|no|maybe', 'seated' => 'when they were added to the live room (0 = not yet)' ] ],
 			'aq_meet_records' => [ 'desc' => 'Every meeting is recordable, and what comes out is what ArtaCast ships: the host\'s browser composites the call, writes it to their own computer, sends it to their shelf, and the same finishing script cleans the voices and sets the loudness on Kaggle. One row per meeting.', 'cols' => [ 'meet_id' => 'the meeting (aq_meets)', 'recorded_at' => 'when the host\'s device finished writing', 'raw_media_id' => 'the raw on the host\'s shelf, deleted once the finished file exists', 'pipe_state' => 'finishing: queued | running | done | failed', 'final_files' => 'the finished outputs as Kaggle listed them', 'iso_files' => 'each guest\'s own camera track', 'wpm_avg' => 'average speaking rate in words per minute (target 150)', 'transcript' => 'auto-generated meeting transcript (masked at /data/)' ] ],
 			'aq_cast_requests' => [ 'desc' => 'ArtaCast — a guest\'s application to appear on the show. Since 2026-12 the show interviews successful people in academia (first: Bilkent University honour and high-honour students); rows with format=\'\' are the earlier couples format and keep their a_/b_ columns. The recording is an ordinary aq_meets row booked from the host\'s published hours; a YouTube live broadcast is created for it on the channel.', 'cols' => [ 'status' => 'draft | scheduled | cancelled', 'format' => 'academic (current) | \'\' (the earlier couples format)', 'a_*' => 'the guest (name, photo, one line)', 'b_*' => 'couples format only: their partner', 'g_university' => 'the guest\'s university', 'g_department' => 'their department', 'g_honor' => 'honor | high_honor', 'g_topic' => 'what the conversation is about', 'story' => 'the guest\'s short bio (couples format: their story)', 'live_key' => 'the public audience-room slug (/artacast/live/<key>)', 'yt_broadcast' => 'the YouTube liveBroadcast id (also its video id)', 'yt_state' => 'YouTube: \'\' | off | pending | ready | failed | live | complete | deleted', 'yt_privacy' => 'per-episode YouTube visibility override (public | unlisted | private)', 'yt_final' => 'YouTube video id of the final Kaggle-mastered episode upload', 'yt_final_state' => 'final upload state: \'\' | uploading | uploaded | failed', 'onair_q' => 'the audience question the host is asking now', 'wpm_avg' => 'average speaking rate in words per minute (target 150)', 'transcript' => 'auto-generated interview transcript (masked)', 'transcript_vtt' => 'WebVTT caption track for YouTube captions upload (masked)', 'invite_token' => 'sha256 of the partner\'s single-use link (masked)', 'b_email' => 'the partner\'s address (masked)', 'meet_id' => 'the recording, once booked', 'recorded_at' => 'when the host\'s device finished writing the episode', 'raw_media_id' => 'the raw recording on the host\'s ArtaCloud shelf (aq_media)', 'pipe_state' => 'finishing on Kaggle: queued | running | done | failed', 'confirmed_at' => 'when the host confirmed the episode (0 = not yet; booking waits for it)' ] ],

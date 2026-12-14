@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   roomsCall, roomsInvite, roomsLeave, roomsMessages, roomsMute, roomsSend,
-  type Room, type RoomCipherMsg,
+  type Room, type RoomMsg,
 } from "../../lib/api";
-import { distributeRoomKey, forgetRoomKey, roomKey } from "../../lib/rooms";
-import {
-  decodePayload, encodePayload, openRoomMessage, sealRoomMessage,
-  type ChatPayload,
-} from "../../lib/e2ee";
+import { decodePayload, encodePayload, type ChatPayload } from "../../lib/chatpayload";
 import { Avatar, ErrorNote, Input } from "../ui";
 import { watchMath } from "../../lib/math";
 import { nameClass } from "../../lib/fmt";
@@ -17,18 +13,18 @@ import { insideFence } from "./fence";
 /**
  * A ROOM — a conversation with N people in it, and the place a call lives.
  *
- * The pair thread (pages/Messages DmThread) cannot serve this: it derives one key from exactly two
- * device keys, and three people have no "the other one". A room instead has ONE symmetric key
- * (lib/rooms), so this component's job is narrower than the DM's — fetch, open with that key, draw.
+ * Rooms are plain text, like DMs (ArtaChat is not encrypted — ArtaQuest is radically transparent).
+ * The pair thread (pages/Messages DmThread) is built around exactly two people ("the other one"),
+ * so a room has its own, narrower thread: fetch, draw, send. Rows from before encryption was
+ * removed arrive flagged `legacy` and are drawn as "Older encrypted message".
  *
  * A ROOM WITH ONE MEMBER IS NOT A DEGENERATE CASE. It is a member's own space: somewhere to open a
  * camera and sit, and then invite people into. Everything below therefore has to read sensibly at
  * count = 1, which is why the empty state invites rather than apologising.
  *
- * ⚠️ `data-ay-skip="1"` IS PART OF THE ENCRYPTION here exactly as in the DM thread: the i18n mesh
- * walks the DOM and PERSISTS what it finds into the public aq_translations table, so every element
- * that can hold decrypted text or a member's name carries the marker, on wrappers rather than
- * leaves.
+ * ⚠️ `data-ay-skip="1"` MATTERS here exactly as in the DM thread: the i18n mesh walks the DOM and
+ * PERSISTS what it finds into the public aq_translations table, so every element that can hold
+ * message text or a member's name carries the marker, on wrappers rather than leaves.
  */
 
 type Row = { id: number; sender: number; at: number; payload: ChatPayload | null; pending?: boolean };
@@ -60,33 +56,30 @@ export function RoomThread({
   compact?: boolean;
   /** True when something ELSE owns this room's membership — ArtaMeet, whose guest list is the only
    *  door into a meeting. Hides the room-management controls, because there they are not merely
-   *  redundant but destructive: "Leave room" forgets the room key and locks the member out of a
+   *  redundant but destructive: "Leave room" locks the member out of a
    *  meeting they were invited to, with no way back in, and "Invite someone" walks straight past the
    *  guest list, the host-only invite rule and the seat cap. */
   managed?: boolean;
   /** The call surface, supplied by the page so this component owns no WebRTC. `me` is handed OUT
    *  rather than read by the page: the page's own copy comes from the chat store's conversation
    *  list, which on the Rooms tab may never have loaded — it was 0, so the call never rendered. */
-  renderCall?: (room: Room, key: CryptoKey | null, me: number, leaveCall: () => void) => React.ReactNode;
+  renderCall?: (room: Room, me: number, leaveCall: () => void) => React.ReactNode;
 }) {
   /**
    * WHO I AM, from the room API rather than the prop.
    *
    * The page derives its `me` from the chat store's conversation list, which on the Rooms tab may
-   * not have loaded at all — so it was 0, `members[0].id === me` was never true, and a brand-new
-   * room never minted its key. Every room response carries `me`, and that is always right.
+   * not have loaded at all — so it was 0. Every room response carries `me`, and that is always right.
    */
   const [me, setMe] = useState(meProp);
   const [room, setRoom] = useState<Room | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
-  const [key, setKey] = useState<CryptoKey | null>(null);
-  const [noKey, setNoKey] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   /* WHOSE NOTE IS IT? The poll ends every successful tick by clearing this slot, and every refusal a
      member needs to read is written to the same slot: "This call is full — 5 people is the limit for
-     a call with no server in the middle", the room-full and no-device-key answers from adding a
+     a call with no server in the middle", the room-full answer from adding a
      member, and "That didn't send". At a 4s tick — 1.5s during a call — the explanation was gone
      before it could be read, leaving a button that looked simply broken. The poll may now clear only
      what the POLL wrote; a refusal stays until the member does something else. */
@@ -98,15 +91,6 @@ export function RoomThread({
   const [panel, setPanel] = useState<"" | "people" | "invite">("");
   const [invite, setInvite] = useState("");
   const lastId = useRef(0);
-  /**
-   * THE CURRENT ROOM'S KEY, in a ref rather than read from the poll closure.
-   *
-   * `key` state is captured when the effect is created, and `setKey(null)` inside the effect body
-   * runs AFTER that capture — so switching rooms left the PREVIOUS room's key in the closure. The
-   * new room then looked like it already had one: it never minted its own, and would have gone on
-   * to try opening its messages with a key belonging to a different room.
-   */
-  const keyRef = useRef<CryptoKey | null>(null);
   /** Whether a call is up, for the POLL SCHEDULER, which reads it outside React's render cycle.
    *  Read from the closure it was always the value at effect creation — false — so the fast
    *  signalling cadence never actually engaged and a three-way handshake crawled at 4s a hop. */
@@ -120,14 +104,10 @@ export function RoomThread({
   useEffect(() => watchMath(scroller.current, "auto"), []);
   const inCall = !!room?.in_call.includes(me);
 
-  const open = useCallback(async (items: RoomCipherMsg[], k: CryptoKey): Promise<Row[]> => {
-    const out: Row[] = [];
-    for (const m of items) {
-      const plain = await openRoomMessage(k, m.iv, m.ct, roomId, m.sender);
-      out.push({ id: m.id, sender: m.sender, at: m.at, payload: plain === null ? null : decodePayload(plain) });
-    }
-    return out;
-  }, [roomId]);
+  /** Server rows → display rows. A legacy row has no readable body and gets a null payload. */
+  const open = useCallback((items: RoomMsg[]): Row[] => items.map((m) => ({
+    id: m.id, sender: m.sender, at: m.at, payload: m.legacy ? null : decodePayload(m.body),
+  })), []);
 
   // Load + poll. Faster while a call is up, for the same reason the DM does it: the handshake
   // travels as room messages, so the poll IS the signalling channel.
@@ -144,21 +124,10 @@ export function RoomThread({
         if (stop) return;
         setRoom(page.room);
         if (page.me) setMe(page.me);
-        let k = keyRef.current;
-        if (!k && page.me) {
-          k = await roomKey(page.room, page.me);
-          if (stop) return;
-          keyRef.current = k;
-          setKey(k);
-          setNoKey(!k);
-          // Any member holding the key completes an invite — see distributeRoomKey.
-          if (k) void distributeRoomKey(page.room, page.me);
-        }
-        if (k && page.items.length) {
+        if (page.items.length) {
           const ordered = first ? [...page.items].reverse() : page.items;
           lastId.current = Math.max(lastId.current, ...ordered.map((m) => m.id));
-          const opened = await open(ordered, k);
-          if (stop) return;
+          const opened = open(ordered);
           setRows((cur) => {
             const seen = new Set(cur.map((r) => r.id));
             const fresh = opened.filter((r) => !seen.has(r.id));
@@ -174,8 +143,7 @@ export function RoomThread({
         timer = setTimeout(() => tick(false), inCallRef.current ? CALL_POLL_MS : POLL_MS);
       }
     }
-    setRows([]); setKey(null); setNoKey(false); lastId.current = 0;
-    keyRef.current = null;   // a different room has a different key — never carry one across
+    setRows([]); lastId.current = 0;
     tick(true);
     const onVis = () => { if (!document.hidden && !timer && !inFlight) void tick(false); };
     document.addEventListener("visibilitychange", onVis);
@@ -184,8 +152,8 @@ export function RoomThread({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVis);
     };
-    // `key`/`inCall` are read through the closure deliberately: re-creating this effect on either
-    // would restart the poll (and the load) mid-conversation.
+    // `inCall` is read through a ref deliberately: re-creating this effect on it would restart the
+    // poll (and the load) mid-conversation.
      
   }, [roomId, me, open]);
 
@@ -205,12 +173,11 @@ export function RoomThread({
 
   async function send() {
     const text = draft.trim();
-    if (!text || busy || !key || !room) return;
+    if (!text || busy || !room) return;
     setBusy(true);
     try {
       const payload: ChatPayload = { v: 2, t: "text", body: text };
-      const sealed = await sealRoomMessage(key, encodePayload(payload), roomId, me);
-      const r = await roomsSend(roomId, { ...sealed, notify: 1 });
+      const r = await roomsSend(roomId, { body: encodePayload(payload), notify: 1 });
       lastId.current = Math.max(lastId.current, r.id);
       setRows((cur) => [...cur, { id: r.id, sender: me, at: r.at, payload }]);
       setDraft("");
@@ -231,8 +198,6 @@ export function RoomThread({
       said();
       setInvite("");
       setPanel("people");
-      // Hand them the key immediately — they are in the room but cannot read it until somebody does.
-      if (key) void distributeRoomKey(r.room, me);
     } catch (e) {
       say(e instanceof Error && e.message ? e.message : "Couldn’t add that member.");
     }
@@ -309,7 +274,7 @@ export function RoomThread({
             </button>
             {!managed && (
               <button type="button"
-                onClick={() => void roomsLeave(roomId).then(() => { forgetRoomKey(roomId); onLeave(); })}
+                onClick={() => void roomsLeave(roomId).then(() => { onLeave(); })}
                 className="rounded-pill border border-line px-3 py-1 text-[12px] font-semibold text-yang hover:opacity-90">Leave room</button>
             )}
           </div>
@@ -326,28 +291,23 @@ export function RoomThread({
         </div>
       )}
 
-      {renderCall?.(room, key, me, leaveCall)}
+      {renderCall?.(room, me, leaveCall)}
 
       {/* watchMath typesets LaTeX as it arrives and re-typesets if React re-renders over it — the
           same watcher the DM thread uses, so there is one maths implementation, not two. */}
       <div ref={scroller}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-        {noKey && !alone ? (
-          <p className="py-10 text-center text-[13px] leading-relaxed text-ink-3">
-            You’re in this room, but nobody has handed your device the key yet. It arrives the moment another
-            member opens the room — nothing here can be read until then, including by us.
-          </p>
-        ) : rows.length === 0 ? (
+        {rows.length === 0 ? (
           <p className="py-10 text-center text-[13px] leading-relaxed text-ink-3">
             {alone
               ? "This room is yours. Sit here with the camera on, or invite someone in — it works the same with one person or five."
-              : "Nothing said yet. Everything sent here is sealed with the room’s own key before it leaves your device."}
+              : "Nothing said yet. Rooms are not encrypted — the server can read what is sent here."}
           </p>
         ) : (
           <ol className="flex flex-col gap-1.5" data-ay-skip="1">
             {rows.map((r, i) => {
               // MACHINERY IS NOT CONVERSATION. Every WebRTC offer, whiteboard stroke, raised hand and
-              // timer travels as an ordinary sealed room message, and this list drew each one as an
+              // timer travels as an ordinary room message, and this list drew each one as an
               // empty "…" bubble — so a call filled its own transcript with hundreds of them.
               // pages/Messages.tsx has always skipped these in DMs; rooms simply never did.
               if (r.payload && SIGNAL_ONLY.has(r.payload.t)) return null;
@@ -368,7 +328,7 @@ export function RoomThread({
                       <span className="mb-0.5 block text-[11.5px] font-semibold text-ink-3">{who?.name || "Member"}</span>
                     )}
                     {r.payload === null
-                      ? <span className="italic text-ink-3">Sealed with a key this device doesn’t have.</span>
+                      ? <span className="italic text-ink-3">Older encrypted message</span>
                       : <span className="aq-msg block">{body ? <MessageBody text={body} /> : "…"}</span>}
                     <span className="mt-0.5 block text-end text-[10.5px] text-ink-3">{fmtTime(r.at)}</span>
                   </span>
@@ -381,21 +341,15 @@ export function RoomThread({
 
       <footer className="border-t border-line p-2.5">
         {note && <ErrorNote className="mb-2">{note}</ErrorNote>}
-        {key ? (
-          <div className="flex items-end gap-1.5">
-            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={4000}
-              placeholder={alone ? "Leave yourself a note…" : "Message the room…"}
-              aria-label="Room message" dir="auto"
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !insideFence(draft)) { e.preventDefault(); void send(); } }}
-              className="max-h-[120px] min-h-[42px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-2 focus:border-yin-ink" />
-            <button type="button" onClick={() => void send()} disabled={busy || !draft.trim()} aria-label="Send"
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-yang text-on-accent disabled:opacity-40">→</button>
-          </div>
-        ) : (
-          <p className="px-1 text-[12.5px] text-ink-3">
-            {alone ? "Setting up this room’s key…" : "Waiting for another member to hand your device the room key."}
-          </p>
-        )}
+        <div className="flex items-end gap-1.5">
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={4000}
+            placeholder={alone ? "Leave yourself a note…" : "Message the room…"}
+            aria-label="Room message" dir="auto"
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !insideFence(draft)) { e.preventDefault(); void send(); } }}
+            className="max-h-[120px] min-h-[42px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-2 focus:border-yin-ink" />
+          <button type="button" onClick={() => void send()} disabled={busy || !draft.trim()} aria-label="Send"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-yang text-on-accent disabled:opacity-40">→</button>
+        </div>
       </footer>
     </section>
   );

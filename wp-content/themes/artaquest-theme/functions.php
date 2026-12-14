@@ -783,8 +783,8 @@ add_action( 'send_headers', function () {
 		. "media-src 'self' blob: data:" . $aq_cdn . "; "
 		. "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://s0.wp.com https://fonts.wp.com; "
 		. "font-src 'self' data: https://fonts.gstatic.com https://fonts.wp.com https://s0.wp.com; "
-		// img-src blob:: an encrypted ArtaChat photo is decrypted on-device and handed to <img> as an
-		// object URL (lib/e2ee.ts openAttachment). Without blob: here it fell back to the https:/self
+		// img-src blob:: an ArtaChat photo is fetched as bytes and handed to <img> as an
+		// object URL (lib/chatpayload.ts openAttachment). Without blob: here it fell back to the https:/self
 		// allowlist, which does NOT cover blob: — so every image attachment and the lightbox were
 		// refused in production while working perfectly in dev. Same fix media-src already carries.
 		. "img-src 'self' data: blob: https:; "

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { chatGetKey, chatMembers, type ChatMember, type ChatUserCard } from "../lib/api";
+import { chatMembers, chatPeer, type ChatMember, type ChatUserCard } from "../lib/api";
 import { uiLocale, currentUser, isLoggedIn, localePath } from "../lib/wp";
 import { armAutoAnswer, clearRing, getChatState, markSeen, subscribeChat, watchList } from "../lib/chat-store";
 import { nameClass } from "../lib/fmt";
@@ -12,20 +12,20 @@ import { ArtaPrivateChat } from "./ArtaPrivateChat";
 /**
  * ArtaChat dock — the LinkedIn-style messaging drawer pinned to the bottom-right corner of every
  * page for signed-in members. Restored from ArtaBot.tsx (removed in 09c01af when the paid private
- * assistant was retired): the DM list, encrypted threads, unread badge and the ringing-call banner
+ * assistant was retired): the DM list, plain-text threads, unread badge and the ringing-call banner
  * come back unchanged; the private bot conversation does NOT — its row now opens the public
  * "@artabot" composer instead. The dock's lid is also Arta's home ledge (data-floor), which is what
  * brings the ArtaLife companion back to stand on it.
  */
 
-/** The DM thread lives in the ArtaChat page chunk (it carries the whole E2EE stack). Lazy, so the dock
+/** The DM thread lives in the ArtaChat page chunk (it carries the whole thread UI). Lazy, so the dock
  *  costs nothing until a member actually opens a conversation. */
 const DmThread = lazy(() => import("../pages/Messages").then((m) => ({ default: m.DmThread })));
 
 // ── The dock: one messaging surface for every DM ─────────────────
 
 /** Subscribe to the shared chat session. One store for the dock and the /messages page, so both
- *  mounted still means one identity, one poller, one preview cache. */
+ *  mounted still means one poller, one preview cache. */
 function useChat(showingList: boolean) {
   const [, bump] = useState(0);
   useEffect(() => subscribeChat(() => bump((n) => n + 1)), []);
@@ -105,9 +105,8 @@ function DockBody({ view, setView }: {
   async function openBySlug(slug: string) {
     setNote("");
     try {
-      const k = await chatGetKey(slug);
+      const k = await chatPeer(slug);
       setView({ k: "dm", peer: k.user });
-      if (!k.key) setNote(`${k.user.name} hasn’t opened Chat yet, so they can’t receive one until they do.`);
     } catch { setNote("Couldn’t open that conversation."); }
   }
 
@@ -120,22 +119,10 @@ function DockBody({ view, setView }: {
       {view.k === "dm" && (
         <Suspense fallback={<p className="p-6 text-center text-[13px] text-ink-3">Opening…</p>}>
           {me ? (
-            <DmThread compact me={me} identity={chat.identity!} myKey={chat.myKey!} peer={view.peer}
+            <DmThread compact me={me} peer={view.peer}
               onBack={() => setView({ k: "list" })} />
-          ) : chat.recovery === "restore" ? (
-            /* Same state, reached by answering a call or opening a conversation: say the same
-               true thing rather than a progress line that never progresses. */
-            <div className="p-6 text-center">
-              <p className="text-[13px] leading-relaxed text-ink-2">
-                Your messages are sealed to a key this browser doesn’t have yet.
-              </p>
-              <a href={localePath("/messages/")}
-                className="mt-3 inline-flex h-9 items-center rounded-pill bg-yang px-4 text-[13px] font-bold text-on-accent transition-colors hover:bg-yin hover:text-white">
-                Restore this device
-              </a>
-            </div>
           ) : (
-            <p className="p-6 text-center text-[13px] text-ink-2">Preparing this device’s key…</p>
+            <p className="p-6 text-center text-[13px] text-ink-2">Opening…</p>
           )}
         </Suspense>
       )}
@@ -179,29 +166,10 @@ function DockBody({ view, setView }: {
               </a>
             )}
 
-            {chat.fatal ? (
-              <p className="px-4 py-6 text-center text-[13px] text-ink-3">{chat.fatal}</p>
-            ) : chat.listError ? (
+            {chat.listError ? (
               <p className="px-4 py-6 text-center text-[13px] text-ink-3">Couldn’t load your conversations — check your connection.</p>
-            ) : chat.recovery === "restore" ? (
-/* NOT "preparing". bootChat() finds an escrow blob with no local identity, sets
-    recovery:"restore" and returns WITHOUT minting a key — so `ready` never becomes true and
-    nothing is being prepared or ever will be. The full page has branched on this since the
-    lockout audit (Messages.tsx); the dock kept showing a progress line for a key that was
-    never coming, on the one surface that is always on screen. The restore itself needs the
-    recovery code and a panel, which belong on the page — so this says what is true and
-    points there. */
-              <div className="px-4 py-6 text-center">
-                <p className="text-[13px] leading-relaxed text-ink-2">
-                  Your messages are sealed to a key this browser doesn’t have yet.
-                </p>
-                <a href={localePath("/messages/")}
-                  className="mt-3 inline-flex h-9 items-center rounded-pill bg-yang px-4 text-[13px] font-bold text-on-accent transition-colors hover:bg-yin hover:text-white">
-                  Restore this device
-                </a>
-              </div>
             ) : !chat.ready ? (
-              <p className="px-4 py-6 text-center text-[13px] text-ink-2">Preparing this device’s key…</p>
+              <p className="px-4 py-6 text-center text-[13px] text-ink-2">Loading your conversations…</p>
             ) : shown.length === 0 && newPeople.length === 0 ? (
               <p className="px-4 py-6 text-center text-[13px] text-ink-3">
                 {q.trim() ? "Nobody matches that search." : "No conversations yet — search for a member above."}
@@ -223,7 +191,7 @@ function DockBody({ view, setView }: {
                     <span className={`shrink-0 text-[11px] ${c.unread ? "font-semibold text-yang-ink" : "text-ink-3"}`}>{relTime(c.last_at)}</span>
                   </span>
                   <span className={`block truncate text-[12px] ${c.unread ? "text-ink-2" : "text-ink-3"}`} dir="auto">
-                    {chat.previews[c.id] ?? (c.last ? "Encrypted message" : "No messages yet")}
+                    {chat.previews[c.id] ?? (c.last ? "Message" : "No messages yet")}
                   </span>
                 </span>
                 {c.unread > 0 && <span className="shrink-0 rounded-pill bg-yang px-2 py-0.5 text-[11px] font-bold text-on-accent">{c.unread}</span>}
@@ -235,7 +203,7 @@ function DockBody({ view, setView }: {
                 <p className="px-3 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wider text-ink-3">Members</p>
                 {newPeople.map((m) => (
                   <button key={m.id} type="button" data-ay-skip="1" onClick={() => void openBySlug(m.slug)}
-                    title={m.has_key ? "Send an encrypted message" : "Hasn’t opened Chat yet"}
+                    title="Send a message"
                     className="flex w-full items-center gap-3 border-b border-line px-3 py-2.5 text-start transition-colors hover:bg-veil/[0.05]">
                     <span className="relative shrink-0">
                       <Avatar src={m.avatar} name={m.name} country={m.country} className="h-10 w-10" />
@@ -244,7 +212,7 @@ function DockBody({ view, setView }: {
                     <span className="min-w-0 flex-1">
                       <span className={`block font-semibold text-ink ${nameClass(m.name, 14)}`}>{m.name}</span>
                       <span className="block break-words text-[12px] text-ink-3">
-                        {m.online ? "Active now" : m.has_key ? `@${m.slug}` : "Not set up for messages yet"}
+                        {m.online ? "Active now" : `@${m.slug}`}
                       </span>
                     </span>
                   </button>
@@ -475,11 +443,11 @@ export function ArtaChatDock() {
       {/* AN INBOUND CALL, wherever the member is on the site. It rides the badge poll (30s, and
           Chat::RING_S is longer so no ring can fall between two polls), and "Answer" OPENS THE
           CONVERSATION rather than dialling: the beacon deliberately carries no room name — that
-          exists only inside the sealed invite, which is what makes a public database safe here. */}
+          exists only inside the invite message. */}
       {/* AN INBOUND CALL, wherever the member is on the site. It rides the badge poll (30s, and
           Chat::RING_S is longer so no ring can fall between two polls), and "Answer" OPENS THE
           CONVERSATION rather than dialling: the beacon deliberately carries no room name — that
-          exists only inside the sealed invite, which is what makes a public database safe here.
+          exists only inside the invite message.
 
           IN FLOW, ABOVE THE DOCK CARD — not a fixed sibling. I moved it out to escape hideDock and
           it then had to clear the dock's own height by hand: at bottom+0.5rem it painted straight

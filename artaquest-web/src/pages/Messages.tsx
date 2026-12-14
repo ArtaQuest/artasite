@@ -2,14 +2,14 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useSearchParams } from "react-router-dom";
 import { NewsCards } from "../components/RightRail";
 import {
-  chatCall, chatEmailPrefs, chatGetKey, chatKnock, chatMembers, chatMessages, chatRelation, chatSend,
+  chatCall, chatEmailPrefs, chatMembers, chatMessages, chatPeer, chatRelation, chatSend,
   chatSetTtl, chatTyping, chatUnsend, chatUploadBlob,
-  type ChatBox, type ChatDirectory, type ChatKey, type ChatListItem, type ChatMessages,
+  type ChatBox, type ChatDirectory, type ChatListItem, type ChatMessages,
   type ChatRelation, type ChatUserCard,
 } from "../lib/api";
 import { currentUser, isLoggedIn, localePath } from "../lib/wp";
 import {
-  applyRelation, bumpRequests, clearRing, enableRecovery, getChatState, markSeen, restoreFromCode,
+  applyRelation, bumpRequests, clearRing, getChatState, LEGACY_LINE, markSeen,
   setBox, subscribeChat,
   takeAutoAnswer, watchList,
 } from "../lib/chat-store";
@@ -17,10 +17,9 @@ import { watchMath } from "../lib/math";
 import { nameClass } from "../lib/fmt";
 import MediaViewer from "../components/chat/MediaViewer";
 import {
-  decodePayload, deriveChatKey, encodePayload, importPeerPub, privForKid,
-  openAttachment, openMessage, safetyCode, sealAttachment, sealMessage,
-  type ChatPayload, type Identity, type SealedAttachment,
-} from "../lib/e2ee";
+  decodePayload, encodePayload, openAttachment,
+  type Attachment, type ChatPayload,
+} from "../lib/chatpayload";
 import { Avatar, Button, EmptyState, ErrorNote, Input, PageHero, StatusNote } from "../components/ui";
 import { Pickers, type PickerResult } from "../components/chat/Pickers";
 import { RoomThread } from "../components/chat/RoomThread";
@@ -39,20 +38,26 @@ import { knownSticker, stickerLabel, stickerUrl } from "../components/chat/stick
 const Meetings = lazy(() => import("./MeetingsEmbed"));
 
 /**
- * Messages — end-to-end encrypted DMs. The best of every messenger, sealed on-device:
- * reactions, replies, edits, unsend, encrypted photos + videos + files + voice notes
- * (per-attachment keys), disappearing messages, typing/presence, read ticks, in-chat search,
- * safety codes. EVERY row
- * in the (fully public) database is an identical-looking AES-256-GCM ciphertext — a reaction
- * is indistinguishable from an essay. See lib/e2ee.ts for the construction.
+ * Messages — ArtaChat DMs. The best of every messenger: reactions, replies, edits, unsend,
+ * photos + videos + files + voice notes, disappearing messages, typing/presence, read ticks and
+ * in-chat search.
  *
- * ⚠️ `data-ay-skip="1"` IS PART OF THE ENCRYPTION. For any non-English reader the i18n mesh walks
+ * ArtaChat is NOT encrypted. ArtaQuest is radically transparent, so a message is stored as plain
+ * text and the server and its admins can read it (the conversation tables are still withheld from
+ * the public data explorer). There are no keys, no PIN and no recovery to set up: everyone can be
+ * messaged. Rows from before encryption was removed arrive flagged `legacy` and are drawn as
+ * "Older encrypted message" — there is no decryption code.
+ *
+ * ⚠️ `data-ay-skip="1"` STILL MATTERS. For any non-English reader the i18n mesh walks
  * document.body, ships every string it finds to the translation service, and PERSISTS it in
- * aq_translations — a table the public /data explorer serves. Decrypted message text living in a
- * plain DOM node is therefore published in clear. Every element below that can hold decrypted
- * content or member identity carries the skip marker, and it is marked on WRAPPERS rather than
- * leaves so a new child element inside a bubble cannot silently start leaking. If you add anything
- * that renders a message, a preview, a quote or a filename, mark it too.
+ * aq_translations — a table the public /data explorer serves. Message text living in a plain DOM
+ * node is therefore published. Every element below that can hold message content or member
+ * identity carries the skip marker, and it is marked on WRAPPERS rather than leaves so a new child
+ * element inside a bubble cannot silently start leaking. If you add anything that renders a
+ * message, a preview, a quote or a filename, mark it too.
+ *
+ * Message text is only ever rendered as React text nodes (or through MessageBody, which escapes
+ * before it highlights) — never as raw HTML.
  */
 
 const POLL_MS = 4000;
@@ -66,7 +71,7 @@ const QUIET_AFTER_MS = 120000;
 const IDLE_POLL_MS = 10000;
 const GROUP_S = 300; // bubbles from the same sender within 5 min group together
 const REACTIONS = QUICK_REACTIONS;
-/** How long an unanswered offer keeps ringing before it is treated as missed. A sealed message
+/** How long an unanswered offer keeps ringing before it is treated as missed. A message
  *  never expires by itself, so without this every old call in the history would ring again. */
 const CALL_LIVE_S = 60;
 /** Remembers that this device has seen the "calls are direct, they'll see your IP" note. Device
@@ -83,7 +88,7 @@ type Item = {
   id: number; sender: number; at: number; payload: ChatPayload | null;
   pending?: boolean; failed?: boolean;
   /** Attachment reference of a failed send, kept so a retry re-uses the already-uploaded blob
-   *  instead of sealing and uploading the bytes a second time. */
+   *  instead of uploading the bytes a second time. */
   blob?: string;
 };
 
@@ -115,25 +120,6 @@ const nowMs = () => Date.now();
  * around after the tab closes. A refresh loses it; switching chats does not.
  */
 const drafts = new Map<number, string>();
-
-/**
- * Messages HELD for a peer who has no device key yet — on disk, not in memory. In-memory would
- * mean closing the tab loses the one message a stranger was told to expect; on disk it survives
- * until the peer's key appears and whichever tab sees it first sends and clears it. Plaintext,
- * but this device's own local storage, which already holds the identity's private key material —
- * nothing here is more sensitive than what is beside it.
- */
-const HELD_KEY = "aq_dm_held";
-function heldFor(peer: number): string {
-  try { return (JSON.parse(localStorage.getItem(HELD_KEY) || "{}") as Record<string, string>)[String(peer)] || ""; } catch { return ""; }
-}
-function setHeldFor(peer: number, text: string): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(HELD_KEY) || "{}") as Record<string, string>;
-    if (text) all[String(peer)] = text; else delete all[String(peer)];
-    localStorage.setItem(HELD_KEY, JSON.stringify(all));
-  } catch { /* storage full or blocked — the in-memory copy still carries it for this tab */ }
-}
 
 function fmtTime(ts: number): string {
   return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -213,7 +199,7 @@ function GrowingTextarea({ value, onChange, onKeyDown, onPaste, placeholder, dis
   }, [value]);
   return (
     <textarea ref={ref} value={value} rows={1} maxLength={12000} placeholder={placeholder} disabled={disabled}
-      aria-label="Encrypted message" dir="auto"
+      aria-label="Message" dir="auto"
       onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
       className="max-h-[152px] min-h-[42px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none transition-colors placeholder:text-ink-2 focus:border-yin-ink" />
   );
@@ -278,9 +264,9 @@ function fmtSize(n: number): string {
   return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-/** Decrypted-attachment media (image → lightbox; video → inline player; voice/audio → player;
+/** Attachment media (image → lightbox; video → inline player; voice/audio → player;
  *  anything else → a download chip). Object URLs cached upstream. */
-function Media({ att, url, onZoom }: { att: SealedAttachment; url: string | null; onZoom: (u: string, mime: string) => void }) {
+function Media({ att, url, onZoom }: { att: Attachment; url: string | null; onZoom: (u: string, mime: string) => void }) {
   if (!url) return <p className="text-[13px] italic text-ink-2">Couldn’t open this attachment.</p>;
   if (att.mime.startsWith("image/")) {
     const ratio = att.w && att.h ? att.w / att.h : undefined;
@@ -353,7 +339,6 @@ function Media({ att, url, onZoom }: { att: SealedAttachment; url: string | null
  */
 function Composer({
   peerId, peerName, compact, editing, replyTo, replyPreview, busy, asked, willRequest, requestLeft,
-  noKey = false, held = false,
   initialText, onSend, onCancel, onPick, onFile, onNote,
 }: {
   peerId: number; peerName: string; compact: boolean;
@@ -361,10 +346,6 @@ function Composer({
   onNote?: (m: string) => void;
   editing: boolean; replyTo: boolean; replyPreview: string; busy: boolean;
   asked: boolean; willRequest: boolean; requestLeft: number;
-  /** They have never opened Chat: no device key, so a message cannot be sealed yet. */
-  noKey?: boolean;
-  /** A message is being held on this device until their key appears. */
-  held?: boolean;
   initialText: string;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -440,20 +421,7 @@ function Composer({
             onPick(r);
           }} />
       )}
-      {held ? (
-        /* THE HELD STATE, in one line the sender can see. Their message is on this device, the other
-           person has been told, and it goes out the moment they open Chat — which is also why the
-           box stays open: they can change their mind and write something else. */
-        <p className="mb-2 px-1 text-[12px] text-ink-2">
-          <span data-ay-skip="1" className="font-semibold text-ink-2">{peerName}</span>{" "}
-          <span>has been told you’d like to talk. Your message is held on this device and goes out, sealed, the moment they open Chat.</span>
-        </p>
-      ) : noKey ? (
-        <p className="mb-2 px-1 text-[12px] text-ink-2">
-          <span data-ay-skip="1" className="font-semibold text-ink-2">{peerName}</span>{" "}
-          <span>hasn’t opened Chat yet. Write anyway — sending tells them, and your message goes out sealed the moment they do.</span>
-        </p>
-      ) : asked ? (
+      {asked ? (
         <p className="mb-2 px-1 text-[12px] text-ink-2">
           Message request — {requestLeft} of 3 messages left until they accept.
         </p>
@@ -473,14 +441,14 @@ function Composer({
           aria-expanded={panel} onClick={() => setPanel((v) => !v)}
           className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-veil/[0.07] hover:text-ink ${
             panel ? "bg-veil/[0.10] text-ink" : "text-ink-2"}`}><Ic d={IC.smile} size={18} /></button>
-        <label aria-label="Send an encrypted photo, video or file" title="Photo, video or file"
+        <label aria-label="Send a photo, video or file" title="Photo, video or file"
           className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full text-ink-2 transition-colors hover:bg-veil/[0.07] hover:text-ink">
           <Ic d={IC.clip} size={18} />
           <input type="file" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f, f.type); e.target.value = ""; }} />
         </label>
         <GrowingTextarea value={draft} onChange={change}
-          placeholder={editing ? "Edit your message…" : noKey ? "Write your first message — it waits for them, sealed" : "Write an encrypted message…"}
+          placeholder={editing ? "Edit your message…" : "Write a message…"}
           onKeyDown={(e) => {
             // ENTER SENDS — unless the draft is mid-code-fence, where it adds a line instead.
             // Writing a function into a box that fires on Enter is otherwise a fight, and
@@ -510,7 +478,6 @@ function Composer({
   );
 }
 
-/** One conversation — list of sealed rows fully materialised on-device. */
 /**
  * One conversation, fully materialised on-device.
  *
@@ -520,11 +487,10 @@ function Composer({
  * with no hover target, and a reaction bar positioned above the bubble where the dock's
  * `overflow-hidden` clips it away. Compact mode picks the narrow branch explicitly.
  */
-export function DmThread({ me, identity, myKey, peer, onBack, compact = false }: {
-  me: number; identity: Identity; myKey: ChatKey; peer: ChatUserCard; onBack: () => void; compact?: boolean;
+export function DmThread({ me, peer, onBack, compact = false }: {
+  me: number; peer: ChatUserCard; onBack: () => void; compact?: boolean;
 }) {
   const [items, setItems] = useState<Item[]>([]);
-  const [peerKey, setPeerKey] = useState<ChatKey | null>(null);
   const [live, setLive] = useState({ read: 0, typing: false, online: false, ttl: 0 });
   // Delivered watermark: the newest id known to have reached the peer's device — their Messages
   // app was live (presence beacon) at a poll, so its 4–15s polls have carried everything up to
@@ -534,10 +500,6 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   const [replyTo, setReplyTo] = useState<Item | null>(null);
   const [editing, setEditing] = useState<Item | null>(null);
   const [busy, setBusy] = useState(false);
-  /** A message written to somebody with no key yet — held on this device, sent the moment their key
-   *  appears. A ref for the text (it must not re-render the thread) and a flag for the UI. */
-  const heldText = useRef(heldFor(peer.id));
-  const [held, setHeld] = useState(() => !!heldFor(peer.id));
   const [failed, setFailed] = useState(false);
   const [failMsg, setFailMsg] = useState("");
   /* THE BANNER IS TWO PIECES OF STATE AND THEY MUST MOVE TOGETHER. I added failMsg so a server
@@ -553,8 +515,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   };
   const clearFail = () => { setFailMsg(""); setFailed(false); };
   const [note, setNote] = useState<string | null>(null);
-  const [code, setCode] = useState<string | null>(null);
-  const [panel, setPanel] = useState<"" | "code" | "timer" | "search" | "menu">("");
+  const [panel, setPanel] = useState<"" | "timer" | "search" | "menu">("");
   const [query, setQuery] = useState("");
   /** My side of this conversation, as the server sees it: is it an unanswered request (theirs or
    *  mine), has either of us blocked the other, is it muted/pinned/archived. Refreshed every poll,
@@ -574,7 +535,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [askNote, setAskNote] = useState(false); // showing the one-time "this is direct" note
-  /** Signalling rows already applied, so a poll handing back the same sealed row twice — which it
+  /** Signalling rows already applied, so a poll handing back the same row twice — which it
    *  legitimately does — cannot re-apply an offer or answer to a live peer connection. */
   const seenRtc = useRef(new Set<number>());
   /** Mirrors "a call is happening" for the poll scheduler, which reads it outside React's render
@@ -643,12 +604,9 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   const [missed, setMissed] = useState(0);
 
   const lastId = useRef(0);
-  const keyCache = useRef(new Map<string, CryptoKey>());
-  /** kid → the private key this device holds for it (null = not here). */
-  const privCache = useRef(new Map<number, CryptoKey | null>());
   const objectUrls = useRef(new Set<string>());
   /** Attachment ids already fetched, so the decrypt effect never re-scans on its own output. */
-  const asked = useRef(new Set<number>()); // decrypted attachment URLs awaiting revocation
+  const asked = useRef(new Set<number>()); // attachment object URLs awaiting revocation
   const scroller = useRef<HTMLDivElement | null>(null);
   // WATCH THE STREAM ONCE, AND DISCONNECT IT. This used to hang off an INLINE REF CALLBACK,
   // which React re-invokes on every render because the arrow is a new function each time — so
@@ -659,50 +617,15 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   const rowRefs = useRef(new Map<number, HTMLElement>());
   const tempSeq = useRef(-1);
 
-  const low = Math.min(me, peer.id);
-  const high = Math.max(me, peer.id);
-
-  /**
-   * The private key this message was sealed to — not necessarily the current one.
-   *
-   * Decryption used to be gated on `myKid === myKey.kid`, so the moment a member's key changed,
-   * every earlier message became "sealed to a previous device key" EVEN ON THE DEVICE THAT STILL
-   * HELD THAT KEY. The key had not gone anywhere; nothing was looking for it. Keys are kept under
-   * the kid they registered as, so anything this browser can still open, it opens.
-   */
-  const privFor = useCallback(async (kid: number): Promise<CryptoKey | null> => {
-    if (kid === myKey.kid) return identity.priv;
-    if (!privCache.current.has(kid)) privCache.current.set(kid, await privForKid(kid));
-    return privCache.current.get(kid) ?? null;
-  }, [identity, myKey.kid]);
-
-  const convKey = useCallback(async (akid: number, bkid: number, peerPubB64: string, myPriv: CryptoKey) => {
-    const ck = `${akid}:${bkid}`;
-    let key = keyCache.current.get(ck);
-    if (!key) {
-      key = await deriveChatKey(myPriv, await importPeerPub(peerPubB64), low, high, akid, bkid);
-      keyCache.current.set(ck, key);
-    }
-    return key;
-  }, [low, high]);
-
+  /** Turn the server's rows into items. A row from before encryption was removed (`legacy`) has no
+   *  readable body: it becomes an item with a null payload, which the thread draws as "Older
+   *  encrypted message". Nothing is decrypted — there is no key and no decryption code. */
   const decrypt = useCallback(async (page: ChatMessages): Promise<Item[]> => {
-    const out: Item[] = [];
-    for (const m of page.items) {
-      const myKid = page.me === page.low_uid ? m.akid : m.bkid;
-      const peerKid = page.me === page.low_uid ? m.bkid : m.akid;
-      const peerPubB64 = page.keys[peerKid]?.pub;
-      let payload: ChatPayload | null = null;
-      const myPriv = peerPubB64 ? await privFor(myKid) : null;
-      if (myPriv && peerPubB64) {
-        const key = await convKey(m.akid, m.bkid, peerPubB64, myPriv);
-        const plain = await openMessage(key, m.iv, m.ct, low, high, m.sender);
-        if (plain !== null) payload = decodePayload(plain);
-      }
-      out.push({ id: m.id, sender: m.sender, at: m.at, payload });
-    }
-    return out;
-  }, [convKey, privFor, low, high]);
+    return page.items.map((m) => ({
+      id: m.id, sender: m.sender, at: m.at, payload: m.legacy ? null : decodePayload(m.body),
+      ...(m.blob ? { blob: m.blob } : {}),
+    }));
+  }, []);
 
   // Merge a batch (poll or history), drop optimistic temp rows their ack replaced, keep order by id.
   const merge = useCallback((batch: Item[], prepend = false) => {
@@ -734,17 +657,6 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
         const page = await chatMessages(peer.id, first ? {} : { after: lastId.current });
         if (stop) return;
         if (first) setOlder(page.next);
-        // The peer's ACTIVE key, re-read on EVERY tick. Reading it once meant that after they
-        // cleared their browser or moved device, we kept sealing to the retired key — messages the
-        // recipient could never open, with no error on either side. A changed kid also invalidates
-        // the derived conversation keys, so the cache is dropped with it.
-        setPeerKey((prev) => {
-          const next = page.peer_key;
-          if (!next) return prev;
-          if (prev && prev.kid === next.kid) return prev; // same key — keep the identity, skip a render
-          if (prev) keyCache.current.clear();             // they rotated: derived keys are now wrong
-          return next;
-        });
         // ONLY WHEN SOMETHING ACTUALLY CHANGED. These objects were rebuilt on every tick, and a new
         // object identity is a state change as far as React is concerned — so a conversation nobody
         // was touching re-rendered its entire message list every 4 seconds, for nothing. Measured on
@@ -806,11 +718,11 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     const urls = objectUrls.current;
     urls.forEach((u) => URL.revokeObjectURL(u));
     urls.clear();
-    setItems([]); setMedia({}); setOlder(null); lastId.current = 0; keyCache.current.clear();
+    setItems([]); setMedia({}); setOlder(null); lastId.current = 0;
     // …and forget which attachments were fetched, or coming back to this conversation would show
     // empty bubbles: the media state is cleared above, so the guard must be cleared with it.
     asked.current.clear();
-    setPeerKey(null); setCode(null); setPanel(""); setReplyTo(null); setEditing(null); setMissed(0);
+    setPanel(""); setReplyTo(null); setEditing(null); setMissed(0);
     setDeliveredTo(0);
     // Switching conversation ENDS the call — and `close()` is what actually stops the camera and
     // microphone. Without this the hardware would stay live for a conversation nobody is looking at.
@@ -828,14 +740,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     };
   }, [peer.id, decrypt, merge]);
 
-  // Safety code for the current key pair.
-  useEffect(() => {
-    if (!peerKey) return;
-    const pubs = me === low ? [identity.pubB64, peerKey.pub] : [peerKey.pub, identity.pubB64];
-    safetyCode(pubs[0], pubs[1]).then(setCode).catch(() => setCode(null));
-  }, [peerKey, identity.pubB64, me, low]);
-
-  // ── Materialise the sealed stream: edits win, deletes hide, reactions aggregate by parity. ──
+  // ── Materialise the stream: edits win, deletes hide, reactions aggregate by parity. ──
   const view = useMemo(() => {
     const senderOf = new Map<number, number>();
     for (const m of items) senderOf.set(m.id, m.sender);
@@ -895,11 +800,10 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
       const p = m.payload;
       return !(p?.t === "call" && p.act === "end" && p.sid && callStartSids.has(p.sid));
     });
-    // ONE NOTICE PER RUN OF UNREADABLE MESSAGES, for the same reason calls fold above: a member
-    // whose device key changed does not have "a problem with message 41" — they have a STRETCH of
-    // history this browser cannot open, and repeating the same italic apology once per message
-    // turned a whole conversation into a wall of it (operator screenshot, 2026-08-09). Collapsing
-    // says the true thing once, with the size of it, and leaves room to explain what happened.
+    // ONE NOTICE PER RUN OF OLDER ENCRYPTED MESSAGES, for the same reason calls fold above: the
+    // history written before ArtaChat dropped encryption is a STRETCH nobody can open any more, and
+    // repeating the same italic note once per message turned a whole conversation into a wall of it
+    // (operator screenshot, 2026-08-09). Collapsing says the true thing once, with the size of it.
     // A LONE unreadable message stays inline: one line is a footnote, not a wall.
     const sealedHead = new Map<number, { n: number; from: number; to: number }>();
     const sealedSkip = new Set<number>();
@@ -970,7 +874,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   /**
    * The signalling loop.
    *
-   * Every sealed `rtc` row that arrives is applied to the peer connection exactly once: their
+   * Every `rtc` row that arrives is applied to the peer connection exactly once: their
    * ANSWER completes the call we started, their BYE ends it. Their OFFER is deliberately NOT
    * auto-answered — answering opens a camera, and that is always the member's own act (see
    * `answerCall`).
@@ -1141,16 +1045,12 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     if (near) setMissed(0);
   }
 
-  // ── Sending (everything goes through one sealed pipe) ──────────────────────
+  // ── Sending (everything goes through one pipe) ────────────────────────────
   //
-  // Four separate reasons the composer can be closed, and they are NOT the same message: no device
-  // key to seal to · they blocked me · I blocked them · my request is used up. Collapsing them into
-  // one "you can't send" would leave three of the four unexplainable and unfixable.
-  // The KEY is no longer a condition of writing. Without one the message cannot be sealed yet, but
-  // the sender can still say they want to talk — that is what a message request IS — and the text
-  // is held here until the key appears. Blocking, and a used-up request, still close the box.
+  // Three separate reasons the composer can be closed, and they are NOT the same message: they
+  // blocked me · I blocked them · my request is used up. Everyone can otherwise be messaged — there
+  // is no key or setup to wait for.
   const canSend = !rel.blocked && !rel.blocked_by && !(rel.asked && rel.request_left <= 0);
-  const noKeyYet = !peerKey;
   /* CALLING is not the same permission as WRITING. While a message request is unanswered you may
      still write (that is what the three-message allowance is for), but Chat::send counts every row
      from you against it — and a call seals TWO: the rtc offer and the "call" bubble. The ring then
@@ -1159,16 +1059,9 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
      chance to be heard on machinery the peer never sees, and watched a call that could not ring.
      A request that has not been accepted cannot be called — say so on the button instead. */
   const requestPending = !!rel.asked || !!rel.will_request;
-  // A call needs the key NOW — there is no holding a WebRTC offer for someone who is not there.
-  const canCall = canSend && !noKeyYet && !requestPending;
+  const canCall = canSend && !requestPending;
 
-  async function sealAndSend(payload: ChatPayload, blobName?: string): Promise<boolean> {
-    if (!peerKey) return false;
-    const akid = me === low ? myKey.kid : peerKey.kid;
-    const bkid = me === low ? peerKey.kid : myKey.kid;
-    // Sending always uses the CURRENT key — that is what the peer will seal back to.
-    const key = await convKey(akid, bkid, peerKey.pub, identity.priv);
-    const sealed = await sealMessage(key, encodePayload(payload), low, high, me);
+  async function sendPayload(payload: ChatPayload, blobName?: string): Promise<boolean> {
     const temp = tempSeq.current--;
     // `rtc` rows are the call handshake: no bubble, no optimistic echo, no notification.
     const isBubble = payload.t === "text" || payload.t === "img" || payload.t === "voice"
@@ -1176,12 +1069,12 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     if (isBubble) merge([{ id: temp, sender: me, at: nowSec(), payload, pending: true }]);
     try {
       // Only a real message rings the peer's bell and their inbox — a reaction, an edit or a
-      // tombstone must not. The server can't distinguish them (identical ciphertext by design),
-      // so the sender's client is the one that knows. A CALL is a bubble but still silent here:
+      // tombstone must not. The sender's client says which it is
+      // (`notify`). A CALL is a bubble but still silent here:
       // chat/call already pushes "X is calling you", and a second notification five minutes later
       // saying they sent a message would be about a call that has long since stopped ringing.
       const r = await chatSend(peer.id, {
-        ...sealed, akid, bkid, ...(blobName ? { blob: blobName } : {}),
+        body: encodePayload(payload),
         notify: isBubble && payload.t !== "call" ? 1 : 0,
       });
       lastId.current = Math.max(lastId.current, r.id);
@@ -1196,7 +1089,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
         merge([{ id: r.id, sender: me, at: r.at, payload }]); // reactions/edits/tombstones apply instantly
       }
       if (payload.t === "img" || payload.t === "voice" || payload.t === "file") setMedia((cur) => {
-        // Re-key the decrypted object URL from the optimistic temp id onto the real row id.
+        // Re-key the object URL from the optimistic temp id onto the real row id.
         const u = cur[temp];
         const rest = Object.fromEntries(Object.entries(cur).filter(([k]) => Number(k) !== temp));
         return u !== undefined ? { ...rest, [r.id]: u } : rest;
@@ -1204,7 +1097,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
       return true;
     } catch (e) {
       // Keep the payload (and any uploaded blob) on the stranded bubble so "Retry" can re-send it
-      // without re-sealing or re-uploading. Without this the bubble sat there dimmed forever and the
+      // without re-uploading. Without this the bubble sat there dimmed forever and the
       // only "recovery" was the banner claiming a retry that never happened for the send path.
       if (isBubble) setItems((cur) => cur.map((m) => (m.id === temp ? { ...m, pending: false, failed: true, blob: blobName } : m)));
       /* KEEP THE SERVER'S OWN SENTENCE. The upload path surfaces refusals a member can act on —
@@ -1219,31 +1112,14 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     }
   }
 
-  /** Re-send a bubble that failed: drop the stranded copy, then seal and send it again. */
+  /** Re-send a bubble that failed: drop the stranded copy, then send it again. */
   async function retry(m: Item) {
     if (!m.payload || busy) return;
     setItems((cur) => cur.filter((x) => x.id !== m.id));
     setBusy(true);
-    await sealAndSend(m.payload, m.blob);
+    await sendPayload(m.payload, m.blob);
     setBusy(false);
   }
-
-  // THE FLUSH. peerKey goes from null to a value exactly when the recipient opens Chat for the first
-  // time (the poll re-reads it every tick). If a message was held for them, it goes now — sealed,
-  // like any other — and the composer is cleared of it. One shot: the flag is dropped first so a
-  // failed send does not loop.
-  useEffect(() => {
-    if (!peerKey || !held || !heldText.current) return;
-    const text = heldText.current;
-    heldText.current = ""; setHeld(false); setHeldFor(peer.id, "");
-    void (async () => {
-      const ok = await sealAndSend({ v: 2, t: "text", body: text });
-      setNote(ok ? `${peer.name} opened Chat — your held message has been sent.` : "Their key arrived but the held message could not be sent — it is back in the box.");
-      if (!ok) { heldText.current = text; setHeldFor(peer.id, text); setHeld(true); }
-    })();
-    // sealAndSend is stable enough for this purpose; re-running on its identity would resend.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peerKey, held]);
 
   async function submit(text: string) {
     if (!text || busy || !canSend) return;
@@ -1251,54 +1127,35 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     const payload: ChatPayload = editing
       ? { v: 2, t: "edit", ref: editing.id, body: text }
       : { v: 2, t: "text", body: text, ...(replyTo ? { ref: replyTo.id } : {}) };
-    if (noKeyYet) {
-      // KNOCK, AND HOLD THE MESSAGE. There is no public key to seal to, so the text stays in this
-      // browser (drafts already persist per peer) and the server is told only that somebody wants
-      // to talk — it rings the bell and sends the "wants to message you" email. When they open Chat
-      // their key is minted, our poll sees it, and the held message goes out sealed. Nothing
-      // plaintext ever leaves this device.
-      try {
-        const r = await chatKnock(peer.slug || String(peer.id));
-        if (r.has_key) { setBusy(false); return; }        // it arrived between our read and now — the poll will pick it up
-        heldText.current = text; setHeldFor(peer.id, text);
-        setHeld(true);
-        setNote(`${peer.name} has been told you’d like to talk. Your message is held on this device and goes out, sealed, the moment they open Chat.`);
-      } catch (e) {
-        setNote(e instanceof ApiError && e.message ? e.message : "Couldn’t send the request — try again.");
-      }
-      setBusy(false);
-      return;
-    }
-    const ok = await sealAndSend(payload);
+    const ok = await sendPayload(payload);
     if (ok) { setReplyTo(null); setEditing(null); }
     setBusy(false);
   }
 
-  /** Seal + send any attachment: images (and GIFs) → img, recorded notes → voice, everything else
-   *  (video/audio/documents) → file, rendered by its mime. Name/mime travel INSIDE the seal. */
+  /** Upload + send any attachment: images (and GIFs) → img, recorded notes → voice, everything else
+   *  (video/audio/documents) → file, rendered by its mime. */
   async function sendBytes(bytes: ArrayBuffer, mime: string, extra?: { dur?: number; voice?: boolean; gif?: boolean; name?: string }) {
     if (!canSend || busy) return;
     setNote(null);
     setBusy(true);
     try {
       if (bytes.byteLength > 5500000) {
-        setNote("That file is too big — encrypted attachments are capped at 6 MB.");
+        setNote("That file is too big — attachments are capped at 6 MB.");
         return;
       }
       let w: number | undefined, h: number | undefined;
       if (mime.startsWith("image/")) {
-        // Layout hint only: without it the bubble has no aspect ratio until the decrypted bytes
+        // Layout hint only: without it the bubble has no aspect ratio until the bytes
         // arrive, and the whole thread jumps when they do.
         try {
           const bmp = await createImageBitmap(new Blob([bytes], { type: mime }));
           w = bmp.width; h = bmp.height; bmp.close();
         } catch { /* a format createImageBitmap won't decode — the bubble just sizes itself later */ }
       }
-      const { sealed, k, iv } = await sealAttachment(bytes);
-      const up = await chatUploadBlob(sealed);
+      const up = await chatUploadBlob(new Blob([bytes]));
       const gif = extra?.gif || mime === "image/gif";
-      const att: SealedAttachment = {
-        blob: up.blob, url: up.url, k, iv, mime, size: bytes.byteLength, w, h, dur: extra?.dur,
+      const att: Attachment = {
+        blob: up.blob, url: up.url, mime, size: bytes.byteLength, w, h, dur: extra?.dur,
         ...(gif ? { gif: true } : {}),
       };
       const ref = replyTo ? { ref: replyTo.id } : {};
@@ -1307,10 +1164,10 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
         : mime.startsWith("image/")
           ? { v: 2, t: "img", att, ...ref }
           : { v: 2, t: "file", att: { ...att, name: extra?.name }, ...ref };
-      const ok = await sealAndSend(payload, up.blob);
+      const ok = await sendPayload(payload, up.blob);
       if (ok) setReplyTo(null);
     } catch (e) {
-      // chatUploadBlob's own refusals land HERE, not in sealAndSend.
+      // chatUploadBlob's own refusals land HERE, not in sendPayload.
       showFail(e);
     } finally {
       setBusy(false);
@@ -1319,10 +1176,6 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
 
   /** The File/Blob front door onto sendBytes — the file input, paste, drop and the voice recorder. */
   async function sendFile(file: File | Blob, mime: string, extra?: { dur?: number; voice?: boolean }) {
-    // Only TEXT can be held for a keyless peer. An attachment is sealed at upload and its key rides
-    // inside the message, so there is nothing to hold it under yet — say so, rather than let
-    // sealAndSend return false and the picture vanish without a word.
-    if (noKeyYet) { setNote(`Text first — ${peer.name} hasn’t opened Chat yet, so a file can’t be sealed to them until they do.`); return; }
     const name = file instanceof File && file.name ? file.name : undefined;
     await sendBytes(await file.arrayBuffer(), mime, { ...extra, name });
   }
@@ -1332,8 +1185,8 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     // Emoji never arrive here: the Composer keeps them in its own draft (see its onPick).
     if (r.kind === "sticker") {
       // A sticker is an ID, not bytes: nothing is uploaded, and the row is the same size as a short
-      // sentence. See components/chat/stickers.ts for why that is a privacy property, not a saving.
-      await sealAndSend({ v: 2, t: "stick", id: r.id, ...(replyTo ? { ref: replyTo.id } : {}) });
+      // sentence. See components/chat/stickers.ts.
+      await sendPayload({ v: 2, t: "stick", id: r.id, ...(replyTo ? { ref: replyTo.id } : {}) });
       setReplyTo(null);
       return;
     }
@@ -1369,14 +1222,14 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
       setNote(mediaErrorMessage(e));
       return;
     }
-    // Two sealed rows: the handshake (silent) and the visible "a call happened" bubble.
-    const ok = await sealAndSend({ v: 2, t: "rtc", kind: "offer", sid, sdp });
+    // Two rows: the handshake (silent) and the visible "a call happened" bubble.
+    const ok = await sendPayload({ v: 2, t: "rtc", kind: "offer", sid, sdp });
     if (!ok) {
       call.close(); callRef.current = null; setCallState("idle");
       setNote("Couldn’t start the call — check your connection.");
       return;
     }
-    void sealAndSend({ v: 2, t: "call", act: "start", sid });
+    void sendPayload({ v: 2, t: "call", act: "start", sid });
     chatCall(peer.id, "ring").catch(() => undefined);
   }
 
@@ -1393,7 +1246,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
       setNote(mediaErrorMessage(e));
       return;
     }
-    void sealAndSend({ v: 2, t: "rtc", kind: "answer", sid: offer.sid, sdp });
+    void sendPayload({ v: 2, t: "rtc", kind: "answer", sid: offer.sid, sdp });
   }
 
   /**
@@ -1416,8 +1269,8 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
     if (tell) {
       chatCall(peer.id, "end").catch(() => undefined);
       if (sid) {
-        void sealAndSend({ v: 2, t: "rtc", kind: "bye", sid });
-        void sealAndSend({ v: 2, t: "call", act: "end", sid, ...(why ? { why } : {}) });
+        void sendPayload({ v: 2, t: "rtc", kind: "bye", sid });
+        void sendPayload({ v: 2, t: "call", act: "end", sid, ...(why ? { why } : {}) });
       }
     }
   }
@@ -1446,11 +1299,11 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   }
 
   async function toggleReact(m: Item, emoji: string) {
-    await sealAndSend({ v: 2, t: "react", ref: m.id, emoji });
+    await sendPayload({ v: 2, t: "react", ref: m.id, emoji });
   }
 
   async function unsend(m: Item) {
-    await sealAndSend({ v: 2, t: "del", ref: m.id }); // live tombstone for the peer's open screen
+    await sendPayload({ v: 2, t: "del", ref: m.id }); // live tombstone for the peer's open screen
     try { await chatUnsend(m.id); } catch { /* row already carries the tombstone */ }
     setItems((cur) => cur.filter((x) => x.id !== m.id));
   }
@@ -1513,17 +1366,17 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
                 title="See their profile"
                 className={`-my-3 py-3 font-semibold text-ink hover:text-yin-ink ${nameClass(peer.name, 15)}`}>{peer.name}</a>
               {/* ink-2, not ink-3: at 11.5px this is the line that says whether the conversation is
-                  encrypted, muted, or the other person is typing — text a member reads, and ink-3 is
+                  muted, or the other person is typing — text a member reads, and ink-3 is
                   the 3.0:1 tier the contrast engine reserves for non-text marks. */}
               <span className="truncate text-[12px] text-ink-2" aria-live="polite">
-                {live.typing ? "typing…" : live.online ? "Active now" : rel.muted ? "Muted" : "End-to-end encrypted"}
+                {live.typing ? "typing…" : live.online ? "Active now" : rel.muted ? "Muted" : "Not encrypted"}
               </span>
             </span>
           </>
         )}
         {compact && (
           <p className="min-w-0 flex-1 truncate text-[12px] text-ink-2" aria-live="polite">
-            {live.typing ? "typing…" : live.online ? "Active now" : rel.muted ? "Muted" : "End-to-end encrypted"}
+            {live.typing ? "typing…" : live.online ? "Active now" : rel.muted ? "Muted" : "Not encrypted"}
           </p>
         )}
         {/* TWO controls, not five. Call is the one action worth its own button; everything else
@@ -1564,7 +1417,6 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
               {([
                 { k: "search", icon: IC.search, label: "Search this conversation", run: () => setPanel("search") },
                 { k: "timer", icon: IC.timer, label: "Disappearing messages", run: () => setPanel("timer") },
-                { k: "code", icon: IC.shield, label: "Safety code", run: () => setPanel("code") },
                 { k: "pin", icon: IC.pin, label: rel.pinned ? "Unpin" : "Pin to top", run: () => { setPanel(""); void relate(rel.pinned ? "unpin" : "pin"); } },
                 { k: "mute", icon: rel.muted ? IC.bell : IC.mute, label: rel.muted ? "Unmute" : "Mute notifications", run: () => { setPanel(""); void relate(rel.muted ? "unmute" : "mute"); } },
                 { k: "arch", icon: IC.archive, label: rel.archived ? "Move to inbox" : "Archive", run: () => { setPanel(""); void relate(rel.archived ? "unarchive" : "archive"); } },
@@ -1627,12 +1479,6 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
       )}
 
       {/* header panels */}
-      {panel === "code" && code && (
-        <div data-ay-skip="1" className="border-b border-line px-4 py-3 text-[12px] leading-relaxed text-ink-2">
-          <p>Compare these 60 digits with {peer.name} over a call or in person — matching codes prove nobody sits between your devices:</p>
-          <p className="mt-1 select-all font-mono text-[13px] tracking-wide text-ink">{code}</p>
-        </div>
-      )}
       {panel === "timer" && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <span className="text-[12px] text-ink-2">Messages disappear after</span>
@@ -1643,7 +1489,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
                 live.ttl === t.v ? "border-yang text-ink" : "border-line text-ink-2 hover:border-yin-ink hover:text-ink"
               }`}>{t.label}</button>
           ))}
-          <span className="w-full text-[12px] text-ink-2">Expiry hard-deletes the sealed rows and attachments from the public database for both of you.</span>
+          <span className="w-full text-[12px] text-ink-2">Expiry hard-deletes the messages and attachments for both of you.</span>
         </div>
       )}
       {panel === "search" && (
@@ -1695,7 +1541,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
           <p className="pb-2 text-center text-[12px] text-ink-2">⏱ Messages disappear after {ttlLabel(live.ttl).toLowerCase()}</p>
         )}
         {view.rows.length === 0 ? (
-          <p className="py-12 text-center text-[14px] text-ink-2">No messages yet — everything you send is sealed on this device before it leaves.</p>
+          <p className="py-12 text-center text-[14px] text-ink-2">No messages yet. Say hello — messages here are not encrypted.</p>
         ) : (
           <ol className="flex flex-col">
             {view.rows.map((m, i) => {
@@ -1705,7 +1551,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
               const newDay = !prev || fmtDay(prev.at) !== fmtDay(m.at);
               const groupWithPrev = !newDay && prev && prev.sender === m.sender && m.at - prev.at < GROUP_S;
               const groupWithNext = next && next.sender === m.sender && next.at - m.at < GROUP_S && fmtDay(next.at) === fmtDay(m.at);
-              // A run of messages this device cannot open is drawn ONCE, as a system note.
+              // A run of older (encrypted-era) messages is drawn ONCE, as a system note.
               if (view.sealedSkip.has(m.id)) return null;
               const sealedRun = view.sealedHead.get(m.id);
               if (sealedRun) {
@@ -1716,13 +1562,11 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
                     )}
                     <div className="my-2.5 rounded-card border border-line bg-veil/[0.04] px-3 py-2.5 text-center">
                       <p className="text-[12.5px] font-semibold text-ink-2">
-                        <span data-ay-skip="1">{sealedRun.n}</span> messages can’t be opened on this device
+                        <span data-ay-skip="1">{sealedRun.n}</span> {sealedRun.n === 1 ? "older encrypted message" : "older encrypted messages"}
                       </p>
                       <p className="mt-1 text-[12px] leading-relaxed text-ink-2">
-                        They were sealed to an encryption key this browser no longer has — clearing this site’s data,
-                        or signing in from a different device, creates a new one. Nobody can recover them for you, and
-                        that is the point: not us, and not anyone who takes the database. The other person still reads
-                        their copy, and everything from here on is readable normally.
+                        {sealedRun.n === 1 ? "This was" : "These were"} written back when ArtaChat still encrypted messages, and
+                        can’t be shown any more. Everything from here on is plain text.
                       </p>
                     </div>
                   </li>
@@ -1806,7 +1650,7 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
                           </button>
                         )}
                         {p === null ? (
-                          <p className="italic text-ink-2">Sealed to a previous device key — this device cannot open it.</p>
+                          <p className="italic text-ink-2">{LEGACY_LINE}</p>
                         ) : p.t === "img" || p.t === "voice" || p.t === "file" ? (
                           <>
                             <Media att={p.att} url={media[m.id] ?? null} onZoom={(u, mime) => setZoom({ url: u, mime })} />
@@ -1949,7 +1793,6 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
             editing={!!editing} replyTo={!!replyTo}
             replyPreview={replyTo ? (view.textOf.get(replyTo.id) || "message") : ""}
             busy={busy} asked={rel.asked} willRequest={rel.will_request} requestLeft={rel.request_left}
-            noKey={noKeyYet} held={held}
             initialText={editing ? (view.edits.get(editing.id) ?? (editing.payload && "body" in editing.payload ? editing.payload.body ?? "" : "")) : (drafts.get(peer.id) ?? "")}
             onSend={(text) => void submit(text)}
             onCancel={() => { setReplyTo(null); setEditing(null); }}
@@ -2002,132 +1845,14 @@ export function DmThread({ me, identity, myKey, peer, onBack, compact = false }:
   );
 }
 
-/**
- * Recovery — the difference between "your messages are encrypted" and "your messages are gone".
- *
- * Two states, and the member only ever sees the one that applies:
- *   · no escrow yet   → this key exists in one browser and nowhere else. Offer to make a code.
- *   · escrow exists, but this device holds a different key → offer to restore, which is what makes
- *     the history readable HERE instead of starting another epoch.
- *
- * The code is shown ONCE, at the moment it is created, and is never stored — not in this app, not
- * on the server, not in the database. That is the whole point, so the panel says so plainly rather
- * than implying a support route that does not exist.
- */
-function RecoveryPanel() {
-  const [, bump] = useState(0);
-  useEffect(() => subscribeChat(() => bump((n) => n + 1)), []);
-  const st = getChatState();
-  const [code, setCode] = useState("");
-  const [migrated, setMigrated] = useState(false);
-  const [entry, setEntry] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const [copied, setCopied] = useState(false);
-
-  // THE CODE BRANCH COMES FIRST. Enabling recovery sets the state to "none" — correctly, there is
-  // nothing left to do — and if that guard ran first it would unmount this panel at the exact moment
-  // it exists to show the one thing the member must write down, which is how the first run of this
-  // silently produced a vault nobody had the code for.
-  if (code) {
-    return (
-      <div className="rounded-card border border-yang bg-yang/[0.06] p-3">
-        <p className="text-[12.5px] font-semibold text-ink">Write this down now</p>
-        <p className="mt-1 text-[12px] leading-relaxed text-ink-2">
-          It is the only thing that opens your messages on another device. Nobody can look it up for
-          you — not us, not from the database. If you lose it, this history stays sealed.
-        </p>
-        <p data-ay-skip="1" className="aq-code mt-2 select-all break-all rounded-field border border-line bg-space-1 px-2.5 py-2 text-[13px] font-semibold tracking-[0.06em] text-ink">
-          {code}
-        </p>
-        {migrated && (
-          <p className="mt-2 text-[12px] leading-relaxed text-ink-2">
-            Messages from before today were sealed to this browser’s previous key, which was built so
-            that it could never be exported — by us or anyone. They stay readable here, but this code
-            cannot carry them to another device. Everything from now on, it can.
-          </p>
-        )}
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button"
-            onClick={() => { navigator.clipboard?.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => undefined); }}
-            className="rounded-pill border border-line px-3 py-1 text-[12px] font-semibold text-ink-2 hover:text-ink">
-            {copied ? "Copied" : "Copy"}
-          </button>
-          <button type="button" onClick={() => setCode("")}
-            className="rounded-pill bg-yang px-3 py-1 text-[12px] font-bold text-on-accent hover:opacity-90">
-            I’ve saved it
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // NOTE THE ORDER: the restore branch must come BEFORE the identity guard, because a device with
-  // something to restore deliberately has no identity yet — that is the whole point. Requiring one
-  // here hid the panel on exactly the device that needed it.
-  if (st.recovery === "restore") {
-    return (
-      <div className="rounded-card border border-line bg-veil/[0.04] p-3">
-        <p className="text-[12.5px] font-semibold text-ink">Open your messages on this device</p>
-        <p className="mt-1 text-[12px] leading-relaxed text-ink-2">
-          Your conversations were sealed to a key this browser doesn’t have yet. Enter your recovery
-          code and they open here too — on every device, not instead of the others.
-        </p>
-        <input value={entry} onChange={(e) => { setEntry(e.target.value); setErr(""); }}
-          aria-label="Recovery code" placeholder="XXXX-XXXX-XXXX-XXXX…" autoComplete="off" spellCheck={false}
-          className="aq-code mt-2 w-full rounded-field border border-line bg-space-1 px-2.5 py-1.5 text-[12.5px] text-ink" />
-        {err && <p className="mt-1 text-[12px] text-yang">{err}</p>}
-        <button type="button" disabled={busy || entry.trim().length < 8}
-          onClick={() => {
-            setBusy(true); setErr("");
-            restoreFromCode(entry).then((ok) => {
-              if (!ok) setErr("That code doesn’t open this vault. Check for a mistyped character.");
-            }).catch(() => setErr("Couldn’t reach the server — try again."))
-              .finally(() => setBusy(false));
-          }}
-          className="mt-2 rounded-pill bg-yang px-3 py-1 text-[12px] font-bold text-on-accent hover:opacity-90 disabled:opacity-50">
-          {busy ? "Opening…" : "Restore"}
-        </button>
-      </div>
-    );
-  }
-
-  if (!st.identity || st.recovery === "none") return null;
-
-  return (
-    <div className="rounded-card border border-line bg-veil/[0.04] p-3">
-      <p className="text-[12.5px] font-semibold text-ink">These messages exist only in this browser</p>
-      <p className="mt-1 text-[12px] leading-relaxed text-ink-2">
-        Clear this site’s data or move to another device and they cannot be opened again — by anyone,
-        including us. A recovery code fixes that: keep it, and your messages follow you.
-      </p>
-      {err && <p className="mt-1 text-[12px] text-yang">{err}</p>}
-      <button type="button" disabled={busy}
-        onClick={() => {
-          setBusy(true); setErr("");
-          enableRecovery().then((r) => { setCode(r.code); setMigrated(r.migrated); })
-            .catch(() => setErr("Couldn’t save the recovery key — try again."))
-            .finally(() => setBusy(false));
-        }}
-        className="mt-2 inline-flex h-10 items-center rounded-pill bg-yang px-4 text-[13px] font-bold text-on-accent hover:opacity-90 disabled:opacity-50">
-        {busy ? "Setting up…" : "Set up recovery"}
-      </button>
-    </div>
-  );
-}
-
 export default function Messages() {
   const [sp, setSp] = useSearchParams();
-  // ONE shared session with the chat dock (lib/chat-store): the same device identity, the same
-  // conversation-list poller and the same decrypted-preview cache. Before this, having the dock in
-  // the shell and this page mounted meant two of each — and two concurrent identity bootstraps,
-  // which silently rotated the device key and stranded ciphertext forever.
+  // ONE shared session with the chat dock (lib/chat-store): the same conversation-list poller and
+  // the same preview cache.
   const [, bumpChat] = useState(0);
   useEffect(() => subscribeChat(() => bumpChat((n) => n + 1)), []);
   useEffect(() => watchList(), []); // this page always shows the list
   const store = getChatState();
-  const identity = store.identity;
-  const myKey = store.myKey;
   const page = store.page;
   const previews = store.previews;
   const me = page?.me ?? 0;
@@ -2135,7 +1860,6 @@ export default function Messages() {
   const [filter, setFilter] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [acting, setActing] = useState(0); // peer id whose accept/decline is in flight
-  const fatal = store.fatal;
   /**
    * WHICH LIST the sidebar is showing. Four of the five are server-side boxes (inbox, requests,
    * archived, blocked) and the fifth is the member directory.
@@ -2178,7 +1902,7 @@ export default function Messages() {
   // list, because "who is online" is only useful while it's true — and only while someone is
   // looking. The search box is shared with the conversation filter, so one field drives both tabs.
   useEffect(() => {
-    if (!myKey || side !== "people") return;
+    if (side !== "people") return;
     let stop = false;
     const q = filter.trim();
     const load = () => chatMembers(q ? { q } : undefined).then((d) => { if (!stop) setDir(d); }).catch(() => undefined);
@@ -2189,17 +1913,17 @@ export default function Messages() {
     const onVis = () => { if (!document.hidden) void load(); };
     document.addEventListener("visibilitychange", onVis);
     return () => { stop = true; clearTimeout(t0); clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
-  }, [myKey, side, filter]);
+  }, [side, filter]);
 
   // The room list, on the same cadence and visibility rule as everything else here.
   useEffect(() => {
-    if (!myKey || (side !== "rooms" && !roomId)) return;
+    if (side !== "rooms" && !roomId) return;
     let stop = false;
     const load = () => roomsList().then((r) => { if (!stop) setRooms(r.items); }).catch(() => undefined);
     void load();
     const t = setInterval(() => { if (!document.hidden) void load(); }, 15000);
     return () => { stop = true; clearInterval(t); };
-  }, [myKey, side, roomId]);
+  }, [side, roomId]);
 
   /** Open (or create) this member's OWN room — somewhere to sit alone and invite people into. */
   async function openMyRoom() {
@@ -2240,15 +1964,13 @@ export default function Messages() {
     setSp((cur) => { cur.delete("room"); return cur; }, { replace: true });
   }
 
-  // Read the away-email preference once, after the device key exists (so it rides the same
-  // signed-in state as everything else here). A failure leaves the toggle hidden rather than
+  // Read the away-email preference once. A failure leaves the toggle hidden rather than
   // guessing — better no switch than one that lies about what the server will do.
   useEffect(() => {
-    if (!myKey) return;
     let stop = false;
     chatEmailPrefs().then((r) => { if (!stop) setEmailOn(!!r.email_on); }).catch(() => undefined);
     return () => { stop = true; };
-  }, [myKey]);
+  }, []);
 
   // Filter the list by member name — the sidebar search every messenger has.
   const shown = useMemo(() => {
@@ -2265,11 +1987,10 @@ export default function Messages() {
     if (!slug) return;
     setNote(null);
     try {
-      const k = await chatGetKey(slug);
+      const k = await chatPeer(slug);
       setPeer(k.user);
       setFilter("");
       setSp((cur) => { cur.set("with", k.user.slug); return cur; }, { replace: true });
-      if (!k.key) setNote(`${k.user.name} hasn’t opened Chat yet. Write anyway — they’ll be told, and your message goes out sealed the moment they do.`);
     } catch {
       setNote("No member found with that username.");
     }
@@ -2297,7 +2018,7 @@ export default function Messages() {
   useEffect(() => {
     if (!deepLink || !isLoggedIn()) return;
     let stop = false;
-    chatGetKey(deepLink).then((k) => { if (!stop) setPeer(k.user); }).catch(() => undefined);
+    chatPeer(deepLink).then((k) => { if (!stop) setPeer(k.user); }).catch(() => undefined);
     return () => { stop = true; };
   }, [deepLink]);
 
@@ -2310,8 +2031,8 @@ export default function Messages() {
   if (!isLoggedIn()) {
     return (
       <div className="flex flex-col gap-6 pb-12">
-        <PageHero eyebrow="Community" title="ArtaChat" lede="Private, end-to-end encrypted conversations, rooms and meetings." />
-        <EmptyState title="Sign in to use Chat" body="Your messages are sealed on your own device — sign in and this browser will create its encryption key."
+        <PageHero eyebrow="Community" title="ArtaChat" lede="Conversations, rooms and meetings. Messages are not encrypted." />
+        <EmptyState title="Sign in to use Chat" body="Sign in to message members, join rooms and meet. Messages are stored as plain text — the server can read them."
           action={<Button href="/login/">Sign in</Button>} />
       </div>
     );
@@ -2331,19 +2052,9 @@ export default function Messages() {
           the columns beneath it, so the page had two different left edges. */}
       <div className={`mx-auto w-full max-w-[1076px] ${peer ? "hidden md:block" : ""}`}>
         <PageHero eyebrow="Community" title="ArtaChat"
-          lede="Conversations, rooms and meetings in one place — sealed on your own device, so nobody else can read them, not even us." />
+          lede="Conversations, rooms and meetings in one place. ArtaQuest is radically transparent, so messages here are not encrypted." />
       </div>
-      {fatal ? (
-        <ErrorNote>{fatal}</ErrorNote>
-      ) : store.recovery === "restore" ? (
-        /* THE PROMPT LIVES HERE, not only in the sidebar. Everything below this branch — the rail
-           included — renders only once an identity exists, and a device waiting to restore has none
-           by design. Putting the panel behind that gate hid it on precisely the device it is for,
-           and left the member watching "preparing your key…" for a key that was never coming. */
-        <div className="mx-auto w-full max-w-[420px]"><RecoveryPanel /></div>
-      ) : !identity || !myKey ? (
-        <StatusNote>Preparing this device’s encryption key…</StatusNote>
-      ) : (
+      {(
         /* THE ROW owns the height on desktop. Putting it on the thread alone did not work: `flex-1`
            sets `flex-basis: 0%`, which takes precedence over `height` on a flex item — so the cap
            was ignored, and desktop only looked right because `items-stretch` happened to inherit
@@ -2468,7 +2179,7 @@ export default function Messages() {
                   {makingRoom ? "Opening…" : "New room"}
                 </button>
                 <p className="px-1 text-[12px] leading-relaxed text-ink-2">
-                  Rooms are sealed with one key shared between their members. Up to {rooms?.[0]?.max_members ?? 12} people,
+                  Rooms are plain text, like chats. Up to {rooms?.[0]?.max_members ?? 12} people,
                   and up to {rooms?.[0]?.max_call ?? 5} on a call — calls go directly between everyone, so there is no
                   server to carry more.
                 </p>
@@ -2488,7 +2199,7 @@ export default function Messages() {
                          ATTRIBUTES as well as text, so a title built from a member's name would
                          otherwise publish the whole membership into the public translations table. */
                       <button key={m.id} type="button" onClick={() => void openNew(m.slug)} data-ay-skip="1"
-                        title={m.has_key ? "Send an encrypted message" : "Hasn’t opened Chat yet"}
+                        title="Send a message"
                         className={`flex items-center gap-3 border-b border-line px-3 py-2.5 text-start last:border-b-0 hover:bg-veil/[0.05] ${peer?.id === m.id ? "bg-veil/[0.08]" : ""}`}>
                         <span className="relative shrink-0">
                           <Avatar src={m.avatar} name={m.name} country={m.country} className="h-10 w-10" />
@@ -2499,7 +2210,7 @@ export default function Messages() {
                         <span className="min-w-0 flex-1">
                           <span className={`block font-semibold text-ink ${nameClass(m.name, 14)}`}>{m.name}</span>
                           <span className="block break-words text-[12px] text-ink-2">
-                            {m.online ? "Active now" : m.has_key ? `@${m.slug}` : "Not set up for messages yet"}
+                            {m.online ? "Active now" : `@${m.slug}`}
                           </span>
                         </span>
                       </button>
@@ -2563,8 +2274,6 @@ export default function Messages() {
                             </span>
                           )}
                         </span>
-                        {/* The last message, decrypted on THIS device — the server only ever held the
-                            ciphertext it hands every visitor of /data/. */}
                         {/* An unsent draft beats the last message as the useful thing to say about a
                             conversation — it is the reason you are coming back to it. Shown only for
                             chats that are NOT open, since the open one has the text right there. */}
@@ -2572,7 +2281,7 @@ export default function Messages() {
                           {peer?.id !== c.peer.id && drafts.get(c.peer.id)
                             ? <><span className="font-semibold text-yang">Draft: </span>{drafts.get(c.peer.id)}</>
                             : c.asked ? "Request sent — waiting for them to accept"
-                            : previews[c.id] ?? (c.last ? "Encrypted message" : "No messages yet")}
+                            : previews[c.id] ?? (c.last ? "Message" : "No messages yet")}
                         </span>
                       </span>
                     </button>
@@ -2625,27 +2334,26 @@ export default function Messages() {
                 <span>Email me about messages I haven’t read</span>
               </label>
             )}
-            <RecoveryPanel />
             {/* Folded away. It is important and it is TRUE, but it is a paragraph about key
                 management sitting permanently under a list of friends — read once, then in the way
                 forever. A summary line that opens is the same information without the weight. */}
             <details className="text-[12px] leading-relaxed text-ink-2">
               <summary className="cursor-pointer list-none text-yin-ink hover:underline">How this works ↓</summary>
               <p className="mt-1.5">
-                <span className="font-semibold text-ink-2">Encryption.</span>{" "}
-                <span>Messages are sealed on this device before they leave it, and only the people in the conversation can
-                open them — the ArtaQuest database is public, and even with every row of it a message stays shut.</span>
+                <span className="font-semibold text-ink-2">Not encrypted.</span>{" "}
+                <span>ArtaQuest is radically transparent, so messages and rooms are stored as plain text. The server and
+                the people who run it can read them. The conversation tables are still kept out of the public data
+                explorer, but don’t send anything here you wouldn’t want an administrator to be able to read.</span>
               </p>
               <p className="mt-1.5">
-                <span className="font-semibold text-ink-2">Your key.</span>{" "}
-                <span>It belongs to this browser. Clear this site’s data or move device and a new one is made, so earlier
-                messages stay sealed to the old key — nobody, including us, can bring them back. That is the honest cost
-                of nobody holding a spare.</span>
+                <span className="font-semibold text-ink-2">Older messages.</span>{" "}
+                <span>Messages written back when ArtaChat was still encrypted can’t be shown any more; they appear as
+                “Older encrypted message”. Nothing was deleted.</span>
               </p>
               <p className="mt-1.5">
                 <span className="font-semibold text-ink-2">Emails.</span>{" "}
                 <span>Only about messages still unread a few minutes later, at most one every half hour per conversation,
-                and never the message itself — we can’t read it.</span>
+                and never the message text.</span>
               </p>
               <p className="mt-1.5">
                 <span className="font-semibold text-ink-2">Requests.</span>{" "}
@@ -2667,11 +2375,11 @@ export default function Messages() {
             </div>
           ) : roomId && me ? (
             <RoomThread roomId={roomId} me={me} onLeave={closeRoom} managed={roomManaged}
-              renderCall={(room, key, meId, leaveCall) => (room.in_call.includes(meId)
-                ? <RoomCall room={room} roomKey={key} me={meId} onLeft={leaveCall} />
+              renderCall={(room, meId, leaveCall) => (room.in_call.includes(meId)
+                ? <RoomCall room={room} me={meId} onLeft={leaveCall} />
                 : null)} />
           ) : peer && me ? (
-            <DmThread me={me} identity={identity} myKey={myKey} peer={peer}
+            <DmThread me={me} peer={peer}
               onBack={() => { setPeer(null); setSp((cur) => { cur.delete("with"); return cur; }, { replace: true }); }} />
           ) : peer ? (
             <StatusNote className="flex-1">Opening the conversation…</StatusNote>
