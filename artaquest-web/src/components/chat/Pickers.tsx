@@ -13,7 +13,7 @@ import { STICKERS, searchStickers, stickerUrl } from "./stickers";
  * the glyph; now there is a single "add something" surface, and the only other buttons are the ones
  * whose meaning is unambiguous (attach a file, hold to record, send).
  *
- * ⚠️ Nothing rendered here is decrypted message content, so `data-ay-skip` is NOT needed on the
+- ⚠️ Nothing rendered here is message content, so `data-ay-skip` is NOT needed on the
  * panel itself — emoji names and sticker labels are ours and translating them is correct. The
  * moment any of this starts showing message text, that changes (see the Messages.tsx header).
  */

@@ -9,7 +9,7 @@ import { displayMentions } from "../../lib/mentions";
  *
  * Three things a research conversation needs that plain text cannot give: an equation that reads as
  * an equation, code that keeps its shape and its tokens, and both of them legible next to ordinary
- * prose. This turns one decrypted string into exactly that and nothing more.
+- prose. This turns one plain message string into exactly that and nothing more.
  *
  * WHAT IT IS NOT: a Markdown renderer. Message text is written by the other party, so every feature
  * is an attack surface — no links, no images, no HTML, no tables. The whole grammar is fenced code,

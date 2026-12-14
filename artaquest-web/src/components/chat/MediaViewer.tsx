@@ -13,7 +13,7 @@ const PLUS = <path d="M12 5v14M5 12h14" />;
 const MINUS = <path d="M5 12h14" />;
 
 /**
- * The full-screen viewer for a decrypted chat attachment — an image, an animation or a video —
+- The full-screen viewer for a chat attachment — an image, an animation or a video —
  * with real magnification.
  *
  * WHAT IT REPLACES. The old lightbox was one `<img className="max-h-[92vh] object-contain">`: it
@@ -29,7 +29,7 @@ const MINUS = <path d="M5 12h14" />;
  * thing you wanted to look at back out of view on every step — the detail under the cursor is the
  * detail you are asking about, so it stays put and the rest of the frame moves around it.
  *
- * NOTHING HERE TOUCHES THE NETWORK. The src is an object URL for bytes already decrypted in this
+- NOTHING HERE TOUCHES THE NETWORK. The src is an object URL for bytes already fetched in this
  * tab (Messages.tsx mints and revokes them); this component only paints them. It never fetches,
  * and it never gets the message text — the viewer has no business knowing what was said.
  */

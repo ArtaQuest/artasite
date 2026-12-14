@@ -400,7 +400,7 @@ function Composer({
   return (
     <div ref={boxRef}>
       {(replyTo || editing) && (
-        /* Quotes the message being replied to / edited — decrypted plaintext. */
+        /* Quotes the message being replied to / edited — plain message text. */
         <div data-ay-skip="1" className="mb-2 flex items-center gap-2 rounded-field border-s-2 border-yin-ink/70 bg-veil/[0.05] px-3 py-1.5">
           <p className="min-w-0 flex-1 text-[12px] text-ink-2">
             <span className="wrap-anywhere font-semibold text-ink-2">{editing ? "Editing your message" : `Replying to ${replyPreview ? peerName : peerName}`}</span>
@@ -605,7 +605,7 @@ export function DmThread({ me, peer, onBack, compact = false }: {
 
   const lastId = useRef(0);
   const objectUrls = useRef(new Set<string>());
-  /** Attachment ids already fetched, so the decrypt effect never re-scans on its own output. */
+  /** Attachment ids already fetched, so the attachment-fetch effect never re-scans on its own output. */
   const asked = useRef(new Set<number>()); // attachment object URLs awaiting revocation
   const scroller = useRef<HTMLDivElement | null>(null);
   // WATCH THE STREAM ONCE, AND DISCONNECT IT. This used to hang off an INLINE REF CALLBACK,
@@ -620,7 +620,7 @@ export function DmThread({ me, peer, onBack, compact = false }: {
   /** Turn the server's rows into items. A row from before encryption was removed (`legacy`) has no
    *  readable body: it becomes an item with a null payload, which the thread draws as "Older
    *  encrypted message". Nothing is decrypted — there is no key and no decryption code. */
-  const decrypt = useCallback(async (page: ChatMessages): Promise<Item[]> => {
+  const toItems = useCallback(async (page: ChatMessages): Promise<Item[]> => {
     return page.items.map((m) => ({
       id: m.id, sender: m.sender, at: m.at, payload: m.legacy ? null : decodePayload(m.body),
       ...(m.blob ? { blob: m.blob } : {}),
@@ -677,7 +677,7 @@ export function DmThread({ me, peer, onBack, compact = false }: {
           muted: page.muted, pinned: page.pinned, archived: page.archived,
         };
         setRel((cur) => ((Object.keys(nextRel) as (keyof typeof nextRel)[]).every((k) => cur[k] === nextRel[k]) ? cur : nextRel));
-        const plain = await decrypt(page);
+        const plain = await toItems(page);
         if (stop) return;
         if (plain.length) {
           lastActivity.current = nowMs();   // they said something — stay responsive
@@ -738,7 +738,7 @@ export function DmThread({ me, peer, onBack, compact = false }: {
       urls.forEach((u) => URL.revokeObjectURL(u));
       urls.clear();
     };
-  }, [peer.id, decrypt, merge]);
+  }, [peer.id, toItems, merge]);
 
   // ── Materialise the stream: edits win, deletes hide, reactions aggregate by parity. ──
   const view = useMemo(() => {
@@ -989,7 +989,7 @@ export function DmThread({ me, peer, onBack, compact = false }: {
     return () => document.removeEventListener("keydown", esc, true);
   }, [callState]);
 
-  // In-chat search over the DECRYPTED texts (never leaves the device).
+  // In-chat search over the plain message texts (never leaves the device).
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -1002,8 +1002,8 @@ export function DmThread({ me, peer, onBack, compact = false }: {
     if (id) rowRefs.current.get(id)?.scrollIntoView({ block: "center" });
   }, [matches, matchIdx]);
 
-  // Decrypt attachments lazily as their bubbles appear. Every object URL minted here is recorded so
-  // it can be revoked: an object URL pins its decrypted blob in memory until the document is
+  // Fetch attachments lazily as their bubbles appear. Every object URL minted here is recorded so
+  // it can be revoked: an object URL pins its attachment blob in memory until the document is
   // discarded, so a long session of photo-heavy chats used to hold every image it had ever shown —
   // plaintext, in memory, forever. Revoked on peer switch and on unmount (below).
   useEffect(() => {
@@ -1493,9 +1493,9 @@ export function DmThread({ me, peer, onBack, compact = false }: {
         </div>
       )}
       {panel === "search" && (
-        /* The query is typed over decrypted text and never leaves the device. */
+        /* The query filters plain message text locally and never leaves the device. */
         <div data-ay-skip="1" className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search decrypted messages (stays on this device)" autoFocus aria-label="Search this conversation" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search this conversation" autoFocus aria-label="Search this conversation" />
           {query.trim() && (
             <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-2">
               {matches.length ? `${matchIdx + 1}/${matches.length}` : "0"}
@@ -1519,7 +1519,7 @@ export function DmThread({ me, peer, onBack, compact = false }: {
               onClick={async () => {
                 try {
                   const page = await chatMessages(peer.id, { cursor: older });
-                  const rows = (await decrypt(page)).reverse();
+                  const rows = (await toItems(page)).reverse();
                   // KEEP THE READER WHERE THEY ARE. Prepending content above the viewport moves
                   // everything down by exactly the height that was added, so without this the
                   // message you were reading jumps off the screen the instant the older ones load —
@@ -1625,7 +1625,7 @@ export function DmThread({ me, peer, onBack, compact = false }: {
                         )}
                       </span>
                     )}
-                    {/* data-ay-skip: everything below this point is decrypted plaintext — see the
+                    {/* data-ay-skip: everything below this point is plain message text — see the
                         file header. Marked on the wrapper so no future child can escape it. */}
                     <div data-ay-skip="1"
                       /* On touch, the bubble itself is what reveals its actions. Ignored when the
@@ -2264,7 +2264,7 @@ export default function Messages() {
                         <Avatar src={c.peer.avatar} name={c.peer.name} className="h-10 w-10" />
                         {c.online && <span className="absolute -bottom-0.5 -end-0.5 h-3 w-3 rounded-full border-2 border-space-2 bg-yang" title="Active now" />}
                       </span>
-                      {/* Member name + the decrypted preview — both must stay off the mesh. */}
+                      {/* Member name + the plain message preview — both must stay off the mesh. */}
                       <span data-ay-skip="1" className="min-w-0 flex-1">
                         <span className="flex items-baseline gap-2">
                           <span className={`min-w-0 flex-1 text-ink ${c.unread && !c.muted ? "font-bold" : "font-semibold"} ${nameClass(c.peer.name, 14)}`}>{c.peer.name}</span>
