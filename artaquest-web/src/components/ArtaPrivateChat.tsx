@@ -6,7 +6,7 @@ import { ArtaAvatar } from "./arta";
  * A member's PRIVATE 1:1 chat with Arta, inside the ArtaChat dock.
  *
  * Same brain, queue and per-member limits as tagging @artabot in public — only where the answer lands
- * differs (here, visible to this member alone). It is NOT end-to-end encrypted, unlike member DMs:
+ * differs (here, visible to this member alone). Like member DMs it is NOT encrypted (nothing in ArtaChat is), and
  * Arta has to read a message to answer it. The panel says so, in plain words, above the composer.
  * Polls only while a question is waiting, and gently (5 s → 20 s), and stops when it is answered.
  */
@@ -107,7 +107,7 @@ export function ArtaPrivateChat() {
       </div>
       {err && <p className="px-3 pb-1 text-[12px] text-ink-3">{err}</p>}
       <p className="px-3 pb-1 text-[11px] leading-snug text-ink-3">
-        Private between you and Arta, but not end-to-end encrypted — Arta reads it to answer.
+        Private between you and Arta, but not encrypted — Arta reads it to answer.
         {items && items.length > 0 && <> <button type="button" onClick={() => void clear()} className="underline hover:text-ink">Clear chat</button></>}
       </p>
       <form className="flex shrink-0 items-end gap-2 border-t border-line px-3 py-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>

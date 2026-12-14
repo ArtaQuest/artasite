@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *
  * WHY A RELAY, AND WHY THE BROWSER COMPOSES. YouTube ingests RTMP(S), HLS and DASH only (no WebRTC
  * or WHIP as of 2026), a browser cannot speak RTMP, and WordPress.com cannot run a long ffmpeg
- * process. The call is end-to-end encrypted, so no server sees the guests' video unless a
+ * process. The call is peer-to-peer WebRTC, so no server sees the guests' video unless a
  * participant's browser hands it over — the host's browser already composites the call for the
  * recorder, so it composites it for the stream too and sends ONE finished picture. The relay sees
  * exactly what YouTube is about to publish, nothing more.

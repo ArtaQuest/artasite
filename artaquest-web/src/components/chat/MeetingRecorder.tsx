@@ -11,7 +11,7 @@ import { canStore, openRecording, recordingFile, type Writable } from "../../lib
  * THE SAME RECORDING, FOR EVERY OTHER MEETING (operator, 2026-09-10: "every meeting must follow
  * the same recording product to artacast").
  *
- * ArtaMeet is end-to-end encrypted, so the only place a meeting can be recorded is a participant's
+ * ArtaMeet calls are peer-to-peer, so the only place a meeting can be recorded is a participant's
  * browser — this panel, shown to the HOST. It composites the call into a 1920×1080 grid
  * (lib/meeting-frame), mixes every voice, and hands the result to MediaRecorder at 30fps: H.264 and
  * AAC in MP4 where the browser writes it, VP9/Opus in WebM otherwise.
@@ -22,7 +22,7 @@ import { canStore, openRecording, recordingFile, type Writable } from "../../lib
  * the same script — voices cleaned, loudness set to −14 LUFS, picture untouched. The host is
  * emailed when it is ready.
  *
- * Everyone else in the room sees the red line for as long as it is on: the sealed `rec` payload
+ * Everyone else in the room sees the red line for as long as it is on: the `rec` payload
  * the call already carries. Nobody is recorded quietly.
  */
 

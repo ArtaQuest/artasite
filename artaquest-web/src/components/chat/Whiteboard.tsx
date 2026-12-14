@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * A shared whiteboard — sealed, like everything else in the room.
+ * A shared whiteboard — carried by room messages, like everything else in the room.
  *
  * WHAT TRAVELS IS A STROKE, NOT AN IMAGE. Each completed stroke is a short list of points sent as an
- * ordinary sealed room message (`{t:"draw"}`), so the board inherits the room's encryption exactly
- * as a sentence does: the server stores the same opaque ciphertext and could not reconstruct the
- * drawing if it tried. Sending pixels instead would have meant either a plaintext image or a
+ * ordinary room message (`{t:"draw"}`) — stored as plain text like a sentence, so the server can read it. Sending pixels instead would have meant either a plaintext image or a
  * megabyte per change.
  *
  * POINTS ARE STORED 0..1, not in pixels. Two people on a laptop and a phone have different canvas
@@ -171,7 +169,7 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
         }}
       />
       <p className="px-2 py-1 text-[11px] text-ink-3">
-        Every stroke is sealed with the room’s key before it leaves your device — the board is as private as the conversation.
+        Strokes travel as room messages — the board is exactly as (un)private as the room: not encrypted.
       </p>
     </div>
   );
