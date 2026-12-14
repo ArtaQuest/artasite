@@ -1,6 +1,6 @@
 # ArtaCast Audio Architecture: Dual-Model, Dual-Channel Voice Pipeline
 
-Status: Proposed (Phase 1 edge + Phase 2 server scaffolding behind default-OFF feature flags)
+Status: Phase 1 edge + Phase 2b server/relay pipeline implemented (all flags default-OFF pending 4-vCPU VM benchmark gate)
 Baseline: `ArtaQuest/artasite` `main @ 36575b7`
 Last updated: 2026-12-14
 
@@ -107,13 +107,24 @@ Hard constraints:
 
 ## 5. Server Model Decision, Two-Tier Design & CPU Budget
 
-- **Model**: DeepFilterNet3 (MIT/Apache-2.0, 48 kHz full-band) in supervised Python worker `tools/artacast-live-relay/audio_enhancer_worker.py`, baked into the relay Docker image.
-- **LIVE tier**: Streaming DF3 per speaker (48 kHz mono, 40–100 ms lookahead), capped at `CAST_AUDIO_MAX_SPEAKERS=3`.
-- **POST tier (Phase 2b)**: Raw per-speaker captures re-processed offline in `artacast-finish.py` with full DF3 + two-pass `loudnorm` (-14 LUFS / -1 dBTP), replacing `afftdn=nf=-25`, then deleted immediately.
+- **Model & Runtime (pinned)**: `DeepFilterNet3` (MIT/Apache-2.0, 48 kHz full-band) via `deepfilternet==0.5.6` with CPU-only `torch==2.2.2+cpu` + `torchaudio==2.2.2+cpu` in supervised Python worker `tools/artacast-live-relay/audio_enhancer_worker.py`.
+  - **Why CPU-only PyTorch + `deepfilternet==0.5.6` over raw `onnxruntime`**: `deepfilternet` ships the compiled Rust `libdf` STFT/ERB/deep-filtering synthesis kernel paired with the reference DF3 model (~2.1M params, ~9 MB weights). Re-implementing DF3's complex ERB filterbank and order-5 deep filtering in Python/NumPy for raw `onnxruntime` adds CPU overhead and numerical drift risk. CPU-only PyTorch wheels avoid CUDA (~2.5 GB saved); estimated Docker image delta is **~680–750 MB** (not yet built/measured on the VM).
+  - **No runtime downloads**: `Dockerfile` bakes `DeepFilterNet3` into `/app/models/DeepFilterNet3` at image build time and writes `/app/models/DeepFilterNet3/model.sha256`. At startup, `audio_enhancer_worker.py` verifies `model.sha256` (and optional `DF3_MODEL_SHA256`) before loading, with `OMP_NUM_THREADS=1` / `torch.set_num_threads(1)` to avoid fighting x264.
+  - **Fallback chain**: `df3` -> `rnnoise` (if `librnnoise` is installed) -> `stub` (passthrough). Missing model, checksum mismatch, runtime exception, or 3 consecutive telemetry windows above `CAST_AUDIO_RTF_LIMIT` trigger automatic fallback without crashing the relay.
+  - **Adaptive load guard**: `audio_enhancer_worker.py` reports rolling 50-frame aggregate wall-clock RTF (`sum_dt / (sum_audio_sec / speakers)`, alongside `rtf_per_speaker`). When aggregate RTF exceeds `CAST_AUDIO_RTF_GATE` (default `0.65`), `audio-ingest.mjs` degrades one speaker at a time — lowest priority first (guest legs before the host) — to raw pass-through (`mode: "pass-through"` in `/healthz`), never silencing a speaker and never dropping a leg. When aggregate RTF stays at or below `CAST_AUDIO_RTF_RECOVER` (default `0.75 * gate`) for `CAST_AUDIO_LOAD_GUARD_RECOVERY_HOLD_MS` (default `5000` ms), enhancement restores highest-priority first with hysteresis so it does not flap.
+- **LIVE tier**: Per-speaker isolated DF3 state (`OrderedDict` capped at `CAST_AUDIO_MAX_SPEAKERS=3`), fed via `audio-ingest.mjs` + `audio-mixer.mjs`. Channel 2 stays on host WebM fallback unless `expectedSpeakers` is known (from WordPress `expected_speaker_uids` / `expected_speakers`, `hello`, or `{"t":"speakers"}` — with no static env fallback and fail-safe `null` on invalid array entries) and every expected speaker has a fresh raw leg.
+- **Latency budget (Channel 2 -> `pipe:4`)**:
+  - Client Opus packetization: 20 ms
+  - WSS transport + ffmpeg OggOpus/WebM-Opus decode: ~15–25 ms
+  - Per-speaker jitter buffer (`SpeakerJitterBuffer`): 60 ms target (200 ms cap)
+  - Server DF3 lookahead + compute: ~40–60 ms
+  - Leveler/bus mixer + `pipe:4` write: 20 ms
+  - **Total Channel 2 path**: ~155–185 ms, leaving ample positive headroom beneath the ~500 ms MediaRecorder video chunking + x264 lookahead (~1.45 s total video pipeline latency) for the A/V sync delay line.
+- **POST tier**: Raw per-speaker captures re-processed offline in `artacast-finish.py` with full DF3 + two-pass `loudnorm` (-14 LUFS / -1 dBTP), replacing `afftdn=nf=-25`, then deleted immediately.
 - **CPU budget on `Standard_D4s_v4`**:
   - Existing H.264 `veryfast` + ASR = 45–53% of 4 vCPUs (p95 51–55%), ceiling 60% `[measured: docs/ARTACAST.md]`.
-  - DF3 notebook RTF = 0.19 `[cited: arxiv 2305.08227]`; assumed D4s_v4 RTF = 0.25–0.40/speaker `[assumed — MUST measure]`.
-  - **Go/No-Go**: Run `node bench-audio.mjs` + `node bench.mjs` on `artacast-relay`. GO if combined CPU p95 <= 60% and enhancer RTF p95 <= 0.65 for 2 speakers; otherwise use POST-only or offload to a 2-vCPU companion VM within the 6-vCPU student quota.
+  - DF3 notebook RTF = 0.19 `[cited: arxiv 2305.08227]`; measured real-weights DF3 RTF on an idle 8-vCPU host = `0.344` (1 speaker) and `0.571` aggregate (2 speakers) against the `0.65` RTF gate `[measured; Standard_D4s_v4 + x264 + ASR still MUST be measured on VM]`.
+  - **Go/No-Go**: DF3 stays the server-tier quality model and `CAST_AUDIO_ENHANCER_ENABLED` stays default `0`. Run `node bench-audio.mjs --sweep 1,2,3 --seconds 30 --backend df3 --with-x264 --realtime` (or `--video-recording <recording.webm>`) on `artacast-relay`. The real VM benchmark gate (combined VM CPU p95 <= 60% and aggregate RTF p95 <= 0.65) decides the supported speaker count; otherwise rely on adaptive per-speaker pass-through, keep `CAST_AUDIO_ENHANCER_ENABLED=0`, or use POST-only / a 2-vCPU companion VM within the 6-vCPU student quota.
 
 ## 6. Raw-Leg Echo (`rawLegMode`) & A/V Alignment
 
@@ -150,14 +161,16 @@ Selected **WSS + Opus (TCP :443)** behind `RawLegSender` / `RawLegReceiver` inte
 | Worklet / WASM load error | Promise rejection | Bypass worklet, `applyConstraints({ noiseSuppression: true })` |
 | Edge CPU overrun | > 6.0 ms/frame for 3 s | Bypass worklet, re-enable native NS |
 | Channel 2 WSS stall / drop | `bufferedAmount > 512 KB` or close | Drop raw frames (never block P2P); relay uses host WebM |
-| Server DF3 crash or RTF > 0.85 | Watchdog / exit | Relay uses host WebM `0:a:0` with `audioFilter()` |
+| Unknown / missing / invalid `expectedSpeakers` | `expectedSpeakers === null` or missing/stale leg | Stay on host WebM fallback (fail-safe; never silence a guest) |
+| Server DF3 aggregate RTF > 0.65 gate | Rolling 50-frame aggregate RTF telemetry | Adaptive load guard degrades lowest-priority leg (guests before host) to raw pass-through; recovers with hysteresis |
+| Server DF3 crash or aggregate RTF > 0.85 | Watchdog / exit | Relay uses host WebM `0:a:0` with `audioFilter()` |
 | Low A/V sync confidence | Peak < 0.35 | Stay on host WebM audio |
 
 ## 11. Feature Flags & Defaults
 
 - Browser: `arta.edgeAudioMode` (`"off"`), `arta.rawLegMode` (`"aec"`), `arta.rawAudioEnabled` (`"0"`).
 - WordPress: `CAST_RAW_AUDIO_ENABLED` (`0`).
-- Relay: `CAST_AUDIO_ENHANCER_ENABLED` (`0`), `CAST_AUDIO_ENHANCER_BACKEND` (`"stub"`), `CAST_AUDIO_MAX_SPEAKERS` (`3`), `CAST_AUDIO_RTF_LIMIT` (`0.85`).
+- Relay: `CAST_AUDIO_ENHANCER_ENABLED` (`0`, default-off), `CAST_AUDIO_ENHANCER_BACKEND` (`"stub"`), `CAST_AUDIO_MAX_SPEAKERS` (`3`), `CAST_AUDIO_RTF_GATE` (`0.65`), `CAST_AUDIO_RTF_RECOVER` (`0.75 * gate`), `CAST_AUDIO_LOAD_GUARD_COOLDOWN_MS` (`2000`), `CAST_AUDIO_LOAD_GUARD_RECOVERY_HOLD_MS` (`5000`), `CAST_AUDIO_RTF_LIMIT` (`0.85`).
 
 ## 12. Rollout, Metrics & Test Plan
 
@@ -170,7 +183,10 @@ Selected **WSS + Opus (TCP :443)** behind `RawLegSender` / `RawLegReceiver` inte
 
 1. Start VM: `az vm start -g rg-artacast-relay -n artacast-relay`
 2. Deploy tarball (`tools/artacast-live-relay/`) and `docker compose up -d --build`.
-3. Bench: `docker compose exec -T relay node bench-audio.mjs --speakers 2 --seconds 30`
-4. Health check: `curl -fsS https://artacast-live.spaincentral.cloudapp.azure.com/healthz | jq '.audio'`
-5. Rollback: set `CAST_AUDIO_ENHANCER_ENABLED=0` in `/opt/artacast-relay/relay.env` and `docker compose up -d relay`.
-6. Deallocate: `az vm deallocate -g rg-artacast-relay -n artacast-relay`
+3. Verify DF3 runtime & manifest: `docker compose exec -T relay python3 audio_enhancer_worker.py --check --backend df3`
+4. Run 4-vCPU benchmark gate (1..3 speakers alongside x264 `veryfast` at realtime pacing):
+   `docker compose exec -T relay node bench-audio.mjs --sweep 1,2,3 --seconds 30 --backend df3 --with-x264 --realtime`
+   (Only enable `CAST_AUDIO_ENHANCER_ENABLED=1` and `CAST_AUDIO_ENHANCER_BACKEND=df3` if exit code is 0: aggregate p95 RTF <= 0.65 and VM CPU p95 <= 60%.)
+5. Health check: `curl -fsS https://artacast-live.spaincentral.cloudapp.azure.com/healthz | jq '.audio'` (exposes per-speaker `mode` and per-broadcast `webmTapFailed`)
+6. Rollback: set `CAST_AUDIO_ENHANCER_ENABLED=0` in `/opt/artacast-relay/relay.env` and `docker compose up -d relay`.
+7. Deallocate: `az vm deallocate -g rg-artacast-relay -n artacast-relay`

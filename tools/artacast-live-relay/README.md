@@ -66,6 +66,12 @@ live.artaquest.com {
 | `FPS` | `30` | Output frame rate (the cameras and the composite are 30 fps) |
 | `X264_PRESET` | `faster` | x264 speed/quality; `veryfast` in production on 4 vCPUs; `medium` if 6–8 dedicated vCPUs |
 | `AUDIO_POSTPROC` | `1` | Realtime broadcast audio chain (`highpass` 70 Hz, `afftdn` denoiser, vocal EQ, 2.5:1 compressor, −1 dBTP `alimiter`) |
+| `CAST_AUDIO_ENHANCER_ENABLED` | `0` | Enable Channel 2 (`/audio`) per-speaker enhancement + mixing onto ffmpeg `pipe:4` (keep `0` until VM `bench-audio.mjs` gate passes) |
+| `CAST_AUDIO_ENHANCER_BACKEND` | `stub` | Server enhancer backend: `df3` (DeepFilterNet3 CPU, baked at build), `rnnoise`, or `stub` (passthrough) |
+| `CAST_AUDIO_MAX_SPEAKERS` | `3` | Maximum concurrent Channel 2 speaker legs per episode |
+| `CAST_AUDIO_RTF_LIMIT` | `0.85` | Sustained RTF ceiling before automatic fallback to host WebM audio |
+| `CAST_AUDIO_ENHANCER_THREADS` | `1` | CPU thread cap for the enhancer worker so it does not starve x264 |
+| `DF3_MODEL_DIR` | `/app/models/DeepFilterNet3` | Pre-baked local DeepFilterNet3 directory (verified against `model.sha256`; no runtime downloads) |
 | `ASR_ENABLED` | `1` | Stream live 16 kHz PCM into `asr_worker.py` (`faster-whisper`) when installed, returning `{"t":"transcript",…,"wpm",…}` |
 | `ASR_MODEL` | `base` | Whisper model size for live relay transcription (`tiny`, `base`, `small`) |
 | `NEON_C_OVERLAY` | on | Burns the per-speaker pace strip into the picture. Set `0` to leave the browser canvas untouched |

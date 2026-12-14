@@ -382,7 +382,10 @@ az vm run-command invoke -g rg-artacast-relay -n artacast-relay --command-id Run
   "set -e && cd /opt/artacast-relay && rm -rf tools && echo '$(cat /tmp/r.b64)' | base64 -d | tar -xz && test -f tools/artacast-live-relay/server.mjs && if [ -d relay ]; then rm -rf relay.prev && mv relay relay.prev; fi && mv tools/artacast-live-relay relay && chown -R relay:relay relay && rm -rf tools && docker compose up -d --build"
 rm -f /tmp/r.b64
 
-# 3. Confirm healthz reports postproc + asr + ready, then ALWAYS deallocate so compute is not billed:
+# 3. Confirm healthz reports postproc + asr + audio, optionally run the 4-vCPU DF3 gate, then ALWAYS deallocate so compute is not billed:
 curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz
+# Optional before enabling CAST_AUDIO_ENHANCER_ENABLED=1 (see docs/ARTACAST-AUDIO.md section 13):
+# az vm run-command invoke -g rg-artacast-relay -n artacast-relay --command-id RunShellScript --scripts \
+#   "cd /opt/artacast-relay && docker compose exec -T relay node bench-audio.mjs --sweep 1,2,3 --seconds 30 --backend df3 --with-x264"
 az vm deallocate -g rg-artacast-relay -n artacast-relay
 ```
