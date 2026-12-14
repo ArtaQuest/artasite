@@ -800,7 +800,7 @@ final class Rest {
 		[ 'GET',    'secret/titan',                      'Vault::rest_titan', 'public' ],
 		// ── Neon Google logins (src/Vault.php) ───────────────────────────────
 		// The only other secret served over HTTP: the five Neon Google logins, to a caller whose GitHub token
-		// proves a NEON_GITHUB_LOGINS user (default artafather) with write access to ArtaQuest/artasite.
+		// proves a NEON_GITHUB_LOGINS user (default artafather and ArtaCEO) with write access to ArtaQuest/artasite.
 		// 'public' so the handler runs for every caller and audits each attempt; it enforces HTTPS, no-store,
 		// 5/hour/IP + 20/hour overall, and 404-when-unset. Still NO generic secret/{name} route.
 		[ 'GET',    'secret/neon',                       'Vault::rest_neon',  'public' ],

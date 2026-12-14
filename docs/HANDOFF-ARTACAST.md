@@ -236,17 +236,17 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
   `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). The numbering is only a slot: the server matches each pair to
   Neon A–E **by email**, so the order does not matter. The wp-admin page is **write-only, with no
   reveal**, so do not try to read it from the browser. Instead, **any machine logged in to GitHub as
-  `artafather` (or another login in `NEON_GITHUB_LOGINS`) with write access to `ArtaQuest/artasite`
+  `artafather` or `ArtaCEO` (or another login in `NEON_GITHUB_LOGINS`) with write access to `ArtaQuest/artasite`
   can rebuild the box file with one command:**
 
   ```bash
-  gh auth login            # once per fresh machine, as artafather
+  gh auth login            # once per fresh machine, as artafather or ArtaCEO
   tools/neon-creds.sh      # writes /home/box/.secrets/neon-google.env (mode 600)
   ```
 
   How it works: the script sends the machine's GitHub token (`gh auth token`, passed to curl on stdin,
   never in argv) to `GET https://artaquest.com/wp-json/aq/v1/secret/neon`. The server asks GitHub who the
-  token belongs to, checks the login against the allowlist (default `artafather`) and that the user can
+  token belongs to, checks the login against the allowlist (default `artafather` and `ArtaCEO`) and that the user can
   push to `ArtaQuest/artasite`, then returns the five logins. It is HTTPS-only, `no-store`, limited to
   5 requests/hour/IP and 20/hour overall, and every attempt is audited (result, IP, GitHub login; never the
   token or a password). It is the second and last secret served over HTTP (the other is Titan, for
@@ -261,7 +261,7 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
   1. **Existing live sessions** in the main browser: open each `https://gemini.google.com/u/N/app`
      and check the account switcher. If all five are signed in, nothing else is needed.
   2. **The box file** `/home/box/.secrets/neon-google.env`: sign in the missing accounts as below.
-  3. **Run `tools/neon-creds.sh`** (needs only `gh auth login` as artafather, no password from Arash). It
+  3. **Run `tools/neon-creds.sh`** (needs only `gh auth login` as artafather or ArtaCEO, no password from Arash). It
      recreates the box file with the same variable names and `chmod 600`. If it answers 404, the vault
      entries are missing; 403, the GitHub login is not allowed or lacks write access; 429, wait an hour.
   4. **Ask Arash**, only if step 3 fails.

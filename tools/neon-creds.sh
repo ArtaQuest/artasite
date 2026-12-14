@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild /home/box/.secrets/neon-google.env — the five Neon Google logins — on any machine that is
-# logged in to GitHub as a user with write access to ArtaQuest/artasite (gh auth login as artafather).
+# logged in to GitHub as a user with write access to ArtaQuest/artasite (gh auth login as artafather or ArtaCEO).
 #
 #   tools/neon-creds.sh            # fetch from the AQ Security vault, write the file
 #
@@ -25,13 +25,13 @@ for c in gh curl python3; do
 done
 
 if ! gh auth status >/dev/null 2>&1; then
-  echo "neon-creds: gh is not logged in. Run 'gh auth login' as artafather first." >&2
+  echo "neon-creds: gh is not logged in. Run 'gh auth login' as artafather or ArtaCEO first." >&2
   exit 2
 fi
 
 # Get the token first: inside a printf argument a failure would be masked and an empty bearer sent.
 if ! tok="$(gh auth token 2>/dev/null)" || [ -z "$tok" ]; then
-  echo "neon-creds: could not get a GitHub token ('gh auth token' failed or was empty). Run 'gh auth login' as artafather." >&2
+  echo "neon-creds: could not get a GitHub token ('gh auth token' failed or was empty). Run 'gh auth login' as artafather or ArtaCEO." >&2
   exit 2
 fi
 
@@ -45,7 +45,7 @@ body="${resp%$'\n'*}"
 case "$code" in
   200) ;;
   401) echo "neon-creds: the vault saw no GitHub token (401)." >&2; exit 4 ;;
-  403) echo "neon-creds: refused (403). The GitHub login must be on the allowlist (default artafather) and have write access to ArtaQuest/artasite." >&2; exit 4 ;;
+  403) echo "neon-creds: refused (403). The GitHub login must be on the allowlist (default artafather and ArtaCEO) and have write access to ArtaQuest/artasite." >&2; exit 4 ;;
   404) echo "neon-creds: the Neon logins are not stored in the vault (404). Ask Arash to add NEON_GOOGLE_U0..U4 in wp-admin → AQ Security." >&2; exit 5 ;;
   429) echo "neon-creds: rate limited (429): 5 requests per hour per IP, or 20 per hour overall. Wait up to an hour and retry." >&2; exit 6 ;;
   503) echo "neon-creds: the vault could not reach GitHub to check the token (503). Retry in a few minutes." >&2; exit 8 ;;

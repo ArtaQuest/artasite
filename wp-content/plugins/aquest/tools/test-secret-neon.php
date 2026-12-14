@@ -204,6 +204,38 @@ namespace AQ {
 	$r = Vault::rest_neon( null );
 	$ok( $r->get_status() === 403, 'override replaces the default (artafather not listed → 403)', 'got ' . $r->get_status() );
 
+	// 4e) Default allowlist is artafather and ArtaCEO (GitHub logins are case-insensitive)
+	$reset( '10.1.1.1', 'ArtaCEO', 'write' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200 && isset( $r->get_data()['neons'] ), 'ArtaCEO allowed by default (write) → 200', 'got ' . $r->get_status() );
+	$reset( '10.1.1.2', 'artaceo', 'admin' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200, 'artaceo (lowercase) allowed by default → 200', 'got ' . $r->get_status() );
+	$reset( '10.1.1.3', 'ARTAFATHER', 'admin' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200, 'ARTAFATHER (uppercase) still allowed by default → 200', 'got ' . $r->get_status() );
+	$reset( '10.1.1.4', 'artaceo-helper', 'admin' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403 && ! isset( $r->get_data()['neons'] ), 'unlisted login artaceo-helper refused by default → 403', 'got ' . $r->get_status() );
+	$reset( '10.1.1.5', 'ArtaCEO', 'read' );
+	$bearer( $TOKEN );
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'ArtaCEO with only read access → 403', 'got ' . $r->get_status() );
+	$reset( '10.1.1.6', 'ArtaCEO', 'write' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_secrets']['NEON_GITHUB_LOGINS'] = 'artafather';
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 403, 'explicit NEON_GITHUB_LOGINS=artafather overrides the default (ArtaCEO → 403)', 'got ' . $r->get_status() );
+	$reset( '10.1.1.7', 'ArtaCEO', 'write' );
+	$bearer( $TOKEN );
+	$GLOBALS['aq_secrets']['NEON_GITHUB_LOGINS'] = ' , ';
+	$r = Vault::rest_neon( null );
+	$ok( $r->get_status() === 200, 'blank NEON_GITHUB_LOGINS falls back to the default (ArtaCEO → 200)', 'got ' . $r->get_status() );
+
 	// 5) Neon secrets unset → 404 after a valid auth
 	$reset( '10.1.0.12' );
 	$bearer( $TOKEN );
