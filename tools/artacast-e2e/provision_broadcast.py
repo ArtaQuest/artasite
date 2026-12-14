@@ -72,13 +72,30 @@ def wp_req(
 
 
 def write_secret_file(path: str, value: str) -> None:
-    """Write a secret to a file created 0600 (never world-readable, even for an instant)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    """Atomically write a secret to a 0600 file (never world-readable or half-written)."""
+    parent = os.path.dirname(path) or "."
+    base = os.path.basename(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    tmp_path = os.path.join(parent, f".{base}.{os.getpid()}.{os.urandom(8).hex()}.tmp")
+    fd = os.open(tmp_path, flags, 0o600)
     try:
-        os.fchmod(fd, 0o600)
-        os.write(fd, (value + "\n").encode("utf-8"))
-    finally:
-        os.close(fd)
+        try:
+            os.fchmod(fd, 0o600)
+            fh = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
+            fh.write(value + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def record_episode(**fields: object) -> None:

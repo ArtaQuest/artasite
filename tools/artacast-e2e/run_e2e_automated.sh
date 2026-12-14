@@ -66,16 +66,24 @@ EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --loop)
+    --loop|--loop=*)
       echo "ERROR: --loop is not supported: every attempt books a real episode, so a run is one attempt." >&2
       exit "$EXIT_MISSING_ENV" ;;
     --max-attempts)
-      if [[ "$2" != "1" ]]; then
+      if [[ $# -lt 2 || "$2" != "1" ]]; then
         echo "ERROR: --max-attempts must be 1 (one booked episode per run)." >&2
         exit "$EXIT_MISSING_ENV"
       fi
       shift 2 ;;
-    --show-timeout) SHOW_TIMEOUT="$2"; shift 2 ;;
+    --max-attempts=*)
+      if [[ "${1#*=}" != "1" ]]; then
+        echo "ERROR: --max-attempts must be 1 (one booked episode per run)." >&2
+        exit "$EXIT_MISSING_ENV"
+      fi
+      shift ;;
+    --show-timeout)
+      [[ $# -lt 2 ]] && { echo "ERROR: --show-timeout requires a value." >&2; exit "$EXIT_MISSING_ENV"; }
+      SHOW_TIMEOUT="$2"; shift 2 ;;
     *) EXTRA_ARGS+=("$1"); shift ;;
   esac
 done
@@ -125,6 +133,7 @@ rm -f "$ARTACAST_EPISODE_FILE"
 
 SPAWNED_PIDS=()
 CURRENT_RUN_DIR=""
+PROVISION_OUT=""
 ARTIFACTS_FLUSHED=0
 SCHEDULER_WAS_ACTIVE=0
 CLEANUP_DONE=0
@@ -325,7 +334,7 @@ cleanup() {
     preserve_run_artifacts "$CURRENT_RUN_DIR"
   fi
 
-  rm -f "${ARTACAST_RTMPS_URL_FILE:-}" 2>/dev/null || true
+  rm -f "${ARTACAST_RTMPS_URL_FILE:-}" "${PROVISION_OUT:-}" 2>/dev/null || true
 
   finalize_episode
 
@@ -369,12 +378,24 @@ while true; do
   # 1. Preflight the ArtaCast page, audience room, and live feed
   preflight_cast_routes "$ROOM_ID"
 
-  # 2. Mint & bind fresh unlisted YouTube broadcast
+  # 2. Mint & bind fresh unlisted YouTube broadcast (in background so INT/TERM traps fire immediately)
   MINTED_JSON=""
-  if ! MINTED_JSON="$(run_scoped "$PROVISION_ENV" python3 "$PROVISION_SCRIPT")"; then
+  PROVISION_OUT="$(mktemp)"
+  PROVISION_RC=0
+  run_scoped "$PROVISION_ENV" python3 "$PROVISION_SCRIPT" > "$PROVISION_OUT" &
+  PROVISION_PID=$!
+  SPAWNED_PIDS+=("$PROVISION_PID")
+  wait "$PROVISION_PID" || PROVISION_RC=$?
+  SPAWNED_PIDS=()
+  if [[ "$PROVISION_RC" -ne 0 ]]; then
+    rm -f "$PROVISION_OUT"
+    PROVISION_OUT=""
     echo "ERROR: Broadcast provisioning failed" >&2
     exit "$EXIT_PROVISION_FAIL"
   fi
+  MINTED_JSON="$(cat "$PROVISION_OUT")"
+  rm -f "$PROVISION_OUT"
+  PROVISION_OUT=""
 
   ARTACAST_REQUEST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("request_id",""))' <<< "$MINTED_JSON" 2>/dev/null || true)"
   YOUTUBE_BROADCAST_ID="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("broadcast_id","").strip())' <<< "$MINTED_JSON" 2>/dev/null || true)"
