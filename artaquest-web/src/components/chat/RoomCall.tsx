@@ -18,7 +18,11 @@ import { WpmSpeedPill } from "../cast/WpmSpeedometer";
 import { MeetingRecorder } from "./MeetingRecorder";
 import { Appearance } from "./Appearance";
 import { reshapeCapture, setStudio } from "../../lib/webrtc";
-import { releaseAudioTrack, setStreamMicEnabled } from "../../lib/edge-audio";
+import {
+  getEdgeAudioMode, getEdgeHandle, persistEdgeAudioMode, releaseAudioTrack, setStreamMicEnabled, type EdgeAudioMode,
+} from "../../lib/edge-audio";
+import { applyEdgeFallbackToStream, replaceStreamAudioTrack } from "../../lib/edge-audio-stream";
+import { RAW_AUDIO_CONSENT_COPY, RawAudioLegController, type RawLegState } from "../../lib/raw-audio-leg";
 import { useLiveTranscript } from "../../lib/live-transcript";
 import { isAcademicSpec, type EpisodeSpec } from "../../lib/episode-frame";
 import { NeonCMeters } from "../../features/golive/NeonCMeters";
@@ -272,6 +276,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [local, setLocal] = useState<MediaStream | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  const [edgeMode, setEdgeMode] = useState<EdgeAudioMode>(getEdgeAudioMode);
+  const [edgeFallback, setEdgeFallback] = useState<string | null>(null);
+  const [rawState, setRawState] = useState<RawLegState>("idle");
+  const rawLegRef = useRef<RawAudioLegController | null>(null);
+  const micOnRef = useRef(micOn);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -352,6 +361,66 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [sinkId, setSinkId] = useState(() => devicePrefs().out || "");
   const hostId = episode?.host_id || room.owner;
   const isHost = hostId === me;
+
+  useEffect(() => {
+    micOnRef.current = micOn;
+    rawLegRef.current?.setMuted(!micOn);
+  }, [micOn]);
+
+  const episodeId = Number(episode?.request_id ?? 0);
+
+  useEffect(() => {
+    if (!liveOn || !(episodeId > 0)) {
+      rawLegRef.current?.stop();
+      rawLegRef.current = null;
+      setRawState("idle");
+      return;
+    }
+    const ctrl = new RawAudioLegController({
+      episodeId,
+      deviceId: devicePrefs().mic || undefined,
+      muted: !micOnRef.current,
+      onStateChange: setRawState,
+    });
+    rawLegRef.current = ctrl;
+    void ctrl.probe();
+    return () => {
+      ctrl.stop();
+      if (rawLegRef.current === ctrl) rawLegRef.current = null;
+    };
+  }, [liveOn, episodeId]);
+
+  const handleEdgeFallback = useCallback((reason: string, sourceTrack: MediaStreamTrack) => {
+    setEdgeFallback(reason);
+    const s = media.current;
+    if (!s || !applyEdgeFallbackToStream(s, sourceTrack, micOnRef.current)) return;
+    for (const c of calls.current.values()) c.replaceAudio(sourceTrack);
+    setLocal(new MediaStream(s.getTracks()));
+  }, []);
+
+  async function changeEdgeMode(next: EdgeAudioMode) {
+    persistEdgeAudioMode(next);
+    setEdgeMode(next);
+    setEdgeFallback(null);
+    const s = media.current;
+    if (!s) return;
+    const prefMic = devicePrefs().mic || "";
+    try {
+      let track: MediaStreamTrack;
+      try {
+        track = await openDevice("mic", prefMic, modeRef.current, { onEdgeFallback: handleEdgeFallback });
+      } catch (e) {
+        if (!prefMic) throw e;
+        track = await openDevice("mic", "", modeRef.current, { onEdgeFallback: handleEdgeFallback });
+      }
+      replaceStreamAudioTrack(s, track);
+      setStreamMicEnabled(s, micOnRef.current);
+      for (const c of calls.current.values()) c.replaceAudio(track);
+      setLocal(new MediaStream(s.getTracks()));
+    } catch (e) {
+      setErr(mediaErrorMessage(e));
+    }
+  }
 
   /** THE STUDIO PROFILE, before any camera opens. Enabled automatically for ArtaCast episodes and
    *  whenever a recording or live YouTube broadcast is active, then undone on unmount. */
@@ -466,7 +535,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
    * request for 320×180 with 720p. In sound-only mode the camera is never opened at all — that is
    * the difference between a promise and a setting, and it is why the hardware light stays off.
    */
-  async function localMedia(): Promise<MediaStream | null> {
+  const localMedia = useCallback(async (): Promise<MediaStream | null> => {
     if (media.current) return media.current;
     // ONE REQUEST, HOWEVER MANY ASK. The roster loop offers to every new peer in the same tick, and
     // each offer wants the camera; before this, two callers arriving while getUserMedia was still
@@ -476,7 +545,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     if (opening.current) return opening.current;
     const p = (async () => {
       try {
-        const s = await openCallMedia(modeRef.current);
+        const s = await openCallMedia(modeRef.current, { onEdgeFallback: handleEdgeFallback });
         if (torn.current) { s.getTracks().forEach((t) => { if (t.kind === "audio") void releaseAudioTrack(t); else t.stop(); }); return null; }   // we left while it opened
         media.current = s;
         setLocal(s);
@@ -489,7 +558,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     })();
     opening.current = p;
     return p;
-  }
+  }, [handleEdgeFallback]);
 
   /**
    * SCREEN SHARING — replace the outgoing video track, do not renegotiate.
@@ -799,12 +868,16 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     const s = media.current;
     if (!s) return;
     try {
-      const track = await openDevice(kind, deviceId, modeRef.current);
+      const track = await openDevice(kind, deviceId, modeRef.current, { onEdgeFallback: handleEdgeFallback });
       if (kind === "mic") {
-        s.getAudioTracks().forEach((t) => { void releaseAudioTrack(t); s.removeTrack(t); });
-        s.addTrack(track);
+        if (getEdgeHandle(track)?.getMetrics().activeMode !== "native-fallback") setEdgeFallback(null);
+        s.getAudioTracks().forEach((t) => {
+          if (t !== track) { void releaseAudioTrack(t); s.removeTrack(t); }
+        });
+        if (!s.getAudioTracks().includes(track)) s.addTrack(track);
         setStreamMicEnabled(s, micOn);
         for (const c of calls.current.values()) c.replaceAudio(track);
+        void rawLegRef.current?.switchDevice(deviceId);
       } else {
         track.enabled = camOn;
         if (sharing) {
@@ -875,10 +948,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
       torn.current = true;
+      rawLegRef.current?.stop();
+      rawLegRef.current = null;
       mine.current?.getTracks().forEach((t2) => { if (t2.kind === "audio") void releaseAudioTrack(t2); else t2.stop(); });
       mine.current = null;
     };
-  }, [room.id]);
+  }, [room.id, localMedia]);
 
   /** Offer a connection to one person. Used by the roster loop and by a rebuild. */
   async function offerTo(uid: number) {
@@ -1514,6 +1589,80 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <span>{err}</span>
           <button type="button" onClick={() => setErr(null)} className="font-semibold underline underline-offset-2">Dismiss</button>
         </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-1.5 text-[12px] text-ink" role="group" aria-label="Voice noise filter">
+        <span className="font-semibold">Noise filter</span>
+        {(
+          [
+            { value: "rnnoise", label: "On" },
+            { value: "auto", label: "Auto" },
+            { value: "off", label: "Off" },
+          ] as const
+        ).map((opt) => {
+          const active = edgeMode === opt.value || (opt.value === "rnnoise" && edgeMode === "dfn3");
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => void changeEdgeMode(opt.value)}
+              className={`rounded px-2 py-0.5 text-[11.5px] font-semibold ${active ? "bg-ink text-paper" : "border border-line text-ink"}`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+        {edgeFallback && (
+          <span className="text-[11.5px] text-yang" role="status">
+            Native fallback active
+          </span>
+        )}
+        {(rawState === "connecting" || rawState === "streaming" || rawState === "reconnecting") && (
+          <span className="ms-auto flex items-center gap-1.5 text-[11.5px]" role="status">
+            <span
+              className={`h-2 w-2 rounded-full ${rawState === "streaming" ? "bg-emerald-500" : "bg-amber-500"}`}
+              aria-hidden
+            />
+            <span>
+              {rawState === "streaming"
+                ? "Studio audio: live"
+                : rawState === "reconnecting"
+                  ? "Studio audio: reconnecting"
+                  : "Studio audio: connecting"}
+            </span>
+            <button
+              type="button"
+              onClick={() => rawLegRef.current?.stop()}
+              className="font-semibold underline underline-offset-2"
+            >
+              Stop
+            </button>
+          </span>
+        )}
+      </div>
+      {liveOn && rawState === "awaiting-consent" && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-[12px] text-ink" role="region" aria-label={RAW_AUDIO_CONSENT_COPY.title}>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{RAW_AUDIO_CONSENT_COPY.title}</p>
+            <p className="text-[11.5px] opacity-90">{RAW_AUDIO_CONSENT_COPY.body}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void rawLegRef.current?.accept()}
+              className="rounded bg-ink px-2.5 py-1 text-[11.5px] font-semibold text-paper"
+            >
+              {RAW_AUDIO_CONSENT_COPY.allowLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => rawLegRef.current?.decline()}
+              className="rounded border border-line px-2.5 py-1 text-[11.5px] font-semibold text-ink"
+            >
+              {RAW_AUDIO_CONSENT_COPY.declineLabel}
+            </button>
+          </div>
+        </div>
       )}
       {/* EVERYONE IS TOLD. A recording or live stream the guests cannot see is one they did not
           agree to; the host's device says so through the room, and the banner stays while on air. */}

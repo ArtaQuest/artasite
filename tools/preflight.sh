@@ -415,6 +415,11 @@ if [ -f artaquest-web/src/lib/raw-audio-sender.test.ts ] && command -v node >/de
   if [ $rarc -eq 0 ]; then ok "raw audio sender: $(printf '%s' "$ra" | tail -1)"
   else printf '%s\n' "$ra" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "raw audio sender tests failed"; mark; fi
 fi
+if [ -f artaquest-web/src/lib/raw-audio-leg.test.ts ] && command -v node >/dev/null 2>&1; then
+  rl=$(node --test artaquest-web/src/lib/raw-audio-leg.test.ts 2>&1); rlrc=$?
+  if [ $rlrc -eq 0 ]; then ok "raw audio leg: $(printf '%s' "$rl" | tail -1)"
+  else printf '%s\n' "$rl" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "raw audio leg tests failed"; mark; fi
+fi
 if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command -v php >/dev/null 2>&1; then
   at=$(php wp-content/plugins/aquest/tools/test-cast-audio-ticket.php 2>&1); atrc=$?
   if [ $atrc -eq 0 ]; then ok "cast audio ticket: $(printf '%s' "$at" | tail -1)"
