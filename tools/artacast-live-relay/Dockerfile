@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 
   && pip3 install --no-cache-dir --break-system-packages faster-whisper numpy matplotlib \
   && if [ "$INSTALL_DF3" = "1" ]; then \
        pip3 install --no-cache-dir --break-system-packages \
-         --extra-index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu) \
+         --extra-index-url https://download.pytorch.org/whl/cpu \
          torch==2.2.2+cpu torchaudio==2.2.2+cpu deepfilternet==0.5.6; \
      fi \
   && rm -rf /var/lib/apt/lists/* \
@@ -30,4 +30,3 @@ USER node
 ENV PORT=8790
 EXPOSE 8790
 CMD ["node", "server.mjs"]
-
