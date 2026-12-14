@@ -21,7 +21,7 @@ asks the questions.
    (`CastLive::on_scheduled`: `liveBroadcasts.insert` + `liveStreams.insert` + `liveBroadcasts.bind`).
    If YouTube fails, the booking still stands; the reason is stored (`yt_state`, `yt_note`), shown
    to the guest and host, and the five-minute tick retries (up to 5 times, then Go live retries).
-4. **The interview** — the E2EE meeting room. The host's browser composes the picture (guest + host
+4. **The interview** — the ArtaMeet room (ArtaChat and rooms are not encrypted — see "ArtaChat is plain text" in ARCHITECTURE.md). The host's browser composes the picture (guest + host
    side by side, names, department · honour, topic; `lib/episode-frame.ts` academic mode) and can
    record it locally as before (EpisodeRecorder → Kaggle finishing).
 5. **Go live** — one button under the recorder (`components/cast/LivePanel.tsx`), with a per-episode

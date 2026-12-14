@@ -4,37 +4,50 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * ArtaChat — end-to-end encrypted direct messages (X-style device keys, 2026-07-13).
+ * ArtaChat — direct messages, stored and served as PLAIN TEXT.
  *
- * The entire database is public by design (the /data/ explorer serves every row), so the server
- * NEVER sees a message in plaintext. Each member's browser generates a NIST P-256 ECDH keypair
- * with the private half non-extractable, stored only in that device's IndexedDB; the public half
- * is registered here. A conversation key is derived client-side (ECDH → HKDF-SHA-256 →
- * AES-256-GCM), and every row in aq_chat_msgs is ciphertext + IV. Publishing the whole table
- * changes nothing: recovering one message without a participant's device key is a ~2^128
- * elliptic-curve problem — not reachable with normal (or national) compute.
+ * ArtaQuest's principle is radical transparency, so ArtaChat does not encrypt anything (decision of
+ * the owner, 2026-12-14). It used to: every member's browser held a P-256 device key and every row
+ * in aq_chat_msgs was AES-GCM ciphertext. That construction is gone, together with the key
+ * registry, the recovery escrow and the key-exchange routes (chat/keys, chat/vault, chat/knock).
  *
- * What the public CAN see is the metadata — who talked to whom, when, and how many bytes. That
- * is the honest radical-transparency trade: content sealed, existence public.
+ * What a message is now: one row in aq_chat_msgs whose body column holds a small JSON payload
+ * ({"v":2,"t":"text","body":"..."} - the same payload shapes the client has always used for text,
+ * reactions, replies, edits, deletes, stickers, attachments and call handshakes). The server reads
+ * it, validates it (Chat::clean_payload: type whitelist, size caps, no control characters, an
+ * attachment reference that must name one of our own files) and stores it as given; it is escaped
+ * where it is displayed, never here. Anyone with access to the database or to the admin tools can
+ * read every message. aq_chats and aq_chat_msgs are on Extra::PRIVATE_TABLES, so the public /data/
+ * explorer and the export still withhold them: plain text in the database is not the same as
+ * published, and that stays true.
  *
- * Key history is append-only (aq_chat_keys): a member who clears their browser or moves device
- * registers a NEW key; old ciphertext stays bound to the key ids it was sealed for (akid/bkid on
- * each message) and simply becomes undecipherable to the new device — exactly X's behaviour, and
- * the only honest one (the server has nothing to re-encrypt with).
+ * LEGACY ROWS. Messages sent before this change are ciphertext (ct + iv, sealed to device keys).
+ * Nothing is deleted or migrated: those rows keep their columns, and the API flags them legacy
+ * with no body, so the client shows "Older encrypted message". There is no decryption code
+ * anywhere any more. aq_chat_keys and aq_chat_vault stay in the database, unused.
+ *
+ * What is still private: the conversation metadata is withheld from the explorer (above), and
+ * every gate that was never about encryption is unchanged: sign-in, blocks, message requests
+ * (REQUEST_MAX), rate limits, the disappearing-message timer, unsend, email opt-out.
  */
 final class Chat {
 
-	const TABLE_VERSION = '6';
+	const TABLE_VERSION = '7';
 
-	/** Uncompressed P-256 point (0x04 ‖ X ‖ Y = 65 bytes) as base64 — the only accepted pub format. */
-	const PUB_B64_LEN = 88;
-	/** Ciphertext cap per message (base64). ~15 KB plaintext — a DM, not a file drop (files go
-	 *  through the encrypted blob store; only the sealed pointer travels in the message). */
-	const CT_MAX = 20000;
-	/** Encrypted attachment cap (bytes, already-sealed). Images + voice notes. */
+	/** Largest message payload the server accepts (bytes of JSON). A DM, not a file drop: files go
+	 *  through the blob store and only a pointer travels in the message. Call handshakes (an SDP
+	 *  offer with its ICE candidates) are the largest legitimate payload, and fit comfortably. */
+	const BODY_MAX = 20000;
+	/** Longest single string inside a payload. */
+	const STR_MAX = 16000;
+	/** Payload kinds the server will store. Anything else is refused, so the table cannot be used as
+	 *  free-form storage. */
+	const TYPES = [ 'text', 'img', 'voice', 'file', 'react', 'edit', 'del', 'stick', 'call', 'rtc', 'mic', 'cheer',
+		'hush', 'end', 'share', 'draw', 'hand', 'timer', 'point', 'link', 'rec', 'live' ];
+	/** Attachment cap (bytes). Images, voice notes, short video, documents. */
 	const BLOB_MAX = 6000000;
 	/** Per-member attachment budget per rolling day — the per-minute throttle alone would still
-	 *  let one hostile account write ~7 GB/hour of opaque blobs to disk. */
+	 *  let one hostile account write ~7 GB/hour of blobs to disk. */
 	const BLOB_DAY_MAX = 200000000; // 200 MB
 	/** The disappearing-message timers a chat can choose from (0 = keep forever). */
 	const TTLS = [ 0, 3600, 86400, 604800 ];
@@ -42,10 +55,10 @@ final class Chat {
 	const TYPING_S = 6;
 	/** Presence lifetime (s) — refreshed by every chat list/messages poll. */
 	const PRESENCE_S = 40;
-	/** Largest ciphertext (base64 chars) the conversation list will carry for a one-line preview.
-	 *  ~3 KB plaintext — far more than a preview shows, and it keeps a 50-conversation list from
-	 *  putting a megabyte of body text on the wire every 15 seconds. */
-	const PREVIEW_CT_MAX = 4000;
+	/** Largest payload (bytes of JSON) the conversation list will carry for a one-line preview.
+	 *  Far more than a preview shows, and it keeps a 50-conversation list from putting a megabyte
+	 *  of body text on the wire every 15 seconds. */
+	const PREVIEW_BODY_MAX = 4000;
 	/** How many messages a member may send into a conversation the other side has NOT accepted.
 	 *  A message request is an ask, not a channel: it says who you are and why, and then it waits.
 	 *  Without this cap "requests" would be a folder that still receives an unbounded stream. */
@@ -65,8 +78,8 @@ final class Chat {
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		$charset = $wpdb->get_charset_collate();
 		$p       = $wpdb->prefix;
-		// Append-only key registry: one row per registered device key. The member's ACTIVE key is the
-		// most recently PRESENTED one (`seen`), not the most recently created — see set_key().
+		// LEGACY, UNUSED since v7 (2026-12-14): the device-key registry from when ArtaChat was
+		// encrypted. Nothing reads or writes it any more; it stays so no data is dropped.
 		dbDelta( "CREATE TABLE {$p}aq_chat_keys (
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
@@ -91,7 +104,7 @@ final class Chat {
 		$wpdb->query( "UPDATE {$p}aq_chat_keys SET seen = created WHERE seen = 0 AND created > 0" );
 
 		/**
-		 * THE ESCROW. One row per member: their own private key, sealed in their browser under a
+		 * LEGACY, UNUSED since v7 (2026-12-14). THE ESCROW from when ArtaChat was encrypted. One row per member: their own private key, sealed in their browser under a
 		 * 160-bit recovery code we never see, so a new device can restore the SAME key and open the
 		 * whole history instead of starting a fresh epoch and orphaning it.
 		 *
@@ -151,14 +164,12 @@ final class Chat {
 			KEY a_last (a_uid, last_id),
 			KEY b_last (b_uid, last_id)
 		) {$charset};" );
-		// The sealed messages. iv/ct are base64; akid/bkid are the aq_chat_keys ids the sender
-		// derived the conversation key from (a = the pair's low uid, b = the high uid), so every
-		// ciphertext row names exactly which public keys can open it — forever, even after rotation.
-		// EVERY row is shape-identical whatever it carries (text, reaction, reply, edit, delete
-		// marker, attachment pointer) — the type lives INSIDE the sealed payload, so the public DB
-		// can't even tell a reaction from an essay. `blob` (optional) names the sealed attachment
-		// file so the TTL purge / unsend can unlink it — the decryption key for it never leaves
-		// the sealed payload.
+		// The messages. v7 (2026-12-14) removed encryption: body holds the plain JSON payload (text,
+		// reaction, reply, edit, delete marker, attachment pointer, call handshake - the kind lives in
+		// the payload) and is NULL on every row written before that. Those legacy rows keep their
+		// iv/ct (base64 ciphertext) and akid/bkid (the aq_chat_keys ids they were sealed for)
+		// untouched and unread: nothing is migrated or deleted, and no code decrypts them.
+		// blob (optional) names the attachment file so the TTL purge / unsend can unlink it.
 		dbDelta( "CREATE TABLE {$p}aq_chat_msgs (
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			chat_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
@@ -168,6 +179,7 @@ final class Chat {
 			iv VARCHAR(32) NOT NULL DEFAULT '',
 			ct TEXT NULL,
 			blob VARCHAR(191) NOT NULL DEFAULT '',
+			body MEDIUMTEXT NULL,
 			created INT UNSIGNED NOT NULL DEFAULT 0,
 			PRIMARY KEY  (id),
 			KEY chat_id_id (chat_id, id)
@@ -186,7 +198,8 @@ final class Chat {
 					[ 'aq_chats', 'a_mute',  $flag ], [ 'aq_chats', 'b_mute',  $flag ],
 					[ 'aq_chats', 'a_pin',   $flag ], [ 'aq_chats', 'b_pin',   $flag ],
 					[ 'aq_chats', 'a_arch',  $flag ], [ 'aq_chats', 'b_arch',  $flag ],
-					[ 'aq_chat_msgs', 'blob', "VARCHAR(191) NOT NULL DEFAULT ''" ] ] as [ $t, $col, $def ] ) {
+					[ 'aq_chat_msgs', 'blob', "VARCHAR(191) NOT NULL DEFAULT ''" ],
+					[ 'aq_chat_msgs', 'body', 'MEDIUMTEXT NULL' ] ] as [ $t, $col, $def ] ) {
 			$cols = $wpdb->get_col( "SHOW COLUMNS FROM {$p}{$t}" );
 			if ( $cols && ! in_array( $col, $cols, true ) ) {
 				$wpdb->query( "ALTER TABLE {$p}{$t} ADD COLUMN `$col` $def" );
@@ -267,34 +280,7 @@ final class Chat {
 		return self::chat_row( $uid, $peer );
 	}
 
-	/**
-	 * A member's ACTIVE public key row — the one most recently PRESENTED by a device, not the one
-	 * most recently created.
-	 *
-	 * It used to be `ORDER BY id DESC`, i.e. the newest key ever minted, and that silently locked
-	 * members out of their own rooms. Seals are addressed to exactly one kid per member, and
-	 * set_key() is idempotent across the whole key history — so a member with several devices got
-	 * every seal addressed to whichever device registered LAST, and every other browser of theirs
-	 * derived against a kid whose private half it does not hold. It could not open the room, and no
-	 * amount of waiting would help: the next seal went to the same wrong kid. The member sat on
-	 * "their browser is sealing the key to this device" for the length of the meeting.
-	 *
-	 * Ordering by `seen` makes the active key follow the device actually in use: bootChat presents
-	 * this browser's key on every boot, so opening the page is what makes you the seal target, and
-	 * the present key-holder's next tick reaches you.
-	 */
-	private static function active_key( $uid ) {
-		return Data::one(
-			'SELECT id, pub, fp, created FROM ' . Data::t( 'aq_chat_keys' ) . ' WHERE user_id = %d ORDER BY seen DESC, id DESC LIMIT 1',
-			[ (int) $uid ]
-		);
-	}
 
-	/** Mark a registered key as the one this member is using right now. Cheap and idempotent; it is
-	 *  called on every key presentation, which is once per chat boot. */
-	private static function touch_key( $kid ) {
-		Data::update( 'aq_chat_keys', [ 'seen' => Data::now() ], [ 'id' => (int) $kid ] );
-	}
 
 	private static function user_card( $uid ) {
 		$u = get_userdata( (int) $uid );
@@ -306,14 +292,6 @@ final class Chat {
 		];
 	}
 
-	private static function key_payload( $row ) {
-		return $row ? [
-			'kid'     => (int) $row['id'],
-			'pub'     => (string) $row['pub'],
-			'fp'      => (string) $row['fp'],
-			'created' => (int) $row['created'],
-		] : null;
-	}
 
 	// ── Per-side conversation state (requests · block · mute · pin · archive) ──
 	//
@@ -454,12 +432,11 @@ final class Chat {
 
 	// ── Video calls (Jitsi) ─────────────────────────────────────────────────
 	//
-	// THE SERVER NEVER LEARNS THE ROOM. A call is proposed as an ordinary sealed message — the room
-	// name (160 bits of client-side entropy) lives inside the ciphertext with everything else, so
-	// the public database says only "these two people had a call at 14:05", exactly as much as it
-	// already says about a photo. What the server DOES hold is a 45-second beacon saying somebody is
-	// ringing, because a ring has to reach a member who is reading a different page — and a beacon
-	// that named the room would hand a walk-in key to every visitor of /data/.
+	// THE SERVER STORES NO ROOM FOR A 1:1 CALL. A call is proposed as an ordinary message (an rtc
+	// offer payload, then a "call" bubble), so the database says "these two people had a call at
+	// 14:05" exactly as it says it about a photo. What the server holds beyond that is a short
+	// beacon saying somebody is ringing, because a ring has to reach a member who is reading a
+	// different page.
 
 	/** POST chat/call {with, action:ring|end} — start or stop ringing the other side. */
 	public static function call( $req ) {
@@ -515,15 +492,15 @@ final class Chat {
 	}
 
 	/**
-	 * The encrypted-attachment directory (uploads/aq-chat), created and HARDENED on first use.
+	 * The attachment directory (uploads/aq-chat), created and HARDENED on first use.
 	 *
-	 * These files must stay publicly fetchable — the recipient's browser downloads the .bin over
-	 * plain HTTP and decrypts it with the key that travelled inside the sealed message — so this is
-	 * deliberately not the deny-all guard uploads/bursary-docs uses. What it does stop is the rest:
-	 * no directory listing (the names are unguessable, but the DB that lists them is public, so
-	 * listing would only add convenience), and no chance of a stored blob ever being interpreted as
-	 * anything but opaque bytes — chat/blob necessarily accepts arbitrary content, since ciphertext
-	 * is indistinguishable from anything else.
+	 * These files must stay publicly fetchable by their (unguessable, 128-bit) name — the recipient's
+	 * browser downloads the .bin over plain HTTP — so this is deliberately not the deny-all guard
+	 * uploads/bursary-docs uses. They are NOT encrypted any more: the file is the attachment as the
+	 * sender uploaded it. What the directory does stop is the rest: no directory listing, and no
+	 * chance of a stored blob ever being interpreted as anything but opaque bytes — chat/blob
+	 * accepts arbitrary content, so the served type is forced to application/octet-stream and the
+	 * client builds a typed object URL itself, from a short whitelist of media types.
 	 *
 	 * Apache-only, honestly: production is WordPress.com Atomic behind nginx, which ignores
 	 * .htaccess. The index.php stops listing everywhere, and the served Content-Type for .bin is
@@ -560,7 +537,7 @@ final class Chat {
 	}
 
 	/**
-	 * Disappearing messages: hard-delete every row (and its sealed attachment) older than the
+	 * Disappearing messages: hard-delete every row (and its attachment) older than the
 	 * chat's ttl. Runs on every read/send of the chat, so expiry needs no cron — a message can
 	 * outlive its timer only while nobody looks, and the next look removes it.
 	 */
@@ -599,138 +576,19 @@ final class Chat {
 
 	// ── Keys ────────────────────────────────────────────────────────────────
 
-	/**
-	 * POST chat/keys {pub} — register the caller's device public key (base64 uncompressed P-256
-	 * point). Idempotent: re-posting the active key returns its existing id; a different key
-	 * APPENDS (rotation) and becomes active. The private half never reaches this server.
-	 */
-	/**
-	 * GET chat/vault — the caller's own sealed key blob, or null.
-	 *
-	 * Caller's OWN only. The blob is safe to publish (see the table comment), but there is no reason
-	 * to hand one member another's, and an endpoint that will only ever serve you your own is one
-	 * fewer thing to reason about later.
-	 */
-	public static function get_vault( $req ) {
-		self::ensure_tables();
-		$uid = Rest::uid();
-		$row = Data::one( 'SELECT vault_key, fp, updated FROM ' . Data::t( 'aq_chat_vault' ) . ' WHERE user_id = %d', [ $uid ] );
-		if ( ! $row ) { return [ 'blob' => null, 'fp' => '', 'at' => 0 ]; }
-		$blob = json_decode( (string) $row['vault_key'], true );
-		return [ 'blob' => is_array( $blob ) ? $blob : null, 'fp' => (string) $row['fp'], 'at' => (int) $row['updated'] ];
-	}
 
-	/**
-	 * POST chat/vault — store (or replace) the caller's sealed key blob.
-	 *
-	 * The server validates SHAPE and nothing else: it cannot check the contents of something it has
-	 * no key for, and pretending otherwise would be theatre. `fp` is the fingerprint of the PUBLIC
-	 * key this blob restores, so a device can tell whether the escrow matches the key currently
-	 * registered without unwrapping anything.
-	 */
-	public static function set_vault( $req ) {
-		self::ensure_tables();
-		if ( Rest::throttle( 'aq_chat_vault', 10, 60 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
-		$uid  = Rest::uid();
-		$blob = Rest::p( $req, 'blob', null );
-		$fp   = preg_replace( '/[^a-f0-9]/', '', strtolower( (string) Rest::p( $req, 'fp', '' ) ) );
-		if ( ! is_array( $blob ) || empty( $blob['ct'] ) || empty( $blob['iv'] ) || empty( $blob['salt'] ) ) {
-			return Rest::err( 'bad_blob', 'Expected a sealed key blob.', 400 );
-		}
-		$json = wp_json_encode( [
-			'v'    => (int) ( $blob['v'] ?? 1 ),
-			'iter' => (int) ( $blob['iter'] ?? 0 ),
-			'salt' => (string) $blob['salt'],
-			'iv'   => (string) $blob['iv'],
-			'ct'   => (string) $blob['ct'],
-		] );
-		// A blob is ~1KB of base64; anything far larger is not one of ours.
-		if ( ! $json || strlen( $json ) > 8000 || strlen( $fp ) !== 64 ) {
-			return Rest::err( 'bad_blob', 'Expected a sealed key blob.', 400 );
-		}
-		$now = Data::now();
-		Data::upsert( 'aq_chat_vault', [ 'user_id' => $uid ], [ 'vault_key' => $json, 'fp' => $fp, 'created' => $now, 'updated' => $now ] );
-		return [ 'ok' => true, 'at' => $now ];
-	}
 
-	public static function set_key( $req ) {
-		self::ensure_tables();
-		$uid = Rest::uid();
-		$pub = trim( (string) Rest::p( $req, 'pub', '' ) );
-		$raw = base64_decode( $pub, true );
-		// Strictly an uncompressed P-256 point: 65 raw bytes starting 0x04. Anything else is refused —
-		// the registry must never carry a blob a peer's WebCrypto import would choke on.
-		if ( strlen( $pub ) !== self::PUB_B64_LEN || $raw === false || strlen( $raw ) !== 65 || $raw[0] !== "\x04" ) {
-			return Rest::err( 'bad_key', 'Expected a base64 uncompressed P-256 public key.', 400 );
-		}
-		$cur = self::active_key( $uid );
-		if ( $cur && hash_equals( (string) $cur['pub'], $pub ) ) {
-			self::touch_key( (int) $cur['id'] );
-			return [ 'ok' => true, 'key' => self::key_payload( $cur ), 'rotated' => false ];
-		}
-		// IDEMPOTENT ACROSS THE MEMBER'S WHOLE KEY HISTORY, not just their newest key. A member who
-		// restores their escrowed key on a second device is presenting a public key they ALREADY
-		// registered; inserting it again would mint a second id for one key, and every message sealed
-		// under the first id would then be addressed to an epoch nothing points at. Same key, same id.
-		$known = Data::one(
-			'SELECT id, pub, fp, created FROM ' . Data::t( 'aq_chat_keys' ) . ' WHERE user_id = %d AND pub = %s ORDER BY id ASC LIMIT 1',
-			[ $uid, $pub ]
-		);
-		if ( $known ) {
-			// THE PATH THAT WAS THE BUG. A second device presenting a key it registered long ago gets
-			// its original id back — correct, and until now that was the end of it, so the member's
-			// active key stayed whatever some other device had registered later. Presenting it is the
-			// device saying "I am the one being used"; that is what makes it the seal target.
-			self::touch_key( (int) $known['id'] );
-			return [ 'ok' => true, 'key' => self::key_payload( $known ), 'rotated' => false ];
-		}
-		// THROTTLE THE WRITE, NOT THE PRESENTATION. This bucket used to sit at the top of the route,
-		// so re-presenting a key the server already knew — which every room open, every chat boot
-		// and every meeting poll now does, on purpose, so the seal follows the device in use — spent
-		// one of ten per minute. A member with a couple of tabs open exhausted it on their own, the
-		// route answered 429, and the page read that as "Couldn't set up encrypted messaging" and
-		// went blank. A known key answers from its row and costs nothing; only minting a NEW row is
-		// rate-limited, because only that grows the table.
-		if ( Rest::throttle( 'aq_chat_key', 10, 60 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
-		$id = Data::insert( 'aq_chat_keys', [
-			'user_id' => $uid,
-			'pub'     => $pub,
-			'fp'      => hash( 'sha256', $raw ),
-			'seen'    => Data::now(),
-			'created' => Data::now(),
-		] );
-		return [ 'ok' => true, 'key' => self::key_payload( self::active_key( $uid ) ), 'rotated' => (bool) $cur, 'id' => $id ];
-	}
 
-	/**
-	 * GET chat/keys?user=<slug|id> — a member's active public key (public: the same bytes sit in
-	 * the open DB). Null key = they haven't opened ArtaChat yet, so nobody can write to them.
-	 */
-	public static function get_key( $req ) {
-		self::ensure_tables();
-		$who = (string) Rest::p( $req, 'user', '' );
-		$u   = ctype_digit( $who ) ? get_userdata( (int) $who ) : get_user_by( 'slug', sanitize_title( $who ) );
-		if ( ! $u ) { return Rest::err( 'not_found', 'No such member', 404 ); }
-		return [
-			'user' => self::user_card( $u->ID ),
-			'key'  => self::key_payload( self::active_key( $u->ID ) ),
-		];
-	}
 
-	/** A specific historical key by id — lets a device open old ciphertext after the PEER rotated. */
-	public static function key_by_id( $kid ) {
-		return Data::one( 'SELECT id, user_id, pub, fp FROM ' . Data::t( 'aq_chat_keys' ) . ' WHERE id = %d', [ (int) $kid ] );
-	}
 
 	// ── Conversations ───────────────────────────────────────────────────────
 
 	/**
 	 * GET chat/list — the caller's conversations, most recent first (keyset on last_id).
 	 *
-	 * Each row also ships its LAST sealed message verbatim (`last`) plus the public keys it was
-	 * sealed for (`keys`), so the client can decrypt a one-line preview on-device — the thing every
-	 * messenger's list is actually made of. The server still learns nothing: it hands over the same
-	 * opaque ciphertext the public DB already publishes, and only a participant's device key opens it.
+	 * Each row also ships its LAST message payload (`last`), so the client can draw a one-line
+	 * preview — the thing every messenger's list is actually made of. A row written before
+	 * encryption was removed has no body; it ships as `legacy` and the client says so.
 	 *
 	 * ?box= picks WHICH list: `chats` (the inbox), `requests` (strangers waiting on a yes),
 	 * `archived`, or `blocked`. One route, because they are one query with a different filter, and
@@ -780,7 +638,6 @@ final class Chat {
 		$args[] = $uid;
 		$rows = Data::all( $sel . $where . $order, $args );
 		$items = [];
-		$kids  = [];
 		foreach ( $rows as $r ) {
 			$is_a  = (int) $r['a_uid'] === $uid;
 			$peer  = $is_a ? (int) $r['b_uid'] : (int) $r['a_uid'];
@@ -793,19 +650,19 @@ final class Chat {
 				);
 			}
 			// Disappearing messages expire on READ, and this IS a read — without it the sidebar would
-			// hand back the ciphertext of a message whose timer ran out while nobody had the thread
+			// hand back the text of a message whose timer ran out while nobody had the thread
 			// open, resurrecting in a preview exactly what the member was promised was hard-deleted.
 			self::purge_expired( $r );
-			// The newest sealed row — read by id (not last_id), so a conversation whose last message
-			// was unsent or expired previews the one before it instead of going blank. Oversized
-			// ciphertext is skipped: a preview is one line, and shipping every conversation's full
+			// The newest row — read by id (not last_id), so a conversation whose last message was
+			// unsent or expired previews the one before it instead of going blank. Oversized
+			// payloads are skipped: a preview is one line, and shipping every conversation's full
 			// body on a 15s poll would put megabytes on the wire for text that is then truncated.
+			// A legacy (encrypted) row has no body at all and is always eligible: it previews as such.
 			$last = Data::one(
-				'SELECT id, sender_id, akid, bkid, iv, ct, created FROM ' . Data::t( 'aq_chat_msgs' )
-				. ' WHERE chat_id = %d AND LENGTH(ct) <= %d ORDER BY id DESC LIMIT 1',
-				[ (int) $r['id'], self::PREVIEW_CT_MAX ]
+				'SELECT id, sender_id, body, created FROM ' . Data::t( 'aq_chat_msgs' )
+				. ' WHERE chat_id = %d AND ( body IS NULL OR LENGTH(body) <= %d ) ORDER BY id DESC LIMIT 1',
+				[ (int) $r['id'], self::PREVIEW_BODY_MAX ]
 			);
-			if ( $last ) { $kids[ (int) $last['akid'] ] = 1; $kids[ (int) $last['bkid'] ] = 1; }
 			$items[] = [
 				'id'      => (int) $r['id'],
 				'peer'    => self::user_card( $peer ),
@@ -825,26 +682,15 @@ final class Chat {
 				'last'    => $last ? [
 					'id'     => (int) $last['id'],
 					'sender' => (int) $last['sender_id'],
-					'akid'   => (int) $last['akid'],
-					'bkid'   => (int) $last['bkid'],
-					'iv'     => (string) $last['iv'],
-					'ct'     => (string) $last['ct'],
+					'legacy' => $last['body'] === null,
+					'body'   => $last['body'] === null ? '' : (string) $last['body'],
 					'at'     => (int) $last['created'],
 				] : null,
 			];
 		}
-		// Every key id the previews reference, resolved to its public bytes (exactly as messages()
-		// does) so a preview still opens after either side rotated their device key.
-		$keys = [];
-		foreach ( array_keys( $kids ) as $kid ) {
-			$k = self::key_by_id( $kid );
-			if ( $k ) { $keys[ $kid ] = [ 'user_id' => (int) $k['user_id'], 'pub' => (string) $k['pub'], 'fp' => (string) $k['fp'] ]; }
-		}
 		return [
 			'items'    => $items,
 			'me'       => $uid,
-			'keys'     => $keys,
-			'my_key'   => self::key_payload( self::active_key( $uid ) ),
 			'box'      => $box,
 			// Always shipped, whichever box was asked for, so the tab that is NOT on screen can still
 			// carry its badge without a second request.
@@ -854,6 +700,7 @@ final class Chat {
 			'ring'     => self::ring_state( $uid ),
 		];
 	}
+
 
 	/**
 	 * POST chat/relation {with, action} — every per-side decision about one conversation in one
@@ -868,45 +715,6 @@ final class Chat {
 	 * the thread, does not reach into the other person's copy of a conversation they can still see.
 	 * It is reversible from the Blocked list; nothing here destroys a message.
 	 */
-	/**
-	 * POST chat/knock {to} — say "I'd like to talk" to somebody who has NO device key yet.
-	 *
-	 * The whole point of a message request is reaching a person who has not shown up, and until
-	 * this the composer told a sender: "they haven't opened Chat yet, so there is no device key to
-	 * seal anything to." True, and useless — the one thing that would make them open Chat is
-	 * hearing that somebody is waiting.
-	 *
-	 * So this mints the conversation as a REQUEST with no message in it (which is exactly what a
-	 * request row is), rings the bell, and sends the same email a first message would. Nothing
-	 * plaintext is stored: there is no message yet. The sender's browser keeps what they typed and
-	 * seals it the moment the recipient's key appears — the recipient opening Chat once is what
-	 * mints that key, and this is what gets them to. Idempotent per pair: knock twice, one row.
-	 */
-	public static function knock( $req ) {
-		self::ensure_tables();
-		if ( Rest::throttle( 'aq_chat_knock', 12, 3600 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
-		$uid  = Rest::uid();
-		$to   = trim( (string) Rest::p( $req, 'to', '' ) );
-		$user = ctype_digit( $to ) ? get_userdata( (int) $to ) : get_user_by( 'slug', sanitize_title( $to ) );
-		if ( ! $user || (int) $user->ID === $uid ) { return Rest::err( 'no_member', 'No member with that username.', 404 ); }
-		$peer = (int) $user->ID;
-		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @artabot in a post or a comment.', 403 ); }
-		// If they DO have a key, this is the wrong door — the client should seal and send.
-		if ( self::active_key( $peer ) ) { return [ 'ok' => true, 'has_key' => true ]; }
-		$chat = self::ensure_chat( $uid, $peer );
-		if ( ! $chat ) { return Rest::err( 'server_error', 'Could not open the conversation.', 500 ); }
-		if ( self::peer_flag( $chat, $uid, 'block' ) ) {
-			return Rest::err( 'blocked', 'This member isn’t accepting messages from you.', 403 );
-		}
-		// Ring once per pair, ever — the ref makes Notify::push idempotent, and email_dm keeps its
-		// own cooldown. Knocking again is allowed and does nothing loud.
-		$me   = get_userdata( $uid );
-		$name = $me ? $me->display_name : 'A member';
-		$rang = Notify::push( $peer, 'dm', $name . ' wants to message you', '', '/messages/', 'knock' . (int) $chat['id'] );
-		if ( $rang ) { self::email_dm( $peer, $uid, $name, (int) $chat['id'], 0, true ); }
-		return [ 'ok' => true, 'has_key' => false, 'chat_id' => (int) $chat['id'], 'rang' => (bool) $rang ];
-	}
-
 	public static function relation( $req ) {
 		self::ensure_tables();
 		if ( Rest::throttle( 'aq_chat_rel', 40, 60 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
@@ -963,13 +771,12 @@ final class Chat {
 
 	/**
 	 * GET chat/members?q=&cursor= — the member DIRECTORY with live presence: everyone you could
-	 * write to, who is online right now, and who has a device key yet.
+	 * write to, and who is online right now.
 	 *
 	 * There is nothing to hide here — the whole user table is already public in /data/ — so this
 	 * exposes exactly what that does plus the presence beacon, and no more. Ordered online-first
-	 * (then by name) so the answer to "who is around?" is the top of the list. `has_key` is what
-	 * actually matters before writing: a member who has never opened ArtaChat has published no
-	 * public key, so nobody can seal anything to them yet.
+	 * (then by name) so the answer to "who is around?" is the top of the list. Every member can be messaged:
+	 * there is no key to have or lack.
 	 *
 	 * Presence lives in per-user transients, which SQL cannot ORDER BY — so this reads a bounded
 	 * window (SCAN_MAX) and sorts in PHP.
@@ -1021,14 +828,6 @@ final class Chat {
 			cache_users( $ids );
 			update_meta_cache( 'user', $ids );
 		}
-		// Whether each member has EVER registered a device key, in one query instead of one per member.
-		$keyed = [];
-		if ( $ids ) {
-			$ph = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-			foreach ( (array) $wpdb->get_col( $wpdb->prepare(
-				'SELECT DISTINCT user_id FROM ' . Data::t( 'aq_chat_keys' ) . " WHERE user_id IN ($ph)", $ids
-			) ) as $k ) { $keyed[ (int) $k ] = true; }
-		}
 		// Presence in ONE query too. An expiring transient is not autoloaded, so get_transient() per
 		// member is a fresh options read each — 200 members would be hundreds of queries a tick. The
 		// expiry sibling is checked here exactly as get_transient would, so a stale beacon still reads
@@ -1064,7 +863,6 @@ final class Chat {
 				'slug'    => (string) $u->user_nicename,
 				'avatar'  => Verify::avatar_url( $id, 96 ),
 				'online'  => $is_online( $id ),
-				'has_key' => isset( $keyed[ $id ] ),
 			];
 		}
 		// Online first, then alphabetical — a stable, predictable directory.
@@ -1087,17 +885,32 @@ final class Chat {
 	}
 
 	/**
-	 * GET chat/messages?with=<uid>&cursor=|&after= — one conversation's ciphertext rows.
+	 * GET chat/peer?user=<slug|id> — resolve a member to their card, so a conversation can be opened
+	 * from a handle or a profile link. (This was chat/keys, which also returned the member's device
+	 * key; there are no keys now, so it is only the card.)
+	 */
+	public static function peer( $req ) {
+		self::ensure_tables();
+		if ( ! Rest::uid() ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
+		if ( Rest::throttle( 'aq_chat_peer', 60, 60 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
+		$who = trim( (string) Rest::p( $req, 'user', '' ) );
+		$u   = ctype_digit( $who ) ? get_userdata( (int) $who ) : get_user_by( 'slug', sanitize_title( $who ) );
+		if ( ! $u ) { return Rest::err( 'not_found', 'No such member', 404 ); }
+		return [ 'user' => self::user_card( $u->ID ) ];
+	}
+
+	/**
+	 * GET chat/messages?with=<uid>&cursor=|&after= — one conversation's messages.
 	 * cursor pages BACK through history (DESC keyset, like every list); `after` returns only rows
-	 * newer than an id (ASC) — the live-polling path. Ships both parties' key material so the
-	 * client can derive without extra round-trips, plus each row's exact key ids.
+	 * newer than an id (ASC) — the live-polling path. Each row carries its plain JSON payload
+	 * (`body`); a row from before encryption was removed has none and is flagged `legacy`.
 	 */
 	public static function messages( $req ) {
 		self::ensure_tables();
 		$uid = Rest::uid();
 		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		$peer = Rest::pint( $req, 'with', 0 );
-		// Self-chat is allowed — 'notes to yourself' sealed to your own key (operator 2026-07-14).
+		// Self-chat is allowed — 'notes to yourself' (operator 2026-07-14).
 		if ( ! $peer || ! get_userdata( $peer ) ) { return Rest::err( 'bad_peer', 'No such member', 404 ); }
 		$chat  = self::chat_row( $uid, $peer );
 		// Presence is marked for THIS conversation as well as globally, so a thread the member keeps
@@ -1110,14 +923,15 @@ final class Chat {
 			$after = Rest::pint( $req, 'after', 0 );
 			if ( $after > 0 ) {
 				$items = Data::all(
-					'SELECT id, sender_id, akid, bkid, iv, ct, `blob`, created FROM ' . Data::t( 'aq_chat_msgs' )
+					'SELECT id, sender_id, body, `blob`, created FROM ' . Data::t( 'aq_chat_msgs' )
 					. ' WHERE chat_id = %d AND id > %d ORDER BY id ASC LIMIT 100',
 					[ (int) $chat['id'], $after ]
 				);
 			} else {
 				[ $items, $next ] = Data::page(
 					'aq_chat_msgs', 'chat_id = %d', [ (int) $chat['id'] ],
-					Rest::pint( $req, 'cursor', 0 ), Rest::pint( $req, 'limit', 50 )
+					Rest::pint( $req, 'cursor', 0 ), Rest::pint( $req, 'limit', 50 ),
+					'DESC', 'id', [ 'id', 'sender_id', 'body', 'blob', 'created' ]
 				);
 			}
 			// Mark the caller's side read up to the newest row they just received.
@@ -1133,15 +947,6 @@ final class Chat {
 					self::clear_dm_mail_cooldown( $uid, $peer );
 				}
 			}
-		}
-		// Every distinct key id referenced by this page, resolved to its public bytes — the client
-		// needs the PEER's historical pubs to open rows sealed before a rotation.
-		$kids = [];
-		foreach ( $items as $m ) { $kids[ (int) $m['akid'] ] = 1; $kids[ (int) $m['bkid'] ] = 1; }
-		$keys = [];
-		foreach ( array_keys( $kids ) as $kid ) {
-			$k = self::key_by_id( $kid );
-			if ( $k ) { $keys[ $kid ] = [ 'user_id' => (int) $k['user_id'], 'pub' => (string) $k['pub'], 'fp' => (string) $k['fp'] ]; }
 		}
 		// Liveness + receipt facts for the header/ticks: is the peer here, are they typing to ME,
 		// and what's the newest of MY messages they've seen (their read watermark).
@@ -1180,10 +985,6 @@ final class Chat {
 			'muted'        => $chat ? self::flag( $chat, $uid, 'mute' ) : false,
 			'pinned'       => $chat ? self::flag( $chat, $uid, 'pin' ) : false,
 			'archived'     => $chat ? self::flag( $chat, $uid, 'arch' ) : false,
-			'peer_key'    => self::key_payload( self::active_key( $peer ) ),
-			'my_key'      => self::key_payload( self::active_key( $uid ) ),
-			'low_uid'     => min( $uid, $peer ),
-			'keys'        => $keys,
 			'ttl'         => $chat ? (int) $chat['ttl'] : 0,
 			'peer_read'   => $peer_read,
 			'peer_online' => self::online( $peer ),
@@ -1191,11 +992,10 @@ final class Chat {
 			'items'       => array_map( fn( $m ) => [
 				'id'     => (int) $m['id'],
 				'sender' => (int) $m['sender_id'],
-				'akid'   => (int) $m['akid'],
-				'bkid'   => (int) $m['bkid'],
-				'iv'     => (string) $m['iv'],
-				'ct'     => (string) $m['ct'],
-				'blob'   => (string) ( $m['blob'] ?? '' ),
+				// NULL body = written while ArtaChat was still encrypted. Flagged, never shipped.
+				'legacy' => ! isset( $m['body'] ),
+				'body'   => isset( $m['body'] ) ? (string) $m['body'] : '',
+				'blob'   => isset( $m['body'] ) ? (string) ( $m['blob'] ?? '' ) : '',
 				'at'     => (int) $m['created'],
 			], $items ),
 			'next'        => $next,
@@ -1203,44 +1003,105 @@ final class Chat {
 	}
 
 	/**
-	 * POST chat/send {to, iv, ct, akid, bkid} — append one sealed message. The server can verify
-	 * only the envelope (sizes, that both key ids belong to the pair); the content is opaque to it
-	 * by construction. Creates the conversation row on first contact.
+	 * Validate and normalise one message payload (the JSON string a client sends as `body`).
+	 *
+	 * Used by every plain-text message route (DMs here, rooms in Rooms::send). Returns
+	 * [ json, blob, error ]: json is the cleaned payload re-encoded (null on refusal), blob is the
+	 * attachment file name it references ('' when none), error is a member-readable sentence.
+	 *
+	 * This is validation, not HTML escaping: a message is stored as the text the member wrote and is
+	 * escaped by whatever displays it (React text nodes in the client; nothing here renders it).
+	 * What the server does enforce: valid UTF-8, no control characters, a size ceiling, a whitelist
+	 * of payload kinds, a bounded nesting depth, and — for attachments — that the reference names a
+	 * file in our own blob store (the URL is rebuilt here, never trusted), so a payload can never
+	 * point another member's browser at somebody else's host.
+	 */
+	public static function clean_payload( $raw ) {
+		if ( ! is_string( $raw ) || trim( $raw ) === '' ) { return [ null, '', 'Message is empty.' ]; }
+		if ( strlen( $raw ) > self::BODY_MAX ) { return [ null, '', 'Message is too long.' ]; }
+		if ( wp_check_invalid_utf8( $raw ) === '' ) { return [ null, '', 'Message is not valid text.' ]; }
+		$j = json_decode( $raw, true, 8 );
+		if ( ! is_array( $j ) || array_is_list( $j ) || (int) ( $j['v'] ?? 0 ) !== 2
+			|| ! is_string( $j['t'] ?? null ) || ! in_array( $j['t'], self::TYPES, true ) ) {
+			return [ null, '', 'Unrecognised message.' ];
+		}
+		try { $j = self::clean_val( $j, 0 ); } catch ( \RuntimeException $e ) { return [ null, '', 'Message is malformed.' ]; }
+		$t = $j['t'];
+		// The kinds that carry words must actually carry some.
+		if ( ( $t === 'text' || $t === 'edit' ) && ( ! is_string( $j['body'] ?? null ) || trim( $j['body'] ) === '' ) ) {
+			return [ null, '', 'Message is empty.' ];
+		}
+		if ( ( $t === 'edit' || $t === 'del' || $t === 'react' ) && (int) ( $j['ref'] ?? 0 ) < 1 ) {
+			return [ null, '', 'Malformed message.' ];
+		}
+		if ( $t === 'react' && ( ! is_string( $j['emoji'] ?? null ) || $j['emoji'] === '' || mb_strlen( $j['emoji'] ) > 32 ) ) {
+			return [ null, '', 'Malformed reaction.' ];
+		}
+		if ( $t === 'stick' && ( ! is_string( $j['id'] ?? null ) || $j['id'] === '' || strlen( $j['id'] ) > 64 ) ) {
+			return [ null, '', 'Malformed sticker.' ];
+		}
+		$blob = '';
+		if ( $t === 'img' || $t === 'voice' || $t === 'file' ) {
+			$att  = is_array( $j['att'] ?? null ) ? $j['att'] : [];
+			$name = (string) ( $att['blob'] ?? '' );
+			if ( ! preg_match( '/^[a-f0-9]{32}\.bin$/', $name ) ) { return [ null, '', 'Malformed attachment reference.' ]; }
+			[ $bdir, $burl ] = self::blob_dir();
+			if ( ! is_file( $bdir . '/' . $name ) ) { return [ null, '', 'No such attachment.' ]; }
+			$mime = strtolower( trim( (string) ( $att['mime'] ?? '' ) ) );
+			if ( ! preg_match( '#^[a-z0-9][a-z0-9.+-]{0,62}/[a-z0-9][a-z0-9.+-]{0,62}$#', $mime ) ) { $mime = 'application/octet-stream'; }
+			$clean = [ 'blob' => $name, 'url' => $burl . '/' . $name, 'mime' => $mime, 'size' => max( 0, min( self::BLOB_MAX, (int) ( $att['size'] ?? 0 ) ) ) ];
+			foreach ( [ 'w', 'h', 'dur' ] as $k ) {
+				if ( isset( $att[ $k ] ) ) { $clean[ $k ] = max( 0, min( 100000, (int) $att[ $k ] ) ); }
+			}
+			if ( ! empty( $att['gif'] ) ) { $clean['gif'] = true; }
+			if ( is_string( $att['name'] ?? null ) && $att['name'] !== '' ) { $clean['name'] = mb_substr( $att['name'], 0, 200 ); }
+			$j['att'] = $clean;
+			$blob     = $name;
+		}
+		$json = wp_json_encode( $j, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+		if ( ! is_string( $json ) || strlen( $json ) > self::BODY_MAX ) { return [ null, '', 'Message is too long.' ]; }
+		return [ $json, $blob, '' ];
+	}
+
+	/** Recursive scrub for clean_payload: strings lose control characters (newline and tab stay),
+	 *  keys must be plain identifiers, depth and breadth are bounded. Throws on anything else. */
+	private static function clean_val( $v, $depth ) {
+		if ( $depth > 5 ) { throw new \RuntimeException( 'depth' ); }
+		if ( is_string( $v ) ) {
+			if ( strlen( $v ) > self::STR_MAX ) { throw new \RuntimeException( 'long' ); }
+			return (string) preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $v );
+		}
+		if ( is_int( $v ) || is_float( $v ) || is_bool( $v ) || $v === null ) { return $v; }
+		if ( is_array( $v ) ) {
+			if ( count( $v ) > 600 ) { throw new \RuntimeException( 'wide' ); }
+			$out = [];
+			foreach ( $v as $k => $x ) {
+				if ( is_string( $k ) && ! preg_match( '/^[A-Za-z0-9_]{1,24}$/', $k ) ) { throw new \RuntimeException( 'key' ); }
+				$out[ $k ] = self::clean_val( $x, $depth + 1 );
+			}
+			return $out;
+		}
+		throw new \RuntimeException( 'type' );
+	}
+
+	/**
+	 * POST chat/send {to, body, notify?} — append one message. `body` is the JSON payload (see
+	 * clean_payload). Everything that gates a message that was never about encryption still applies,
+	 * in this order: sign-in, the rate limit, the recipient exists and is a member, the payload is
+	 * valid, the recipient has not blocked the sender, and a message request is capped at
+	 * REQUEST_MAX. Creates the conversation row on first contact. No device key is needed by either
+	 * side: every member can be messaged.
 	 */
 	public static function send( $req ) {
 		self::ensure_tables();
 		if ( Rest::throttle( 'aq_chat_send', 30, 60 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
 		$uid  = Rest::uid();
 		$peer = Rest::pint( $req, 'to', 0 );
-		// Self-chat is allowed — 'notes to yourself' sealed to your own key (operator 2026-07-14).
+		// Self-chat is allowed — 'notes to yourself' (operator 2026-07-14).
 		if ( ! $peer || ! get_userdata( $peer ) ) { return Rest::err( 'bad_peer', 'No such member', 404 ); }
 		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @artabot in a post or a comment.', 403 ); }
-		$iv   = trim( (string) Rest::p( $req, 'iv', '' ) );
-		$ct   = trim( (string) Rest::p( $req, 'ct', '' ) );
-		$akid = Rest::pint( $req, 'akid', 0 );
-		$bkid = Rest::pint( $req, 'bkid', 0 );
-		if ( $iv === '' || strlen( $iv ) > 32 || base64_decode( $iv, true ) === false ) {
-			return Rest::err( 'bad_iv', 'Malformed IV.', 400 );
-		}
-		if ( $ct === '' || strlen( $ct ) > self::CT_MAX || base64_decode( $ct, true ) === false ) {
-			return Rest::err( 'bad_ct', 'Message is empty, too large, or not base64.', 400 );
-		}
-		// The named keys must be real and belong to this exact pair, low uid first — so every stored
-		// row provably references the two public keys it was sealed for.
-		[ $low, $high ] = self::pair( $uid, $peer );
-		$ka = self::key_by_id( $akid );
-		$kb = self::key_by_id( $bkid );
-		if ( ! $ka || ! $kb || (int) $ka['user_id'] !== $low || (int) $kb['user_id'] !== $high ) {
-			return Rest::err( 'bad_keys', 'Key ids do not match this conversation.', 400 );
-		}
-		// Optional sealed-attachment reference: must be a name our own blob() handed out and a file
-		// that exists — so a row can never point the purge/unsend unlink at anything else.
-		$blob = trim( (string) Rest::p( $req, 'blob', '' ) );
-		if ( $blob !== '' ) {
-			if ( ! preg_match( '/^[a-f0-9]{32}\.bin$/', $blob ) ) { return Rest::err( 'bad_blob', 'Malformed attachment reference.', 400 ); }
-			[ $bdir ] = self::blob_dir();
-			if ( ! is_file( $bdir . '/' . $blob ) ) { return Rest::err( 'bad_blob', 'No such attachment.', 400 ); }
-		}
+		[ $body, $blob, $why ] = self::clean_payload( Rest::p( $req, 'body', '' ) );
+		if ( $body === null ) { return Rest::err( 'bad_body', $why, 400 ); }
 		// First contact mints the row, and ensure_chat() is where "conversation or REQUEST" is decided.
 		$chat = self::ensure_chat( $uid, $peer );
 		if ( ! $chat ) { return Rest::err( 'server_error', 'Could not open the conversation.', 500 ); }
@@ -1275,13 +1136,18 @@ final class Chat {
 		$id  = Data::insert( 'aq_chat_msgs', [
 			'chat_id'   => (int) $chat['id'],
 			'sender_id' => $uid,
-			'akid'      => $akid,
-			'bkid'      => $bkid,
-			'iv'        => $iv,
-			'ct'        => $ct,
+			// akid/bkid/iv/ct are the legacy ciphertext columns: unused, left empty on new rows.
+			'akid'      => 0,
+			'bkid'      => 0,
+			'iv'        => '',
+			'ct'        => '',
 			'blob'      => $blob,
+			'body'      => $body,
 			'created'   => $now,
 		] );
+		// A FAILED INSERT MUST NOT REPORT SUCCESS: the client would believe a message was stored
+		// that was never written.
+		if ( ! $id ) { return Rest::err( 'server_error', 'Could not store the message.', 500 ); }
 		// Sender has trivially "read" their own message.
 		$col = (int) $chat['a_uid'] === $uid ? 'a_read' : 'b_read';
 		Data::update( 'aq_chats', [ 'last_id' => $id, 'last_at' => $now, $col => $id ], [ 'id' => (int) $chat['id'] ] );
@@ -1289,8 +1155,8 @@ final class Chat {
 		// peer sees the message arrive live.
 		//
 		// `notify` is the sender's client saying "this row is a real message, not a reaction, an
-		// edit or a tombstone". The server genuinely cannot tell: every sealed row is shape-identical
-		// by design, which is the whole point. It is a HINT, not a permission — a hostile client can
+		// edit or a tombstone". The server could work that out from the payload, but the
+		// hint predates it and is kept as the single switch. It is a HINT, not a permission — a hostile client can
 		// only silence or repeat notifications it was already entitled to send to that one peer, and
 		// the cooldown below bounds the repeat. Absent (older clients) = notify, so nothing regresses.
 		// The gate is "are they in THIS conversation", not "are they anywhere in chat" — otherwise one
@@ -1313,7 +1179,7 @@ final class Chat {
 			$name = $me ? $me->display_name : 'A member';
 			Notify::push(
 				$peer, 'dm',
-				$name . ( $is_request ? ' wants to message you' : ' sent you an encrypted message' ),
+				$name . ( $is_request ? ' wants to message you' : ' sent you a message' ),
 				'', '/messages/', 'dm' . $id
 			);
 			self::email_dm( $peer, $uid, $name, (int) $chat['id'], $id, $is_request );
@@ -1487,15 +1353,14 @@ final class Chat {
 	/**
 	 * POST chat/ttl {with, ttl} — set the conversation's disappearing-message timer (either
 	 * party; both live under it, WhatsApp/Signal-style). The timer itself is public metadata;
-	 * expiry HARD-DELETES rows + sealed attachments on the next read, so disappeared means gone
-	 * from the public dataset too.
+	 * expiry HARD-DELETES rows + attachments on the next read, so disappeared means gone.
 	 */
 	public static function set_ttl( $req ) {
 		self::ensure_tables();
 		if ( Rest::throttle( 'aq_chat_ttl', 10, 60 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
 		$uid  = Rest::uid();
 		$peer = Rest::pint( $req, 'with', 0 );
-		// Self-chat is allowed — 'notes to yourself' sealed to your own key (operator 2026-07-14).
+		// Self-chat is allowed — 'notes to yourself' (operator 2026-07-14).
 		if ( ! $peer || ! get_userdata( $peer ) ) { return Rest::err( 'bad_peer', 'No such member', 404 ); }
 		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @artabot in a post or a comment.', 403 ); }
 		$ttl = Rest::pint( $req, 'ttl', 0 );
@@ -1516,13 +1381,14 @@ final class Chat {
 	}
 
 	/**
-	 * POST chat/unsend {id} — the sender hard-deletes one of their own rows (and its sealed
-	 * attachment) from the database. Pairs with a sealed delete-marker the client sends so the
-	 * peer's open screen drops the bubble immediately; this removes the public record itself.
+	 * POST chat/unsend {id} — the sender hard-deletes one of their own rows (and its
+	 * attachment) from the database. Pairs with a delete-marker the client sends so the
+	 * peer's open screen drops the bubble immediately; this removes the stored message itself.
 	 */
 	/**
-	 * Erase one member from ArtaChat — every message they SENT (ciphertext row + attachment blob),
-	 * every conversation they were party to, their device keys and their recovery escrow.
+	 * Erase one member from ArtaChat — every message they SENT (row + attachment blob),
+	 * every conversation they were party to, and any device keys and recovery escrow left over from
+	 * when ArtaChat was encrypted.
 	 * Called by Account::purge. The other party's messages in a shared conversation are the other
 	 * party's and stay; a messenger that deletes your account clears your side, not theirs.
 	 */
@@ -1555,11 +1421,11 @@ final class Chat {
 
 	/**
 	 * POST chat/fetch {url} — pull a remote image/GIF on the member's behalf and hand back the raw
-	 * bytes (base64) for the browser to SEAL and upload like any other attachment.
+	 * bytes (base64) for the browser to upload like any other attachment.
 	 *
 	 * This exists so "paste a GIF link" can work without the recipient's browser ever touching the
-	 * source host: by the time the message is sent, the GIF is ciphertext in our own blob store, and
-	 * opening it reveals nothing to anyone. Fetching client-side was not an option either way — our
+	 * source host: by the time the message is sent, the GIF is a file in our own blob store, and
+	 * opening it tells the source host nothing about who is looking. Fetching client-side was not an option either way — our
 	 * CSP `connect-src` is 'self', deliberately.
 	 *
 	 * Fetching an arbitrary URL from the server is an SSRF primitive, so it is fenced accordingly:
@@ -1620,7 +1486,7 @@ final class Chat {
 	}
 
 	/**
-	 * Cron: unlink sealed attachments no message points at.
+	 * Cron: unlink attachments no message points at.
 	 *
 	 * chat/blob stores the bytes BEFORE chat/send names them, so every abandoned composer — a failed
 	 * send, a closed tab, a member who changed their mind — leaves an orphan on disk that nothing
@@ -1658,9 +1524,9 @@ final class Chat {
 	}
 
 	/**
-	 * POST chat/blob — store one ALREADY-SEALED attachment (multipart `file`). The server gets an
-	 * opaque .bin it cannot open: the per-attachment AES-256-GCM key travels only inside the
-	 * sealed message that references it. Returns the reference name `send` accepts as `blob`.
+	 * POST chat/blob — store one attachment (multipart `file`) as an opaque .bin. Returns the
+	 * reference name the message payload names in att.blob (see clean_payload, which checks the file
+	 * exists and rebuilds the URL).
 	 */
 	public static function blob( $req ) {
 		self::ensure_tables();

@@ -2,17 +2,17 @@
  * ArtaCall — 1:1 video calling with no server in the middle.
  *
  * WHY THIS AND NOT JITSI. Calls used to be an embedded meet.jit.si room, which meant the one part
- * of ArtaChat that was NOT end-to-end encrypted was the part where you can see someone's face: the
- * media went to a third party's bridge, and the panel had to say so. Self-hosting Jitsi instead
+ * of ArtaChat that went through a third party was the part where you can see someone's face: the
+ * media went to that party's bridge, and the panel had to say so. Self-hosting Jitsi instead
  * would only move that bridge to a server the Foundation pays for and patches — the media still
  * leaves the two people having the call.
  *
  * So there is no bridge. Two browsers connect DIRECTLY (WebRTC), media is encrypted by DTLS-SRTP
- * between them, and the keys are negotiated inside an SDP that travels as an ORDINARY SEALED CHAT
- * MESSAGE. The server carries the handshake as ciphertext exactly like it carries an essay, and it
- * cannot read the offer any more than it can read the conversation. Nobody — not us, not Jitsi, not
- * a host — is in a position to see or hear a call. That is the same claim the messages make, which
- * is the point: it was uncomfortable for the video to be the exception.
+ * between them, and the keys are negotiated inside an SDP that travels as an ORDINARY CHAT MESSAGE.
+ * ArtaChat is not encrypted (since 2026-12-14; ArtaQuest is radically transparent), so the server
+ * stores that handshake — DTLS fingerprints and ICE candidates (IP addresses) included — as plain
+ * text. The media itself still goes directly between the browsers and no server carries it, but
+ * the claim is "peer-to-peer", not "nobody could ever interpose".
  *
  * THE TWO HONEST COSTS, both surfaced in the UI rather than buried here:
  *
@@ -1135,7 +1135,7 @@ export class Call {
   async accept(answerSdp: string): Promise<void> {
     if (!this.pc || this.done) return;
     // Late or duplicate answers are ignored rather than throwing: the thread poll can legitimately
-    // hand us the same sealed row twice, and setRemoteDescription in the wrong state is fatal.
+    // hand us the same row twice, and setRemoteDescription in the wrong state is fatal.
     if (this.pc.signalingState !== "have-local-offer") return;
     await this.setRemote(this.pc, JSON.parse(answerSdp) as RTCSessionDescriptionInit);
     // The encoder plan only becomes settable once the sender has negotiated parameters.

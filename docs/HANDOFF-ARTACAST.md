@@ -34,7 +34,7 @@ guest applies ──▶ host confirms ──▶ guest books a slot ──▶ You
                                        └▶ Booking::take = an ordinary ArtaMeet (aq_meets, 2 seats)
 
 T-35 min  CastRelay starts the Azure VM ─▶ checks ─▶ "Relay ready ✓" badge in the room
-interview in the E2EE ArtaMeet room ─▶ host's browser draws ONE 1920×1080 canvas (cameras + overlays)
+interview in the ArtaMeet room ─▶ host's browser draws ONE 1920×1080 canvas (cameras + overlays)
 Go live ─▶ CastLive::start seals a ticket ─▶ browser ─WebM/wss─▶ relay VM ─ffmpeg─RTMPS─▶ YouTube
 audience room /artacast/live/<key>/  (chat, questions, upvotes)  ◀─ host: Ask now / Answered / Hide
 End live ─▶ broadcast completed ─▶ T-end+30 min CastRelay deallocates the VM

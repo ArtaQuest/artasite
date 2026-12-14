@@ -125,9 +125,22 @@ data on the server. The five JSON blobs that used to sit in Cloudflare Workers K
 (`TASK_SYNC`) are rows in `aq_task_sync`: libsodium ciphertext, key derived from
 `wp-config.php` `AUTH_KEY`/`AUTH_SALT` or from `TASK_SYNC_KEY` (env / vault — never a
 column). The table is in `Extra::PRIVATE_TABLES`, so `/data`, `GET /aq/v1/schema` and the
-nightly export skip it. Meeting-room end-to-end keys were not reused: those keys never
-reach the server, and the phone has to read the plaintext back. There is no Workers KV,
+nightly export skip it. Chat and meeting-room keys were not reused: ArtaChat is plain text now
+(no keys at all), and the phone reads this table's plaintext back. There is no Workers KV,
 D1, or new worker on this path. Contract and KV cutover: [docs/artatask-sync.md](docs/artatask-sync.md).
+
+### ArtaChat is plain text
+
+ArtaQuest is radically transparent, so ArtaChat (1:1 chats, group rooms, ArtaMeet rooms) is **not
+encrypted**. Since plugin 1.25.69 a message is a JSON payload (`{"v":2,"t":"text","body":"…"}`, validated
+by `Chat::clean_payload`) stored as plain text in `aq_chat_msgs.body` / `aq_room_msgs.body`. There are no
+device keys, no chat PIN, no recovery setup; the server and admins can read messages. Access control is
+unchanged: auth, blocks, the message-request gate, rate limits and length limits all still apply, and
+message text is escaped when it is displayed. Rows written while chat was still encrypted have a NULL
+`body`; the API flags them `legacy` and the app shows "Older encrypted message" (the ciphertext, and the
+old `aq_chat_keys` / `aq_chat_vault` / `aq_room_keys` tables, stay in the database untouched and unused —
+there is no decryption code). `aq_chats` and `aq_chat_msgs` stay in `Extra::PRIVATE_TABLES`, so the
+public `/data` explorer does not publish conversations: that is a separate operator decision.
 
 ## 3. The notebook + publication model
 

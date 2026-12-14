@@ -999,7 +999,7 @@ final class Extra {
 	 *  nobody. Withholding accountability records while claiming a privacy reason is worse than
 	 *  either choice made honestly.
 	 *
-	 *  • dm / follow / call — the TITLE is the naming ("Arash sent you an encrypted message",
+	 *  • dm / follow / call — the TITLE is the naming ("Arash sent you a message",
 	 *    "Eceergun10 started following you", "Arash is calling you"). Joined to `user_id` and
 	 *    `created` these are a member-to-member behavioural graph with timestamps.
 	 *  • security — the TITLE is the public accountability headline and stays; the BODY does not,
@@ -1117,19 +1117,19 @@ final class Extra {
 	/** aq_order_ship: a shop order's delivery address — the order itself (aq_orders) stays public,
 	 *  but where a member physically lives is promised private, like the inspiration files.
 	 *
-	 *  aq_chats + aq_chat_msgs: THE MESSAGE METADATA GRAPH. The bodies are end-to-end encrypted, and
-	 *  publishing the ciphertext is fine — but everything AROUND it was public too, and on a surface
+	 *  aq_chats + aq_chat_msgs: THE CONVERSATION TABLES. ArtaChat messages are NOT encrypted (since
+	 *  2026-12-14 the body is stored as plain text; rows older than that hold ciphertext the server
+	 *  cannot read), and they stay withheld here: the server and admins can read a message, the public
+	 *  data explorer does not publish it. The metadata around a body was public too, and on a surface
 	 *  the operator designated for dating that is the more revealing half. `aq_chats` carried
 	 *  `a_uid`/`b_uid` (who talks to whom), `a_read`/`b_read` (read receipts), who started it, and
 	 *  `a_block`/`b_block`/`a_mute` — so the public database announced that one member had BLOCKED
 	 *  another, to that member and to everyone else. `aq_chat_msgs` carried sender and the exact
 	 *  second of every message, which is a daily-routine trace and a conversation-volume graph.
 	 *
-	 *  This is not a retreat from transparency; it is the feature keeping the promise it makes. We
-	 *  built end-to-end encryption for chat, which IS the decision that a conversation is private —
-	 *  and metadata that names both parties, the timing and the block state gives away most of what
-	 *  the encryption was for. Same reasoning as aq_order_ship above: the database is public; who a
-	 *  member talks to is not what it is a record OF.
+	 *  Same reasoning as aq_order_ship above: the database is public; who a member talks to, and what
+	 *  they said, is not what it is a record OF. (Making the conversations public is an operator
+	 *  decision, not a side effect of removing encryption: drop these two names from this list.)
 	 *
 	 *  aq_task_sync: ArtaTask phone sync (Strava followers / following / mutuals, the session
 	 *  claim, phone prefs). The column is already ciphertext (TaskSync.php) — the key is

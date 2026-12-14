@@ -35,7 +35,7 @@ const Developers = lazy(() => import("./pages/Developers")); // the API docs + t
 const Wallet = lazy(() => import("./pages/Wallet"));
 const MyLibrary = lazy(() => import("./pages/MyLibrary"));
 import { PlayerProvider } from "./components/player"; // the member's OWN device library (distinct from /library)
-const Messages = lazy(() => import("./pages/Messages")); // ArtaChat — end-to-end encrypted DMs
+const Messages = lazy(() => import("./pages/Messages")); // ArtaChat — plain-text DMs
 const Meet = lazy(() => import("./pages/Meet")); // ArtaMeet — scheduled meetings on ArtaChat rooms
 const Calendar = lazy(() => import("./pages/Calendar")); // ArtaCalendar — everything dated, in one place
 const Book = lazy(() => import("./pages/Book")); // a member's booking page — take a slot from their week
@@ -61,7 +61,7 @@ const ConsolePage = lazy(() => import("./pages/Studio")); // legacy operator con
 //    Every legacy content surface (courses, library, challenges, competitions, research, games,
 //    shop, topics …) is retired; its route 301s into the matching feed shelf below.
 // The ArtaChat dock is members-only, so visitors (every cached, crawlable page) must not download it:
-// statically imported it dragged the call panel, WebRTC, E2EE and the private-chat UI into the entry
+// statically imported it dragged the call panel, WebRTC and the private-chat UI into the entry
 // bundle. Lazy + its own null Suspense, so it simply appears a beat later for a signed-in member.
 const ArtaChatDock = lazy(() => import("./components/ArtaChatDock").then((m) => ({ default: m.ArtaChatDock })));
 const Feed = lazy(() => import("./pages/Feed"));
