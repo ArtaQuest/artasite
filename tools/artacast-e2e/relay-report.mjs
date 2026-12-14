@@ -8,7 +8,7 @@
  * Safety:
  * - Read-only by default (prints to stdout; only writes a file when --out is given).
  * - Never accepts or prints cookies, nonces, relay tickets, stream keys, or RTMPS URLs.
- * - Flags any public broadcast privacy or active/upcoming booking window before destructive tests.
+ * - Flags any non-unlisted broadcast privacy or active/upcoming booking window before destructive tests.
  */
 
 import fs from 'node:fs';
@@ -38,10 +38,12 @@ export function decodeHtml(str) {
     .replace(/&([a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/g, (m, code) => {
       if (Object.prototype.hasOwnProperty.call(ENTITIES, code)) return ENTITIES[code];
       if (code.startsWith('#x') || code.startsWith('#X')) {
-        return String.fromCodePoint(parseInt(code.slice(2), 16));
+        const cp = parseInt(code.slice(2), 16);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
       }
       if (code.startsWith('#')) {
-        return String.fromCodePoint(parseInt(code.slice(1), 10));
+        const cp = parseInt(code.slice(1), 10);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
       }
       return m;
     });
@@ -57,8 +59,9 @@ export function stripTags(html) {
 export function redactSecrets(text) {
   return String(text ?? '')
     .replace(/rtmps?:\/\/[^\s"'<>]+/gi, '[REDACTED_RTMP_URL]')
-    .replace(/(\b(?:_wpnonce|nonce|ticket|secret|cookie|authorization)\b\s*[:=]\s*["']?)([^\s"'&<>,;]+)/gi, '$1[REDACTED]')
-    .replace(/(CAST_(?:LIVE_RELAY|RELAY_AZ)_[A-Z_]+\s*=\s*)([^\s"'<>]+)/g, '$1[REDACTED]');
+    .replace(/(["']?\b(?:cookie|authorization)\b["']?\s*[:=]\s*["']?)([^\r\n"'<>]+)/gi, '$1[REDACTED]')
+    .replace(/(["']?\b(?:_wpnonce|nonce|ticket|secret)\b["']?\s*[:=]\s*["']?)([^\s"'&<>,;}]+)/gi, '$1[REDACTED]')
+    .replace(/(["']?\bCAST_(?:LIVE_RELAY|RELAY_AZ)_[A-Z0-9_]+\b["']?\s*[:=]\s*["']?)([^\s"'&<>,;}]+)/g, '$1[REDACTED]');
 }
 
 export function inferBadgeState(label, color) {
@@ -104,7 +107,7 @@ export function parseAdminHtml(html) {
 
   // Badge paragraph: <p style="font-size:14px"><strong style="color:#...">LABEL</strong></p>
   const badgeMatch = section.match(/<strong[^>]*style=["'][^"']*color:\s*([^;"']+)[^"']*["'][^>]*>([\s\S]*?)<\/strong>/i);
-  const badgeColor = badgeMatch ? badgeMatch[1].trim() : '';
+  const badgeColor = badgeMatch ? redactSecrets(badgeMatch[1].trim()) : '';
   const badgeLabel = badgeMatch ? redactSecrets(stripTags(badgeMatch[2])) : '';
   const badgeState = inferBadgeState(badgeLabel, badgeColor);
 
@@ -150,7 +153,7 @@ export function parseAdminHtml(html) {
   const buttons = [];
   const btnRe = /<button[^>]*name=["']do["'][^>]*value=["']([^"']+)["'][^>]*>([\s\S]*?)<\/button>/gi;
   while ((m = btnRe.exec(section)) !== null) {
-    buttons.push({ value: m[1].trim(), label: stripTags(m[2]) });
+    buttons.push({ value: redactSecrets(m[1].trim()), label: redactSecrets(stripTags(m[2])) });
   }
   const missingButtons = EXPECTED_BUTTONS
     .filter((exp) => !buttons.some((b) => b.value === exp.value && b.label === exp.label))
@@ -170,16 +173,16 @@ export function parseAdminHtml(html) {
     managed: true,
     badge: { state: badgeState, label: badgeLabel, color: badgeColor },
     vm: {
-      target: targetMatch ? stripTags(targetMatch[1]) : '',
-      power: powerMatch ? stripTags(powerMatch[1]) : 'unknown',
-      seen: seenMatch ? stripTags(seenMatch[1]) : '',
+      target: targetMatch ? redactSecrets(stripTags(targetMatch[1])) : '',
+      power: powerMatch ? redactSecrets(stripTags(powerMatch[1])) : 'unknown',
+      seen: seenMatch ? redactSecrets(stripTags(seenMatch[1])) : '',
       azureErr: errMatch ? redactSecrets(stripTags(errMatch[1])) : '',
     },
     lastDecision: redactSecrets(stripTags(kv.get('Last decision') ?? '')),
     windows,
     holdUntil: redactSecrets(stripTags(kv.get('Started by hand') ?? '')),
     suppressUntil: redactSecrets(stripTags(kv.get('Stopped by hand') ?? '')),
-    checksMeta: checksMetaMatch ? stripTags(checksMetaMatch[1]) : '',
+    checksMeta: checksMetaMatch ? redactSecrets(stripTags(checksMetaMatch[1])) : '',
     checks,
     buttons,
     missingButtons,
@@ -201,33 +204,52 @@ export function parseHostState(rawJson) {
     relayReady: Boolean(data?.relay_ready),
     relayCheck: rc
       ? {
-          state: String(rc.state ?? 'unknown'),
+          state: redactSecrets(String(rc.state ?? 'unknown')),
           label: redactSecrets(String(rc.label ?? '')),
           at: Number(rc.at ?? 0),
         }
       : null,
-    privacy: String(live.privacy ?? ''),
-    liveState: String(live.state ?? live.yt_state ?? ''),
+    privacy: redactSecrets(String(live.privacy ?? '')),
+    liveState: redactSecrets(String(live.state ?? live.yt_state ?? '')),
     ytNote: redactSecrets(String(live.yt_note ?? '')),
+  };
+}
+
+/**
+ * Parse and whitelist Relay /healthz JSON response to { ok, streams, max }, redacting any string values.
+ */
+export function parseHealthz(rawJson) {
+  const data = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+  const sanitizeVal = (v) => {
+    if (typeof v === 'boolean' || typeof v === 'number') return v;
+    if (typeof v === 'string') return redactSecrets(v);
+    return null;
+  };
+  return {
+    ok: sanitizeVal(data?.ok),
+    streams: sanitizeVal(data?.streams),
+    max: sanitizeVal(data?.max),
   };
 }
 
 /**
  * Evaluate cross-checks and safety invariants against the parsed state.
  */
-export function evaluateSnapshot({ admin = null, host = null, healthz = null, expectState = '' }) {
+export function evaluateSnapshot({ admin = null, host = null, healthz = null, expectState = '', preflight = false }) {
   const findings = [];
   let pass = true;
 
   if (admin) {
     const safeForTest = admin.managed && admin.vm.power === 'deallocated' && admin.windows.length === 0;
+    const preflightStatus = safeForTest ? 'PASS' : preflight ? 'FAIL' : 'WARN';
     findings.push({
       check: 'preflight_safe_window',
-      status: safeForTest ? 'PASS' : 'WARN',
+      status: preflightStatus,
       detail: safeForTest
         ? 'VM is deallocated and no episodes are booked in the next 48 h.'
-        : `power=${admin.vm.power}, booked_windows=${admin.windows.length} (verify no real episode is within T-35 before manual VM actions).`,
+        : `power=${redactSecrets(admin.vm.power)}, booked_windows=${admin.windows.length} (verify no real episode is within T-35 before manual VM actions).`,
     });
+    if (preflightStatus === 'FAIL') pass = false;
 
     const buttonsOk = admin.missingButtons.length === 0;
     findings.push({
@@ -241,35 +263,49 @@ export function evaluateSnapshot({ admin = null, host = null, healthz = null, ex
   }
 
   if (host) {
-    const isPublic = host.privacy.toLowerCase() === 'public';
+    const privacy = host.privacy.toLowerCase();
+    const isUnlisted = privacy === 'unlisted';
+    const isPublic = privacy === 'public';
     findings.push({
       check: 'broadcast_privacy_not_public',
-      status: isPublic ? 'FAIL' : 'PASS',
-      detail: isPublic
-        ? 'Broadcast privacy is PUBLIC — forbidden for tests; switch to unlisted immediately.'
-        : `Broadcast privacy is "${host.privacy || 'unset'}" (not public).`,
+      status: isUnlisted ? 'PASS' : 'FAIL',
+      detail: isUnlisted
+        ? 'Broadcast privacy is "unlisted".'
+        : isPublic
+          ? 'Broadcast privacy is PUBLIC — forbidden for tests; switch to unlisted immediately.'
+          : `Broadcast privacy is "${redactSecrets(host.privacy) || 'unset'}" — must be "unlisted" for tests.`,
     });
-    if (isPublic) pass = false;
+    if (!isUnlisted) pass = false;
   }
 
-  if (admin && host && host.relayCheck) {
-    const statesMatch = admin.badge.state === host.relayCheck.state;
-    findings.push({
-      check: 'admin_vs_host_badge_match',
-      status: statesMatch ? 'PASS' : 'FAIL',
-      detail: statesMatch
-        ? `Admin badge and meeting-room relay_check agree on state "${admin.badge.state}".`
-        : `Mismatch: admin="${admin.badge.state}" vs host="${host.relayCheck.state}".`,
-    });
-    if (!statesMatch) pass = false;
+  if (admin && host) {
+    if (!host.relayCheck) {
+      findings.push({
+        check: 'admin_vs_host_badge_match',
+        status: 'FAIL',
+        detail: 'Missing host relay_check payload — cannot verify badge parity with admin.',
+      });
+      pass = false;
+    } else {
+      const statesMatch = admin.badge.state === host.relayCheck.state;
+      findings.push({
+        check: 'admin_vs_host_badge_match',
+        status: statesMatch ? 'PASS' : 'FAIL',
+        detail: statesMatch
+          ? `Admin badge and meeting-room relay_check agree on state "${admin.badge.state}".`
+          : `Mismatch: admin="${admin.badge.state}" vs host="${host.relayCheck.state}".`,
+      });
+      if (!statesMatch) pass = false;
+    }
   }
 
   if (healthz) {
-    const hzOk = healthz.ok === true && Number(healthz.streams) === 0 && Number(healthz.max) === 1;
+    const hz = parseHealthz(healthz);
+    const hzOk = hz.ok === true && Number(hz.streams) === 0 && Number(hz.max) === 1;
     findings.push({
       check: 'healthz_idle_ready',
       status: hzOk ? 'PASS' : 'WARN',
-      detail: `ok=${String(healthz.ok)} streams=${String(healthz.streams)} max=${String(healthz.max)}`,
+      detail: `ok=${redactSecrets(String(hz.ok))} streams=${redactSecrets(String(hz.streams))} max=${redactSecrets(String(hz.max))}`,
     });
   }
 
@@ -301,22 +337,22 @@ export function formatMarkdownReport({ timestamp, step = '', admin = null, host 
   if (admin) {
     lines.push('## Admin Page (`aq-cast-live#relay`)');
     lines.push(`- **Managed:** ${admin.managed ? 'yes' : 'no'}`);
-    lines.push(`- **Badge:** \`${admin.badge.state}\` (${admin.badge.color || 'n/a'}) — ${admin.badge.label || '(empty)'}`);
-    lines.push(`- **VM:** \`${admin.vm.target || 'n/a'}\` · power=\`${admin.vm.power}\` · seen=${admin.vm.seen || '—'}${admin.vm.azureErr ? ` · error=${admin.vm.azureErr}` : ''}`);
-    lines.push(`- **Last decision:** ${admin.lastDecision || '—'}`);
-    lines.push(`- **On windows (next 48 h):** ${admin.windows.length ? admin.windows.join('; ') : 'none booked'}`);
-    if (admin.holdUntil) lines.push(`- **Started by hand:** ${admin.holdUntil}`);
-    if (admin.suppressUntil) lines.push(`- **Stopped by hand:** ${admin.suppressUntil}`);
+    lines.push(`- **Badge:** \`${redactSecrets(admin.badge.state)}\` (${redactSecrets(admin.badge.color) || 'n/a'}) — ${redactSecrets(admin.badge.label) || '(empty)'}`);
+    lines.push(`- **VM:** \`${redactSecrets(admin.vm.target) || 'n/a'}\` · power=\`${redactSecrets(admin.vm.power)}\` · seen=${redactSecrets(admin.vm.seen) || '—'}${admin.vm.azureErr ? ` · error=${redactSecrets(admin.vm.azureErr)}` : ''}`);
+    lines.push(`- **Last decision:** ${redactSecrets(admin.lastDecision) || '—'}`);
+    lines.push(`- **On windows (next 48 h):** ${admin.windows.length ? admin.windows.map((w) => redactSecrets(w)).join('; ') : 'none booked'}`);
+    if (admin.holdUntil) lines.push(`- **Started by hand:** ${redactSecrets(admin.holdUntil)}`);
+    if (admin.suppressUntil) lines.push(`- **Stopped by hand:** ${redactSecrets(admin.suppressUntil)}`);
     if (admin.checks.length) {
-      lines.push(`- **Checks** (${admin.checksMeta || 'latest'}):`);
+      lines.push(`- **Checks** (${redactSecrets(admin.checksMeta) || 'latest'}):`);
       for (const c of admin.checks) {
-        lines.push(`  - ${c.ok ? 'PASS' : 'FAIL'} ${c.name}: ${c.detail}`);
+        lines.push(`  - ${c.ok ? 'PASS' : 'FAIL'} ${redactSecrets(c.name)}: ${redactSecrets(c.detail)}`);
       }
     }
     if (admin.events.length) {
       lines.push(`- **Recent events (${admin.events.length}):**`);
       for (const ev of admin.events) {
-        lines.push(`  - ${ev}`);
+        lines.push(`  - ${redactSecrets(ev)}`);
       }
     }
     lines.push('');
@@ -326,24 +362,25 @@ export function formatMarkdownReport({ timestamp, step = '', admin = null, host 
     lines.push('## Meeting Room Host State (`CastLive::host_state`)');
     lines.push(`- **Request ID:** ${host.requestId ?? '—'}`);
     lines.push(`- **Connected / Relay ready:** ${host.connected} / ${host.relayReady}`);
-    lines.push(`- **Privacy:** \`${host.privacy || 'unset'}\``);
-    if (host.liveState) lines.push(`- **Live / yt_state:** \`${host.liveState}\``);
-    if (host.ytNote) lines.push(`- **yt_note:** ${host.ytNote}`);
+    lines.push(`- **Privacy:** \`${redactSecrets(host.privacy) || 'unset'}\``);
+    if (host.liveState) lines.push(`- **Live / yt_state:** \`${redactSecrets(host.liveState)}\``);
+    if (host.ytNote) lines.push(`- **yt_note:** ${redactSecrets(host.ytNote)}`);
     if (host.relayCheck) {
-      lines.push(`- **Badge (` + '`relay_check`' + `):** \`${host.relayCheck.state}\` — ${host.relayCheck.label}`);
+      lines.push(`- **Badge (` + '`relay_check`' + `):** \`${redactSecrets(host.relayCheck.state)}\` — ${redactSecrets(host.relayCheck.label)}`);
     }
     lines.push('');
   }
 
   if (healthz) {
+    const hz = parseHealthz(healthz);
     lines.push('## Relay `/healthz`');
-    lines.push(`- **ok:** ${String(healthz.ok)} · **streams:** ${String(healthz.streams)} · **max:** ${String(healthz.max)}`);
+    lines.push(`- **ok:** ${redactSecrets(String(hz.ok))} · **streams:** ${redactSecrets(String(hz.streams))} · **max:** ${redactSecrets(String(hz.max))}`);
     lines.push('');
   }
 
   lines.push('## Verification Checks');
   for (const f of evaluation.findings) {
-    lines.push(`- **[${f.status}]** \`${f.check}\`: ${f.detail}`);
+    lines.push(`- **[${f.status}]** \`${f.check}\`: ${redactSecrets(f.detail)}`);
   }
   lines.push('');
 
@@ -351,15 +388,20 @@ export function formatMarkdownReport({ timestamp, step = '', admin = null, host 
 }
 
 function parseArgs(argv) {
-  const opts = { adminHtml: '', hostJson: '', healthzJson: '', expectState: '', step: '', out: '', json: false };
+  const opts = { adminHtml: '', hostJson: '', healthzJson: '', expectState: '', step: '', out: '', json: false, preflight: false };
+  const nextVal = (flag, i) => {
+    if (i + 1 >= argv.length) throw new Error(`Missing value for ${flag}`);
+    return argv[i + 1];
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--admin-html') opts.adminHtml = argv[++i] ?? '';
-    else if (a === '--host-json') opts.hostJson = argv[++i] ?? '';
-    else if (a === '--healthz-json') opts.healthzJson = argv[++i] ?? '';
-    else if (a === '--expect-state') opts.expectState = argv[++i] ?? '';
-    else if (a === '--step') opts.step = argv[++i] ?? '';
-    else if (a === '--out') opts.out = argv[++i] ?? '';
+    if (a === '--admin-html') opts.adminHtml = nextVal(a, i++);
+    else if (a === '--host-json') opts.hostJson = nextVal(a, i++);
+    else if (a === '--healthz-json') opts.healthzJson = nextVal(a, i++);
+    else if (a === '--expect-state') opts.expectState = nextVal(a, i++);
+    else if (a === '--step') opts.step = nextVal(a, i++);
+    else if (a === '--out') opts.out = nextVal(a, i++);
+    else if (a === '--preflight') opts.preflight = true;
     else if (a === '--json') opts.json = true;
     else if (a === '-h' || a === '--help') opts.help = true;
     else throw new Error(`Unknown argument: ${a}`);
@@ -382,6 +424,7 @@ export function runCli(argv = process.argv.slice(2)) {
       '  --host-json <file|->     Saved CastLive host_state JSON response',
       '  --healthz-json <file|->  Saved /healthz JSON response',
       '  --expect-state <state>   Assert badge state (ready|failed|checking|off|unknown|unmanaged)',
+      '  --preflight              Fail if VM is not deallocated or any episode is booked',
       '  --step <label>           Runbook step label for the report header',
       '  --out <file>             Write report to file (read-only stdout if omitted)',
       '  --json                   Output structured JSON instead of Markdown',
@@ -392,8 +435,8 @@ export function runCli(argv = process.argv.slice(2)) {
   const timestamp = new Date().toISOString();
   const admin = opts.adminHtml ? parseAdminHtml(readInput(opts.adminHtml)) : null;
   const host = opts.hostJson ? parseHostState(readInput(opts.hostJson)) : null;
-  const healthz = opts.healthzJson ? JSON.parse(readInput(opts.healthzJson)) : null;
-  const evaluation = evaluateSnapshot({ admin, host, healthz, expectState: opts.expectState });
+  const healthz = opts.healthzJson ? parseHealthz(readInput(opts.healthzJson)) : null;
+  const evaluation = evaluateSnapshot({ admin, host, healthz, expectState: opts.expectState, preflight: opts.preflight });
 
   const output = opts.json
     ? JSON.stringify({ timestamp, step: redactSecrets(opts.step), admin, host, healthz, evaluation }, null, 2) + '\n'
