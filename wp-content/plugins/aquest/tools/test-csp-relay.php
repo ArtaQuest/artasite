@@ -1,4 +1,3 @@
-#!/usr/bin/env php
 <?php
 /**
  * Standalone regression test for the ArtaCast live relay CSP connect-src origin.
