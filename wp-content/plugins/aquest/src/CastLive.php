@@ -323,7 +323,7 @@ final class CastLive {
 
 	private static function meet_of( $r ) {
 		return (int) ( $r['meet_id'] ?? 0 ) > 0
-			? Data::one( 'SELECT id, host_id, start_ts, end_ts, status FROM ' . Data::t( 'aq_meets' ) . ' WHERE id = %d', [ (int) $r['meet_id'] ] )
+			? Data::one( 'SELECT id, host_id, room_id, start_ts, end_ts, status FROM ' . Data::t( 'aq_meets' ) . ' WHERE id = %d', [ (int) $r['meet_id'] ] )
 			: null;
 	}
 
@@ -1068,6 +1068,7 @@ final class CastLive {
 		$res = new \WP_REST_Response( [
 			'ok'           => true,
 			'request_id'   => (int) $r['id'],
+			'room_id'      => (int) ( $m['room_id'] ?? 0 ),
 			'broadcast_id' => (string) ( $r['yt_broadcast'] ?? '' ),
 			'stream_id'    => (string) ( $r['yt_stream'] ?? '' ),
 			'rtmps_url'    => $target,

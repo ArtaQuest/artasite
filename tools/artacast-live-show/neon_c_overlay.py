@@ -26,17 +26,34 @@ from live_model import live_model
 SpeakerRole = Literal["host", "guest"]
 SteadinessLabel = Literal["Engaging", "Acceptable", "Monotone", "Erratic"]
 
-PACE_TARGET_MEAN = 148.0
-PACE_ZONE_LOW = 120.0
-PACE_ZONE_HIGH = 176.0
+WPM_CONSTANTS = {
+    "WINDOW_MS": 60000,
+    "BIN_MS": 10000,
+    "BINS": 6,
+    "DENOM_FLOOR_MS": 4000,
+    "MEAN_TARGET": 150,
+    "MEAN_GREEN_MIN": 117,
+    "MEAN_GREEN_MAX": 183,
+    "STD_TARGET": 18,
+    "STD_GREEN_MIN": 12,
+    "STD_GREEN_MAX": 24,
+    "STALE_MS": 5000,
+    "PUSH_MS": 1500,
+}
 
-STD_ENGAGING_LOW = 29.0
-STD_ENGAGING_HIGH = 39.0
-STD_ACCEPTABLE_LOW = 26.0
-STD_ACCEPTABLE_HIGH = 47.0
+PACE_TARGET_MEAN = float(WPM_CONSTANTS["MEAN_TARGET"])
+PACE_ZONE_LOW = float(WPM_CONSTANTS["MEAN_GREEN_MIN"])
+PACE_ZONE_HIGH = float(WPM_CONSTANTS["MEAN_GREEN_MAX"])
+STD_TARGET = float(WPM_CONSTANTS["STD_TARGET"])
+STD_ENGAGING_LOW = float(WPM_CONSTANTS["STD_GREEN_MIN"])
+STD_ENGAGING_HIGH = float(WPM_CONSTANTS["STD_GREEN_MAX"])
+STD_ACCEPTABLE_LOW = float(WPM_CONSTANTS["STD_GREEN_MIN"])
+STD_ACCEPTABLE_HIGH = float(WPM_CONSTANTS["STD_GREEN_MAX"])
 
-BIN_DURATION_MS = 10_000.0
-ROLLING_WINDOW_MS = 30_000.0
+BIN_DURATION_MS = float(WPM_CONSTANTS["BIN_MS"])
+ROLLING_WINDOW_MS = float(WPM_CONSTANTS["WINDOW_MS"])
+DENOM_FLOOR_MS = float(WPM_CONSTANTS["DENOM_FLOOR_MS"])
+WINDOW_BINS = int(WPM_CONSTANTS["BINS"])
 LISTENING_HOLD_MS = 10_000.0
 
 SAMPLE_RATE = 48_000
@@ -308,7 +325,7 @@ class SpeakerRollingMeter:
             window_bins = [b for b in self._bins if b.end_ms > window_start_ms]
 
             if word_count > 0:
-                span_ms = max(1_000.0, rate_end_ms - window_start_ms)
+                span_ms = min(self.rolling_window_ms, max(DENOM_FLOOR_MS, rate_end_ms - window_start_ms))
                 rolling_mean = word_count * (60_000.0 / span_ms)
                 rolling_std = _sample_std([b.wpm for b in window_bins])
             else:
@@ -329,7 +346,7 @@ class SpeakerRollingMeter:
         state_tag = " [LISTENING]" if is_listening else (" [SYNC]" if both_in_zone else "")
         line = (
             f"{role_tag}{state_tag}  "
-            f"PACE {rolling_mean:.0f} WPM (120-176)  |  "
+            f"PACE {rolling_mean:.0f} WPM ({int(PACE_ZONE_LOW)}-{int(PACE_ZONE_HIGH)})  |  "
             f"STD {rolling_std:.1f} ({steadiness_label})"
         )
 
@@ -363,6 +380,88 @@ class SpeakerRollingMeter:
         }
 
 
+class CombinedWpmMeter:
+    """Canonical 60 s combined-speech WPM engine matching shared/wpm-constants.json."""
+
+    def __init__(self) -> None:
+        self._started_at: Optional[float] = None
+        self._first_bucket: Optional[int] = None
+        self._samples: Deque[Tuple[float, int]] = deque()
+        self._buckets: Dict[int, int] = {}
+
+    def reset(self) -> None:
+        self._started_at = None
+        self._first_bucket = None
+        self._samples.clear()
+        self._buckets.clear()
+
+    def add_words(self, count: int, at_ms: float) -> Dict[str, object]:
+        words = int(count)
+        if not math.isfinite(at_ms):
+            return {"mean": 0, "std": None, "meanZone": "idle", "stdZone": "idle", "bins": [], "ts": 0}
+        if words <= 0:
+            return self.snapshot(at_ms)
+        if self._started_at is None:
+            self._started_at = at_ms
+        b = int(math.floor(at_ms / BIN_DURATION_MS))
+        if self._first_bucket is None or b < self._first_bucket:
+            self._first_bucket = b
+        self._samples.append((at_ms, words))
+        self._buckets[b] = self._buckets.get(b, 0) + words
+        return self.snapshot(at_ms)
+
+    def _prune(self, now_ms: float) -> None:
+        cutoff = now_ms - ROLLING_WINDOW_MS
+        while self._samples and self._samples[0][0] < cutoff:
+            self._samples.popleft()
+        min_b = int(math.floor(now_ms / BIN_DURATION_MS)) - WINDOW_BINS - 2
+        for k in [k for k in self._buckets if k < min_b]:
+            del self._buckets[k]
+
+    def snapshot(self, now_ms: float) -> Dict[str, object]:
+        self._prune(now_ms)
+        if self._started_at is None:
+            return {"mean": 0, "std": None, "meanZone": "idle", "stdZone": "idle", "bins": [], "ts": round(now_ms)}
+        window_words = sum(w for _, w in self._samples)
+        elapsed = min(ROLLING_WINDOW_MS, max(DENOM_FLOOR_MS, now_ms - self._started_at))
+        mean = max(0, round((window_words * 60_000.0) / elapsed)) if window_words > 0 else 0
+
+        cur_b = int(math.floor(now_ms / BIN_DURATION_MS))
+        bins: List[int] = []
+        if self._first_bucket is not None and cur_b > self._first_bucket:
+            start_b = max(self._first_bucket, cur_b - WINDOW_BINS)
+            mult = 60_000.0 / BIN_DURATION_MS
+            for b in range(start_b, cur_b):
+                bins.append(round(self._buckets.get(b, 0) * mult))
+
+        if len(bins) < 2:
+            std: Optional[float] = None
+        else:
+            avg = sum(bins) / len(bins)
+            sq = sum((x - avg) ** 2 for x in bins)
+            std = round(math.sqrt(sq / (len(bins) - 1)), 1)
+
+        if mean <= 0:
+            m_zone = "idle"
+        elif mean < PACE_ZONE_LOW:
+            m_zone = "low"
+        elif mean <= PACE_ZONE_HIGH:
+            m_zone = "green"
+        else:
+            m_zone = "high"
+
+        if std is None:
+            s_zone = "idle"
+        elif std < STD_ENGAGING_LOW:
+            s_zone = "low"
+        elif std <= STD_ENGAGING_HIGH:
+            s_zone = "green"
+        else:
+            s_zone = "high"
+
+        return {"mean": mean, "std": std, "meanZone": m_zone, "stdZone": s_zone, "bins": bins, "ts": round(now_ms)}
+
+
 class DualSpeakerOverlayController:
     """Coordinates Host and Guest meters, episode nonces, and atomic in-zone/out-of-zone sidecars."""
 
@@ -377,11 +476,14 @@ class DualSpeakerOverlayController:
         self.host_outzone_path = self.sidecar_dir / "host_outzone.txt"
         self.guest_inzone_path = self.sidecar_dir / "guest_inzone.txt"
         self.guest_outzone_path = self.sidecar_dir / "guest_outzone.txt"
+        self.combined_inzone_path = self.sidecar_dir / "combined_inzone.txt"
+        self.combined_outzone_path = self.sidecar_dir / "combined_outzone.txt"
         self.slate_path = self.sidecar_dir / "slate.txt"
         self.state_json_path = self.sidecar_dir / "meters_state.json"
 
         self.host_meter = SpeakerRollingMeter("host")
         self.guest_meter = SpeakerRollingMeter("guest")
+        self.combined_meter = CombinedWpmMeter()
         self.episode_id = episode_id or time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         self.nonce = nonce or secrets.token_hex(16)
         self._last_seq = -1
@@ -404,6 +506,7 @@ class DualSpeakerOverlayController:
         with self._lock:
             self.host_meter.reset()
             self.guest_meter.reset()
+            self.combined_meter.reset()
             self.episode_id = episode_id
             self.nonce = nonce or secrets.token_hex(16)
             self._last_seq = -1
@@ -427,8 +530,12 @@ class DualSpeakerOverlayController:
                 self._last_seq = seq
 
             if event.speaker == "host":
-                return self.host_meter.push_word(event.word, event.ts_ms)
-            return self.guest_meter.push_word(event.word, event.ts_ms)
+                accepted = self.host_meter.push_word(event.word, event.ts_ms)
+            else:
+                accepted = self.guest_meter.push_word(event.word, event.ts_ms)
+            if accepted:
+                self.combined_meter.add_words(1, event.ts_ms)
+            return accepted
 
     def ingest_events(self, events: Iterable[SpeakerWordEvent]) -> int:
         accepted = 0
@@ -461,6 +568,7 @@ class DualSpeakerOverlayController:
         with self._lock:
             host_reading = self.host_meter.snapshot(now_ms)
             guest_reading = self.guest_meter.snapshot(now_ms)
+            combined_snap = self.combined_meter.snapshot(now_ms)
             ep_id = self.episode_id
             ep_nonce = self.nonce
 
@@ -480,6 +588,24 @@ class DualSpeakerOverlayController:
             self.guest_outzone_path,
             "" if guest_reading.both_in_zone else (guest_reading.drawtext_line + "\n"),
         )
+        c_mean = combined_snap["mean"]
+        c_std = combined_snap["std"]
+        c_both = combined_snap["meanZone"] == "green" and combined_snap["stdZone"] == "green"
+        c_std_txt = "--" if c_std is None else f"{c_std:.1f}"
+        c_sync = " [SYNC]" if c_both else ""
+        combined_line = (
+            f"COMBINED{c_sync}  "
+            f"MEAN {c_mean} WPM ({int(PACE_ZONE_LOW)}-{int(PACE_ZONE_HIGH)})  |  "
+            f"STD {c_std_txt} ({int(STD_ENGAGING_LOW)}-{int(STD_ENGAGING_HIGH)})"
+        )
+        self._atomic_write_text(
+            self.combined_inzone_path,
+            (combined_line + "\n") if c_both else "",
+        )
+        self._atomic_write_text(
+            self.combined_outzone_path,
+            "" if c_both else (combined_line + "\n"),
+        )
 
         payload = {
             "episode_id": ep_id,
@@ -492,6 +618,7 @@ class DualSpeakerOverlayController:
                 "steadiness_engaging": [STD_ENGAGING_LOW, STD_ENGAGING_HIGH],
                 "steadiness_acceptable": [STD_ACCEPTABLE_LOW, STD_ACCEPTABLE_HIGH],
             },
+            "combined": combined_snap,
             "host": {
                 "rolling_mean_wpm": host_reading.rolling_mean_wpm,
                 "rolling_std_wpm": host_reading.rolling_std_wpm,
@@ -582,6 +709,8 @@ def build_ffmpeg_overlay_filtergraph(
     esc_h_out = _escape_drawtext(str(d / "host_outzone.txt"))
     esc_g_in = _escape_drawtext(str(d / "guest_inzone.txt"))
     esc_g_out = _escape_drawtext(str(d / "guest_outzone.txt"))
+    esc_c_in = _escape_drawtext(str(d / "combined_inzone.txt"))
+    esc_c_out = _escape_drawtext(str(d / "combined_outzone.txt"))
 
     return (
         f"color=c=0x0D0D0F:s=1920x1080:r={fps}[bg];"
@@ -600,6 +729,8 @@ def build_ffmpeg_overlay_filtergraph(
         f"drawtext=fontfile='{esc_font}':textfile='{esc_h_out}':reload=1:expansion=none:x=96:y=914:fontsize=26:fontcolor=0xFFA642@0.95,"
         f"drawtext=fontfile='{esc_font}':textfile='{esc_g_in}':reload=1:expansion=none:x=1012:y=914:fontsize=26:fontcolor=0x42A6FF@0.95,"
         f"drawtext=fontfile='{esc_font}':textfile='{esc_g_out}':reload=1:expansion=none:x=1012:y=914:fontsize=26:fontcolor=0xFFA642@0.95,"
+        f"drawtext=fontfile='{esc_font}':textfile='{esc_c_in}':reload=1:expansion=none:x=(W-text_w)/2:y=1014:fontsize=24:fontcolor=0x42A6FF@0.95,"
+        f"drawtext=fontfile='{esc_font}':textfile='{esc_c_out}':reload=1:expansion=none:x=(W-text_w)/2:y=1014:fontsize=24:fontcolor=0xFFA642@0.95,"
         f"format=yuv420p[vout]"
     )
 

@@ -21,8 +21,7 @@ import { openTicket, targetAllowed } from "./ticket.mjs";
 import { ffmpegArgs, webmColour, withNeonCOverlay } from "./encode.mjs";
 import { selfTest } from "./selftest.mjs";
 // This process serves the live encode, the optional pace-meter PNG overlay, and the post-show finish job.
-import { countWords, WpmTracker } from "./wpm.mjs";
-import { SpeakerStatsTracker } from "./neonCStats.mjs";
+import { PUSH_MS, WpmTracker } from "./wpm.mjs";
 import {
   ensureOverlayFifo,
   openOverlayFifoWriter,
@@ -89,7 +88,38 @@ export async function fetchIngestUrl({ requestId, meetId, wpApiBase = WP_API_BAS
   if (!res.ok || !body?.rtmps_url) {
     throw new Error(`WP ingest fetch failed (${res.status}): ${body?.message || body?.error || "unknown"}`);
   }
-  return { rtmpsUrl: String(body.rtmps_url), requestId: Number(body.request_id) || 0, broadcastId: String(body.broadcast_id || ""), streamId: String(body.stream_id || "") };
+  return {
+    rtmpsUrl: String(body.rtmps_url),
+    requestId: Number(body.request_id) || 0,
+    roomId: Number(body.room_id) || 0,
+    broadcastId: String(body.broadcast_id || ""),
+    streamId: String(body.stream_id || ""),
+  };
+}
+
+/** Fire-and-forget authoritative WPM snapshot push to WordPress RoomWpm.php. Never throws. */
+export async function pushWpmSnapshot({ roomId, snapshot, wpApiBase = WP_API_BASE, secret = SECRET, fetchImpl = fetch, timeoutMs = 1200 }) {
+  if (!roomId || roomId <= 0 || !secret || secret.length < 32) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  if (typeof timer.unref === "function") timer.unref();
+  try {
+    const res = await fetchImpl(`${wpApiBase}/rooms/${Number(roomId)}/wpm-push`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${secret}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(snapshot),
+      signal: ctrl.signal,
+    });
+    return !!res?.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** request id → the live session, so a reconnect for the same episode replaces the old one. */
@@ -133,15 +163,14 @@ wss.on("connection", (ws, req) => {
   let ff = null;
   let asr = null;
   let rid = 0;
+  let roomId = 0;
   let target = ""; // the ingest, once WordPress has handed it over
   let handshaking = false;
   let bytes = 0, lastBytes = 0, lastAt = Date.now();
   let statsTimer = null;
+  let lastWpmWarnAt = 0;
   let overlayStop = null;
   let overlayPath = "";
-  let overlayHost = null;
-  const overlayT0 = { at: 0 };
-  const overlayNow = () => Date.now() - overlayT0.at;
   const wpm = new WpmTracker();
   const say = (o) => { try { ws.send(JSON.stringify(o)); } catch { /* closed */ } };
   const bail = (message) => { say({ t: "error", message }); try { ws.close(1011, message.slice(0, 120)); } catch { /* closed */ } };
@@ -206,6 +235,7 @@ wss.on("connection", (ws, req) => {
       if (ws.readyState !== ws.OPEN) { handshaking = false; return; }
       if (!targetAllowed(resolved.rtmpsUrl, TARGETS)) { handshaking = false; bail("WordPress returned an ingest the relay does not forward to."); return; }
       rid = resolved.requestId || reqId;
+      roomId = resolved.roomId || 0;
       const prev = sessions.get(rid);
       if (prev) { log(`request ${rid}: replaced by a new connection`); try { prev.ws.close(1000, "replaced"); } catch { /* gone */ } }
       if (!prev && sessions.size >= MAX_STREAMS) { handshaking = false; bail("The relay is at capacity — try again in a minute."); return; }
@@ -226,9 +256,22 @@ wss.on("connection", (ws, req) => {
           postproc: POSTPROC_TAG,
           wpm: snap.wpm,
           wpm_avg: snap.wpm_avg,
+          mean: snap.mean,
+          std: snap.std,
+          meanZone: snap.meanZone,
+          stdZone: snap.stdZone,
+          bins: snap.bins,
         });
+        if (roomId > 0) {
+          pushWpmSnapshot({ roomId, snapshot: snap }).then((pushed) => {
+            if (!pushed && now - lastWpmWarnAt > 30_000) {
+              lastWpmWarnAt = now;
+              log(`request ${rid}: wpm-push to room ${roomId} failed (stream unaffected)`);
+            }
+          });
+        }
         lastBytes = bytes; lastAt = now;
-      }, 5000);
+      }, PUSH_MS);
       say({ t: "ready", postproc: POSTPROC_TAG, asr: ASR_AVAILABLE });
       return;
     }
@@ -253,13 +296,20 @@ wss.on("connection", (ws, req) => {
                 if (typeof ev.text === "string" && ev.text.trim()) {
                   const spanMs = Math.max(800, Math.round(((Number(ev.end_s) || 0) - (Number(ev.start_s) || 0)) * 1000));
                   const snap = wpm.ingest(ev.text, !!ev.final, Date.now(), spanMs);
-                  if (overlayHost && ev.final) {
-                    const words = countWords(ev.text);
-                    // Arrival time on the relay's monotonic clock. start_s is behind that clock
-                    // once the 1 Hz pump has ticked, and the tracker would drop it as out of order.
-                    if (words > 0) overlayHost.pushWord(overlayNow(), words);
-                  }
-                  say({ t: "transcript", text: ev.text, final: !!ev.final, start_s: ev.start_s, end_s: ev.end_s, wpm: snap.wpm, wpm_avg: snap.wpm_avg });
+                  say({
+                    t: "transcript",
+                    text: ev.text,
+                    final: !!ev.final,
+                    start_s: ev.start_s,
+                    end_s: ev.end_s,
+                    wpm: snap.wpm,
+                    wpm_avg: snap.wpm_avg,
+                    mean: snap.mean,
+                    std: snap.std,
+                    meanZone: snap.meanZone,
+                    stdZone: snap.stdZone,
+                    bins: snap.bins,
+                  });
                 }
               } catch { /* ignore malformed line */ }
             }
@@ -289,10 +339,6 @@ wss.on("connection", (ws, req) => {
         stdio: useAsrPipe ? ["pipe", "ignore", "pipe", "pipe"] : ["pipe", "ignore", "pipe"],
       });
       if (overlayPath) {
-        const hostTracker = new SpeakerStatsTracker("host");
-        const guestTracker = new SpeakerStatsTracker("guest");
-        overlayHost = hostTracker;
-        overlayT0.at = Date.now();
         const pipe = overlayPath;
         const mineOverlay = ff;
         openOverlayFifoWriter(pipe).then((stream) => {
@@ -300,7 +346,7 @@ wss.on("connection", (ws, req) => {
             try { stream.end(); } catch { /* replaced */ }
             return;
           }
-          const stopPump = startOverlayPump(stream, hostTracker, guestTracker, overlayNow);
+          const stopPump = startOverlayPump(stream, wpm, () => Date.now());
           overlayStop = () => {
             stopPump();
             try { stream.end(); } catch { /* closed */ }

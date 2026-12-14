@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NEON_C_TARGETS } from "./neonCStats.mjs";
+import { WPM_CONSTANTS } from "./wpm.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -284,15 +284,86 @@ export function writePngBufferToStream(destStream, pngBuffer) {
 /**
  * Renders the lower-third and writes it. Under backpressure the render still
  * happens so the frame flushed on 'drain' is the newest one, not a dropped tick.
+ * Driven directly by the combined 60 s WpmTracker snapshot (Mean 150 / Std 18).
  */
-export function writeOverlayPngToStream(destStream, host, guest) {
+export function renderCombinedOverlayPng(snap) {
+  const ctx = ensureCanvas();
+  ctx.clearRect(0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+
+  // Lower-third pill backdrop
+  ctx.fillStyle = "rgba(12, 14, 20, 0.86)";
+  ctx.fillRect(0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+
+  const meanVal = Number.isFinite(snap?.mean) ? snap.mean : 0;
+  const stdVal = snap?.std !== null && snap?.std !== undefined && Number.isFinite(snap.std) ? snap.std : null;
+  const meanInGreen = snap?.meanZone === "green";
+  const stdInGreen = snap?.stdZone === "green";
+
+  const drawGauge = (cx, cy, label, valueText, subText, val, min, max, greenMin, greenMax, target, inGreen) => {
+    const r = 42;
+    drawArc(ctx, cx, cy, r, -115, 115, "rgba(30, 32, 40, 0.95)", 8);
+    drawArc(ctx, cx, cy, r, mapAngle(greenMin, min, max), mapAngle(greenMax, min, max), "rgba(66, 166, 255, 0.55)", 8);
+    const tickRad = degToRad(mapAngle(target, min, max));
+    ctx.beginPath();
+    ctx.moveTo(cx + (r - 6) * Math.cos(tickRad), cy + (r - 6) * Math.sin(tickRad));
+    ctx.lineTo(cx + (r + 6) * Math.cos(tickRad), cy + (r + 6) * Math.sin(tickRad));
+    ctx.strokeStyle = "#F4F4F5";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    if (val !== null) {
+      const needleRad = degToRad(mapAngle(val, min, max));
+      ctx.beginPath();
+      ctx.moveTo(cx - 5 * Math.cos(needleRad), cy - 5 * Math.sin(needleRad));
+      ctx.lineTo(cx + (r - 3) * Math.cos(needleRad), cy + (r - 3) * Math.sin(needleRad));
+      ctx.strokeStyle = inGreen ? YIN_BLUE : YANG_ORANGE;
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = "#F4F4F5";
+    ctx.font = "bold 22px Montserrat, Inter, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(valueText, cx, cy + 8);
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = "bold 12px Inter, sans-serif";
+    ctx.fillText(label, cx, cy + 28);
+    ctx.fillText(subText, cx, cy + 44);
+  };
+
+  drawGauge(
+    440, 74,
+    `MEAN (${WPM_CONSTANTS.MEAN_GREEN_MIN}-${WPM_CONSTANTS.MEAN_GREEN_MAX})`,
+    `${meanVal}`,
+    `TARGET ${WPM_CONSTANTS.MEAN_TARGET} WPM`,
+    meanVal,
+    70, 230,
+    WPM_CONSTANTS.MEAN_GREEN_MIN, WPM_CONSTANTS.MEAN_GREEN_MAX, WPM_CONSTANTS.MEAN_TARGET,
+    meanInGreen,
+  );
+  drawGauge(
+    840, 74,
+    `STD (${WPM_CONSTANTS.STD_GREEN_MIN}-${WPM_CONSTANTS.STD_GREEN_MAX})`,
+    stdVal === null ? "--" : stdVal.toFixed(1),
+    `TARGET ${WPM_CONSTANTS.STD_TARGET} WPM`,
+    stdVal,
+    0, 50,
+    WPM_CONSTANTS.STD_GREEN_MIN, WPM_CONSTANTS.STD_GREEN_MAX, WPM_CONSTANTS.STD_TARGET,
+    stdInGreen,
+  );
+
+  return sharedCanvas.toBuffer("image/png");
+}
+
+export function writeOverlayPngToStream(destStream, snap) {
   const state = getOrAttachStreamState(destStream);
   if (streamBlocked(destStream, state)) {
     state.closed = true;
     state.pending = null;
     return false;
   }
-  const pngBuffer = renderOverlayPng(host, guest);
+  const pngBuffer = renderCombinedOverlayPng(snap);
   return writePngBufferToStream(destStream, pngBuffer);
 }
 
@@ -332,14 +403,12 @@ export function openOverlayFifoWriter(pipePath, { attempts = 50, delayMs = 20 } 
   });
 }
 
-/** 1 Hz pump. `nowMs` must be the same monotonic clock the trackers were fed. The first frame is written immediately so ffmpeg's image2pipe input does not wait a full second. */
-export function startOverlayPump(destStream, hostTracker, guestTracker, nowMs) {
+/** 1 Hz pump driven by the combined WpmTracker. First frame is written immediately so ffmpeg's image2pipe input does not wait a full second. */
+export function startOverlayPump(destStream, wpmTracker, nowMs = () => Date.now()) {
   const tick = () => {
     try {
       const now = nowMs();
-      hostTracker.tick(now);
-      guestTracker.tick(now);
-      writeOverlayPngToStream(destStream, hostTracker.getSnapshot(), guestTracker.getSnapshot());
+      writeOverlayPngToStream(destStream, wpmTracker.snapshot(now));
     } catch {
       /* a failed frame must not take the encode down */
     }

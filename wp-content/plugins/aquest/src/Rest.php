@@ -643,6 +643,9 @@ final class Rest {
 		[ 'POST', 'rooms/call',                    'Rooms::call',         'user' ], // join/leave the call roster (the handshake rides the room's own messages)
 		[ 'GET',  'rooms/ice',                     'Rooms::ice',          'user' ], // STUN + (from the Vault) a TURN relay for the pairs STUN cannot join
 		[ 'POST', 'rooms/mute',                    'Rooms::mute',         'user' ], // pull a remote GIF/image server-side so the browser can seal it — SSRF-fenced
+		[ 'POST', 'rooms/(?P<id>[0-9]+)/wpm-push', 'RoomWpm::push',       'cast_relay' ], // relay-authoritative 60 s combined WPM snapshot
+		[ 'POST', 'rooms/(?P<id>[0-9]+)/wpm-words','RoomWpm::words',      'user' ], // browser fallback word counts when relay VM is deallocated
+		[ 'GET',  'rooms/(?P<id>[0-9]+)/wpm',      'RoomWpm::snapshot',   'user' ], // latest 60 s combined WPM snapshot (1.5 s short-poll)
 		[ 'GET',  'chat/email-prefs',             'Chat::email_prefs', 'user'  ], // is this member emailed about messages that arrive while away?
 		[ 'POST', 'chat/email-prefs',             'Chat::email_prefs', 'user'  ], // …and turn it off/on
 		[ 'GET',  'chat/messages',                 'Chat::messages',   'user'   ], // ?with=&cursor=|&after= → message rows (plain JSON payload in body; legacy = pre-2026-12-14 ciphertext, no body)

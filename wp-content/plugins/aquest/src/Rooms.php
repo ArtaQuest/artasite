@@ -217,6 +217,11 @@ final class Rooms {
 		);
 	}
 
+	/** Public membership check for sibling room endpoints (e.g. RoomWpm). */
+	public static function is_member( $room_id, $uid ) {
+		return (bool) self::member( $room_id, $uid );
+	}
+
 	private static function members_of( $room_id ) {
 		return Data::all(
 			'SELECT user_id, role, muted, last_read FROM ' . Data::t( 'aq_room_members' ) . ' WHERE room_id = %d ORDER BY id ASC',

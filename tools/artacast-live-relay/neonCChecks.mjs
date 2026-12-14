@@ -1,16 +1,9 @@
 // Pace-meter checks that ride along with `node test.mjs` (the relay suite preflight runs).
 import { Writable } from "node:stream";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { ffmpegArgs, withNeonCOverlay } from "./encode.mjs";
 import { writePngBufferToStream, writeOverlayPngToStream, OVERLAY_WIDTH, OVERLAY_HEIGHT, paceOverlayEnabled } from "./neonCOverlayGenerator.mjs";
-import {
-  SpeakerStatsTracker as JsTracker,
-  classifySteadiness as jsClassify,
-  NEON_C_TARGETS as jsTargets,
-} from "./neonCStats.mjs";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
+import { WpmTracker, WPM_CONSTANTS } from "./wpm.mjs";
+import { classifySteadiness, NEON_C_TARGETS } from "./neonCStats.mjs";
 
 function mockStream() {
   const handlers = {};
@@ -35,13 +28,6 @@ function mockStream() {
     setAccept(v) { accept = v; },
   };
   return stream;
-}
-
-function commitBins(Tracker, binWpms) {
-  const tracker = new Tracker("host");
-  binWpms.forEach((wpm, idx) => tracker.pushWord(idx * 10_000 + 500, wpm / 6));
-  tracker.tick(binWpms.length * 10_000 + 1);
-  return tracker.getSnapshot();
 }
 
 export async function runNeonCChecks(ok) {
@@ -99,29 +85,27 @@ export async function runNeonCChecks(ok) {
     ok(/-c:v libx264/.test(joined) && /-b:v 10000k/.test(joined), "overlay: the shipping H.264 rate control stays");
   }
 
-  // ── relay tracker matches the SPA tracker ──
-  let ts;
-  try {
-    ts = await import(path.join(here, "../../artaquest-web/src/features/golive/neonCStats.ts"));
-  } catch (err) {
-    ok(false, `overlay: could not load the SPA stats module (${err instanceof Error ? err.message : err})`);
-    return;
-  }
-  const bins = [150, 120, 180, 140, 160, 130, 210];
-  const jsSnap = commitBins(JsTracker, bins);
-  const tsSnap = commitBins(ts.SpeakerStatsTracker, bins);
-  const fields = ["binCount", "cumulativeMeanWpm", "cumulativeStdWpm", "rollingStdWpm", "emaMeanWpm", "emaStdWpm", "paceInZonePct", "steadinessZoneState", "steadinessInZone"];
-  ok(fields.every((k) => jsSnap[k] === tsSnap[k]), "stats: relay tracker matches the SPA tracker on the same bins");
-  ok(jsClassify(33.6) === ts.classifySteadiness(33.6) && jsClassify(33.6) === "engaging", "stats: 33.6 SD is engaging on both copies");
-  ok(jsClassify(25.9) === "monotone" && jsClassify(26) === "acceptable-low" && jsClassify(47) === "acceptable-high" && jsClassify(47.1) === "erratic", "stats: zone edges match 26 / 29 / 39 / 47");
-  ok(jsTargets.pace.targetCenter === 148 && jsTargets.pace.zoneLow === 120 && jsTargets.pace.zoneHigh === 176 && jsTargets.steadiness.medianCenter === 33.6, "stats: mean target 148 ± zone 120–176, SD center 33.6");
+  // ── unified targets (Mean 150 / 117–183, Std 18 / 12–24) ──
+  ok(
+    NEON_C_TARGETS.pace.targetCenter === WPM_CONSTANTS.MEAN_TARGET
+      && NEON_C_TARGETS.pace.zoneLow === WPM_CONSTANTS.MEAN_GREEN_MIN
+      && NEON_C_TARGETS.pace.zoneHigh === WPM_CONSTANTS.MEAN_GREEN_MAX
+      && NEON_C_TARGETS.steadiness.medianCenter === WPM_CONSTANTS.STD_TARGET
+      && NEON_C_TARGETS.steadiness.engagingLow === WPM_CONSTANTS.STD_GREEN_MIN
+      && NEON_C_TARGETS.steadiness.engagingHigh === WPM_CONSTANTS.STD_GREEN_MAX,
+    "stats: NEON_C_TARGETS matches shared Mean 150 (117–183) and Std 18 (12–24)",
+  );
+  ok(classifySteadiness(11) === "monotone" && classifySteadiness(12) === "engaging" && classifySteadiness(24) === "engaging" && classifySteadiness(25) === "erratic", "stats: classifySteadiness edges match 12 / 24");
 
   // ── one PNG, when the canvas package is installed ──
+  const tr = new WpmTracker();
+  for (let i = 0; i < 6; i++) tr.addWords(25, i * 10_000);
+  const snap = tr.snapshot(60_000);
   const sink = new Writable({
     write(chunk, _enc, cb) { sink.bytes = Buffer.concat([sink.bytes || Buffer.alloc(0), chunk]); cb(); },
   });
   try {
-    const wrote = writeOverlayPngToStream(sink, tsSnap, { ...tsSnap, speakerId: "guest", bothInZone: false });
+    const wrote = writeOverlayPngToStream(sink, snap);
     const png = sink.bytes;
     ok(wrote === true && png && png.length > 32 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), "overlay: a meter frame is a PNG");
     ok(OVERLAY_WIDTH === 1280 && OVERLAY_HEIGHT === 148, "overlay: the frame is the 1280×148 lower third");
