@@ -11,8 +11,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * they would tell the first-year they were. This class is the desk a guest walks up to: they apply
  * with the few facts the episode airs (name, photograph, university, department, honour status, a
  * short bio, the topic they want to talk about), the host looks and confirms, and the guest takes a
- * recording slot out of the host's published hours. That slot IS an ArtaMeet — an ordinary,
- * end-to-end encrypted meeting with the host and the guest on the guest list — and, when the
+ * recording slot out of the host's published hours. That slot IS an ArtaMeet — an ordinary
+ * meeting with the host and the guest on the guest list — and, when the
  * channel is connected, a YouTube live broadcast on @artafather scheduled for the same instant
  * (CastLive.php). An audience room for questions runs beside it (CastQA.php).
  *
@@ -54,7 +54,7 @@ final class Cast {
 	 *  "when the host is free", never "the show's hours". */
 	const RULE_DEFAULTS = [
 		'title'      => 'ArtaCast interview',
-		'blurb'      => 'A recorded, live-streamed conversation about academic life with the ArtaCast host — an encrypted ArtaMeet call, streamed to YouTube.',
+		'blurb'      => 'A recorded, live-streamed conversation about academic life with the ArtaCast host — an ArtaMeet call, streamed to YouTube.',
 		'minutes'    => 60,
 		'days'       => '1111111',
 		'from_min'   => 540,   // 09:00

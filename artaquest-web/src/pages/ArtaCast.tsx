@@ -364,8 +364,8 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
           )}
           <p className="mt-1 text-[12.5px] text-ink-2">
             {guests === "you"
-              ? <>The interview runs about <span data-ay-skip="1">{rule.minutes}</span> minutes, as an encrypted ArtaMeet call with the host, streamed live to YouTube when the host starts it.</>
-              : <>The recording runs about <span data-ay-skip="1">{rule.minutes}</span> minutes, as an encrypted ArtaMeet call with the host and both of you.</>}
+              ? <>The interview runs about <span data-ay-skip="1">{rule.minutes}</span> minutes, as an ArtaMeet call with the host, streamed live to YouTube when the host starts it.</>
+              : <>The recording runs about <span data-ay-skip="1">{rule.minutes}</span> minutes, as an ArtaMeet call with the host and both of you.</>}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Button onClick={() => void book()} disabled={busy}>{busy ? "Booking…" : guests === "you" ? "Book this interview" : "Book this recording"}</Button>
@@ -946,7 +946,7 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
           <h2 ref={doneHead} tabIndex={-1} className="text-[16px] font-bold text-ink outline-none">Your interview is booked</h2>
           <p className="mt-1 text-[15px] font-semibold text-ink" data-ay-skip="1">{longInstant(booked.start_ts, VIEWER_TZ)}</p>
           <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
-            An encrypted ArtaMeet video call with <span data-ay-skip="1">{hostName}</span>. The room opens fifteen minutes before; join from the meeting page.
+            An ArtaMeet video call with <span data-ay-skip="1">{hostName}</span>. The room opens fifteen minutes before; join from the meeting page.
             The interview streams live on the ArtaFather YouTube channel when the host presses Go live, and viewers send their questions in the audience room — the most-voted ones reach the host.
           </p>
           <LiveLine live={request.live} requestId={request.id} />
@@ -1283,7 +1283,7 @@ export default function ArtaCast() {
           {host.slug && <a className="text-[12.5px] text-ink-2 underline" href={localePath(`/u/${encodeURIComponent(host.slug)}/`)} data-ay-skip="1">@{host.slug}</a>}
         </div>
       </div>
-      <p className="mt-3 text-[12.5px] leading-relaxed text-ink-2">The recording is an encrypted ArtaMeet video call — the room opens fifteen minutes before it starts, from the meeting page.</p>
+      <p className="mt-3 text-[12.5px] leading-relaxed text-ink-2">The recording is an ArtaMeet video call — the room opens fifteen minutes before it starts, from the meeting page.</p>
     </section>
   );
 

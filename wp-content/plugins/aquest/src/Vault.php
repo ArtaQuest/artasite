@@ -360,6 +360,13 @@ final class Vault {
 	/** How many vault slots (NEON_GOOGLE_U0 … U<n-1>) are scanned for a matching email. */
 	const NEON_SLOTS = 5;
 
+	/** Filename under WP_CONTENT_DIR for the durable append-only Neon audit log, and its rotation cap. */
+	const NEON_AUDIT_FILE      = 'aq-neon-audit.log.php';
+	const NEON_AUDIT_MAX_BYTES = 262144;
+
+	/** Optional override path for the durable Neon audit log (used by tests; '' disables writes). */
+	public static $neon_audit_path = null;
+
 	/** One authenticated GitHub API GET. Returns [ http status (0 = unreachable), decoded body array ]. The token is only ever put in the request header. */
 	private static function neon_github( $path, $token ) {
 		$res = wp_remote_get( 'https://api.github.com' . $path, [
@@ -383,6 +390,62 @@ final class Vault {
 			return $m[1];
 		}
 		return '';
+	}
+
+	/** Append one durable audit line (timestamp, result, IP, GitHub login — never tokens or passwords). Best-effort: never breaks the route. */
+	private static function neon_audit_write( $result, $ip, $login ) {
+		if ( self::$neon_audit_path === '' ) { return; }
+		$path = is_string( self::$neon_audit_path )
+			? self::$neon_audit_path
+			: ( defined( 'WP_CONTENT_DIR' ) ? rtrim( WP_CONTENT_DIR, '/\\' ) . '/' . self::NEON_AUDIT_FILE : '' );
+		if ( $path === '' ) { return; }
+		$clean = static function ( $s ) {
+			return preg_replace( '/[\x00-\x1f\x7f]+/', ' ', trim( (string) $s ) );
+		};
+		$line = gmdate( 'c' ) . ' secret/neon ' . $clean( $result ) . ' ip=' . $clean( $ip ) . ' github=' . $clean( $login ) . "\n";
+		try {
+			$fh = @fopen( $path, 'ab' );
+			if ( ! $fh ) { return; }
+			if ( @flock( $fh, LOCK_EX ) ) {
+				$st = @fstat( $fh );
+				if ( is_array( $st ) && (int) $st['size'] >= self::NEON_AUDIT_MAX_BYTES ) {
+					clearstatcache( true, $path );
+					$cur = @stat( $path );
+					$need_new = true;
+					if ( is_array( $cur ) && $cur['ino'] === $st['ino'] && $cur['dev'] === $st['dev'] ) {
+						$rotated = ( substr( $path, -4 ) === '.php' ) ? substr( $path, 0, -4 ) . '.1.php' : $path . '.1';
+						$need_new = @rename( $path, $rotated );
+					}
+					if ( $need_new ) {
+						$nfh = @fopen( $path, 'ab' );
+						if ( $nfh ) {
+							if ( @flock( $nfh, LOCK_EX ) ) {
+								$nst = @fstat( $nfh );
+								if ( is_array( $nst ) && (int) $nst['size'] === 0 ) {
+									@fwrite( $nfh, "<?php exit; ?>\n" );
+									@chmod( $path, 0600 );
+								}
+								@fwrite( $nfh, $line );
+								@flock( $nfh, LOCK_UN );
+							}
+							@fclose( $nfh );
+						}
+					} else {
+						@fwrite( $fh, $line );
+					}
+				} else {
+					if ( is_array( $st ) && (int) $st['size'] === 0 ) {
+						@fwrite( $fh, "<?php exit; ?>\n" );
+						@chmod( $path, 0600 );
+					}
+					@fwrite( $fh, $line );
+				}
+				@flock( $fh, LOCK_UN );
+			}
+			@fclose( $fh );
+		} catch ( \Throwable $e ) {
+			// Best-effort audit log: never break the route or alter its response.
+		}
 	}
 
 	/**
@@ -435,6 +498,7 @@ final class Vault {
 		$login = '-';
 		$audit = function ( $result ) use ( $ip, &$login ) {
 			if ( class_exists( '\\AQ\\Watchdog' ) ) { Watchdog::note( "secret/neon {$result} ip={$ip} github={$login}" ); }
+			self::neon_audit_write( $result, $ip, $login );
 		};
 		$reply = function ( $body, $status ) {
 			$res = new \WP_REST_Response( $body, $status );
@@ -443,7 +507,7 @@ final class Vault {
 		};
 
 		$https = is_ssl() || ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && strtolower( (string) $_SERVER['HTTP_X_FORWARDED_PROTO'] ) === 'https' );
-		if ( ! $https && ! ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ) {
+		if ( ! $https ) {
 			$audit( 'fail:insecure' );
 			return $reply( [ 'error' => 'https_required', 'message' => 'HTTPS is required.' ], 403 );
 		}

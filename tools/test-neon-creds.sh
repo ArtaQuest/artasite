@@ -56,8 +56,56 @@ check "partial reply -> exit 0" "[ $rc -eq 0 ]"
   [ "$NEON_A_PASSWORD" = "NEW-A" ] && [ "$NEON_B_PASSWORD" = pb ] && [ "$NEON_D_PASSWORD" = pd ] && [ "$NEON_E_PASSWORD" = pe ] &&
   [ "$NEON_C_PASSWORD" = "$(printf "c'q\nline2")" ] ) && pass "partial reply keeps old B-E, vault wins for A" || fail "partial reply keeps old B-E, vault wins for A"
 check "partial reply says which were kept" "printf '%s' \"\$out\" | grep -q 'Neon B  (kept'"
+check "partial reply warns kept may be stale" "printf '%s' \"\$out\" | grep -q 'Neon B  (kept.*may be stale'"
 check "mapping block kept" "tail -1 "$F" | grep -q '/u/0 = A'"
 check "merge keeps mode 600" "[ \"\$(stat -c %a "$F")\" = 600 ]"
+# 2b) hand-written env file: export prefix, double-quoted values with spaces, and unparseable line
+cp -p "$F" "$T/saved.env"
+cat << 'ENV' > "$F"
+export NEON_B_EMAIL=b@x
+export NEON_B_PASSWORD="b pass with spaces"
+NEON_D_EMAIL="d@x"
+NEON_D_PASSWORD="d \"quoted\" pass"
+NEON_E_EMAIL=e@x
+NEON_E_PASSWORD=plain_e
+ENV
+chmod 600 "$F"
+FAKE_BODY='{"neons":{"A":{"email":"a@x","password":"VAULT-A"}}}' run
+check "hand-written export + double-quoted -> exit 0" "[ $rc -eq 0 ]"
+( . "$F"
+  [ "$NEON_A_PASSWORD" = "VAULT-A" ] &&
+  [ "$NEON_B_EMAIL" = "b@x" ] && [ "$NEON_B_PASSWORD" = "b pass with spaces" ] &&
+  [ "$NEON_D_EMAIL" = "d@x" ] && [ "$NEON_D_PASSWORD" = 'd "quoted" pass' ] &&
+  [ "$NEON_E_EMAIL" = "e@x" ] && [ "$NEON_E_PASSWORD" = "plain_e" ] ) && pass "hand-written export, double-quoted, unquoted kept" || fail "hand-written export, double-quoted, unquoted kept"
+cat << 'ENV' > "$F"
+NEON_B_EMAIL=b@x
+NEON_B_PASSWORD=unquoted with secretspace
+ENV
+chmod 600 "$F"
+FAKE_BODY='{"neons":{"A":{"email":"a@x","password":"VAULT-A"}}}' run
+check "unparseable hand-written -> non-zero" "[ $rc -ne 0 ]"
+check "unparseable names letter, not value" "printf '%s' \"\$out\" | grep -q 'NEON_B_' && ! printf '%s' \"\$out\" | grep -q 'secretspace'"
+check "unparseable leaves original file intact" "grep -q 'secretspace' \"$F\""
+cat << 'ENV' > "$F"
+NEON_B_EMAIL=b@x
+NEON_B_PASSWORD="old"
+NEON_B_PASSWORD=bad override_secret
+ENV
+chmod 600 "$F"
+FAKE_BODY='{"neons":{"A":{"email":"a@x","password":"VAULT-A"}}}' run
+check "later unparseable override -> non-zero" "[ $rc -ne 0 ]"
+check "later unparseable override names letter, not value" "printf '%s' \"\$out\" | grep -q 'NEON_B_' && ! printf '%s' \"\$out\" | grep -q 'override_secret'"
+check "later unparseable override leaves file intact" "grep -q 'override_secret' \"$F\""
+cat << 'ENV' > "$F"
+NEON_B_PASSWORD="lone_secret"
+ENV
+chmod 600 "$F"
+FAKE_BODY='{"neons":{"A":{"email":"a@x","password":"VAULT-A"}}}' run
+check "lone NEON_B_PASSWORD -> non-zero" "[ $rc -ne 0 ]"
+check "lone NEON_B_PASSWORD names letter, not value" "printf '%s' \"\$out\" | grep -q 'NEON_B_' && ! printf '%s' \"\$out\" | grep -q 'lone_secret'"
+check "lone NEON_B_PASSWORD leaves file intact" "grep -q 'lone_secret' \"$F\""
+mv -f "$T/saved.env" "$F"
+
 
 # 3) malformed replies: clean error, exit 7, file untouched
 cp "$F" "$T/before"

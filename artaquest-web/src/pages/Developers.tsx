@@ -192,7 +192,7 @@ function EndpointReference() {
       </div>
       <div>
         <h3 className="mb-2 text-[15px] font-bold text-ink">Session-only endpoints ({sessionOnly.length})</h3>
-        <p className="mb-2 text-[13.5px] text-ink-3">Signed-in browsers only — account security, payments, identity, chat keys, token management and operator surfaces are deliberately out of any token's reach.</p>
+        <p className="mb-2 text-[13.5px] text-ink-3">Signed-in browsers only — account security, payments, identity, chat messages, token management and operator surfaces are deliberately out of any token's reach.</p>
         <Card className="max-h-96 overflow-y-auto p-4">{sessionOnly.map((r, i) => <RouteRow key={i} r={r} />)}</Card>
       </div>
     </div>
@@ -241,7 +241,7 @@ export default function Developers() {
             publication, post, comment, heart, follow),{" "}
             <b>economy</b> (challenges, coin buy/sell, payouts, bursary applications — this one moves real value,
             so it is a separate opt-in), and <b>sync</b> (ArtaTask phone sync only: followers, following, mutuals,
-            session claim, prefs — a read or write token cannot reach it). Tokens can never touch account security, payments, chat keys, identity documents or token
+            session claim, prefs — a read or write token cannot reach it). Tokens can never touch account security, payments, chat messages, identity documents or token
             management, and a token owned by an operator still carries no operator powers.
           </p>
         </section>
