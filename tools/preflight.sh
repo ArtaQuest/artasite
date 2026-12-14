@@ -420,6 +420,16 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command 
   if [ $atrc -eq 0 ]; then ok "cast audio ticket: $(printf '%s' "$at" | tail -1)"
   else printf '%s\n' "$at" | sed 's/^/    /'; fail "cast audio ticket tests failed"; mark; fi
 fi
+if [ -f tools/artacast-live-relay/test_audio_enhancer_worker.py ] && command -v python3 >/dev/null 2>&1; then
+  aw=$(cd tools/artacast-live-relay && python3 -m unittest test_audio_enhancer_worker.py 2>&1); awrc=$?
+  if [ $awrc -eq 0 ]; then ok "relay audio enhancer worker: $(printf '%s' "$aw" | tail -1)"
+  else printf '%s\n' "$aw" | sed 's/^/    /'; fail "relay audio enhancer worker tests failed"; mark; fi
+fi
+if [ -f tools/artacast-live-relay/audio-ingest.test.mjs ] && command -v node >/dev/null 2>&1; then
+  ai=$(cd tools/artacast-live-relay && node audio-ingest.test.mjs 2>&1); airc=$?
+  if [ $airc -eq 0 ]; then ok "relay audio ingest: $(printf '%s' "$ai" | tail -1)"
+  else printf '%s\n' "$ai" | sed 's/^/    /'; fail "relay audio ingest tests failed"; mark; fi
+fi
 
 # Fractional WPM is a REST number (integer rejects 148.3 with 400). The ship
 # gate must fail closed when it has no freshness epoch, and the live cue

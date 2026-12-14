@@ -17,6 +17,22 @@ export const FPS = Number(process.env.FPS || 30);
 export const PRESET = /^(ultrafast|superfast|veryfast|faster|fast|medium|slow)$/.test(process.env.X264_PRESET || "") ? process.env.X264_PRESET : "faster";
 
 /**
+ * Compute the 0-based ffmpeg input index for a given `-i <source>` argument in `args`.
+ * Returns -1 if `source` is not present as an input.
+ */
+export function findInputIndex(args, source) {
+  let idx = 0;
+  for (let i = 0; i < args.length - 1; i++) {
+    if (args[i] === "-i") {
+      if (args[i + 1] === source) return idx;
+      idx++;
+      i++;
+    }
+  }
+  return -1;
+}
+
+/**
  * The picture's colour as the browser's WebM declares it (Matroska Colour element, in the first
  * chunk MediaRecorder sends). Chrome's canvas capture is BT.709 either way, but its RANGE depends on
  * the machine: a GPU-composited canvas comes out limited ("tv", 16–235), a software-rendered one
@@ -104,18 +120,23 @@ export function ffmpegArgs(target, env = process.env, colour = {}, opts = {}) {
   const serverIn = useServerAudio
     ? ["-thread_queue_size", "1024", "-f", "s16le", "-ar", "48000", "-ac", "1", "-i", "pipe:4"]
     : [];
+  const inputs = [
+    "-hide_banner", "-loglevel", "warning",
+    "-fflags", "+genpts", "-thread_queue_size", "1024",
+    "-i", "pipe:0",
+    ...serverIn,
+  ];
+  const serverAudioIdx = useServerAudio ? findInputIndex(inputs, "pipe:4") : -1;
+  const audioMap = useServerAudio && serverAudioIdx >= 0 ? `${serverAudioIdx}:a:0` : "0:a:0?";
   const asrOut = opts.asrPipe ? [
     "-map", "0:a:0?", "-vn",
     "-af", "aresample=async=1:first_pts=0,highpass=f=70",
     "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:3",
   ] : [];
   return [
-    "-hide_banner", "-loglevel", "warning",
-    "-fflags", "+genpts", "-thread_queue_size", "1024",
-    "-i", "pipe:0",
-    ...serverIn,
+    ...inputs,
     ...asrOut,
-    "-map", "0:v:0", "-map", useServerAudio ? "1:a:0" : "0:a:0?",
+    "-map", "0:v:0", "-map", audioMap,
     "-vf", videoFilter(colour),
     // Constant frame rate out of a variable-timestamp MediaRecorder input.
     "-fps_mode", "cfr", "-r", String(FPS),
@@ -147,11 +168,21 @@ export function withNeonCOverlay(args, pipePath) {
   const out = args.slice();
   const inputAt = out.indexOf("pipe:0");
   if (inputAt < 0) throw new Error("pace overlay expects the WebM input on pipe:0");
+  const prevServerIdx = findInputIndex(out, "pipe:4");
   out.splice(inputAt + 1, 0, "-f", "image2pipe", "-vcodec", "png", "-r", "1", "-i", pipePath);
+  const overlayIdx = findInputIndex(out, pipePath);
+  const nextServerIdx = findInputIndex(out, "pipe:4");
+  if (prevServerIdx >= 0 && nextServerIdx >= 0 && nextServerIdx !== prevServerIdx) {
+    for (let i = 0; i < out.length - 1; i++) {
+      if (out[i] === "-map" && (out[i + 1] === `${prevServerIdx}:a:0` || out[i + 1] === `${prevServerIdx}:a:0?`)) {
+        out[i + 1] = out[i + 1].endsWith("?") ? `${nextServerIdx}:a:0?` : `${nextServerIdx}:a:0`;
+      }
+    }
+  }
   const vfAt = out.indexOf("-vf");
   if (vfAt < 0) throw new Error("pace overlay expects a -vf chain");
   const chain = out[vfAt + 1];
-  const graph = `[0:v]${chain}[base];[1:v]format=rgba[hud];[base][hud]overlay=x=320:y=932:eof_action=repeat[outv]`;
+  const graph = `[0:v]${chain}[base];[${overlayIdx}:v]format=rgba[hud];[base][hud]overlay=x=320:y=932:eof_action=repeat[outv]`;
   out.splice(vfAt, 2, "-filter_complex", graph, "-map", "[outv]");
   for (let i = 0; i < out.length - 1; i++) {
     if (out[i] === "-map" && out[i + 1] === "0:v:0") {

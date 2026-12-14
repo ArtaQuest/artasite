@@ -7,8 +7,17 @@ Framing protocol on stdin/stdout:
 
 Backends:
   - stub (default / CI): identity pass-through, zero model download.
-  - df3: not yet implemented in Phase 1; logs explicit fallback event and uses stub.
+  - df3: per-speaker DeepFilterNet3 on CPU (deepfilternet==0.5.6 + torch==2.2.2+cpu),
+         loaded strictly from a pre-baked local model directory with SHA-256 verification.
+         Automatically falls back to rnnoise (if available) or stub on missing runtime,
+         checksum mismatch, runtime error, or sustained RTF overrun.
+  - rnnoise: optional CPU RNNoise fallback (pyrnnoise / librnnoise.so) with stub fallback.
 """
+from collections import OrderedDict
+import copy
+import ctypes
+import ctypes.util
+import hashlib
 import json
 import os
 import struct
@@ -19,7 +28,85 @@ HEADER_FMT = "<III"
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
 SAMPLE_RATE = 48000
 BYTES_PER_SAMPLE = 2
+RNNOISE_FRAME_SAMPLES = 480  # 10 ms @ 48 kHz
 MAX_FRAME_BYTES = SAMPLE_RATE * BYTES_PER_SAMPLE * 2  # 2 s @ 48 kHz s16le mono (192000 bytes)
+
+PINNED_DF3_PACKAGE = "deepfilternet==0.5.6"
+PINNED_TORCH_PACKAGE = "torch==2.2.2+cpu"
+PINNED_TORCHAUDIO_PACKAGE = "torchaudio==2.2.2+cpu"
+PINNED_DF3_MODEL_NAME = "DeepFilterNet3"
+DEFAULT_DF3_MODEL_DIR = "/app/models/DeepFilterNet3"
+WEIGHT_EXTENSIONS = (".ckpt", ".pth", ".pt", ".onnx", ".safetensors")
+
+
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_model_dir(model_dir: str, expected_sha256: str = "") -> tuple[bool, str, str]:
+    """Verify a pre-baked local DeepFilterNet3 model directory without network access.
+
+    Checks:
+      1. Directory exists and contains config.ini plus at least one weight file under checkpoints/.
+      2. If model.sha256 exists in model_dir, every listed relative file matches its SHA-256.
+      3. Computes a deterministic manifest digest over all weight files + config.ini; if
+         expected_sha256 (DF3_MODEL_SHA256) is configured, it must match verbatim.
+    """
+    if not model_dir or not os.path.isdir(model_dir):
+        return (False, "df3-model-dir-missing", "")
+    config_path = os.path.join(model_dir, "config.ini")
+    if not os.path.isfile(config_path):
+        return (False, "df3-config-missing", "")
+
+    manifest_path = os.path.join(model_dir, "model.sha256")
+    if os.path.isfile(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as mf:
+                entries = [line.strip() for line in mf if line.strip() and not line.strip().startswith("#")]
+            if not entries:
+                return (False, "df3-manifest-empty", "")
+            for line in entries:
+                parts = line.split(None, 1)
+                if len(parts) != 2:
+                    return (False, "df3-manifest-malformed", "")
+                want_hex, rel_path = parts[0].lower(), parts[1].lstrip("*").strip()
+                target = os.path.normpath(os.path.join(model_dir, rel_path))
+                if not target.startswith(os.path.normpath(model_dir) + os.sep) or not os.path.isfile(target):
+                    return (False, f"df3-manifest-file-missing:{rel_path}", "")
+                got_hex = _sha256_file(target)
+                if got_hex != want_hex:
+                    return (False, f"df3-checksum-mismatch:{rel_path}", got_hex)
+        except OSError as exc:
+            return (False, f"df3-manifest-read-error:{exc.strerror or 'io'}", "")
+
+    weight_files = []
+    ckpt_dir = os.path.join(model_dir, "checkpoints")
+    if os.path.isdir(ckpt_dir):
+        for root, _, files in os.walk(ckpt_dir):
+            for fname in files:
+                if fname.endswith(WEIGHT_EXTENSIONS):
+                    weight_files.append(os.path.join(root, fname))
+    weight_files.sort()
+    if not weight_files:
+        return (False, "df3-weights-missing", "")
+
+    combined = hashlib.sha256()
+    for path in [config_path] + weight_files:
+        rel = os.path.relpath(path, model_dir).replace("\\", "/")
+        combined.update(rel.encode("utf-8") + b"\0" + _sha256_file(path).encode("ascii") + b"\n")
+    digest = combined.hexdigest()
+
+    expected = (expected_sha256 or "").strip().lower()
+    if expected and digest != expected:
+        return (False, "df3-checksum-mismatch", digest)
+    return (True, "ok", digest)
 
 
 class StubEnhancer:
@@ -28,71 +115,363 @@ class StubEnhancer:
     def process(self, speaker_id: int, pcm_bytes: bytes) -> bytes:
         return pcm_bytes
 
+    def close(self) -> None:
+        pass
 
-def build_enhancer(backend: str, errp=None):
-    out_err = errp if errp is not None else sys.stderr
-    if backend == "df3":
-        # Phase 2b: DF3 streaming integration is deferred pending 4-vCPU relay headroom benchmarks.
-        out_err.write(json.dumps({"event": "fallback", "reason": "df3-not-implemented"}) + "\n")
-        out_err.flush()
+
+class RnnoiseEnhancer:
+    """Optional CPU RNNoise fallback via librnnoise shared library (per-speaker state)."""
+
+    name = "rnnoise"
+
+    def __init__(self, max_speakers: int = 3):
+        lib_name = os.environ.get("RNNOISE_LIB_PATH") or ctypes.util.find_library("rnnoise")
+        if not lib_name:
+            raise RuntimeError("rnnoise-lib-missing")
+        lib = ctypes.CDLL(lib_name)
+        lib.rnnoise_create.argtypes = [ctypes.c_void_p]
+        lib.rnnoise_create.restype = ctypes.c_void_p
+        lib.rnnoise_destroy.argtypes = [ctypes.c_void_p]
+        lib.rnnoise_destroy.restype = None
+        lib.rnnoise_process_frame.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.POINTER(ctypes.c_float),
+        ]
+        lib.rnnoise_process_frame.restype = ctypes.c_float
+        self._lib = lib
+        self._max_speakers = max(1, int(max_speakers))
+        self._states: OrderedDict[int, int] = OrderedDict()
+
+    def _get_state(self, speaker_id: int) -> int:
+        if speaker_id in self._states:
+            self._states.move_to_end(speaker_id)
+            return self._states[speaker_id]
+        while len(self._states) >= self._max_speakers:
+            _, old_st = self._states.popitem(last=False)
+            self._lib.rnnoise_destroy(old_st)
+        st = self._lib.rnnoise_create(None)
+        if not st:
+            raise RuntimeError("rnnoise-create-failed")
+        self._states[speaker_id] = st
+        return st
+
+    def process(self, speaker_id: int, pcm_bytes: bytes) -> bytes:
+        n_samples = len(pcm_bytes) // BYTES_PER_SAMPLE
+        if n_samples == 0:
+            return pcm_bytes
+        st = self._get_state(speaker_id)
+        samples = list(struct.unpack(f"<{n_samples}h", pcm_bytes[: n_samples * 2]))
+        out = []
+        buf_type = ctypes.c_float * RNNOISE_FRAME_SAMPLES
+        i = 0
+        while i < n_samples:
+            chunk = samples[i : i + RNNOISE_FRAME_SAMPLES]
+            actual = len(chunk)
+            if actual < RNNOISE_FRAME_SAMPLES:
+                chunk = chunk + [0] * (RNNOISE_FRAME_SAMPLES - actual)
+            in_buf = buf_type(*[float(x) for x in chunk])
+            out_buf = buf_type()
+            self._lib.rnnoise_process_frame(st, out_buf, in_buf)
+            for j in range(actual):
+                v = int(round(out_buf[j]))
+                out.append(max(-32768, min(32767, v)))
+            i += RNNOISE_FRAME_SAMPLES
+        return struct.pack(f"<{len(out)}h", *out)
+
+    def close(self) -> None:
+        for st in self._states.values():
+            try:
+                self._lib.rnnoise_destroy(st)
+            except Exception:
+                pass
+        self._states.clear()
+
+
+class DeepFilterNet3Enhancer:
+    """Per-speaker streaming DeepFilterNet3 on CPU with isolated state per speaker_id."""
+
+    name = "df3"
+
+    def __init__(
+        self,
+        model_dir: str = DEFAULT_DF3_MODEL_DIR,
+        expected_sha256: str = "",
+        max_speakers: int = 3,
+        threads: int = 1,
+    ):
+        ok, reason, digest = verify_model_dir(model_dir, expected_sha256=expected_sha256)
+        if not ok:
+            raise RuntimeError(reason)
+        self.model_digest = digest
+        self.model_dir = model_dir
+        self._max_speakers = max(1, int(max_speakers))
+
+        try:
+            import numpy as np
+            import torch
+            from df.enhance import enhance, init_df
+            from libdf import DF
+        except Exception as exc:
+            raise RuntimeError(f"df3-runtime-unavailable:{type(exc).__name__}") from exc
+
+        torch.set_num_threads(max(1, int(threads)))
+        try:
+            torch.set_num_interop_threads(1)
+        except RuntimeError:
+            pass
+
+        self._np = np
+        self._torch = torch
+        self._enhance = enhance
+        self._df_cls = DF
+
+        # Load strictly from the local pre-baked directory (no runtime download).
+        model, df_state, _ = init_df(
+            model_base_dir=model_dir,
+            post_filter=False,
+            log_level="ERROR",
+            config_allow_defaults=False,
+        )
+        model.eval()
+        self._base_model = model
+        self._sr = int(df_state.sr())
+        self._fft_size = int(df_state.fft_size())
+        self._hop_size = int(df_state.hop_size())
+        self._nb_bands = int(df_state.nb_bands())
+        self._states: OrderedDict[int, tuple] = OrderedDict()
+
+    def _get_speaker_state(self, speaker_id: int):
+        if speaker_id in self._states:
+            self._states.move_to_end(speaker_id)
+            return self._states[speaker_id]
+        while len(self._states) >= self._max_speakers:
+            self._states.popitem(last=False)
+        spk_model = copy.deepcopy(self._base_model)
+        spk_model.eval()
+        spk_df = self._df_cls(
+            sr=self._sr,
+            fft_size=self._fft_size,
+            hop_size=self._hop_size,
+            nb_bands=self._nb_bands,
+        )
+        self._states[speaker_id] = (spk_model, spk_df)
+        return self._states[speaker_id]
+
+    def process(self, speaker_id: int, pcm_bytes: bytes) -> bytes:
+        n_samples = len(pcm_bytes) // BYTES_PER_SAMPLE
+        if n_samples == 0:
+            return pcm_bytes
+        spk_model, spk_df = self._get_speaker_state(speaker_id)
+        np = self._np
+        torch = self._torch
+        arr = np.frombuffer(pcm_bytes[: n_samples * 2], dtype=np.int16).astype(np.float32) / 32768.0
+        audio = torch.from_numpy(arr).unsqueeze(0)
+        with torch.no_grad():
+            enhanced = self._enhance(spk_model, spk_df, audio, pad=False)
+        out_arr = enhanced.squeeze(0).detach().cpu().numpy()
+        if len(out_arr) < n_samples:
+            out_arr = np.pad(out_arr, (0, n_samples - len(out_arr)))
+        elif len(out_arr) > n_samples:
+            out_arr = out_arr[:n_samples]
+        out_i16 = np.clip(np.rint(out_arr * 32768.0), -32768, 32767).astype(np.int16)
+        return out_i16.tobytes()
+
+    def close(self) -> None:
+        self._states.clear()
+
+
+def _emit_err(errp, obj: dict) -> None:
+    errp.write(json.dumps(obj) + "\n")
+    errp.flush()
+
+
+def _build_fallback_after_df3(errp, reason: str, max_speakers: int):
+    try:
+        enhancer = RnnoiseEnhancer(max_speakers=max_speakers)
+        _emit_err(errp, {"event": "fallback", "from": "df3", "to": "rnnoise", "reason": reason})
+        return enhancer
+    except Exception:
+        _emit_err(errp, {"event": "fallback", "from": "df3", "to": "stub", "reason": reason})
         return StubEnhancer()
+
+
+def build_enhancer(backend: str, errp=None, env=None):
+    out_err = errp if errp is not None else sys.stderr
+    cfg = env if env is not None else os.environ
+    max_speakers = max(1, int(cfg.get("CAST_AUDIO_MAX_SPEAKERS", "3")))
+    threads = max(1, int(cfg.get("CAST_AUDIO_ENHANCER_THREADS", "1")))
+    model_dir = cfg.get("DF3_MODEL_DIR", DEFAULT_DF3_MODEL_DIR)
+    expected_sha = cfg.get("DF3_MODEL_SHA256", "")
+
+    if backend == "df3":
+        try:
+            return DeepFilterNet3Enhancer(
+                model_dir=model_dir,
+                expected_sha256=expected_sha,
+                max_speakers=max_speakers,
+                threads=threads,
+            )
+        except Exception as exc:
+            reason = str(exc) or type(exc).__name__
+            return _build_fallback_after_df3(out_err, reason, max_speakers)
+    if backend == "rnnoise":
+        try:
+            return RnnoiseEnhancer(max_speakers=max_speakers)
+        except Exception as exc:
+            _emit_err(out_err, {
+                "event": "fallback",
+                "from": "rnnoise",
+                "to": "stub",
+                "reason": str(exc) or type(exc).__name__,
+            })
+            return StubEnhancer()
     return StubEnhancer()
 
 
-def process_stream(inp, outp, errp, backend: str = "stub") -> int:
-    enhancer = build_enhancer(backend, errp=errp)
+def process_stream(
+    inp,
+    outp,
+    errp,
+    backend: str = "stub",
+    env=None,
+    enhancer_override=None,
+) -> int:
+    cfg = env if env is not None else os.environ
+    rtf_limit = float(cfg.get("CAST_AUDIO_RTF_LIMIT", "0.85"))
+    max_speakers = max(1, int(cfg.get("CAST_AUDIO_MAX_SPEAKERS", "3")))
+    enhancer = enhancer_override if enhancer_override is not None else build_enhancer(backend, errp=errp, env=cfg)
+
+    _emit_err(errp, {
+        "event": "ready",
+        "requested": backend,
+        "backend": enhancer.name,
+        "pinned": {
+            "model": PINNED_DF3_MODEL_NAME,
+            "package": PINNED_DF3_PACKAGE,
+            "torch": PINNED_TORCH_PACKAGE,
+            "torchaudio": PINNED_TORCHAUDIO_PACKAGE,
+        },
+    })
+
     frames = 0
     win_frames = 0
     sum_dt = 0.0
     sum_audio_sec = 0.0
     max_dt = 0.0
-    while True:
-        hdr = inp.read(HEADER_SIZE)
-        if not hdr:
-            return frames
-        if len(hdr) < HEADER_SIZE:
-            raise ValueError("truncated-header")
-        speaker_id, seq, nbytes = struct.unpack(HEADER_FMT, hdr)
-        if nbytes > MAX_FRAME_BYTES:
-            raise ValueError("frame-too-large")
-        pcm = inp.read(nbytes)
-        if len(pcm) < nbytes:
-            raise ValueError("truncated-payload")
-        t0 = time.perf_counter()
-        out_pcm = enhancer.process(speaker_id, pcm)
-        dt = time.perf_counter() - t0
-        audio_sec = max(len(pcm) / (SAMPLE_RATE * BYTES_PER_SAMPLE), 1e-6)
-        outp.write(struct.pack(HEADER_FMT, speaker_id, seq, len(out_pcm)))
-        outp.write(out_pcm)
-        outp.flush()
-        frames += 1
-        win_frames += 1
-        sum_dt += dt
-        sum_audio_sec += audio_sec
-        if dt > max_dt:
-            max_dt = dt
-        if win_frames >= 50:
-            errp.write(json.dumps({
-                "event": "telemetry",
-                "backend": enhancer.name,
-                "rtf": round(sum_dt / max(sum_audio_sec, 1e-6), 4),
-                "frame_ms": round((sum_dt / win_frames) * 1000.0, 2),
-                "max_frame_ms": round(max_dt * 1000.0, 2),
-            }) + "\n")
-            errp.flush()
-            win_frames = 0
-            sum_dt = 0.0
-            sum_audio_sec = 0.0
-            max_dt = 0.0
+    overrun_windows = 0
+
+    try:
+        while True:
+            hdr = inp.read(HEADER_SIZE)
+            if not hdr:
+                return frames
+            if len(hdr) < HEADER_SIZE:
+                raise ValueError("truncated-header")
+            speaker_id, seq, nbytes = struct.unpack(HEADER_FMT, hdr)
+            if nbytes > MAX_FRAME_BYTES:
+                raise ValueError("frame-too-large")
+            pcm = inp.read(nbytes)
+            if len(pcm) < nbytes:
+                raise ValueError("truncated-payload")
+            t0 = time.perf_counter()
+            try:
+                out_pcm = enhancer.process(speaker_id, pcm)
+            except Exception as exc:
+                prev_name = enhancer.name
+                enhancer.close()
+                enhancer = StubEnhancer()
+                _emit_err(errp, {
+                    "event": "fallback",
+                    "from": prev_name,
+                    "to": "stub",
+                    "reason": f"runtime-error:{type(exc).__name__}",
+                })
+                out_pcm = pcm
+            dt = time.perf_counter() - t0
+            audio_sec = max(len(pcm) / (SAMPLE_RATE * BYTES_PER_SAMPLE), 1e-6)
+            outp.write(struct.pack(HEADER_FMT, speaker_id, seq, len(out_pcm)))
+            outp.write(out_pcm)
+            outp.flush()
+            frames += 1
+            win_frames += 1
+            sum_dt += dt
+            sum_audio_sec += audio_sec
+            if dt > max_dt:
+                max_dt = dt
+            if win_frames >= 50:
+                win_rtf = round(sum_dt / max(sum_audio_sec, 1e-6), 4)
+                _emit_err(errp, {
+                    "event": "telemetry",
+                    "backend": enhancer.name,
+                    "rtf": win_rtf,
+                    "frame_ms": round((sum_dt / win_frames) * 1000.0, 2),
+                    "max_frame_ms": round(max_dt * 1000.0, 2),
+                })
+                if enhancer.name == "df3" and win_rtf > rtf_limit:
+                    overrun_windows += 1
+                    if overrun_windows >= 3:
+                        enhancer.close()
+                        enhancer = _build_fallback_after_df3(errp, f"rtf-overrun:{win_rtf:.2f}", max_speakers)
+                        overrun_windows = 0
+                else:
+                    overrun_windows = 0
+                win_frames = 0
+                sum_dt = 0.0
+                sum_audio_sec = 0.0
+                max_dt = 0.0
+    finally:
+        try:
+            enhancer.close()
+        except Exception:
+            pass
+
+
+def check_backend(backend: str, env=None) -> tuple[bool, dict]:
+    cfg = env if env is not None else os.environ
+    err_buf = []
+
+    class _Sink:
+        def write(self, s):
+            err_buf.append(s)
+
+        def flush(self):
+            pass
+
+    enh = build_enhancer(backend, errp=_Sink(), env=cfg)
+    active = enh.name
+    enh.close()
+    ok = active == backend
+    return ok, {
+        "ok": ok,
+        "requested": backend,
+        "active": active,
+        "model_dir": cfg.get("DF3_MODEL_DIR", DEFAULT_DF3_MODEL_DIR),
+        "pinned": {
+            "model": PINNED_DF3_MODEL_NAME,
+            "package": PINNED_DF3_PACKAGE,
+            "torch": PINNED_TORCH_PACKAGE,
+            "torchaudio": PINNED_TORCHAUDIO_PACKAGE,
+        },
+        "events": [json.loads(x) for x in "".join(err_buf).splitlines() if x.strip()],
+    }
 
 
 def main() -> int:
     backend = os.environ.get("CAST_AUDIO_ENHANCER_BACKEND", "stub")
+    if "--backend" in sys.argv:
+        idx = sys.argv.index("--backend")
+        if idx + 1 < len(sys.argv):
+            backend = sys.argv[idx + 1]
+    if "--check" in sys.argv:
+        ok, info = check_backend(backend)
+        sys.stdout.write(json.dumps(info) + "\n")
+        return 0 if ok else 1
     try:
         process_stream(sys.stdin.buffer, sys.stdout.buffer, sys.stderr, backend=backend)
         return 0
     except ValueError as exc:
-        sys.stderr.write(json.dumps({"event": "error", "error": str(exc)}) + "\n")
+        _emit_err(sys.stderr, {"event": "error", "error": str(exc)})
         return 2
 
 

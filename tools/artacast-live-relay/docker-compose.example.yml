@@ -1,5 +1,5 @@
 # Example Compose for artacast-relay (VM-only file lives at /opt/artacast-relay/docker-compose.yml).
-# Keep CAST_AUDIO_ENHANCER_ENABLED=0 until bench-audio.mjs confirms VM CPU p95 <= 60%.
+# Keep CAST_AUDIO_ENHANCER_ENABLED=0 until bench-audio.mjs --with-x264 confirms VM CPU p95 <= 60% and p95 RTF <= 0.65.
 services:
   relay:
     build: ./artacast-live-relay
@@ -11,6 +11,8 @@ services:
       - CAST_AUDIO_ENHANCER_BACKEND=${CAST_AUDIO_ENHANCER_BACKEND:-stub}
       - CAST_AUDIO_MAX_SPEAKERS=${CAST_AUDIO_MAX_SPEAKERS:-3}
       - CAST_AUDIO_RTF_LIMIT=${CAST_AUDIO_RTF_LIMIT:-0.85}
+      - CAST_AUDIO_ENHANCER_THREADS=${CAST_AUDIO_ENHANCER_THREADS:-1}
+      - DF3_MODEL_DIR=${DF3_MODEL_DIR:-/app/models/DeepFilterNet3}
     cpus: "3.50"
     mem_limit: "6g"
     expose:

@@ -134,6 +134,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({
       ok: true, streams: sessions.size, max: MAX_STREAMS, selftest: selftesting,
       postproc: POSTPROC_TAG, asr: ASR_AVAILABLE, finishing: hasActiveFinish(),
+      audio: audioIngest.getHealthz(),
     }));
     return;
   }
@@ -198,6 +199,7 @@ wss.on("connection", (ws, req) => {
     if (overlayStop) { overlayStop(); overlayStop = null; }
     else if (overlayPath) { try { fs.unlinkSync(overlayPath); } catch { /* already gone */ } overlayPath = ""; }
     if (asr) { try { asr.stdin.end(); } catch { /* gone */ } const a = asr; setTimeout(() => { try { a.kill("SIGTERM"); } catch { /* gone */ } }, 1500); asr = null; }
+    if (rid) audioIngest.detachBroadcast(rid);
     if (ff) { try { ff.stdin.end(); } catch { /* gone */ } const p = ff; setTimeout(() => { try { p.kill("SIGINT"); } catch { /* gone */ } }, 4000); ff = null; }
     if (rid && sessions.get(rid)?.ws === ws) sessions.delete(rid);
   };
@@ -337,8 +339,9 @@ wss.on("connection", (ws, req) => {
         }
       }
       const useAsrPipe = !!asr;
+      const useServerAudio = audioIngest.isEnabled();
       const overlayOn = paceOverlayEnabled(process.env);
-      let ffArgs = ffmpegArgs(target, process.env, colour, { asrPipe: useAsrPipe });
+      let ffArgs = ffmpegArgs(target, process.env, colour, { asrPipe: useAsrPipe, serverAudioPipe: useServerAudio });
       if (overlayOn) {
         const dir = process.env.NEON_C_OVERLAY_DIR || (fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir());
         const candidate = path.join(dir, `neon_c_overlay_${rid}.pipe`);
@@ -351,9 +354,14 @@ wss.on("connection", (ws, req) => {
           overlayPath = "";
         }
       }
-      ff = spawn(FFMPEG, ffArgs, {
-        stdio: useAsrPipe ? ["pipe", "ignore", "pipe", "pipe"] : ["pipe", "ignore", "pipe"],
-      });
+      const ffStdio = useServerAudio
+        ? (useAsrPipe ? ["pipe", "ignore", "pipe", "pipe", "pipe"] : ["pipe", "ignore", "pipe", "ignore", "pipe"])
+        : (useAsrPipe ? ["pipe", "ignore", "pipe", "pipe"] : ["pipe", "ignore", "pipe"]);
+      ff = spawn(FFMPEG, ffArgs, { stdio: ffStdio });
+      if (useServerAudio && ff.stdio[4]) {
+        ff.stdio[4].on("error", () => { /* closed */ });
+        audioIngest.attachBroadcast(rid, ff.stdio[4]);
+      }
       if (overlayPath) {
         const pipe = overlayPath;
         const mineOverlay = ff;
@@ -392,6 +400,7 @@ wss.on("connection", (ws, req) => {
       });
     }
     bytes += data.length;
+    if (audioIngest.isEnabled()) audioIngest.ingestHostWebm(rid, data);
     if (!ff.stdin.write(data)) {
       // ffmpeg is behind; let the socket's own buffering absorb a moment of it.
       ws.pause?.();
@@ -414,6 +423,7 @@ if (isDirectRun) {
     process.on(sig, () => {
       log(`${sig}: closing ${sessions.size} stream(s)`);
       stopFinishJobs();
+      audioIngest.close();
       for (const { ws } of sessions.values()) { try { ws.close(1001, "relay restarting"); } catch { /* gone */ } }
       setTimeout(() => process.exit(0), 1500);
     });
