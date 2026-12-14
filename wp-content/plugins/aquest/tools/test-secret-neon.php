@@ -383,6 +383,136 @@ namespace AQ {
 	$ok( strpos( $log, 'secret/neon ok n=5 ip=10.2.0.0 github=artafather' ) !== false, 'success is audited with ip + github login' );
 	$ok( strpos( $log, 'fail:no-token' ) !== false && strpos( $log, 'fail:rate' ) !== false, 'failures are audited too' );
 
+	// F1 & F2: WP_DEBUG=true still enforces HTTPS (403 https_required), and durable audit log records
+	// attempts without leaking tokens or passwords, rotates keeping .php, and never breaks the route.
+	( function () use ( &$fail ) {
+		$vault   = dirname( __DIR__ ) . '/src/Vault.php';
+		$tmp     = sys_get_temp_dir() . '/aq-neon-s1-' . getmypid();
+		@mkdir( $tmp, 0700, true );
+		$audit   = $tmp . '/aq-neon-audit.log.php';
+		$rot     = $tmp . '/aq-neon-rot.log.php';
+		$rot_bak = $tmp . '/aq-neon-rot.log.1.php';
+		$runner  = $tmp . '/run.php';
+		$cleanup = function () use ( $audit, $rot, $rot_bak, $runner, $tmp ) {
+			@unlink( $audit );
+			@unlink( substr( $audit, 0, -4 ) . '.1.php' );
+			@unlink( $rot );
+			@unlink( $rot_bak );
+			@unlink( $rot . '.1' );
+			@unlink( $runner );
+			@rmdir( $tmp );
+		};
+		register_shutdown_function( $cleanup );
+
+		$script = <<<'PHP'
+<?php
+namespace {
+	define( 'ABSPATH', __DIR__ . '/' );
+	define( 'WP_DEBUG', true );
+	define( 'HOUR_IN_SECONDS', 3600 );
+	$GLOBALS['aq_s1_ssl'] = false;
+	function is_ssl() { return $GLOBALS['aq_s1_ssl']; }
+	function is_wp_error( $v ) { return false; }
+	function wp_remote_get( $url, $args = [] ) {
+		if ( strpos( $url, '/user' ) !== false ) {
+			return [ 'code' => 200, 'body' => json_encode( [ 'login' => 'artafather' ] ) ];
+		}
+		if ( strpos( $url, '/permission' ) !== false ) {
+			return [ 'code' => 200, 'body' => json_encode( [ 'permission' => 'write' ] ) ];
+		}
+		return [ 'code' => 404, 'body' => '{}' ];
+	}
+	function wp_remote_retrieve_response_code( $res ) { return $res['code']; }
+	function wp_remote_retrieve_body( $res ) { return $res['body']; }
+	function get_transient( $k ) { return false; }
+	function set_transient( $k, $v, $t ) { return true; }
+	class WP_REST_Response {
+		public $data;
+		public $status;
+		public $headers = [];
+		public function __construct( $data, $status = 200 ) { $this->data = $data; $this->status = $status; }
+		public function header( $k, $v ) { $this->headers[ $k ] = $v; }
+	}
+}
+namespace AQ {
+	class Watchdog { public static $notes = []; public static function note( $m ) { self::$notes[] = $m; } }
+	class Rest { public static function throttle( $k, $l, $w ) { return false; } }
+	class Economy {
+		public static function acquire_lock( $k, $t ) { return true; }
+		public static function release_lock( $k ) { return true; }
+	}
+	class Secrets {
+		public static function get( $k ) {
+			$map = [
+				'NEON_GITHUB_LOGINS'      => 'artafather',
+				'NEON_GOOGLE_U0_EMAIL'    => 'arash@artaquest.org',
+				'NEON_GOOGLE_U0_PASSWORD' => 'fake-neon-pass-never-log',
+			];
+			return $map[ $k ] ?? '';
+		}
+	}
+	require_once $_SERVER['argv'][1];
+	Vault::$neon_audit_path = $_SERVER['argv'][2];
+
+	// 1) Plain HTTP with WP_DEBUG=true must still return 403 https_required (F1)
+	$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+	unset( $_SERVER['HTTP_X_FORWARDED_PROTO'], $_SERVER['HTTP_AUTHORIZATION'] );
+	$r1 = Vault::rest_neon( null );
+
+	// 2) HTTPS without token -> 401 fail:no-token (F2)
+	$GLOBALS['aq_s1_ssl'] = true;
+	$r2 = Vault::rest_neon( null );
+
+	// 3) HTTPS with valid token -> 200 ok n=1 (F2)
+	$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer fake_token_never_log_0123456789';
+	$r3 = Vault::rest_neon( null );
+
+	// 4) Unwritable audit path must not break the route (F2)
+	Vault::$neon_audit_path = $_SERVER['argv'][2] . '.missing-dir/audit.log.php';
+	$r4 = Vault::rest_neon( null );
+
+	// 5) Rotation at NEON_AUDIT_MAX_BYTES keeps .php ending and PHP exit guard on both files (F2)
+	Vault::$neon_audit_path = $_SERVER['argv'][3];
+	file_put_contents( Vault::$neon_audit_path, "<?php exit; ?>\n" . str_repeat( 'x', Vault::NEON_AUDIT_MAX_BYTES ) . "\n" );
+	$r5 = Vault::rest_neon( null );
+
+	echo json_encode( [
+		'r1' => [ 'status' => $r1->status, 'data' => $r1->data, 'cc' => $r1->headers['Cache-Control'] ?? '' ],
+		'r2' => [ 'status' => $r2->status ],
+		'r3' => [ 'status' => $r3->status, 'has_a' => isset( $r3->data['neons']['A'] ) ],
+		'r4' => [ 'status' => $r4->status, 'has_a' => isset( $r4->data['neons']['A'] ) ],
+		'r5' => [ 'status' => $r5->status, 'has_a' => isset( $r5->data['neons']['A'] ) ],
+	] );
+}
+PHP;
+		file_put_contents( $runner, $script );
+		$cmd = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $runner ) . ' ' . escapeshellarg( $vault ) . ' ' . escapeshellarg( $audit ) . ' ' . escapeshellarg( $rot );
+		$out = [];
+		$rc  = 0;
+		exec( $cmd, $out, $rc );
+		$res     = json_decode( implode( "\n", $out ), true );
+		$log     = is_file( $audit ) ? (string) file_get_contents( $audit ) : '';
+		$rot_new = is_file( $rot ) ? (string) file_get_contents( $rot ) : '';
+		$rot_old = is_file( $rot_bak ) ? (string) file_get_contents( $rot_bak ) : '';
+
+		$checks = [
+			'F1: WP_DEBUG=true plain HTTP -> 403 https_required'          => $rc === 0 && is_array( $res ) && ( $res['r1']['status'] ?? 0 ) === 403 && ( $res['r1']['data']['error'] ?? '' ) === 'https_required' && ( $res['r1']['cc'] ?? '' ) === 'no-store',
+			'F2: durable audit starts with PHP exit guard'                => strpos( $log, "<?php exit; ?>\n" ) === 0,
+			'F2: durable audit records fail:insecure with ip/-'           => (bool) preg_match( '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00 secret\/neon fail:insecure ip=198\.51\.100\.7 github=-$/m', $log ),
+			'F2: durable audit records fail:no-token'                     => strpos( $log, 'secret/neon fail:no-token ip=198.51.100.7 github=-' ) !== false,
+			'F2: durable audit records ok n=1 with github login'          => strpos( $log, 'secret/neon ok n=1 ip=198.51.100.7 github=artafather' ) !== false,
+			'F2: durable audit never contains token or password'          => strpos( $log, 'fake_token_never_log_0123456789' ) === false && strpos( $log, 'fake-neon-pass-never-log' ) === false,
+			'F2: unwritable audit path does not break route'              => ( $res['r4']['status'] ?? 0 ) === 200 && ! empty( $res['r4']['has_a'] ),
+			'F2: rotation creates .1.php (not .php.1) with PHP exit guard' => ( $res['r5']['status'] ?? 0 ) === 200 && is_file( $rot_bak ) && ! is_file( $rot . '.1' ) && strpos( $rot_old, "<?php exit; ?>\n" ) === 0 && strlen( $rot_old ) >= Vault::NEON_AUDIT_MAX_BYTES,
+			'F2: rotation creates fresh active file with PHP exit guard'   => strpos( $rot_new, "<?php exit; ?>\n" ) === 0 && strlen( $rot_new ) < Vault::NEON_AUDIT_MAX_BYTES && strpos( $rot_new, 'secret/neon ok n=1 ip=198.51.100.7 github=artafather' ) !== false,
+		];
+		foreach ( $checks as $label => $passed ) {
+			echo ( $passed ? 'PASS' : 'FAIL' ) . ': ' . $label . "\n";
+			if ( ! $passed ) { $fail++; }
+		}
+		$cleanup();
+	} )();
+
 	echo $fail ? "\n$fail assertion(s) FAILED\n" : "\nAll assertions passed\n";
 	exit( $fail ? 1 : 0 );
 }

@@ -8,8 +8,9 @@
 # artaquest.com, which checks it against the GitHub API (see Vault::rest_neon). The token travels only
 # in an HTTPS Authorization header, fed to curl on stdin so it is never in a process listing; the
 # passwords are parsed and written straight to the file (umask 077, mode 600) and are NEVER printed.
-# Merge: a letter missing from the vault reply keeps the value already in the file, so a partial reply
-# never drops a working login. The vault's value wins for every letter it does return.
+# Merge: a letter missing from the vault reply keeps the value already in the file (which may be stale
+# if that login was removed or rotated in the vault), so a partial reply never drops a working login.
+# The vault's value wins for every letter it does return.
 # Output is emails and status only.
 #
 # Env overrides (rarely needed): NEON_CREDS_URL, NEON_ENV_FILE.
@@ -58,7 +59,7 @@ trap 'rm -f "$tmp"' EXIT
 
 # Parse + write in python; the body arrives on stdin, the passwords never touch argv or stdout.
 printf '%s' "$body" | NEON_TMP="$tmp" NEON_OUT="$OUT" python3 -c '
-import json, os, sys
+import json, os, re, sys
 try:
     neons = json.load(sys.stdin)["neons"]
     if not isinstance(neons, dict):
@@ -89,10 +90,11 @@ if not keep:
             "# Fill in below after signing in:\n")
 
 Q = chr(39)
+DQ = chr(34)
 ESCQ = Q + chr(92) + Q + Q  # how a single quote is written inside a single-quoted shell word
 
 def unq(text):
-    """Decode one shell word made only of single-quoted pieces and backslash escapes; None if malformed."""
+    """Decode one shell word made of single-quoted, double-quoted, or backslash-escaped pieces; None if malformed."""
     out, i, n, started = [], 0, len(text), False
     while i < n:
         c = text[i]
@@ -101,6 +103,18 @@ def unq(text):
             if j < 0:
                 return None
             out.append(text[i + 1:j]); i = j + 1; started = True
+        elif c == DQ:
+            i += 1; started = True
+            while i < n and text[i] != DQ:
+                if text[i] == chr(92) and i + 1 < n and text[i + 1] in (DQ, chr(92), "$", "`", "\n"):
+                    if text[i + 1] != "\n":
+                        out.append(text[i + 1])
+                    i += 2
+                else:
+                    out.append(text[i]); i += 1
+            if i >= n:
+                return None
+            i += 1
         elif c == chr(92):
             if i + 1 >= n:
                 return None
@@ -113,21 +127,29 @@ def unq(text):
 
 def oldpairs():
     """NAME -> raw text of complete NEON_* assignments in the old file (values may span lines)."""
-    res, lines, i = {}, old.splitlines(keepends=True), 0
+    res, unparsed, lines, i = {}, set(), old.splitlines(keepends=True), 0
     while i < len(lines):
         line = lines[i]
-        if line.startswith("NEON_") and "=" in line:
-            name, val = line.split("=", 1)
+        m = re.match(r"^(?:export[ \t]+)?(NEON_[A-Z0-9_]+)=(.*)$", line, re.S)
+        if m:
+            name, val = m.group(1), m.group(2)
             j = i
-            while unq(val.rstrip("\n")) is None and j + 1 < len(lines):
+            while unq(val.rstrip("\r\n")) is None and j + 1 < len(lines):
                 j += 1; val += lines[j]
-            if unq(val.rstrip("\n")) is not None:
-                res[name] = val.rstrip("\n")
-            i = j
+            if unq(val.rstrip("\r\n")) is not None:
+                res[name] = val.rstrip("\r\n")
+                i = j
+            else:
+                lm = re.match(r"^NEON_([A-E])_(?:EMAIL|PASSWORD)$", name)
+                if lm:
+                    unparsed.add(lm.group(1))
         i += 1
-    return res
+    for L in unparsed:
+        res.pop("NEON_%s_EMAIL" % L, None)
+        res.pop("NEON_%s_PASSWORD" % L, None)
+    return res, unparsed
 
-OLD = oldpairs()
+OLD, UNPARSED = oldpairs()
 
 def oldval(name):
     return OLD.get(name)
@@ -146,6 +168,12 @@ for L in "ABCDE":
         lines.append("NEON_%s_EMAIL=%s" % (L, oe))   # verbatim: already quoted as it was written
         lines.append("NEON_%s_PASSWORD=%s" % (L, op))
         kept_old.append(L); continue
+    if L in UNPARSED:
+        print("neon-creds: refusing to overwrite: could not parse existing NEON_%s_* entry (not in the vault reply)." % L, file=sys.stderr)
+        sys.exit(9)
+    if oldval("NEON_%s_EMAIL" % L) or oldval("NEON_%s_PASSWORD" % L):
+        print("neon-creds: refusing to overwrite: incomplete existing NEON_%s_* entry (not in the vault reply)." % L, file=sys.stderr)
+        sys.exit(9)
     lines.append("# NEON_%s_* is not in the vault" % L)
 lines += ["NEON_C_NOTE=" + q(NOTE), "", keep.rstrip("\n")]
 with open(os.environ["NEON_TMP"], "w", encoding="utf-8") as f:
@@ -153,7 +181,7 @@ with open(os.environ["NEON_TMP"], "w", encoding="utf-8") as f:
 for L, e in got:
     print("  Neon %s  %s" % (L, e))
 for L in kept_old:
-    print("  Neon %s  (kept from the existing file; not in the vault reply)" % L)
+    print("  Neon %s  (kept from the existing file; not in the vault reply; may be stale)" % L)
 missing = [L for L in "ABCDE" if L not in dict(got) and L not in kept_old]
 if missing:
     print("neon-creds: NOT in the vault: " + ", ".join(missing), file=sys.stderr)
