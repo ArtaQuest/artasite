@@ -80,9 +80,30 @@ export function audioFilter(env = process.env) {
   ].join(",");
 }
 
+/**
+ * Broadcast finishing chain when audio has already been denoised by server DeepFilterNet3:
+ * omits `afftdn` to prevent double-denoising artifacts while preserving HPF, gentle EQ,
+ * levelling compressor, and -1 dBTP true-peak limiter.
+ */
+export function audioFilterEnhanced(env = process.env) {
+  if (String(env.AUDIO_POSTPROC || "1") === "0") return "aresample=async=1:first_pts=0";
+  return [
+    "aresample=async=1:first_pts=0",
+    "highpass=f=70",
+    "equalizer=f=220:t=q:w=1.2:g=-1.5",
+    "equalizer=f=3400:t=q:w=1.1:g=1.5",
+    "acompressor=threshold=0.1:ratio=2.5:attack=10:release=150:makeup=1.5",
+    "alimiter=limit=0.891:level=false",
+  ].join(",");
+}
+
 export function ffmpegArgs(target, env = process.env, colour = {}, opts = {}) {
   const kbps = Number(env.VIDEO_KBPS || VIDEO_KBPS);
   const gop = FPS * 2; // a keyframe every 2 s, as YouTube asks
+  const useServerAudio = Boolean(opts.serverAudioPipe);
+  const serverIn = useServerAudio
+    ? ["-thread_queue_size", "1024", "-f", "s16le", "-ar", "48000", "-ac", "1", "-i", "pipe:4"]
+    : [];
   const asrOut = opts.asrPipe ? [
     "-map", "0:a:0?", "-vn",
     "-af", "aresample=async=1:first_pts=0,highpass=f=70",
@@ -92,8 +113,9 @@ export function ffmpegArgs(target, env = process.env, colour = {}, opts = {}) {
     "-hide_banner", "-loglevel", "warning",
     "-fflags", "+genpts", "-thread_queue_size", "1024",
     "-i", "pipe:0",
+    ...serverIn,
     ...asrOut,
-    "-map", "0:v:0", "-map", "0:a:0?",
+    "-map", "0:v:0", "-map", useServerAudio ? "1:a:0" : "0:a:0?",
     "-vf", videoFilter(colour),
     // Constant frame rate out of a variable-timestamp MediaRecorder input.
     "-fps_mode", "cfr", "-r", String(FPS),
@@ -107,7 +129,7 @@ export function ffmpegArgs(target, env = process.env, colour = {}, opts = {}) {
     "-b:v", `${kbps}k`, "-minrate", `${kbps}k`, "-maxrate", `${kbps}k`, "-bufsize", `${kbps * 2}k`, "-x264-params", "nal-hrd=cbr:force-cfr=1",
     // AAC-LC, 48 kHz stereo (the browser mix is 48 kHz already — no resampling), high bitrate,
     // with realtime spectral denoise, vocal EQ, levelling compressor and −1 dBTP peak limiting.
-    "-af", audioFilter(env),
+    "-af", useServerAudio ? audioFilterEnhanced(env) : audioFilter(env),
     "-c:a", "aac", "-b:a", `${AUDIO_KBPS}k`, "-ar", "48000", "-ac", "2",
     "-f", "flv", "-flvflags", "no_duration_filesize", target,
   ];

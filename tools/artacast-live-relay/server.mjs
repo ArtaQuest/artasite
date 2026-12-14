@@ -152,9 +152,22 @@ const server = http.createServer((req, res) => {
   res.writeHead(404); res.end();
 });
 
-const wss = new WebSocketServer({
-  server, path: "/ingest", maxPayload: MAX_CHUNK,
-  verifyClient: ({ origin }) => !origin || ORIGINS.includes(origin) || ORIGINS.includes("*"),
+const originOk = (origin) => !origin || ORIGINS.includes(origin) || ORIGINS.includes("*");
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CHUNK });
+const audioWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+const audioIngest = createAudioIngestManager({ env: process.env, secret: SECRET });
+audioWss.on("connection", (ws) => audioIngest.handleConnection(ws));
+
+server.on("upgrade", (req, socket, head) => {
+  const pathname = new URL(req.url || "/", "http://localhost").pathname;
+  if (!originOk(req.headers.origin)) { socket.destroy(); return; }
+  if (pathname === "/ingest") {
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+  } else if (pathname === "/audio") {
+    audioWss.handleUpgrade(req, socket, head, (ws) => audioWss.emit("connection", ws, req));
+  } else {
+    socket.destroy();
+  }
 });
 
 wss.on("connection", (ws, req) => {

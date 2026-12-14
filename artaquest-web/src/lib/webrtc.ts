@@ -425,7 +425,8 @@ export function suggestedMode(): CallMode {
 export async function openCallMedia(mode: CallMode = "auto"): Promise<MediaStream> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const pref = devicePrefs();
-  const mic = micConstraints(studioOn);
+  const edgeMode = getEdgeAudioMode();
+  const mic = micConstraints(studioOn, { edgeEnhancer: edgeMode !== "off" });
   const ask = (withPref: boolean): MediaStreamConstraints => ({
     audio: withPref && pref.mic ? { ...mic, deviceId: { ideal: pref.mic } } : mic,
     video: m === "audio" ? false
@@ -439,6 +440,15 @@ export async function openCallMedia(mode: CallMode = "auto"): Promise<MediaStrea
     // ones that do not.
     if (!pref.mic && !pref.cam) throw e;
     stream = await navigator.mediaDevices.getUserMedia(ask(false));
+  }
+  const rawAudioTrack = stream.getAudioTracks()[0];
+  if (rawAudioTrack && edgeMode !== "off") {
+    const handle = await createEdgeAudioPipeline(rawAudioTrack as unknown as TrackControlLike, { mode: edgeMode });
+    registerEdgeHandle(handle);
+    if (handle.outputTrack !== handle.sourceTrack) {
+      stream.removeTrack(rawAudioTrack);
+      stream.addTrack(handle.outputTrack as unknown as MediaStreamTrack);
+    }
   }
   const track = stream.getVideoTracks()[0];
   if (track && m !== "audio") {
@@ -508,13 +518,19 @@ export async function listDevices(): Promise<{ cams: MediaDeviceInfo[]; mics: Me
 /** Open ONE replacement track of a kind on a named device — for switching mid-call. */
 export async function openDevice(kind: "cam" | "mic", deviceId: string, mode: CallMode = "auto"): Promise<MediaStreamTrack> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
+  const edgeMode = getEdgeAudioMode();
   const cons: MediaStreamConstraints = kind === "mic"
-    ? { audio: { ...micConstraints(studioOn), deviceId: { exact: deviceId } }, video: false }
+    ? { audio: { ...micConstraints(studioOn, { edgeEnhancer: edgeMode !== "off" }), deviceId: { exact: deviceId } }, video: false }
     : { audio: false, video: { ...CAPTURE[m === "audio" ? "low" : m], deviceId: { exact: deviceId } } };
   const s = await navigator.mediaDevices.getUserMedia(cons);
   const t = kind === "mic" ? s.getAudioTracks()[0] : s.getVideoTracks()[0];
   if (!t) throw new Error("no track");
-  if (kind !== "cam") return t;
+  if (kind !== "cam") {
+    if (edgeMode === "off") return t;
+    const handle = await createEdgeAudioPipeline(t as unknown as TrackControlLike, { mode: edgeMode });
+    registerEdgeHandle(handle);
+    return handle.outputTrack as unknown as MediaStreamTrack;
+  }
   if (m !== "audio") await shapeCapture(t, m);
   return dressInto(s, t);
 }

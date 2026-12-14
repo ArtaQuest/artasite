@@ -800,9 +800,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     try {
       const track = await openDevice(kind, deviceId, modeRef.current);
       if (kind === "mic") {
-        track.enabled = micOn;
-        s.getAudioTracks().forEach((t) => { t.stop(); s.removeTrack(t); });
+        s.getAudioTracks().forEach((t) => { void releaseAudioTrack(t); s.removeTrack(t); });
         s.addTrack(track);
+        setStreamMicEnabled(s, micOn);
         for (const c of calls.current.values()) c.replaceAudio(track);
       } else {
         track.enabled = camOn;
@@ -1067,7 +1067,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   }
 
   function setMic(on: boolean) {
-    media.current?.getAudioTracks().forEach((t) => (t.enabled = on));
+    setStreamMicEnabled(media.current, on);
     setMicOn(on);
   }
   function toggleMic() { setMic(!micOn); }

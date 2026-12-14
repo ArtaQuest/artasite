@@ -1125,6 +1125,44 @@ final class CastLive {
 		return self::host_state( $r, $extra );
 	}
 
+	/**
+	 * Mint a per-participant sealed ticket for Channel 2 (raw audio -> relay /audio).
+	 * Gated by CAST_RAW_AUDIO_ENABLED (default OFF). Only the host or booked guest of an
+	 * active (starting|live) ArtaCast episode may obtain a ticket.
+	 */
+	public static function audio_ticket( \WP_REST_Request $req ) {
+		$enabled = defined( 'CAST_RAW_AUDIO_ENABLED' ) ? (bool) CAST_RAW_AUDIO_ENABLED : (bool) getenv( 'CAST_RAW_AUDIO_ENABLED' );
+		if ( ! $enabled ) {
+			return new \WP_Error( 'cast_raw_audio_disabled', 'Server raw audio is disabled.', [ 'status' => 403 ] );
+		}
+		$rid = (int) $req->get_param( 'id' );
+		$uid = (int) get_current_user_id();
+		if ( $rid <= 0 || $uid <= 0 ) {
+			return new \WP_Error( 'cast_bad_request', 'Missing episode id.', [ 'status' => 400 ] );
+		}
+		$r = Cast::row( $rid );
+		if ( ! $r ) {
+			return new \WP_Error( 'cast_not_found', 'Episode not found.', [ 'status' => 404 ] );
+		}
+		$state = (string) ( $r['yt_state'] ?? '' );
+		if ( ! in_array( $state, [ 'starting', 'live' ], true ) ) {
+			return new \WP_Error( 'cast_not_live', 'Episode is not live.', [ 'status' => 409 ] );
+		}
+		$host_id  = (int) ( $r['host_user_id'] ?? $r['user_id'] ?? 0 );
+		$guest_id = (int) ( $r['guest_user_id'] ?? 0 );
+		$role     = ( $uid === $host_id ) ? 'host' : ( ( $uid === $guest_id ) ? 'guest' : '' );
+		if ( '' === $role ) {
+			return new \WP_Error( 'cast_forbidden', 'Not a participant of this episode.', [ 'status' => 403 ] );
+		}
+		$now     = time();
+		$payload = [ 'r' => $rid, 'uid' => $uid, 'role' => $role, 'e' => $now + self::TICKET_TTL_S, 'kind' => 'raw-audio' ];
+		return rest_ensure_response( [
+			'url'    => preg_replace( '#/ingest/?$#', '/audio', (string) self::relay_url() ),
+			'ticket' => self::seal( $payload, self::relay_secret() ),
+			'role'   => $role,
+		] );
+	}
+
 	/** POST artacast/live/stop {id|meet, wpm_avg?, transcript?, vtt?, lang?, thumb?} — End live. */
 	public static function stop( $req ) {
 		if ( Rest::throttle( 'aq_cast_live_stop', 20, 3600 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }

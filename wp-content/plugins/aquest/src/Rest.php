@@ -584,6 +584,7 @@ final class Rest {
 		// YouTube Live on the ArtaFather channel (src/CastLive.php) — host/operator checks inside
 		[ 'GET',  'artacast/live/state',           'CastLive::state',           'user'   ], // ?id=<request> → broadcast state; advances starting → live
 		[ 'POST', 'artacast/live/start',           'CastLive::start',           'user'   ], // {id, privacy?, thumb?} Go live: sealed relay ticket ({r, e} — no stream key)
+		[ 'POST', 'artacast/live/audio-ticket',    'CastLive::audio_ticket',    'user'   ], // {id} per-participant raw-audio ticket ({r, uid, role, e, kind:"raw-audio"})
 		[ 'POST', 'artacast/live/stop',            'CastLive::stop',            'user'   ], // {id, wpm_avg?, transcript?, vtt?, thumb?} End live
 		[ 'POST', 'artacast/live/ingest',          'CastLive::relay_ingest',    'cast_relay' ], // {id|meet} relay-only RTMPS ingest lookup (Bearer CAST_LIVE_RELAY_SECRET)
 		[ 'POST', 'artacast/live/thumb',           'CastLive::thumb',           'user'   ], // {id|meet, thumb} upload 1280x720 thumbnail to YouTube

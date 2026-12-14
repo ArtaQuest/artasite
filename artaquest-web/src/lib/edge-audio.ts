@@ -1,0 +1,324 @@
+/**
+ * Browser edge audio capture graph (Phase 1):
+ *   mic (AEC3 on, NS off, AGC off in studio)
+ *     -> AudioContext (48 kHz, interactive)
+ *     -> [Tap R: post-AEC raw leg for Channel 2]
+ *     -> [AudioWorklet: RNNoise WASM, same-origin] -> processedTrack for Channel 1 (P2P)
+ *
+ * All DOM/WebAudio APIs are injectable so this module is unit-tested under `node --test`.
+ * Feature flag defaults to OFF (`"off"`). Any load error or sustained CPU overrun (>6 ms/frame
+ * for 3 s) falls back automatically to native browser `noiseSuppression: true`.
+ */
+
+import { edgeEnhancerLatencyMs, type AudioTrackLike } from "./webrtc-audio.ts";
+
+export type EdgeAudioMode = "off" | "rnnoise" | "dfn3" | "auto";
+export type RawLegMode = "aec" | "none";
+
+export const EDGE_WORKLET_URL = "/wp-content/lite/static/audio/rnnoise-worklet.js";
+export const EDGE_WASM_URL = "/wp-content/lite/static/audio/rnnoise.wasm";
+export const EDGE_FRAME_BUDGET_MS = 6.0; // 60% of 10 ms (480 samples @ 48 kHz)
+export const EDGE_OVERRUN_WINDOW_MS = 3000;
+
+const STORAGE_KEY_MODE = "arta.edgeAudioMode";
+const STORAGE_KEY_RAW_MODE = "arta.rawLegMode";
+
+let modeOverride: EdgeAudioMode | null = null;
+let rawLegModeOverride: RawLegMode | null = null;
+
+export function parseEdgeAudioMode(raw: unknown): EdgeAudioMode {
+  if (raw === "rnnoise" || raw === "dfn3" || raw === "auto" || raw === "off") return raw;
+  return "off";
+}
+
+export function getEdgeAudioMode(): EdgeAudioMode {
+  if (modeOverride) return modeOverride;
+  try {
+    if (typeof localStorage !== "undefined") {
+      return parseEdgeAudioMode(localStorage.getItem(STORAGE_KEY_MODE));
+    }
+  } catch { /* storage blocked */ }
+  return "off";
+}
+
+export function setEdgeAudioMode(mode: EdgeAudioMode | null): void {
+  modeOverride = mode;
+}
+
+export function getRawLegMode(): RawLegMode {
+  if (rawLegModeOverride) return rawLegModeOverride;
+  try {
+    if (typeof localStorage !== "undefined") {
+      const v = localStorage.getItem(STORAGE_KEY_RAW_MODE);
+      if (v === "none" || v === "aec") return v;
+    }
+  } catch { /* storage blocked */ }
+  return "aec";
+}
+
+export function setRawLegMode(mode: RawLegMode | null): void {
+  rawLegModeOverride = mode;
+}
+
+export interface TrackControlLike extends AudioTrackLike {
+  id?: string;
+  enabled: boolean;
+  stop(): void;
+}
+
+export interface AudioNodeLike {
+  connect(dest: AudioNodeLike): AudioNodeLike | void;
+  disconnect?(): void;
+}
+
+export interface GainNodeLike extends AudioNodeLike {
+  gain: { value: number };
+}
+
+export interface WorkletPortLike {
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  postMessage(msg: unknown): void;
+}
+
+export interface WorkletNodeLike extends AudioNodeLike {
+  port: WorkletPortLike;
+}
+
+export interface MediaDestLike extends AudioNodeLike {
+  stream: { getAudioTracks(): TrackControlLike[] };
+}
+
+export interface AudioContextLike {
+  state?: string;
+  resume?(): Promise<void>;
+  close(): Promise<void>;
+  audioWorklet?: { addModule(url: string): Promise<void> };
+  createMediaStreamSource(stream: unknown): AudioNodeLike;
+  createGain(): GainNodeLike;
+  createMediaStreamDestination(): MediaDestLike;
+}
+
+export interface EdgePipelineDeps {
+  createContext?: () => AudioContextLike;
+  createWorkletNode?: (ctx: AudioContextLike, name: string, opts: { processorOptions: { wasmBytes: ArrayBuffer } }) => WorkletNodeLike;
+  fetchWasm?: (url: string) => Promise<ArrayBuffer>;
+  wrapTrack?: (track: TrackControlLike) => unknown;
+  now?: () => number;
+}
+
+export interface EdgeAudioMetrics {
+  requestedMode: EdgeAudioMode;
+  activeMode: "off" | "rnnoise" | "dfn3" | "native-fallback";
+  fallbackReason: string | null;
+  avgFrameMs: number;
+  maxFrameMs: number;
+  algorithmicLatencyMs: number;
+}
+
+export interface EdgeAudioHandle {
+  readonly sourceTrack: TrackControlLike;
+  readonly outputTrack: TrackControlLike;
+  readonly rawTapTrack: TrackControlLike | null;
+  setMuted(muted: boolean): void;
+  getMetrics(): EdgeAudioMetrics;
+  destroy(): Promise<void>;
+}
+
+export async function createEdgeAudioPipeline(
+  sourceTrack: TrackControlLike,
+  opts: {
+    mode?: EdgeAudioMode;
+    workletUrl?: string;
+    wasmUrl?: string;
+    onFallback?: (reason: string) => void;
+    deps?: EdgePipelineDeps;
+  } = {},
+): Promise<EdgeAudioHandle> {
+  const requestedMode = opts.mode ?? getEdgeAudioMode();
+  const now = opts.deps?.now ?? (() => Date.now());
+
+  const passthrough = (activeMode: "off" | "native-fallback", fallbackReason: string | null): EdgeAudioHandle => ({
+    sourceTrack,
+    outputTrack: sourceTrack,
+    rawTapTrack: sourceTrack,
+    setMuted(muted: boolean) {
+      sourceTrack.enabled = !muted;
+    },
+    getMetrics(): EdgeAudioMetrics {
+      return {
+        requestedMode,
+        activeMode,
+        fallbackReason,
+        avgFrameMs: 0,
+        maxFrameMs: 0,
+        algorithmicLatencyMs: 0,
+      };
+    },
+    async destroy() {
+      sourceTrack.stop();
+    },
+  });
+
+  if (requestedMode === "off") {
+    return passthrough("off", null);
+  }
+
+  // Phase 1b opt-in dfn3 falls back to rnnoise until non-blob dfn3 worklet is shipped.
+  const resolvedEngine: "rnnoise" = "rnnoise";
+
+  const restoreNativeNs = async () => {
+    if (typeof sourceTrack.applyConstraints === "function" && sourceTrack.readyState !== "ended") {
+      try { await sourceTrack.applyConstraints({ noiseSuppression: true }); } catch { /* best-effort */ }
+    }
+  };
+
+  let ctx: AudioContextLike;
+  try {
+    ctx = opts.deps?.createContext
+      ? opts.deps.createContext()
+      : new (globalThis as unknown as { AudioContext: new (o: { sampleRate: number; latencyHint: string }) => AudioContextLike }).AudioContext({
+          sampleRate: 48000,
+          latencyHint: "interactive",
+        });
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      void ctx.resume().catch(() => undefined);
+    }
+    if (!ctx.audioWorklet || typeof ctx.audioWorklet.addModule !== "function") {
+      throw new Error("AudioWorklet unsupported");
+    }
+    const workletUrl = opts.workletUrl ?? EDGE_WORKLET_URL;
+    const wasmUrl = opts.wasmUrl ?? EDGE_WASM_URL;
+    const fetchWasm = opts.deps?.fetchWasm ?? (async (u: string) => {
+      const res = await fetch(u, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(`WASM fetch HTTP ${res.status}`);
+      return res.arrayBuffer();
+    });
+    const [, wasmBytes] = await Promise.all([ctx.audioWorklet.addModule(workletUrl), fetchWasm(wasmUrl)]);
+
+    const wrap = opts.deps?.wrapTrack ?? ((t: TrackControlLike) => new MediaStream([t as unknown as MediaStreamTrack]));
+    const src = ctx.createMediaStreamSource(wrap(sourceTrack));
+    const rawGain = ctx.createGain();
+    rawGain.gain.value = sourceTrack.enabled ? 1 : 0;
+    const rawDest = ctx.createMediaStreamDestination();
+    src.connect(rawGain);
+    rawGain.connect(rawDest);
+
+    const worklet = opts.deps?.createWorkletNode
+      ? opts.deps.createWorkletNode(ctx, "arta-rnnoise-processor", { processorOptions: { wasmBytes } })
+      : new (globalThis as unknown as { AudioWorkletNode: new (c: AudioContextLike, n: string, o: unknown) => WorkletNodeLike }).AudioWorkletNode(
+          ctx,
+          "arta-rnnoise-processor",
+          { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { wasmBytes } },
+        );
+    const outDest = ctx.createMediaStreamDestination();
+    src.connect(worklet);
+    worklet.connect(outDest);
+
+    const outputTrack = outDest.stream.getAudioTracks()[0] ?? sourceTrack;
+    const rawTapTrack = rawDest.stream.getAudioTracks()[0] ?? null;
+    outputTrack.enabled = sourceTrack.enabled;
+
+    let activeMode: "rnnoise" | "native-fallback" = resolvedEngine;
+    let fallbackReason: string | null = null;
+    let avgFrameMs = 0;
+    let maxFrameMs = 0;
+    let overrunSince: number | null = null;
+
+    const triggerFallback = (reason: string) => {
+      if (activeMode === "native-fallback") return;
+      activeMode = "native-fallback";
+      fallbackReason = reason;
+      try { worklet.port.postMessage({ t: "bypass", value: true }); } catch { /* closed */ }
+      void restoreNativeNs();
+      opts.onFallback?.(reason);
+    };
+
+    worklet.port.onmessage = (ev) => {
+      const m = ev?.data as { t?: string; avgMs?: number; maxMs?: number; error?: string } | null;
+      if (!m) return;
+      if (m.t === "error") {
+        triggerFallback(m.error || "worklet-runtime-error");
+        return;
+      }
+      if (m.t === "metrics") {
+        avgFrameMs = Number(m.avgMs || 0);
+        maxFrameMs = Number(m.maxMs || 0);
+        if (avgFrameMs > EDGE_FRAME_BUDGET_MS) {
+          if (overrunSince === null) overrunSince = now();
+          else if (now() - overrunSince >= EDGE_OVERRUN_WINDOW_MS) {
+            triggerFallback(`cpu-overrun:${avgFrameMs.toFixed(1)}ms`);
+          }
+        } else {
+          overrunSince = null;
+        }
+      }
+    };
+
+    return {
+      sourceTrack,
+      outputTrack,
+      rawTapTrack,
+      setMuted(muted: boolean) {
+        sourceTrack.enabled = !muted;
+        outputTrack.enabled = !muted;
+        rawGain.gain.value = muted ? 0 : 1;
+        if (rawTapTrack) rawTapTrack.enabled = !muted;
+      },
+      getMetrics(): EdgeAudioMetrics {
+        return {
+          requestedMode,
+          activeMode,
+          fallbackReason,
+          avgFrameMs,
+          maxFrameMs,
+          algorithmicLatencyMs: activeMode === "native-fallback" ? 0 : edgeEnhancerLatencyMs(activeMode),
+        };
+      },
+      async destroy() {
+        try { src.disconnect?.(); } catch { /* ignore */ }
+        try { worklet.disconnect?.(); } catch { /* ignore */ }
+        try { rawGain.disconnect?.(); } catch { /* ignore */ }
+        sourceTrack.stop();
+        if (outputTrack !== sourceTrack) outputTrack.stop();
+        if (rawTapTrack && rawTapTrack !== sourceTrack) rawTapTrack.stop();
+        await ctx.close().catch(() => undefined);
+      },
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "edge-init-failed";
+    await restoreNativeNs();
+    opts.onFallback?.(reason);
+    return passthrough("native-fallback", reason);
+  }
+}
+
+// Registry linking output MediaStreamTrack -> EdgeAudioHandle so RoomCall mute/switchDevice
+// can control both legs without changing Call's public RTCPeerConnection signatures.
+const trackHandles = new WeakMap<object, EdgeAudioHandle>();
+
+export function registerEdgeHandle(handle: EdgeAudioHandle): void {
+  trackHandles.set(handle.outputTrack, handle);
+  trackHandles.set(handle.sourceTrack, handle);
+}
+
+export function getEdgeHandle(track: object | null | undefined): EdgeAudioHandle | undefined {
+  return track ? trackHandles.get(track) : undefined;
+}
+
+export function setStreamMicEnabled(stream: { getAudioTracks(): TrackControlLike[] } | null | undefined, on: boolean): void {
+  if (!stream) return;
+  for (const t of stream.getAudioTracks()) {
+    const h = getEdgeHandle(t);
+    if (h) h.setMuted(!on);
+    else t.enabled = on;
+  }
+}
+
+export async function releaseAudioTrack(track: TrackControlLike): Promise<void> {
+  const h = getEdgeHandle(track);
+  if (h) {
+    await h.destroy();
+  } else {
+    track.stop();
+  }
+}
