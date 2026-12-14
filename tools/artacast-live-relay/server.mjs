@@ -76,8 +76,10 @@ export function hasValidBearerAuth(authHeader, secret = SECRET) {
 export function resolveExpectedSpeakers(input) {
   if (input === null || input === undefined || input === "") return null;
   if (Array.isArray(input)) {
-    const uids = [...new Set(input.map(Number).filter((n) => Number.isFinite(n) && n > 0))];
-    return uids.length > 0 ? uids : null;
+    if (input.length === 0) return null;
+    const nums = input.map(Number);
+    if (nums.some((n) => !Number.isInteger(n) || n <= 0)) return null;
+    return [...new Set(nums)];
   }
   const n = Math.floor(Number(input));
   return Number.isFinite(n) && n >= 1 ? n : null;
@@ -139,7 +141,7 @@ export async function pushWpmSnapshot({ roomId, snapshot, wpApiBase = WP_API_BAS
 }
 
 /** request id → the live session, so a reconnect for the same episode replaces the old one. */
-const sessions = new Map();
+const _sessions = new Map();
 let selftesting = false;
 
 const server = http.createServer((req, res) => {
@@ -147,15 +149,15 @@ const server = http.createServer((req, res) => {
   if (pathOnly === "/healthz") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify({
-      ok: true, streams: sessions.size, max: MAX_STREAMS, selftest: selftesting,
+      ok: true, streams: _sessions.size, max: MAX_STREAMS, selftest: selftesting,
       postproc: POSTPROC_TAG, asr: ASR_AVAILABLE, finishing: hasActiveFinish(),
-      audio: audioIngest.getHealthz(),
+      audio: _audioIngest.getHealthz(),
     }));
     return;
   }
   // Post-show CPU finish: transcript, chapters, audiograms, YouTube metadata (finish-job.mjs).
   if (pathOnly === "/finish" || pathOnly.startsWith("/finish/")) {
-    handleFinishRequest(req, res, { secret: SECRET, activeStreams: () => sessions.size }).catch((err) => {
+    handleFinishRequest(req, res, { secret: SECRET, activeStreams: () => _sessions.size }).catch((err) => {
       log("finish:", err && err.message ? err.message : err);
       if (!res.headersSent) {
         res.writeHead(500, { "content-type": "application/json" });
@@ -173,8 +175,8 @@ const originOk = (origin) => !origin || ORIGINS.includes(origin) || ORIGINS.incl
 const audioOriginOk = (origin) => Boolean(origin) && (ORIGINS.includes(origin) || ORIGINS.includes("*"));
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CHUNK });
 const audioWss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
-const audioIngest = createAudioIngestManager({ env: process.env, secret: SECRET });
-audioWss.on("connection", (ws, req) => audioIngest.handleConnection(ws, req));
+const _audioIngest = createAudioIngestManager({ env: process.env, secret: SECRET });
+audioWss.on("connection", (ws, req) => _audioIngest.handleConnection(ws, req));
 
 server.on("upgrade", (req, socket, head) => {
   const pathname = new URL(req.url || "/", "http://localhost").pathname;
@@ -189,9 +191,16 @@ server.on("upgrade", (req, socket, head) => {
   }
 });
 
-wss.on("connection", (ws, req) => {
+export function attachIngestConnection(ws, req, deps = {}) {
+  const relaySecret = deps.secret ?? SECRET;
+  const fetchIngest = deps.fetchIngestUrl ?? fetchIngestUrl;
+  const audioIngest = deps.audioIngest ?? _audioIngest;
+  const sessions = deps.sessions ?? _sessions;
+  const targets = deps.targets ?? TARGETS;
+  const maxStreams = deps.maxStreams ?? MAX_STREAMS;
+  const spawnFn = deps.spawn ?? spawn;
   const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
-  const bearerAuthed = hasValidBearerAuth(req.headers.authorization, SECRET);
+  const bearerAuthed = hasValidBearerAuth(req.headers.authorization, relaySecret);
   let ff = null;
   let asr = null;
   let rid = 0;
@@ -215,13 +224,14 @@ wss.on("connection", (ws, req) => {
     if (overlayStop) { overlayStop(); overlayStop = null; }
     else if (overlayPath) { try { fs.unlinkSync(overlayPath); } catch { /* already gone */ } overlayPath = ""; }
     if (asr) { try { asr.stdin.end(); } catch { /* gone */ } const a = asr; setTimeout(() => { try { a.kill("SIGTERM"); } catch { /* gone */ } }, 1500); asr = null; }
-    if (rid) audioIngest.detachBroadcast(rid);
+    if (rid && sessions.get(rid)?.ws === ws) audioIngest.detachBroadcast(rid);
     if (ff) { try { ff.stdin.end(); } catch { /* gone */ } const p = ff; setTimeout(() => { try { p.kill("SIGINT"); } catch { /* gone */ } }, 4000); ff = null; }
     if (rid && sessions.get(rid)?.ws === ws) sessions.delete(rid);
   };
 
   ws.on("message", async (data, isBinary) => {
     if (!isBinary) {
+      if ((ff || target || handshaking) && data.length > 4096) return;
       let m;
       try { m = JSON.parse(String(data)); } catch {
         if (ff || target || handshaking) return;
@@ -229,7 +239,7 @@ wss.on("connection", (ws, req) => {
         return;
       }
       if (m?.t === "speakers") {
-        if (!target || !rid) return;
+        if (!target || !rid || sessions.get(rid)?.ws !== ws) return;
         const raw = m.expected_speaker_uids ?? m.expectedSpeakerUids
           ?? m.expected_speakers ?? m.expectedSpeakers ?? m.expected;
         expectedSpeakers = resolveExpectedSpeakers(raw);
@@ -238,7 +248,7 @@ wss.on("connection", (ws, req) => {
       }
       if (ff || target || handshaking) return; // one hello per connection
       if (m?.t === "selftest") {
-        const st = openTicket(m.ticket, SECRET);
+        const st = openTicket(m.ticket, relaySecret);
         if (!st || st.s !== "selftest") { bail("This ticket is not valid — press Go live again."); return; }
         if (!(Number(st.e) > Date.now() / 1000)) { bail("This ticket has expired — press Go live again."); return; }
         if (sessions.size > 0) { bail("A stream is live — the self-test does not run now."); return; }
@@ -258,7 +268,7 @@ wss.on("connection", (ws, req) => {
       let reqId = 0;
       let meetId = 0;
       if (m.ticket) {
-        const tk = openTicket(m.ticket, SECRET);
+        const tk = openTicket(m.ticket, relaySecret);
         if (!tk || !(Number(tk.r) > 0)) { bail("This ticket is not valid — press Go live again."); return; }
         if (!(Number(tk.e) > Date.now() / 1000)) { bail("This ticket has expired — press Go live again."); return; }
         reqId = Number(tk.r);
@@ -272,24 +282,23 @@ wss.on("connection", (ws, req) => {
       handshaking = true;
       let resolved;
       try {
-        resolved = await fetchIngestUrl({ requestId: reqId, meetId });
+        resolved = await fetchIngest({ requestId: reqId, meetId });
       } catch {
         handshaking = false;
         bail("Could not fetch YouTube ingest URL from WordPress.");
         return;
       }
       if (ws.readyState !== ws.OPEN) { handshaking = false; return; }
-      if (!targetAllowed(resolved.rtmpsUrl, TARGETS)) { handshaking = false; bail("WordPress returned an ingest the relay does not forward to."); return; }
+      if (!targetAllowed(resolved.rtmpsUrl, targets)) { handshaking = false; bail("WordPress returned an ingest the relay does not forward to."); return; }
       rid = resolved.requestId || reqId;
       roomId = resolved.roomId || 0;
       const helloExpected = resolveExpectedSpeakers(
         m.expected_speaker_uids ?? m.expectedSpeakerUids ?? m.expected_speakers ?? m.expectedSpeakers
       );
-      const envExpected = resolveExpectedSpeakers(process.env.CAST_AUDIO_EXPECTED_SPEAKERS);
-      expectedSpeakers = resolved.expectedSpeakers ?? helloExpected ?? envExpected;
+      expectedSpeakers = resolved.expectedSpeakers ?? helloExpected ?? null;
       const prev = sessions.get(rid);
       if (prev) { log(`request ${rid}: replaced by a new connection`); try { prev.ws.close(1000, "replaced"); } catch { /* gone */ } }
-      if (!prev && sessions.size >= MAX_STREAMS) { handshaking = false; bail("The relay is at capacity — try again in a minute."); return; }
+      if (!prev && sessions.size >= maxStreams) { handshaking = false; bail("The relay is at capacity — try again in a minute."); return; }
       clearTimeout(hello);
       log(`request ${rid}: start from ${ip} → ${redact(resolved.rtmpsUrl)} (${String(m.mime || "").slice(0, 40)})`);
       // ffmpeg starts on the FIRST chunk, not now: that chunk carries the WebM header, whose Colour
@@ -390,7 +399,7 @@ wss.on("connection", (ws, req) => {
       const ffStdio = useServerAudio
         ? (useAsrPipe ? ["pipe", "ignore", "pipe", "pipe", "pipe"] : ["pipe", "ignore", "pipe", "ignore", "pipe"])
         : (useAsrPipe ? ["pipe", "ignore", "pipe", "pipe"] : ["pipe", "ignore", "pipe"]);
-      ff = spawn(FFMPEG, ffArgs, { stdio: ffStdio });
+      ff = spawnFn(FFMPEG, ffArgs, { stdio: ffStdio });
       if (useServerAudio && ff.stdio[4]) {
         ff.stdio[4].on("error", () => { /* closed */ });
         audioIngest.attachBroadcast(rid, ff.stdio[4], { expectedSpeakers });
@@ -442,7 +451,9 @@ wss.on("connection", (ws, req) => {
   });
   ws.on("close", () => { if (rid) log(`request ${rid}: closed`); end(); });
   ws.on("error", () => end());
-});
+}
+
+wss.on("connection", (ws, req) => attachIngestConnection(ws, req));
 
 if (!isDirectRun) {
   // Importers (the relay's own unit tests) must not bind a port or hold the event loop open.
@@ -454,10 +465,10 @@ if (isDirectRun) {
 
   for (const sig of ["SIGINT", "SIGTERM"]) {
     process.on(sig, () => {
-      log(`${sig}: closing ${sessions.size} stream(s)`);
+      log(`${sig}: closing ${_sessions.size} stream(s)`);
       stopFinishJobs();
-      audioIngest.close();
-      for (const { ws } of sessions.values()) { try { ws.close(1001, "relay restarting"); } catch { /* gone */ } }
+      _audioIngest.close();
+      for (const { ws } of _sessions.values()) { try { ws.close(1001, "relay restarting"); } catch { /* gone */ } }
       setTimeout(() => process.exit(0), 1500);
     });
   }

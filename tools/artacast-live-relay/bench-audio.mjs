@@ -98,7 +98,7 @@ function runSingleCase(speakers) {
   return new Promise((resolve) => {
     let workerDone = false;
     let videoFailedReason = null;
-    const videoProc = startVideoLoad(seconds);
+    const videoProc = startVideoLoad(seconds + 10);
     if (videoProc) {
       videoProc.on("error", (err) => {
         if (!workerDone && !videoFailedReason) {

@@ -296,14 +296,14 @@ class DeepFilterNet3Enhancer:
             model_base_dir=model_dir,
             post_filter=False,
             log_level="ERROR",
-            config_allow_defaults=False,
+            config_allow_defaults=True,
         )
         model.eval()
         self._base_model = model
         self._sr = int(df_state.sr())
         self._fft_size = int(df_state.fft_size())
         self._hop_size = int(df_state.hop_size())
-        self._nb_bands = int(df_state.nb_bands())
+        self._nb_bands = int(df_state.nb_erb())
         self._nb_freqs = self._fft_size // 2 + 1
         self._erb_widths = df_state.erb_widths()
         self._nb_df = int(getattr(model, "nb_df", 96))
@@ -362,7 +362,7 @@ class DeepFilterNet3Enhancer:
                     def _trim_lookahead(_m, _args, output):
                         hops = self._active_hops
                         if hops > 0 and getattr(output, "ndim", 0) >= 3 and output.shape[2] > hops:
-                            return output[:, :, :hops, :]
+                            return output[:, :, -hops:, :]
                         return output
                     self._hook_handles.append(conv_mod.register_forward_hook(_trim_lookahead))
 

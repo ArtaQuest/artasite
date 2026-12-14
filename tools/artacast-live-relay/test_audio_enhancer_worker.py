@@ -387,7 +387,7 @@ def _build_mock_df3_runtime():
         def hop_size(self):
             return self._hop
 
-        def nb_bands(self):
+        def nb_erb(self):
             return self._nb
 
         def erb_widths(self):
@@ -613,27 +613,77 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
 
     @unittest.skipUnless(_has_real_df3(), "real DF3 runtime/weights not installed on this host")
     def test_df3_real_weights_streaming_continuity(self):
-        import math
+        import numpy as np
+        import torch
+        from df.enhance import enhance, init_df
+
         model_dir = os.environ.get("DF3_MODEL_DIR", DEFAULT_DF3_MODEL_DIR)
+        n_frames = 125  # 2.5 s at 48 kHz (960 samples / 20 ms per frame)
+        n_samples = n_frames * 960
+        t = np.arange(n_samples, dtype=np.float32) / 48000.0
+        rng = np.random.default_rng(42)
+        tone = 0.25 * np.sin(2.0 * np.pi * 440.0 * t) + 0.12 * np.sin(2.0 * np.pi * 880.0 * t)
+        noise = 0.05 * rng.standard_normal(n_samples).astype(np.float32)
+        in_i16 = np.clip(np.rint((tone + noise) * 32768.0), -32768, 32767).astype(np.int16)
+        in_f32 = in_i16.astype(np.float32) / 32768.0
+
+        off_model, off_state, _ = init_df(
+            model_base_dir=model_dir,
+            post_filter=False,
+            log_level="ERROR",
+            config_allow_defaults=True,
+        )
+        offline = enhance(off_model, off_state, torch.from_numpy(in_f32[None, :])).squeeze(0).cpu().numpy()
+
         enh = DeepFilterNet3Enhancer(model_dir=model_dir, max_speakers=2, threads=1)
         try:
-            outputs = []
-            for f in range(10):
-                samples = [
-                    int(round(math.sin(2.0 * math.pi * 440.0 * (f * 960 + i) / 48000.0) * 6000))
-                    for i in range(960)
-                ]
-                pcm = struct.pack("<960h", *samples)
+            chunks = []
+            for f in range(n_frames):
+                pcm = in_i16[f * 960 : (f + 1) * 960].tobytes()
                 out = enh.process(1, pcm)
                 self.assertEqual(len(out), 1920)
-                outputs.append(struct.unpack("<960h", out))
-            # After 2-hop lookahead + STFT warmup, output must be non-silent.
-            tail_peak = max(abs(s) for frame in outputs[3:] for s in frame)
-            self.assertGreater(tail_peak, 100)
+                chunks.append(np.frombuffer(out, dtype=np.int16))
             # Persistent GRU state tensors must be populated for speaker 1.
             self.assertTrue(len(enh._states[1].gru_states) >= 1)
         finally:
             enh.close()
+
+        stream_f32 = np.concatenate(chunks).astype(np.float32) / 32768.0
+        # Compare after 1.0 s warm-up, lag-aligned around 2 lookahead hops + 1 STFT OLA hop (~1440 samples).
+        warmup = 48000
+        max_lag = 1800
+        ref = offline[warmup : n_samples - max_lag]
+        ref_c = ref - float(np.mean(ref))
+        ref_norm = float(np.linalg.norm(ref_c))
+        self.assertGreater(ref_norm, 1e-4)
+
+        best_corr = -1.0
+        best_lag = 0
+        best_hyp = None
+        for lag in range(1200, 1681):
+            hyp = stream_f32[warmup + lag : warmup + lag + len(ref)]
+            hyp_c = hyp - float(np.mean(hyp))
+            denom = ref_norm * float(np.linalg.norm(hyp_c))
+            if denom <= 0.0:
+                continue
+            corr = float(np.dot(ref_c, hyp_c) / denom)
+            if corr > best_corr:
+                best_corr = corr
+                best_lag = lag
+                best_hyp = hyp
+
+        self.assertIsNotNone(best_hyp)
+        self.assertGreaterEqual(
+            best_corr,
+            0.95,
+            f"streaming-vs-offline correlation too low: {best_corr:.4f} at lag {best_lag}",
+        )
+        ref_rms = float(np.sqrt(np.mean(ref ** 2)))
+        hyp_rms = float(np.sqrt(np.mean(best_hyp ** 2)))
+        self.assertGreater(ref_rms, 1e-5)
+        rms_ratio = hyp_rms / ref_rms
+        self.assertGreaterEqual(rms_ratio, 0.5, f"streaming/offline RMS ratio too low: {rms_ratio:.3f}")
+        self.assertLessEqual(rms_ratio, 2.0, f"streaming/offline RMS ratio too high: {rms_ratio:.3f}")
 
     def test_missing_df3_falls_back_cleanly(self):
         pcm = b"\x00\x00" * 160

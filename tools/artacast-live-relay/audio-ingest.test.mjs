@@ -15,6 +15,7 @@ import {
   parseAudioFrame,
 } from "./audio-mixer.mjs";
 import { audioFilter, audioFilterEnhanced, ffmpegArgs, findInputIndex, withNeonCOverlay } from "./encode.mjs";
+import { attachIngestConnection, fetchIngestUrl, resolveExpectedSpeakers } from "./server.mjs";
 import { sealTicket } from "./ticket.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -22,10 +23,13 @@ const SECRET = "test-only-ephemeral-secret";
 
 function makeWs() {
   const ws = new EventEmitter();
+  ws.OPEN = 1;
+  ws.readyState = 1;
   ws.sent = [];
   ws.closed = null;
   ws.send = (d) => ws.sent.push(JSON.parse(d));
   ws.close = (code = 1000, reason = "") => {
+    ws.readyState = 3;
     ws.closed = { code, reason };
     ws.emit("close");
   };
@@ -624,6 +628,381 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
   assert.ok(argsAll.includes("pipe:3"));
   assert.ok(argsAll.includes("0:a:0?"));
   assert.ok(argsAll.includes("2:a:0"));
+}
+
+// 10. server.mjs resolveExpectedSpeakers & fetchIngestUrl behavioral tests (MUST 4 + SHOULD)
+{
+  assert.equal(resolveExpectedSpeakers(null), null);
+  assert.equal(resolveExpectedSpeakers(undefined), null);
+  assert.equal(resolveExpectedSpeakers(""), null);
+  assert.equal(resolveExpectedSpeakers(0), null);
+  assert.equal(resolveExpectedSpeakers(-2), null);
+  assert.equal(resolveExpectedSpeakers("not-a-number"), null);
+  assert.equal(resolveExpectedSpeakers([]), null);
+  assert.equal(resolveExpectedSpeakers(2), 2);
+  assert.equal(resolveExpectedSpeakers("3"), 3);
+  assert.deepEqual(resolveExpectedSpeakers([101, 102, 101]), [101, 102]);
+  // Any invalid entry in an array must fail safe to null (never silently shrink expected speakers).
+  assert.equal(resolveExpectedSpeakers([101, "bad"]), null);
+  assert.equal(resolveExpectedSpeakers([101, 0]), null);
+  assert.equal(resolveExpectedSpeakers([101, -5]), null);
+  assert.equal(resolveExpectedSpeakers([101, 1.5]), null);
+  assert.equal(resolveExpectedSpeakers([101, null]), null);
+
+  const serverSecret = "0123456789abcdef0123456789abcdef";
+  const makeFetch = (payload) => async () => ({
+    ok: true,
+    status: 200,
+    json: async () => payload,
+  });
+
+  const rUids = await fetchIngestUrl({
+    requestId: 501,
+    secret: serverSecret,
+    fetchImpl: makeFetch({
+      rtmps_url: "rtmps://a.rtmp.youtube.com/live2/stream-key",
+      request_id: 501,
+      room_id: 9,
+      expected_speaker_uids: [10, 11, 10],
+    }),
+  });
+  assert.deepEqual(rUids.expectedSpeakers, [10, 11]);
+
+  const rCount = await fetchIngestUrl({
+    requestId: 502,
+    secret: serverSecret,
+    fetchImpl: makeFetch({
+      rtmps_url: "rtmps://a.rtmp.youtube.com/live2/stream-key",
+      request_id: 502,
+      expected_speakers: 2,
+    }),
+  });
+  assert.equal(rCount.expectedSpeakers, 2);
+
+  const rBad = await fetchIngestUrl({
+    requestId: 503,
+    secret: serverSecret,
+    fetchImpl: makeFetch({
+      rtmps_url: "rtmps://a.rtmp.youtube.com/live2/stream-key",
+      request_id: 503,
+      expected_speaker_uids: [10, "bad"],
+    }),
+  });
+  assert.equal(rBad.expectedSpeakers, null);
+
+  const rMissing = await fetchIngestUrl({
+    requestId: 504,
+    secret: serverSecret,
+    fetchImpl: makeFetch({
+      rtmps_url: "rtmps://a.rtmp.youtube.com/live2/stream-key",
+      request_id: 504,
+    }),
+  });
+  assert.equal(rMissing.expectedSpeakers, null);
+}
+
+// 11. server.mjs {"t":"speakers"} updates, oversized control-frame guard, and stale-connection guards
+{
+  const serverSecret = "0123456789abcdef0123456789abcdef";
+  const prevEnvExpected = process.env.CAST_AUDIO_EXPECTED_SPEAKERS;
+  process.env.CAST_AUDIO_EXPECTED_SPEAKERS = "1";
+  const sessions = new Map();
+  const mgr = createAudioIngestManager({
+    env: { CAST_AUDIO_ENHANCER_ENABLED: "1" },
+    secret: serverSecret,
+    disableHostWebmTap: true,
+    directEnhance: (_spk, pcm) => pcm,
+    decoderFactory: ({ onPcm }) => ({ write(p, m) { onPcm(p, m); return true; }, close() {} }),
+  });
+
+  const makeAsyncCloseWs = () => {
+    const ws = new EventEmitter();
+    ws.OPEN = 1;
+    ws.readyState = 1;
+    ws.sent = [];
+    ws.closed = null;
+    ws.send = (d) => ws.sent.push(JSON.parse(d));
+    ws.close = (code = 1000, reason = "") => {
+      ws.readyState = 3;
+      ws.closed = { code, reason };
+    };
+    return ws;
+  };
+
+  try {
+    const req = { headers: {}, socket: { remoteAddress: "127.0.0.1" } };
+    const ticket = sealTicket({ r: 601, e: Math.floor(Date.now() / 1000) + 120 }, serverSecret);
+    const mockFetchIngest = async () => ({
+      rtmpsUrl: "rtmps://a.rtmp.youtube.com/live2/test-key",
+      requestId: 601,
+      roomId: 0,
+      broadcastId: "",
+      streamId: "",
+      expectedSpeakers: null,
+    });
+
+    const ws1 = makeAsyncCloseWs();
+    attachIngestConnection(ws1, req, {
+      secret: serverSecret,
+      fetchIngestUrl: mockFetchIngest,
+      audioIngest: mgr,
+      sessions,
+      targets: ["youtube.com"],
+    });
+    ws1.emit("message", JSON.stringify({ t: "hello", ticket }), false);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ws1.sent.at(-1)?.t, "ready");
+    assert.equal(sessions.get(601)?.ws, ws1);
+
+    // Attach broadcast with null expectedSpeakers (CAST_AUDIO_EXPECTED_SPEAKERS=1 env must NOT override)
+    mgr.attachBroadcast(601, new PassThrough(), { startTimer: false, expectedSpeakers: null });
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, null);
+
+    // {"t":"speakers"} updates expectedSpeakers on the active broadcast
+    ws1.emit("message", JSON.stringify({ t: "speakers", expected_speaker_uids: [10, 11, 12] }), false);
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, 3);
+
+    // Invalid array in {"t":"speakers"} fails safe to null
+    ws1.emit("message", JSON.stringify({ t: "speakers", expected_speaker_uids: [10, "bad"] }), false);
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, null);
+
+    // Restore valid speakers
+    ws1.emit("message", JSON.stringify({ t: "speakers", expected_speaker_uids: [10, 11] }), false);
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, 2);
+
+    // Oversized post-hello non-binary frame (> 4096 B) is ignored without closing or erroring
+    ws1.emit("message", "{" + "x".repeat(5000), false);
+    assert.equal(ws1.closed, null);
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, 2);
+
+    // Replacement connection ws2 takes over rid=601
+    const ws2 = makeAsyncCloseWs();
+    attachIngestConnection(ws2, req, {
+      secret: serverSecret,
+      fetchIngestUrl: mockFetchIngest,
+      audioIngest: mgr,
+      sessions,
+      targets: ["youtube.com"],
+    });
+    ws2.emit("message", JSON.stringify({ t: "hello", ticket }), false);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ws2.sent.at(-1)?.t, "ready");
+    assert.equal(sessions.get(601)?.ws, ws2);
+    assert.equal(ws1.closed?.reason, "replaced");
+
+    // Stale ws1 draining a {"t":"speakers"} message must NOT mutate ws2's broadcast
+    ws1.emit("message", JSON.stringify({ t: "speakers", expected_speakers: 1 }), false);
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, 2);
+
+    // Stale ws1 closing must NOT detach ws2's broadcast
+    ws1.emit("close");
+    assert.equal(mgr.getHealthz().broadcasts.length, 1);
+
+    // Active ws2 closing DOES detach the broadcast
+    ws2.emit("close");
+    assert.equal(mgr.getHealthz().broadcasts.length, 0);
+  } finally {
+    mgr.close();
+    if (prevEnvExpected === undefined) delete process.env.CAST_AUDIO_EXPECTED_SPEAKERS;
+    else process.env.CAST_AUDIO_EXPECTED_SPEAKERS = prevEnvExpected;
+  }
+}
+
+// 12. Per-leg decoderError clears when faulted leg reconnects (round-2 SHOULD 1) & webmTapFailed in healthz (SHOULD 3)
+{
+  let fakeNow = 30000;
+  const hostTicket = sealTicket({ r: 95, uid: 10, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const guestTicket = sealTicket({ r: 95, uid: 11, role: "guest", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const decoders = [];
+  const mgr = createAudioIngestManager({
+    env: { CAST_AUDIO_ENHANCER_ENABLED: "1" },
+    secret: SECRET,
+    now: () => fakeNow,
+    recoveryHoldMs: 500,
+    disableHostWebmTap: true,
+    directEnhance: (_spk, pcm) => pcm,
+    decoderFactory: ({ onPcm, onError }) => {
+      const dec = {
+        onError,
+        write(p, m) { onPcm(p, m); return true; },
+        close() {},
+      };
+      decoders.push(dec);
+      return dec;
+    },
+  });
+
+  mgr.attachBroadcast(95, new PassThrough(), { startTimer: false, expectedSpeakers: [10, 11] });
+  assert.equal(mgr.getHealthz().broadcasts[0].webmTapFailed, false, "healthz broadcast summary exposes webmTapFailed");
+
+  const wsHost = makeWs();
+  const wsGuest1 = makeWs();
+  mgr.handleConnection(wsHost);
+  mgr.handleConnection(wsGuest1);
+  wsHost.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: hostTicket }), false);
+  wsGuest1.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: guestTicket }), false);
+
+  const hostPcm = makeTonePcm(4000, 300);
+  const guestPcm = makeTonePcm(4000, 600);
+  for (let i = 0; i < 4; i++) {
+    wsHost.emit("message", packFrame(i, i * FRAME_SAMPLES, hostPcm), true);
+    wsGuest1.emit("message", packFrame(i, i * FRAME_SAMPLES, guestPcm), true);
+  }
+  mgr.stepBroadcast(95, fakeNow);
+  fakeNow += 600;
+  wsHost.emit("message", packFrame(4, 4 * FRAME_SAMPLES, hostPcm), true);
+  wsGuest1.emit("message", packFrame(4, 4 * FRAME_SAMPLES, guestPcm), true);
+  let res = mgr.stepBroadcast(95, fakeNow);
+  assert.equal(res.usingFallback, false, "healthy host + guest should leave fallback");
+
+  // Trigger decoderError on guest's decoder -> trips fallback
+  const guestDecoder1 = decoders[1];
+  guestDecoder1.onError();
+  res = mgr.stepBroadcast(95, fakeNow);
+  assert.equal(res.usingFallback, true, "guest decoder error must trip fallback");
+  assert.equal(mgr.getHealthz().fallbackReason, "decoder-error:guest");
+
+  // Guest reconnects with a fresh WS -> new leg has no decoderError, broadcast recovers after recoveryHoldMs
+  const wsGuest2 = makeWs();
+  mgr.handleConnection(wsGuest2);
+  wsGuest2.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: guestTicket }), false);
+  for (let i = 0; i < 4; i++) {
+    wsGuest2.emit("message", packFrame(i, i * FRAME_SAMPLES, guestPcm), true);
+  }
+  wsHost.emit("message", packFrame(5, 5 * FRAME_SAMPLES, hostPcm), true);
+  mgr.stepBroadcast(95, fakeNow); // starts healthySince
+  fakeNow += 600;
+  wsHost.emit("message", packFrame(6, 6 * FRAME_SAMPLES, hostPcm), true);
+  wsGuest2.emit("message", packFrame(4, 4 * FRAME_SAMPLES, guestPcm), true);
+  res = mgr.stepBroadcast(95, fakeNow);
+  assert.equal(res.usingFallback, false, "reconnecting faulted guest leg must clear decoderError and recover");
+  assert.equal(mgr.getHealthz().fallbackReason, null);
+  mgr.close();
+}
+
+// 13. Adaptive load guard: degrade order (guests before host), pass-through (not silence), recovery hysteresis, healthz mode
+{
+  let fakeNow = 40000;
+  const hostTicket = sealTicket({ r: 96, uid: 10, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const guest1Ticket = sealTicket({ r: 96, uid: 11, role: "guest", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const guest2Ticket = sealTicket({ r: 96, uid: 12, role: "guest", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+
+  const enhancedKeys = [];
+  const peakAbs = (pcm) => {
+    let peak = 0;
+    for (let i = 0; i < pcm.length; i += 2) {
+      const v = Math.abs(pcm.readInt16LE(i));
+      if (v > peak) peak = v;
+    }
+    return peak;
+  };
+
+  const mgr = createAudioIngestManager({
+    env: { CAST_AUDIO_ENHANCER_ENABLED: "1", CAST_AUDIO_RTF_LIMIT: "0.85" },
+    secret: SECRET,
+    now: () => fakeNow,
+    rtfGate: 0.65,
+    rtfRecoverThreshold: 0.48,
+    loadGuardCooldownMs: 2000,
+    loadGuardRecoveryHoldMs: 5000,
+    recoveryHoldMs: 500,
+    disableHostWebmTap: true,
+    directEnhance: (spkKey, pcm) => {
+      enhancedKeys.push(spkKey);
+      return Buffer.alloc(pcm.length);
+    },
+    decoderFactory: ({ onPcm }) => ({ write(p, m) { onPcm(p, m); return true; }, close() {} }),
+  });
+
+  mgr.attachBroadcast(96, new PassThrough(), { startTimer: false, expectedSpeakers: [10, 11, 12] });
+  const wsHost = makeWs();
+  const wsG1 = makeWs();
+  const wsG2 = makeWs();
+  mgr.handleConnection(wsHost);
+  mgr.handleConnection(wsG1);
+  mgr.handleConnection(wsG2);
+  wsHost.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: hostTicket }), false);
+  wsG1.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: guest1Ticket }), false);
+  wsG2.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: guest2Ticket }), false);
+
+  const legModes = () => mgr.getHealthz().legs.map((l) => `${l.role}:${l.mode}`);
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced", "guest:enhanced"]);
+
+  const silence = Buffer.alloc(FRAME_BYTES);
+  const loudGuest2 = makeTonePcm(6000, 500);
+  for (let i = 0; i < 4; i++) {
+    wsHost.emit("message", packFrame(i, i * FRAME_SAMPLES, silence), true);
+    wsG1.emit("message", packFrame(i, i * FRAME_SAMPLES, silence), true);
+    wsG2.emit("message", packFrame(i, i * FRAME_SAMPLES, loudGuest2), true);
+  }
+  mgr.stepBroadcast(96, fakeNow);
+  fakeNow += 600;
+  wsHost.emit("message", packFrame(4, 4 * FRAME_SAMPLES, silence), true);
+  wsG1.emit("message", packFrame(4, 4 * FRAME_SAMPLES, silence), true);
+  wsG2.emit("message", packFrame(4, 4 * FRAME_SAMPLES, loudGuest2), true);
+  let res = mgr.stepBroadcast(96, fakeNow);
+  assert.equal(res.usingFallback, false);
+
+  // RTF exceeds 0.65 gate (but below 0.85 hard limit): degrades lowest-priority guest (guest 2) to pass-through
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced", "guest:pass-through"]);
+
+  // Degraded guest 2 must bypass directEnhance and pass through raw PCM (NOT silence)
+  enhancedKeys.length = 0;
+  for (let i = 5; i < 10; i++) {
+    wsHost.emit("message", packFrame(i, i * FRAME_SAMPLES, silence), true);
+    wsG1.emit("message", packFrame(i, i * FRAME_SAMPLES, silence), true);
+    wsG2.emit("message", packFrame(i, i * FRAME_SAMPLES, loudGuest2), true);
+    res = mgr.stepBroadcast(96, fakeNow);
+  }
+  assert.equal(res.usingFallback, false, "adaptive load guard keeps Channel 2 active without fallback");
+  assert.equal(enhancedKeys.includes(3), false, "degraded guest 2 must not be sent to enhancer");
+  assert.equal(enhancedKeys.includes(1), true, "host remains enhanced");
+  assert.equal(enhancedKeys.includes(2), true, "guest 1 remains enhanced");
+  assert.ok(peakAbs(res.pcm) > 500, `degraded guest 2 must pass through raw audio, not silence (got peak ${peakAbs(res.pcm)})`);
+
+  // Within cooldown (500 ms < 2000 ms), another high-RTF sample does not degrade guest 1 yet
+  fakeNow += 500;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced", "guest:pass-through"]);
+
+  // After cooldown, guest 1 degrades next (still before host)
+  fakeNow += 1600;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through", "guest:pass-through"]);
+
+  // After another cooldown, host degrades last
+  fakeNow += 2100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:pass-through", "guest:pass-through", "guest:pass-through"]);
+
+  // Hysteresis deadband (0.48 < 0.55 <= 0.65): holds steady, no flapping
+  fakeNow += 6000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.55, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:pass-through", "guest:pass-through", "guest:pass-through"]);
+
+  // Headroom returns (0.40 <= 0.48): requires sustained hold (5000 ms) before restoring host first
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  fakeNow += 3000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:pass-through", "guest:pass-through", "guest:pass-through"]);
+
+  fakeNow += 2100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through", "guest:pass-through"]);
+
+  // Next recovery hold restores guest 1, then guest 2
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  fakeNow += 5100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced", "guest:pass-through"]);
+
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  fakeNow += 5100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced", "guest:enhanced"]);
+
+  mgr.close();
 }
 
 console.log("PASS: audio-ingest.test.mjs");

@@ -112,14 +112,20 @@ export function createFfmpegOpusDecoder({ codec = "opus", ffmpeg = process.env.F
 }
 
 function normalizeExpectedSpeakers(expected) {
-  if (expected === null || expected === undefined) {
+  if (expected === null || expected === undefined || expected === "") {
     return { expectedSpeakers: null, expectedSpeakerUids: null };
   }
   if (Array.isArray(expected) || expected instanceof Set) {
-    const uids = new Set([...expected].map(Number).filter((n) => Number.isFinite(n) && n > 0));
-    return uids.size > 0
-      ? { expectedSpeakers: uids.size, expectedSpeakerUids: uids }
-      : { expectedSpeakers: null, expectedSpeakerUids: null };
+    const arr = [...expected];
+    if (arr.length === 0) {
+      return { expectedSpeakers: null, expectedSpeakerUids: null };
+    }
+    const nums = arr.map(Number);
+    if (nums.some((n) => !Number.isInteger(n) || n <= 0)) {
+      return { expectedSpeakers: null, expectedSpeakerUids: null };
+    }
+    const uids = new Set(nums);
+    return { expectedSpeakers: uids.size, expectedSpeakerUids: uids };
   }
   const n = Math.floor(Number(expected));
   if (Number.isFinite(n) && n >= 1) {
@@ -136,9 +142,19 @@ export function createAudioIngestManager(opts = {}) {
   const maxSpeakers = Math.max(1, Number(env.CAST_AUDIO_MAX_SPEAKERS || 3));
   const maxStreams = Math.max(1, Number(opts.maxStreams ?? env.MAX_STREAMS ?? 1));
   const rtfLimit = Number(env.CAST_AUDIO_RTF_LIMIT || 0.85);
+  const rtfGate = Number(opts.rtfGate ?? env.CAST_AUDIO_RTF_GATE ?? 0.65);
+  const rtfRecoverThreshold = Number(
+    opts.rtfRecoverThreshold ?? env.CAST_AUDIO_RTF_RECOVER ?? (rtfGate * 0.75)
+  );
   const maxQueueMs = Number(opts.maxQueueMs ?? env.CAST_AUDIO_MAX_QUEUE_MS ?? 200);
   const legStaleMs = Number(opts.legStaleMs ?? env.CAST_AUDIO_LEG_STALE_MS ?? 1500);
   const recoveryHoldMs = Number(opts.recoveryHoldMs ?? env.CAST_AUDIO_RECOVERY_HOLD_MS ?? 5000);
+  const loadGuardCooldownMs = Number(
+    opts.loadGuardCooldownMs ?? env.CAST_AUDIO_LOAD_GUARD_COOLDOWN_MS ?? 2000
+  );
+  const loadGuardRecoveryHoldMs = Number(
+    opts.loadGuardRecoveryHoldMs ?? env.CAST_AUDIO_LOAD_GUARD_RECOVERY_HOLD_MS ?? recoveryHoldMs
+  );
   const avSyncCheckIntervalMs = Number(opts.avSyncCheckIntervalMs ?? 30000);
   const requireAvSync = opts.requireAvSync ?? false;
   const helloTimeoutMs = Number(opts.helloTimeoutMs ?? 5000);
@@ -163,6 +179,9 @@ export function createAudioIngestManager(opts = {}) {
   let activeBackend = backend;
   let enhancerRtf = 0;
   let globalQueueMs = 0;
+  let lastDegradeAt = 0;
+  let loadGuardHealthySince = 0;
+  let lastTelemetryAt = 0;
   let enhancerCrashed = false;
   let enhancerCrashReason = null;
   let closing = false;
@@ -174,6 +193,53 @@ export function createAudioIngestManager(opts = {}) {
   // (speakerKey -> { reqId, uid, metaQueue })
   const speakerRoutes = new Map();
   let nextSpeakerKey = 1;
+
+  function evaluateAdaptiveLoadGuard(now = nowFn(), effectiveRtf = enhancerRtf) {
+    if (!enabled) return;
+    const enhancedLegs = [];
+    const passThroughLegs = [];
+    for (const legs of sessions.values()) {
+      for (const leg of legs.values()) {
+        if (leg.enhanceMode === "pass-through") passThroughLegs.push(leg);
+        else enhancedLegs.push(leg);
+      }
+    }
+
+    if (effectiveRtf > rtfGate) {
+      loadGuardHealthySince = 0;
+      if (enhancedLegs.length > 0 && (lastDegradeAt === 0 || now - lastDegradeAt >= loadGuardCooldownMs)) {
+        // Lowest priority first: guest legs before host; most recently joined guest first.
+        enhancedLegs.sort((a, b) => {
+          const pa = a.role === "host" ? 0 : 1;
+          const pb = b.role === "host" ? 0 : 1;
+          if (pb !== pa) return pb - pa;
+          return b.speakerKey - a.speakerKey;
+        });
+        enhancedLegs[0].enhanceMode = "pass-through";
+        lastDegradeAt = now;
+      }
+      return;
+    }
+
+    if (passThroughLegs.length > 0 && effectiveRtf <= rtfRecoverThreshold) {
+      if (!loadGuardHealthySince) {
+        loadGuardHealthySince = now;
+      } else if (now - loadGuardHealthySince >= loadGuardRecoveryHoldMs) {
+        // Highest priority first: host before guest legs; earliest joined guest first.
+        passThroughLegs.sort((a, b) => {
+          const pa = a.role === "host" ? 0 : 1;
+          const pb = b.role === "host" ? 0 : 1;
+          if (pa !== pb) return pa - pb;
+          return a.speakerKey - b.speakerKey;
+        });
+        passThroughLegs[0].enhanceMode = "enhanced";
+        loadGuardHealthySince = 0;
+      }
+    } else {
+      // Hysteresis deadband (rtfRecoverThreshold < effectiveRtf <= rtfGate): hold steady without flapping.
+      loadGuardHealthySince = 0;
+    }
+  }
 
   function setBroadcastFallback(bc, reason) {
     bc.fallbackActive = true;
@@ -392,6 +458,11 @@ export function createAudioIngestManager(opts = {}) {
   }
 
   function submitToEnhancer(leg, pcm, meta) {
+    if (leg.enhanceMode === "pass-through") {
+      leg.jitter.push({ seq: meta.seq, sampleOffset: meta.sampleOffset, pcm, now: nowFn() });
+      globalQueueMs = computeMaxQueueMs();
+      return;
+    }
     if (opts.directEnhance) {
       const enhanced = opts.directEnhance(leg.speakerKey, pcm);
       leg.jitter.push({ seq: meta.seq, sampleOffset: meta.sampleOffset, pcm: enhanced, now: nowFn() });
@@ -523,6 +594,7 @@ export function createAudioIngestManager(opts = {}) {
           role: v.role,
           codec: rawCodec,
           rawLegMode,
+          enhanceMode: enabled ? "enhanced" : "pass-through",
           speakerKey,
           frames: 0,
           bytes: 0,
@@ -716,6 +788,19 @@ export function createAudioIngestManager(opts = {}) {
     }
 
     globalQueueMs = computeMaxQueueMs();
+    if (enabled && lastTelemetryAt > 0 && now - lastTelemetryAt >= loadGuardRecoveryHoldMs) {
+      let anyEnhanced = false;
+      let anyPassThrough = false;
+      for (const map of sessions.values()) {
+        for (const leg of map.values()) {
+          if (leg.enhanceMode === "pass-through") anyPassThrough = true;
+          else anyEnhanced = true;
+        }
+      }
+      if (!anyEnhanced && anyPassThrough) {
+        evaluateAdaptiveLoadGuard(now, 0);
+      }
+    }
     evaluateBroadcastHealth(bc, now);
 
     const { pcm: rawMixed } = bc.mixer.mixFrame(speakerFrames);
@@ -812,6 +897,8 @@ export function createAudioIngestManager(opts = {}) {
   function updateEnhancerTelemetry({ rtf = 0, qMs = 0, now = nowFn() }) {
     enhancerRtf = rtf;
     globalQueueMs = qMs;
+    lastTelemetryAt = now;
+    evaluateAdaptiveLoadGuard(now, enhancerRtf);
     for (const bc of broadcasts.values()) {
       evaluateBroadcastHealth(bc, now);
     }
@@ -828,6 +915,7 @@ export function createAudioIngestManager(opts = {}) {
           role: leg.role,
           codec: leg.codec,
           rawLegMode: leg.rawLegMode,
+          mode: leg.enhanceMode,
           frames: leg.frames,
           staleMs: Math.max(0, now - leg.lastAt),
           queueMs: leg.jitter.getQueueMs(),
@@ -853,6 +941,7 @@ export function createAudioIngestManager(opts = {}) {
         queueMs: bc.queueMs,
         expectedSpeakers: bc.expectedSpeakers,
         rawLegs: bcLegs,
+        webmTapFailed: bc.webmTapFailed,
       });
       if (bc.fallbackActive && !anyBcFallback) {
         anyBcFallback = true;
