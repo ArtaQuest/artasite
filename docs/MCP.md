@@ -31,6 +31,13 @@ and leaves the OAuth fields empty.
   wp-admin → AQ Security. `--rotate` mints all five again (each Neon then reconnects).
 - HTTPS only, `Cache-Control: no-store`, 600 calls/hour per IP, 20 failed logins/hour per IP.
 - A URL with a token in it is a password: never paste it in a PR, an issue, a chat log or a commit.
+- **Path tokens appear in access logs.** The token in `/wp-json/aq/v1/mcp/<token>` is part of the request
+  URL, so the web server, CDN and any proxy in front of it will record it in their access logs unless
+  that layer redacts it. Treat those logs as sensitive and rotate (`tools/mcp-tokens.sh --rotate`) if
+  they are ever shared. Clients that can send a header should use `Authorization: Bearer` instead.
+- The token is read **only** from the URL path or a header — never from `?token=` or the JSON body.
+- HTTPS is decided by WordPress's `is_ssl()` alone; `X-Forwarded-Proto` is not trusted here. Behind a
+  proxy, `wp-config.php` must set `$_SERVER['HTTPS']` from a header only the trusted proxy can set.
 
 ## Credentials the tools use (vault)
 
@@ -61,6 +68,13 @@ Tool output is scrubbed of those values before it leaves.
 
 ## Rules enforced in code
 
+- **Branch and path hygiene.** Branch names must be plain names (no leading/trailing `/`, `//`, `..`,
+  `.lock`, spaces, control characters or `~^:?*[\\`, no `@{`, no `refs/`/`heads/` prefix); every spelling of
+  main/master (`/main`, `foo/../main`, `refs/heads/main`, `MAIN`) is refused for commits, new branches and
+  PR heads. Repo paths and refs reject `.`/`..` segments, `//`, a leading `/`, NUL/control characters
+  and `.git/`, so a tool argument can never climb out of its GitHub API path.
+- **Protocol errors vs tool errors.** An unknown tool or a missing argument is JSON-RPC `-32602`; a request
+  that is not a JSON-RPC 2.0 object is `-32600`; a guard refusing a known tool is a result with `isError`.
 - **No writes to main.** `gh_commit_files` refuses `main`; commits are refused with a `Co-authored-by:`
   or "generated with" line, a credential-looking file (`.env`, `.pem`) or content that looks like a key
   or matches a vault secret.

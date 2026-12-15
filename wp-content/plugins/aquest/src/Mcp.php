@@ -58,8 +58,13 @@ final class Mcp {
 	}
 
 	public static function rest_post( $req ) {
+		// The token comes from the route's path segment or a header — never get_param(), which would also
+		// read ?token= (proxy/CDN query logs) and a "token" field in the JSON body (could override the header).
 		$token = '';
-		if ( is_object( $req ) && method_exists( $req, 'get_param' ) ) { $token = (string) $req->get_param( 'token' ); }
+		if ( is_object( $req ) && method_exists( $req, 'get_url_params' ) ) {
+			$url_params = $req->get_url_params();
+			$token = is_array( $url_params ) ? (string) ( $url_params['token'] ?? '' ) : '';
+		}
 		if ( '' === $token ) { $token = self::header_token(); }
 		$body = is_object( $req ) && method_exists( $req, 'get_body' ) ? (string) $req->get_body() : '';
 		return self::serve( $token, $body );
@@ -67,9 +72,16 @@ final class Mcp {
 
 	/** Everything after the route: auth, rate limit, JSON-RPC. Pure enough to drive from tests. */
 	public static function serve( $token, $body ) {
+		try {
+			return self::serve_inner( $token, $body );
+		} finally {
+			self::$letter = ''; // never leak the caller's identity into the next in-process call
+		}
+	}
+
+	private static function serve_inner( $token, $body ) {
 		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '0';
 		$https = function_exists( 'is_ssl' ) && is_ssl();
-		$https = $https || ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && 'https' === strtolower( (string) $_SERVER['HTTP_X_FORWARDED_PROTO'] ) );
 		if ( ! $https && ! ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ) {
 			return self::reply( self::rpc_error( null, -32001, 'HTTPS is required.' ), 403 );
 		}
@@ -85,14 +97,15 @@ final class Mcp {
 		}
 		self::$letter = $letter;
 		$msg = json_decode( $body, true );
-		if ( ! is_array( $msg ) ) { return self::reply( self::rpc_error( null, -32700, 'Parse error' ), 400 ); }
+		if ( JSON_ERROR_NONE !== json_last_error() ) { return self::reply( self::rpc_error( null, -32700, 'Parse error' ), 400 ); }
+		if ( ! is_array( $msg ) ) { return self::reply( self::rpc_error( null, -32600, 'Invalid Request' ), 400 ); }
 		$batch = array_keys( $msg ) === range( 0, count( $msg ) - 1 ) && count( $msg ) > 0;
 		$out   = [];
 		foreach ( $batch ? $msg : [ $msg ] as $m ) {
 			$r = self::handle( is_array( $m ) ? $m : [] );
 			if ( null !== $r ) { $out[] = $r; }
 		}
-		if ( ! $out ) { return self::reply( null, 202 ); } // notifications / responses only
+		if ( ! $out ) { return self::empty_202(); } // notifications / responses only
 		return self::reply( $batch ? $out : $out[0], 200 );
 	}
 
@@ -132,6 +145,21 @@ final class Mcp {
 		return $res;
 	}
 
+	/** Response objects that must go out with an empty body (WP would serialise null as the text "null"). */
+	private static $empty = null;
+
+	private static function empty_202() {
+		$res = self::reply( null, 202 );
+		self::$empty = $res;
+		if ( function_exists( 'add_filter' ) ) { add_filter( 'rest_pre_serve_request', [ __CLASS__, 'serve_empty' ], 10, 2 ); }
+		return $res;
+	}
+
+	/** rest_pre_serve_request: true = "already served" — headers and status went out, no body is echoed. */
+	public static function serve_empty( $served, $result ) {
+		return ( null !== self::$empty && $result === self::$empty ) ? true : $served;
+	}
+
 	private static function audit( $letter, $what, $result, $ip = '' ) {
 		if ( class_exists( '\\AQ\\Watchdog' ) ) {
 			Watchdog::note( 'mcp neon=' . $letter . ' ' . $what . ' ' . mb_substr( (string) $result, 0, 80 ) . ( '' !== $ip ? ' ip=' . $ip : '' ) );
@@ -146,10 +174,12 @@ final class Mcp {
 
 	/** One JSON-RPC message → a response array, or null for a notification / client response. */
 	public static function handle( array $m ) {
-		$method = isset( $m['method'] ) ? (string) $m['method'] : '';
 		$has_id = array_key_exists( 'id', $m );
 		$id     = $has_id ? $m['id'] : null;
-		if ( '' === $method ) { return $has_id && ( isset( $m['result'] ) || isset( $m['error'] ) ) ? null : self::rpc_error( $id, -32600, 'Invalid Request' ); }
+		if ( null !== $id && ! is_int( $id ) && ! is_string( $id ) && ! is_float( $id ) ) { $id = null; }
+		if ( ! array_key_exists( 'method', $m ) && $has_id && ( isset( $m['result'] ) || isset( $m['error'] ) ) ) { return null; } // a client response
+		if ( '2.0' !== ( $m['jsonrpc'] ?? null ) || ! is_string( $m['method'] ?? null ) || '' === $m['method'] ) { return self::rpc_error( $id, -32600, 'Invalid Request' ); }
+		$method = $m['method'];
 		if ( ! $has_id ) { return null; } // notifications/initialized, notifications/cancelled, …
 		$p = isset( $m['params'] ) && is_array( $m['params'] ) ? $m['params'] : [];
 		switch ( $method ) {
@@ -166,8 +196,12 @@ final class Mcp {
 			case 'tools/list':
 				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => [ 'tools' => self::tool_list() ] ];
 			case 'tools/call':
-				$name = (string) ( $p['name'] ?? '' );
-				$args = isset( $p['arguments'] ) && is_array( $p['arguments'] ) ? $p['arguments'] : [];
+				// Protocol errors (MCP tools spec): an unknown tool or a missing/ill-typed argument is -32602;
+				// failures while running a known tool are CallToolResults with isError.
+				$name = $p['name'] ?? null;
+				$args = $p['arguments'] ?? [];
+				if ( ! is_string( $name ) || ! is_array( $args ) ) { return self::rpc_error( $id, -32602, 'Invalid params: "name" must be a string and "arguments" an object.' ); }
+				if ( '' !== ( $why = self::bad_call( $name, $args ) ) ) { return self::rpc_error( $id, -32602, 'Invalid params: ' . $why ); }
 				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => self::call( $name, $args ) ];
 			case 'resources/list':
 				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => [ 'resources' => [] ] ];
@@ -237,6 +271,16 @@ final class Mcp {
 		return $out;
 	}
 
+	/** Why a tools/call can't be dispatched (unknown tool, missing required argument), or ''. */
+	private static function bad_call( $name, array $args ) {
+		$tools = self::tools();
+		if ( ! isset( $tools[ $name ] ) ) { return 'unknown tool ' . mb_substr( $name, 0, 60 ); }
+		foreach ( $tools[ $name ][3] as $r ) {
+			if ( ! isset( $args[ $r ] ) || '' === $args[ $r ] ) { return 'missing argument: ' . $r; }
+		}
+		return '';
+	}
+
 	/** Run a tool → MCP CallToolResult. Errors are tool results (isError), not protocol errors. */
 	public static function call( $name, array $args ) {
 		$tools = self::tools();
@@ -246,6 +290,8 @@ final class Mcp {
 		}
 		try {
 			$out = call_user_func( [ __CLASS__, 't_' . $tools[ $name ][0] ], $args );
+		} catch ( \InvalidArgumentException $e ) {
+			$out = [ 'error' => 'invalid argument: ' . mb_substr( $e->getMessage(), 0, 200 ) ];
 		} catch ( \Throwable $e ) {
 			$out = [ 'error' => 'internal error: ' . mb_substr( $e->getMessage(), 0, 200 ) ];
 		}
@@ -255,7 +301,8 @@ final class Mcp {
 	}
 
 	private static function result( $out, $err ) {
-		$text = is_string( $out ) ? $out : wp_json_encode( $out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		$text = is_string( $out ) ? $out : wp_json_encode( $out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		if ( false === $text ) { $text = '[the result could not be encoded as JSON]'; }
 		$text = self::redact( (string) $text );
 		if ( mb_strlen( $text ) > self::MAX_TEXT ) { $text = mb_substr( $text, 0, self::MAX_TEXT ) . "\n…[truncated]"; }
 		$r = [ 'content' => [ [ 'type' => 'text', 'text' => $text ] ], 'isError' => (bool) $err ];
@@ -347,13 +394,47 @@ final class Mcp {
 		return [ 'error' => 'GitHub HTTP ' . $code . ': ' . mb_substr( (string) ( $j['message'] ?? $raw ), 0, 300 ) ];
 	}
 
+	/** A ref argument (branch, tag or SHA), validated: '.'/'..' would climb out of the /commits/<ref> URL segment. */
 	private static function ref( $a, $k = 'ref', $def = 'main' ) {
 		$r = trim( (string) ( $a[ $k ] ?? '' ) );
-		return '' === $r ? $def : $r;
+		$r = '' === $r ? $def : $r;
+		if ( ! self::valid_ref( $r ) ) { throw new \InvalidArgumentException( 'bad ' . $k . ' (a branch, tag or SHA)' ); }
+		return $r;
+	}
+
+	/** A ref name git and GitHub accept, and nothing that could change meaning inside a URL or an API path. */
+	public static function valid_ref( $r ) {
+		if ( ! is_string( $r ) || '' === $r || strlen( $r ) > 200 ) { return false; }
+		if ( preg_match( '/[\x00-\x20\x7f~^:?*\[\\\\]/', $r ) ) { return false; } // control chars, space, ~ ^ : ? * [ \
+		if ( false !== strpos( $r, '..' ) || false !== strpos( $r, '@{' ) || false !== strpos( $r, '//' ) ) { return false; }
+		if ( '/' === $r[0] || '-' === $r[0] || '/' === substr( $r, -1 ) || '.' === substr( $r, -1 ) ) { return false; }
+		foreach ( explode( '/', $r ) as $seg ) {
+			if ( '' === $seg || '.' === $seg[0] || '.lock' === substr( $seg, -5 ) ) { return false; } // also rejects "." and ".."
+		}
+		return 1 === preg_match( '#^[A-Za-z0-9._/-]+$#', $r );
+	}
+
+	/** A branch we may create, commit to or open a PR from: a plain name, not a ref spelling (refs/…, heads/…). */
+	public static function valid_branch( $b ) {
+		return is_string( $b ) && strlen( $b ) <= 100 && self::valid_ref( $b ) && 1 !== preg_match( '#^(refs|heads|remotes|tags)/#i', $b );
+	}
+
+	/** A path inside the repo, '' when unsafe: no "." / ".." / empty segments, no leading "/", no NUL or control characters, not .git. */
+	public static function clean_repo_path( $p ) {
+		$p = (string) $p;
+		if ( '' === $p || strlen( $p ) > 500 || preg_match( '/[\x00-\x1f\x7f\\\\]/', $p ) ) { return ''; }
+		if ( '/' === $p[0] || false !== strpos( $p, '//' ) ) { return ''; }
+		if ( '/' === substr( $p, -1 ) ) { $p = substr( $p, 0, -1 ); } // "dir/" is fine for a listing
+		$segs = explode( '/', $p );
+		foreach ( $segs as $s ) { if ( '' === $s || '.' === $s || '..' === $s ) { return ''; } }
+		if ( '.git' === strtolower( $segs[0] ) ) { return ''; }
+		return $p;
 	}
 
 	private static function enc_path( $p ) {
-		return implode( '/', array_map( 'rawurlencode', explode( '/', ltrim( (string) $p, '/' ) ) ) );
+		$c = self::clean_repo_path( $p );
+		if ( '' === $c ) { throw new \InvalidArgumentException( 'bad path' ); }
+		return implode( '/', array_map( 'rawurlencode', explode( '/', $c ) ) );
 	}
 
 	private static function t_gh_get_file( $a ) {
@@ -409,7 +490,7 @@ final class Mcp {
 
 	private static function t_gh_compare( $a ) {
 		$base = self::ref( $a, 'base' );
-		[ $code, $j, $raw ] = self::gh( 'GET', '/compare/' . rawurlencode( $base ) . '...' . rawurlencode( (string) $a['head'] ) );
+		[ $code, $j, $raw ] = self::gh( 'GET', '/compare/' . rawurlencode( $base ) . '...' . rawurlencode( self::ref( $a, 'head' ) ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		$commits = array_map( function ( $c ) { return substr( (string) ( $c['sha'] ?? '' ), 0, 10 ) . ' ' . strtok( (string) ( $c['commit']['message'] ?? '' ), "\n" ); }, (array) ( $j['commits'] ?? [] ) );
 		return [ 'status' => $j['status'] ?? '', 'ahead_by' => $j['ahead_by'] ?? 0, 'behind_by' => $j['behind_by'] ?? 0, 'commits' => $commits, 'files' => self::files_out( $j['files'] ?? [] ) ];
@@ -417,12 +498,22 @@ final class Mcp {
 
 	/** Branch names we refuse to write to directly. */
 	public static function protected_branch( $b ) {
-		return in_array( strtolower( trim( (string) $b ) ), [ 'main', 'master', 'refs/heads/main', 'heads/main' ], true );
+		// Canonicalise the way git would resolve it: case, "/", ".", ".." and the refs/ heads/ prefixes — "/main",
+		// "foo/../main", "refs/heads/main", "heads/main", "MAIN" … are all main.
+		$segs = [];
+		foreach ( explode( '/', strtolower( str_replace( '\\', '/', trim( (string) $b ) ) ) ) as $s ) {
+			$s = trim( $s );
+			if ( '' === $s || '.' === $s ) { continue; }
+			if ( '..' === $s ) { array_pop( $segs ); continue; }
+			$segs[] = $s;
+		}
+		while ( $segs && in_array( $segs[0], [ 'refs', 'heads' ], true ) ) { array_shift( $segs ); }
+		return in_array( implode( '/', $segs ), [ 'main', 'master' ], true );
 	}
 
 	private static function t_gh_create_branch( $a ) {
 		$br = trim( (string) $a['branch'] );
-		if ( self::protected_branch( $br ) || ! preg_match( '#^[A-Za-z0-9._/-]{1,100}$#', $br ) ) { return [ 'error' => 'bad branch name' ]; }
+		if ( self::protected_branch( $br ) || ! self::valid_branch( $br ) ) { return [ 'error' => 'bad branch name' ]; }
 		[ $code, $j, $raw ] = self::gh( 'GET', '/commits/' . rawurlencode( self::ref( $a, 'from' ) ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		$sha = (string) $j['sha'];
@@ -462,14 +553,16 @@ final class Mcp {
 	private static function t_gh_commit_files( $a ) {
 		$br = trim( (string) $a['branch'] );
 		if ( self::protected_branch( $br ) ) { return [ 'error' => 'refused: never commit to main — use a branch and a PR' ]; }
+		if ( ! self::valid_branch( $br ) ) { return [ 'error' => 'bad branch name' ]; }
 		if ( '' !== ( $why = self::bad_message( $a['message'] ) ) ) { return [ 'error' => 'refused: ' . $why ]; }
+		if ( '' !== ( $w = self::looks_secret( $a['message'] ) ) ) { return [ 'error' => 'refused: the commit message contains what looks like ' . $w ]; }
 		$files = is_array( $a['files'] ) ? $a['files'] : [];
 		if ( ! $files || count( $files ) > 100 ) { return [ 'error' => 'files: 1–100 entries' ]; }
 		$tree = [];
 		foreach ( $files as $f ) {
-			$p = ltrim( (string) ( $f['path'] ?? '' ), '/' );
-			if ( '' === $p || false !== strpos( $p, '..' ) ) { return [ 'error' => 'bad path ' . $p ]; }
-			if ( preg_match( '#(^|/)\.env($|\.)|\.pem$|id_rsa#', $p ) && empty( $f['delete'] ) ) { return [ 'error' => 'refused: ' . $p . ' looks like a credential file' ]; }
+			$p = is_array( $f ) ? self::clean_repo_path( $f['path'] ?? '' ) : '';
+			if ( '' === $p ) { return [ 'error' => 'bad path in files' ]; }
+			if ( preg_match( '#(^|/)\.env($|\.)|\.pem$|id_rsa#i', $p ) && empty( $f['delete'] ) ) { return [ 'error' => 'refused: ' . $p . ' looks like a credential file' ]; }
 			if ( ! empty( $f['delete'] ) ) { $tree[] = [ 'path' => $p, 'mode' => '100644', 'type' => 'blob', 'sha' => null ]; continue; }
 			$c = (string) ( $f['content'] ?? '' );
 			if ( '' !== ( $w = self::looks_secret( $c ) ) ) { return [ 'error' => 'refused: ' . $p . ' contains what looks like ' . $w ]; }
@@ -506,14 +599,17 @@ final class Mcp {
 		}, (array) ( $j['check_runs'] ?? [] ) );
 	}
 
-	/** [ green, why ] — every check completed as success/neutral/skipped, and at least one ran. */
+	/** [ green, why ] — every check completed as success/neutral/skipped, and at least one succeeded. */
 	public static function checks_green( $checks ) {
 		if ( ! is_array( $checks ) ) { return [ false, 'could not read the checks' ]; }
 		if ( ! $checks ) { return [ false, 'no checks have run on the head commit' ]; }
+		$won = 0;
 		foreach ( $checks as $c ) {
 			if ( 'completed' !== $c['status'] ) { return [ false, 'check still running: ' . $c['name'] ]; }
 			if ( ! in_array( $c['conclusion'], [ 'success', 'neutral', 'skipped' ], true ) ) { return [ false, 'check not green: ' . $c['name'] . ' (' . $c['conclusion'] . ')' ]; }
+			if ( 'success' === $c['conclusion'] ) { $won++; }
 		}
+		if ( ! $won ) { return [ false, 'no check succeeded (all were skipped or neutral)' ]; }
 		return [ true, '' ];
 	}
 
@@ -539,9 +635,12 @@ final class Mcp {
 	}
 
 	private static function t_gh_create_pr( $a ) {
-		if ( self::protected_branch( $a['head'] ) ) { return [ 'error' => 'head must be a branch, not main' ]; }
-		if ( '' !== ( $w = self::looks_secret( $a['body'] ) ) ) { return [ 'error' => 'refused: the body contains what looks like ' . $w ]; }
-		[ $code, $j, $raw ] = self::gh( 'POST', '/pulls', [ 'title' => (string) $a['title'], 'head' => (string) $a['head'], 'base' => 'main', 'body' => (string) $a['body'], 'draft' => ! isset( $a['draft'] ) || (bool) $a['draft'] ] );
+		$head = trim( (string) $a['head'] );
+		if ( self::protected_branch( $head ) || ! self::valid_branch( $head ) ) { return [ 'error' => 'head must be a valid branch name, not main' ]; }
+		foreach ( [ 'title', 'body' ] as $k ) {
+			if ( '' !== ( $w = self::looks_secret( $a[ $k ] ) ) ) { return [ 'error' => 'refused: the ' . $k . ' contains what looks like ' . $w ]; }
+		}
+		[ $code, $j, $raw ] = self::gh( 'POST', '/pulls', [ 'title' => (string) $a['title'], 'head' => $head, 'base' => 'main', 'body' => (string) $a['body'], 'draft' => ! isset( $a['draft'] ) || (bool) $a['draft'] ] );
 		if ( 201 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		return [ 'number' => $j['number'] ?? 0, 'url' => $j['html_url'] ?? '', 'draft' => (bool) ( $j['draft'] ?? false ) ];
 	}
@@ -550,7 +649,9 @@ final class Mcp {
 		$n = (int) $a['number'];
 		$patch = [];
 		foreach ( [ 'title', 'body' ] as $k ) { if ( isset( $a[ $k ] ) && '' !== $a[ $k ] ) { $patch[ $k ] = (string) $a[ $k ]; } }
-		if ( isset( $patch['body'] ) && '' !== ( $w = self::looks_secret( $patch['body'] ) ) ) { return [ 'error' => 'refused: the body contains what looks like ' . $w ]; }
+		foreach ( $patch as $k => $v ) {
+			if ( '' !== ( $w = self::looks_secret( $v ) ) ) { return [ 'error' => 'refused: the ' . $k . ' contains what looks like ' . $w ]; }
+		}
 		if ( isset( $a['state'] ) && in_array( $a['state'], [ 'open', 'closed' ], true ) ) { $patch['state'] = $a['state']; }
 		$out = [ 'number' => $n ];
 		if ( $patch ) {
@@ -576,7 +677,7 @@ final class Mcp {
 	}
 
 	private static function t_gh_ci( $a ) {
-		$ref = (string) $a['ref'];
+		$ref = self::ref( $a, 'ref' );
 		[ $code, $c, $raw ] = self::gh( 'GET', '/commits/' . rawurlencode( $ref ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $c, $raw ); }
 		$sha = (string) $c['sha'];
@@ -609,7 +710,7 @@ final class Mcp {
 	/** A squash body git would read trailers from (the #167 lesson): any "Key: value" line. '' = clean. */
 	public static function bad_body( $body ) {
 		foreach ( preg_split( '/\R/', (string) $body ) as $line ) {
-			if ( preg_match( '/^\s*[A-Za-z][A-Za-z0-9-]*:\s/', $line ) ) { return 'the body has a Key: value line git would read as a trailer: "' . mb_substr( trim( $line ), 0, 60 ) . '"'; }
+			if ( preg_match( '/^\s*[A-Za-z][A-Za-z0-9-]*:\s*\S/', $line ) ) { return 'the body has a Key: value line git would read as a trailer: "' . mb_substr( trim( $line ), 0, 60 ) . '"'; }
 		}
 		return self::bad_message( 'x' . "\n\n" . $body );
 	}
@@ -619,6 +720,7 @@ final class Mcp {
 		$want = strtolower( trim( (string) $a['expected_head_sha'] ) );
 		$body = isset( $a['body'] ) && '' !== trim( (string) $a['body'] ) ? trim( (string) $a['body'] ) : 'Reviewed and approved under PROTOCOL.md; the actor and critic record is in the pull request.';
 		if ( '' !== ( $why = self::bad_body( $body ) ) ) { return [ 'error' => 'refused: ' . $why ]; }
+		if ( '' !== ( $w = self::looks_secret( $body ) ) ) { return [ 'error' => 'refused: the merge body contains what looks like ' . $w ]; }
 		[ $code, $p, $raw ] = self::gh( 'GET', '/pulls/' . $n );
 		if ( 200 !== $code ) { return self::gh_err( $code, $p, $raw ); }
 		if ( 'open' !== ( $p['state'] ?? '' ) ) { return [ 'error' => 'PR #' . $n . ' is not open' ]; }
@@ -634,9 +736,11 @@ final class Mcp {
 		$sha = (string) ( $m['sha'] ?? '' );
 		$trailers = '';
 		[ $code, $c ] = self::gh( 'GET', '/git/commits/' . $sha );
-		if ( 200 === $code ) { $trailers = self::bad_body( preg_replace( '/^[^\n]*\n?/', '', (string) $c['message'] ) ); }
+		$verified = 200 === $code && is_array( $c ) && isset( $c['message'] );
+		if ( $verified ) { $trailers = self::bad_body( preg_replace( '/^[^\n]*\n?/', '', (string) $c['message'] ) ); }
+		else { $trailers = 'could not re-read the merge commit (GitHub HTTP ' . $code . ') — check it by hand with gh_compare / git log'; }
 		return [
-			'merged' => true, 'sha' => $sha, 'subject' => $title, 'trailers_clean' => '' === $trailers, 'trailer_note' => $trailers,
+			'merged' => true, 'sha' => $sha, 'subject' => $title, 'trailers_clean' => $verified && '' === $trailers, 'trailers_verified' => $verified, 'trailer_note' => $trailers,
 			'next' => 'The push to main deploys. Wait for the main workflow (gh_ci ref=main), then site_version until deployed is true. A green check is not a deploy.',
 		];
 	}
@@ -648,7 +752,8 @@ final class Mcp {
 	 * $live = the DB says starting/live, $streams = /healthz count (-1 silent), $power = VM state.
 	 * → [ ok, reason ].
 	 */
-	public static function guard( $now, array $episodes, $live, $streams, $power, $margin_s = 0 ) {
+	public static function guard( $now, array $episodes, $live, $streams, $power, $margin_s = 0, $healthz_ok = true ) {
+		if ( ! $healthz_ok ) { $streams = -1; } // a failed /healthz is "silent", never "0 streams"
 		if ( $live ) { return [ false, 'an episode is live (or starting) in the database' ]; }
 		if ( $streams > 0 ) { return [ false, 'the relay reports ' . $streams . ' active stream(s)' ]; }
 		if ( $streams < 0 && ! in_array( $power, [ 'deallocated', 'deallocating', 'stopped' ], true ) ) { return [ false, 'the relay did not answer /healthz while the VM is ' . $power . ' — it might be live' ]; }
@@ -675,7 +780,7 @@ final class Mcp {
 		$s = CastRelay::state();
 		$ep = array_map( function ( $e ) { return [ 'id' => $e[2], 'start_utc' => gmdate( 'Y-m-d H:i', $e[0] ), 'end_utc' => gmdate( 'Y-m-d H:i', $e[1] ), 'relay_on_utc' => gmdate( 'Y-m-d H:i', $e[0] - self::LEAD_S ) ]; }, $f['episodes'] );
 		$log = array_slice( (array) ( $s['log'] ?? [] ), -8 );
-		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'] );
+		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'], 0, (bool) $f['healthz_ok'] );
 		return [ 'power' => $f['power'], 'azure_error' => $f['azure_error'], 'healthz' => $f['healthz'], 'streams' => $f['streams'], 'live' => $f['live'], 'episodes_48h' => $ep,
 			'may_power_down_now' => $ok, 'guard' => $why, 'last_decision' => $s['decision'] ?? ( $s['last'] ?? '' ),
 			'log' => array_map( function ( $l ) { return gmdate( 'Y-m-d H:i', (int) ( $l[0] ?? 0 ) ) . ' UTC ' . ( $l[1] ?? '' ); }, $log ),
@@ -685,7 +790,7 @@ final class Mcp {
 	private static function t_relay_guard( $a ) {
 		if ( ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
 		$f = self::relay_facts();
-		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'], 60 * max( 0, (int) ( $a['margin_min'] ?? 0 ) ) );
+		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'], 60 * max( 0, (int) ( $a['margin_min'] ?? 0 ) ), (bool) $f['healthz_ok'] );
 		return [ 'ok' => $ok, 'reason' => $why, 'power' => $f['power'], 'streams' => $f['streams'], 'live' => $f['live'] ];
 	}
 
@@ -704,7 +809,7 @@ final class Mcp {
 	private static function t_relay_stop( $a ) {
 		if ( ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
 		$f = self::relay_facts();
-		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'] );
+		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'], 0, (bool) $f['healthz_ok'] );
 		if ( ! $ok ) { return [ 'error' => 'refused: ' . $why ]; }
 		[ $done, $err ] = CastRelay::stop_now(); // re-checks power, live and /healthz under the scheduler lock
 		return $done ? [ 'deallocating' => true ] : [ 'error' => $err ];
