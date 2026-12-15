@@ -1,6 +1,6 @@
 # ArtaCast Audio Architecture: Dual-Model, Dual-Channel Voice Pipeline
 
-Status: Phase 1, Phase 2a (edge denoiser default-on, raw-leg client), and Phase 2b (server DF3 and Channel 2 mix) merged; server enhancer and raw-audio flags stay default OFF pending the 4-vCPU VM benchmark gate (edge denoiser is on by default)
+Status: Phase 1, Phase 2a (edge denoiser default-on, raw-leg client), Phase 2b (server DF3 and Channel 2 mix), and Phase 2c (#171) merged; the 4-vCPU VM benchmark gate ran on 2026-12-15 and failed overall (at most 1 enhanced leg), so server enhancer and raw-audio flags stay default OFF (edge denoiser is on by default)
 Baseline: `ArtaQuest/artasite` `main @ c59025d` (#172)
 Last updated: 2026-12-15
 

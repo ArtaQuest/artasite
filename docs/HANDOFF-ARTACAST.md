@@ -431,18 +431,18 @@ ArtaSite's to finish.
    Per episode: thumbnail under the video's Details; the title is already
    `ArtaCast · <guest> — <topic>`.
 6. **Plugin 1.25.78, theme 1.8.248, SW `aq-sw-v74` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`), checked 2026-12-15. Re-check with the commands in §11.
-7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then (#168, #170, #171) has not been deployed to the VM yet — the relay image on `main` does not build until SITE-S7 installs `git`, so production still runs the relay deployed on 2026-12-10 (see item 9).
+7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then (#168, #170, #171) has not been deployed to the VM yet — `main` before SITE-S7 (up to `c59025d`) could not build the relay image because `git` was missing (fixed by SITE-S7), so production still runs the relay deployed on 2026-12-10 (see item 9).
 8. Rotate the relay service principal's client secret before **2028-12-07**.
 9. **Audio Phase 2** (design: `docs/ARTACAST-AUDIO.md`). Merged: #168 Phase 1 (edge RNNoise and Channel 2
    scaffolding, plugin 1.25.77), #169 Phase 2a (edge denoiser now **on by default**, in-call Noise filter
    toggle, raw-leg client), #170 Phase 2b (server DeepFilterNet3 and Channel 2 mix, relay only), #171 Phase 2c
    (load-guard hysteresis, expected speakers, docs/tests, plugin 1.25.78). The D4s_v4 benchmark gate
    (`docs/ARTACAST-AUDIO.md` §13 step 4) **was run on 2026-12-15 and failed overall** (DF3 passes only at
-   1 speaker; at most 1 enhanced leg; see `docs/ARTACAST-AUDIO.md` §5), and the relay image on `main` does
-   not build until SITE-S7 installs `git`. Accordingly, the server enhancer stays off
-   (`CAST_AUDIO_ENHANCER_ENABLED=0`, backend `stub`) and raw-audio Channel 2 stays off
-   (`CAST_RAW_AUDIO_ENABLED=0` on WordPress, no `arta.rawAudioEnabled` opt-in in browsers). Still open:
-   deploy the fixed relay build once SITE-S7 merges, and run the clap/tone A/V skew (≤ 45 ms) and fallback
+   1 speaker; at most 1 enhanced leg; see `docs/ARTACAST-AUDIO.md` §5), and `main` before SITE-S7 (up to
+   `c59025d`) could not build the relay image because `git` was missing (fixed by SITE-S7). Accordingly, the
+   server enhancer stays off (`CAST_AUDIO_ENHANCER_ENABLED=0`, backend `stub`) and raw-audio Channel 2 stays
+   off (`CAST_RAW_AUDIO_ENABLED=0` on WordPress, no `arta.rawAudioEnabled` opt-in in browsers). Still open:
+   deploy the relay build with the SITE-S7 fix, and run the clap/tone A/V skew (≤ 45 ms) and fallback
    (≤ 2.5 s) check (`docs/ARTACAST-AUDIO.md` §12 step 4), which needs a live run.
 
 ## 10. Gotchas

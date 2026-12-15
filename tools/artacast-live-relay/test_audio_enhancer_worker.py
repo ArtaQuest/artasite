@@ -453,8 +453,16 @@ def _has_real_df3() -> bool:
         return False
 
 
+_APT_VALUE_OPTS = {
+    "-o", "--option",
+    "-t", "--target-release", "--default-release",
+    "-c", "--config-file",
+    "-a", "--host-architecture",
+}
+
+
 def _extract_apt_install_packages(dockerfile_text: str) -> set[str]:
-    """Return package names passed to `apt-get install` in Dockerfile RUN layers."""
+    """Return net package names installed via `apt-get`/`apt` in Dockerfile RUN layers."""
     logical_lines = []
     buf = ""
     for raw_line in dockerfile_text.splitlines():
@@ -480,16 +488,29 @@ def _extract_apt_install_packages(dockerfile_text: str) -> set[str]:
             except ValueError:
                 tokens = segment.split()
             for i, tok in enumerate(tokens):
-                if tok != "apt-get":
+                if tok not in ("apt-get", "apt"):
                     continue
                 j = i + 1
                 while j < len(tokens) and tokens[j].startswith("-"):
+                    opt = tokens[j]
                     j += 1
-                if j < len(tokens) and tokens[j] == "install":
-                    for pkg in tokens[j + 1 :]:
+                    if opt in _APT_VALUE_OPTS and j < len(tokens):
+                        j += 1
+                if j < len(tokens) and tokens[j] in ("install", "remove", "purge"):
+                    subcmd = tokens[j]
+                    k = j + 1
+                    while k < len(tokens):
+                        pkg = tokens[k]
+                        k += 1
                         if pkg.startswith("-"):
+                            if pkg in _APT_VALUE_OPTS and k < len(tokens):
+                                k += 1
                             continue
-                        packages.add(pkg.split("=", 1)[0])
+                        pkg_name = pkg.split("=", 1)[0]
+                        if subcmd == "install":
+                            packages.add(pkg_name)
+                        else:
+                            packages.discard(pkg_name)
     return packages
 
 
@@ -523,6 +544,19 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
                 "  ffmpeg git \\\n"
                 "  && rm -rf /var/lib/apt/lists/*\n"
             ),
+        )
+        self.assertIn("git", _extract_apt_install_packages("RUN apt install -y git\n"))
+        self.assertIn(
+            "git",
+            _extract_apt_install_packages("RUN apt-get -o Acquire::Retries=3 -t bookworm install -y git\n"),
+        )
+        self.assertNotIn(
+            "git",
+            _extract_apt_install_packages("RUN apt-get install -y git\nRUN apt-get purge -y git\n"),
+        )
+        self.assertNotIn(
+            "git",
+            _extract_apt_install_packages("RUN apt install -y git && apt remove -y git\n"),
         )
 
     def test_stub_roundtrip(self):
