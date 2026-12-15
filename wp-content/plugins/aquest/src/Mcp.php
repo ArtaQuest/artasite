@@ -907,9 +907,9 @@ final class Mcp {
 	public static function update_pr_review_body( $body, $critic, $verdict_val, $musts_val ) {
 		$out = (string) $body;
 		$fields = [
-			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic\b(?![ \t]+verdict\b)[ \t]*\**[ \t]*:).*$/im', $critic, '- **Critic:** ' . $critic ],
-			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic[ \t]+verdict(?:[ \t]*\/[ \t]*|[ \t]+)score\b[ \t]*\**[ \t]*:).*$/im', $verdict_val, '- **Critic verdict / score:** ' . $verdict_val ],
-			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*all[ \t]+musts[ \t]+fixed\b[ \t]*\**[ \t]*:).*$/im', $musts_val, '- **All MUSTs fixed:** ' . $musts_val ],
+			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic\b(?![ \t]+verdict\b)[ \t]*\**[ \t]*:\**).*$/im', $critic, '- **Critic:** ' . $critic ],
+			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic[ \t]+verdict(?:[ \t]*\/[ \t]*|[ \t]+)score\b[ \t]*\**[ \t]*:\**).*$/im', $verdict_val, '- **Critic verdict / score:** ' . $verdict_val ],
+			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*all[ \t]+musts[ \t]+fixed\b[ \t]*\**[ \t]*:\**).*$/im', $musts_val, '- **All MUSTs fixed:** ' . $musts_val ],
 		];
 		$missing = [];
 		foreach ( $fields as [ $re, $val, $fallback_line ] ) {
@@ -1035,10 +1035,11 @@ final class Mcp {
 			}
 		}
 		if ( $err_idx < 0 ) { return (string) $raw; }
-		$start = max( 0, $err_idx - 200 );
-		for ( $i = $err_idx; $i >= $start; $i-- ) {
+		$start = -1;
+		for ( $i = $err_idx; $i >= 0; $i-- ) {
 			if ( false !== strpos( $lines[ $i ], '##[group]' ) ) { $start = $i; break; }
 		}
+		if ( $start < 0 ) { $start = max( 0, $err_idx - 500 ); }
 		$end = min( count( $lines ) - 1, $err_idx + 40 );
 		for ( $i = $err_idx + 1; $i <= $end; $i++ ) {
 			if ( false !== strpos( $lines[ $i ], '##[group]' ) || false !== strpos( $lines[ $i ], 'Post job cleanup' ) ) {
