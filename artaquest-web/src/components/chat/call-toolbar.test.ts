@@ -32,22 +32,26 @@ describe("call toolbar menu state", () => {
     }
   });
 
-  it("closes open menus on Escape before closing pace panel or exiting focus mode", () => {
+  it("closes an open tile menu on Escape before toolbar popovers, pace panel, or focus mode", () => {
     assert.deepEqual(
-      handleCallEscape({ openMenu: "audio", paceOpen: true, focus: true }),
-      { openMenu: "", paceOpen: true, focus: true, handled: true },
+      handleCallEscape({ openTileUid: 42, openMenu: "audio", paceOpen: true, focus: true }),
+      { openTileUid: null, openMenu: "audio", paceOpen: true, focus: true, handled: true },
     );
     assert.deepEqual(
-      handleCallEscape({ openMenu: "", paceOpen: true, focus: true }),
-      { openMenu: "", paceOpen: false, focus: true, handled: true },
+      handleCallEscape({ openTileUid: null, openMenu: "audio", paceOpen: true, focus: true }),
+      { openTileUid: null, openMenu: "", paceOpen: true, focus: true, handled: true },
     );
     assert.deepEqual(
-      handleCallEscape({ openMenu: "", paceOpen: false, focus: true }),
-      { openMenu: "", paceOpen: false, focus: false, handled: true },
+      handleCallEscape({ openTileUid: null, openMenu: "", paceOpen: true, focus: true }),
+      { openTileUid: null, openMenu: "", paceOpen: false, focus: true, handled: true },
     );
     assert.deepEqual(
-      handleCallEscape({ openMenu: "", paceOpen: false, focus: false }),
-      { openMenu: "", paceOpen: false, focus: false, handled: false },
+      handleCallEscape({ openTileUid: null, openMenu: "", paceOpen: false, focus: true }),
+      { openTileUid: null, openMenu: "", paceOpen: false, focus: false, handled: true },
+    );
+    assert.deepEqual(
+      handleCallEscape({ openTileUid: null, openMenu: "", paceOpen: false, focus: false }),
+      { openTileUid: null, openMenu: "", paceOpen: false, focus: false, handled: false },
     );
   });
 });
@@ -97,15 +101,20 @@ describe("scoped room composer lookup", () => {
     assert.equal(findRoomComposer(callNode), fallbackComposer);
   });
 
-  it("returns null when callRoot is missing or the room container has no composer", () => {
+  it("returns null when callRoot is missing or the matched room container has no composer", () => {
     assert.equal(findRoomComposer(null), null);
     assert.equal(findRoomComposer(undefined), null);
 
+    const outerComposer = { id: "outer-parent-composer" };
     const emptyNode: CallSectionNode = {
       closest() {
         return { querySelector: () => null };
       },
-      parentElement: null,
+      parentElement: {
+        querySelector() {
+          return outerComposer;
+        },
+      },
     };
     assert.equal(findRoomComposer(emptyNode), null);
   });

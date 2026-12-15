@@ -55,22 +55,27 @@ export function toggleMenu(current: CallMenu, target: Exclude<CallMenu, "">): Ca
   return current === target ? "" : target;
 }
 
-/** Escape closes any open popover first; only when no menu is open does it exit focus mode. */
+/** Escape closes any open tile menu or toolbar popover first, then pace panel, then focus mode. */
 export function handleCallEscape(state: {
+  openTileUid?: number | null;
   openMenu: CallMenu;
   paceOpen: boolean;
   focus: boolean;
-}): { openMenu: CallMenu; paceOpen: boolean; focus: boolean; handled: boolean } {
+}): { openTileUid: number | null; openMenu: CallMenu; paceOpen: boolean; focus: boolean; handled: boolean } {
+  const openTileUid = state.openTileUid ?? null;
+  if (openTileUid !== null) {
+    return { openTileUid: null, openMenu: state.openMenu, paceOpen: state.paceOpen, focus: state.focus, handled: true };
+  }
   if (state.openMenu) {
-    return { openMenu: "", paceOpen: state.paceOpen, focus: state.focus, handled: true };
+    return { openTileUid: null, openMenu: "", paceOpen: state.paceOpen, focus: state.focus, handled: true };
   }
   if (state.paceOpen) {
-    return { openMenu: "", paceOpen: false, focus: state.focus, handled: true };
+    return { openTileUid: null, openMenu: "", paceOpen: false, focus: state.focus, handled: true };
   }
   if (state.focus) {
-    return { openMenu: "", paceOpen: false, focus: false, handled: true };
+    return { openTileUid: null, openMenu: "", paceOpen: false, focus: false, handled: true };
   }
-  return { ...state, handled: false };
+  return { openTileUid: null, openMenu: state.openMenu, paceOpen: state.paceOpen, focus: state.focus, handled: false };
 }
 
 /** Toggle Speaker / Stage view against the default Everyone grid. */
