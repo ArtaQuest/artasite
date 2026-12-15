@@ -14,10 +14,12 @@ import {
   DARK_SURFACE_CLASS,
   NOISE_FILTER_OPTIONS,
   audioButtonLabel,
+  findRoomComposer,
   handleCallEscape,
   isNoiseFilterActive,
   participantsButtonLabel,
   toggleBoardView,
+  toggleMenu,
   toggleStageView,
   videoButtonLabel,
   type CallMenu,
@@ -277,6 +279,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [pins, setPins] = useState<number[]>([]);
   const [openMenu, setOpenMenu] = useState<CallMenu>("");
   const [paceOpen, setPaceOpen] = useState(false);
+  const callSectionRef = useRef<HTMLElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -306,13 +309,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const deviceList = useMediaDevices(openMenu === "audio" || openMenu === "video");
 
   function togglePopover(target: Exclude<CallMenu, "">, trigger: HTMLButtonElement | null) {
-    if (openMenu === target) {
-      setOpenMenu("");
+    const next = toggleMenu(openMenu, target);
+    setOpenMenu(next);
+    if (!next) {
       (trigger ?? menuTriggerRef.current)?.focus();
       return;
     }
     menuTriggerRef.current = trigger;
-    setOpenMenu(target);
   }
 
   function closePopover(restoreFocus = false) {
@@ -1027,9 +1030,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     if (chatFocusTimerRef.current !== null) window.clearTimeout(chatFocusTimerRef.current);
     chatFocusTimerRef.current = window.setTimeout(() => {
       chatFocusTimerRef.current = null;
-      const boxEl = document.querySelector<HTMLTextAreaElement>(
-        'textarea[data-aq-room-composer="1"], textarea[aria-label="Room message"]',
-      );
+      const boxEl = findRoomComposer<HTMLTextAreaElement>(callSectionRef.current);
       if (boxEl) {
         boxEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
         boxEl.focus();
@@ -1037,22 +1038,30 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     }, 50);
   }
 
+  // Escape closes open popovers, pace panel, or focus mode in the capture phase and stops
+  // propagation so surrounding room/dock Escape handlers do not also fire.
+  useEffect(() => {
+    if (!openMenu && !paceOpen && !focus) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const hadMenu = !!openMenu;
+      const res = handleCallEscape({ openMenu, paceOpen, focus });
+      if (!res.handled) return;
+      e.stopPropagation();
+      e.preventDefault();
+      setOpenMenu(res.openMenu);
+      setPaceOpen(res.paceOpen);
+      setFocus(res.focus);
+      if (hadMenu && !res.openMenu) menuTriggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onEscape, true);
+    return () => document.removeEventListener("keydown", onEscape, true);
+  }, [openMenu, paceOpen, focus]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
-      if (e.key === "Escape") {
-        const hadMenu = !!openMenu;
-        const res = handleCallEscape({ openMenu, paceOpen, focus });
-        if (res.handled) {
-          e.preventDefault();
-          setOpenMenu(res.openMenu);
-          setPaceOpen(res.paceOpen);
-          setFocus(res.focus);
-          if (hadMenu && !res.openMenu) menuTriggerRef.current?.focus();
-        }
-        return;
-      }
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
       const k = e.key.toLowerCase();
       if (k === "m") { toggleMic(); e.preventDefault(); }
@@ -1063,7 +1072,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [micOn, hasCam, mode, myHand, focus, openMenu, paceOpen]);
+  }, [micOn, hasCam, mode, myHand]);
 
   const tiles = Object.values(peers);
   const reports = Object.values(links);
@@ -1170,7 +1179,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const tbIdle = "hover:bg-white/10 text-ink/90";
   const tbActive = "bg-white/15 text-white";
   const tbAlert = "bg-red-500/20 text-red-300 hover:bg-red-500/30";
-  const caretBtn = `inline-flex min-h-[48px] w-7 shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white ${focusRing}`;
+  const caretBtn = `inline-flex min-h-[48px] w-9 shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white ${focusRing}`;
   const desktopPopH = focus ? "sm:max-h-[65dvh]" : "sm:max-h-[50dvh]";
   const menuShell = `fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px]`;
 
@@ -1191,6 +1200,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
 
   return (
     <section
+      ref={callSectionRef}
       className={focus
         ? `fixed inset-0 z-[95] flex flex-col bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`
         : `flex shrink-0 flex-col border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
