@@ -682,7 +682,7 @@ namespace {
 			return [ 200, $long_step ];
 		}
 		if ( preg_match( '#/actions/jobs/56/logs$#', $url ) ) {
-			return [ 200, str_repeat( "ok line\n", 4000 ) ];
+			return [ 200, str_repeat( str_repeat( 'a', 79 ) . "\n", 400 ) ];
 		}
 		return null;
 	};
