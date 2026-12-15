@@ -360,7 +360,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   /** Every remote <video>, by uid — for picture-in-picture and the speaker output. */
   const videoEls = useRef(new Map<number, HTMLVideoElement>());
   const [sinkId, setSinkId] = useState(() => devicePrefs().out || "");
-  const [micChoice, setMicChoice] = useState(() => devicePrefs().mic || "");
+  const [micChoice, setMicChoice] = useState("");
   const committedMicRef = useRef(devicePrefs().mic || "");
   const micSwitchSeq = useRef(0);
   const hostId = episode?.host_id || room.owner;
@@ -427,11 +427,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       replaceStreamAudioTrack(s, track);
       setStreamMicEnabled(s, micOnRef.current);
       for (const c of calls.current.values()) c.replaceAudio(track);
-      if (usedMic !== prefMic) {
-        committedMicRef.current = "";
-        setMicChoice("");
-      }
-      rememberDevices({ mic: usedMic });
+      committedMicRef.current = usedMic;
+      setMicChoice(usedMic);
       setLocal(new MediaStream(s.getTracks()));
     } catch (e) {
       setErr(mediaErrorMessage(e));
@@ -937,8 +934,10 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       rememberDevices({ mic: deviceId });
       setLocal(new MediaStream(s.getTracks()));
     } catch (e) {
-      if (reqId === micSwitchSeq.current) setMicChoice(committedMicRef.current);
-      setErr(mediaErrorMessage(e));
+      if (reqId === micSwitchSeq.current) {
+        setMicChoice(committedMicRef.current);
+        setErr(mediaErrorMessage(e));
+      }
     }
   }
 

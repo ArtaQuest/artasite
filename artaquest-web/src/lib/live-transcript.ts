@@ -245,7 +245,11 @@ export function useLiveTranscript({
             const oldest = seenFinalIdsRef.current.values().next().value;
             if (oldest !== undefined) seenFinalIdsRef.current.delete(oldest);
           }
-          statsRef.current.pushWords(uid, words);
+          const spanMs =
+            Number.isFinite(pkt.startMs) && Number.isFinite(pkt.endMs) && pkt.endMs > pkt.startMs
+              ? pkt.endMs - pkt.startMs
+              : undefined;
+          statsRef.current.pushWords(uid, words, undefined, spanMs);
         }
         const entry: TranscriptLine = {
           id: pkt.id,
@@ -390,6 +394,7 @@ export function useLiveTranscript({
           }
         };
         rec.onerror = (ev) => {
+          if (dead) return;
           const code = ev?.error || "unknown";
           if (code === "not-allowed" || code === "service-not-allowed") {
             dead = true;
