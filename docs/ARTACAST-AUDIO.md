@@ -168,7 +168,7 @@ Selected **WSS + Opus (TCP :443)** behind `RawLegSender` / `RawLegReceiver` inte
 
 ## 11. Feature Flags & Defaults
 
-- Browser: `arta.edgeAudioMode` (`"rnnoise"`, also accepts `"auto"`, `"dfn3"`, `"off"`), `arta.rawLegMode` (`"aec"`), `arta.rawAudioEnabled` (`"0"`).
+- Browser: `arta.edgeAudioMode` (`"rnnoise"`, also accepts `"auto"`, `"dfn3"`, `"off"`), `arta.rawLegMode` (`"aec"`), `arta.rawAudioEnabled` (absent, i.e. off, by default; opt-in with `"1"`).
 - WordPress: `CAST_RAW_AUDIO_ENABLED` (`0`).
 - Relay: `CAST_AUDIO_ENHANCER_ENABLED` (`0`, default-off), `CAST_AUDIO_ENHANCER_BACKEND` (`"stub"`), `CAST_AUDIO_MAX_SPEAKERS` (`3`), `CAST_AUDIO_RTF_GATE` (`0.65`), `CAST_AUDIO_RTF_RECOVER` (`0.75 * gate`), `CAST_AUDIO_LOAD_GUARD_COOLDOWN_MS` (`2000`), `CAST_AUDIO_LOAD_GUARD_RECOVERY_HOLD_MS` (`5000`), `CAST_AUDIO_RTF_LIMIT` (`0.85`).
 

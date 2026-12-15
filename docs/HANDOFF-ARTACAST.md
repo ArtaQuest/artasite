@@ -118,7 +118,7 @@ secrets live only in the encrypted vault or in env.
 `/home/box/.secrets/titan.env` (`TITAN_USER_A`, `TITAN_USER_B`, `TITAN_PASSWORD`; source the file,
 never print it). This is where sign-up and login codes for those two personas arrive (for example
 the artaquest.com email code at `/login/`). Don't ask the owner for it again, and never fetch it from
-the site's secret route. It is **not** in the Grok Bot vault (the vault can't hold a password the
+the site's secret route. It is **not** in the bot vault (the vault can't hold a password the
 user supplies). If the box is replaced, ask the owner once and recreate the file with mode 600.
 
 The Google OAuth consent screen must stay **published** (in *Testing* the refresh token expires after
@@ -387,6 +387,7 @@ open (check `gh pr list --state open`). Everything below is now ArtaSite's to fi
       it is drawn on the stream, mark Answered;
    7. **End live**, check the broadcast completes, then **deallocate the VM** (rule §3) and delete
       the test episode/broadcast.
+
    **Status (2026-12-15):** Runbook merged in #163 (2026-12-14) at `docs/runbooks/ARTACAST-S91-GOLIVE-E2E.md`
    with checker `tools/artacast-e2e/s91_check.py`; **still not run**. Needs the relay VM, YouTube and two
    member accounts; the booking must be at least 60 minutes ahead (item 4).
@@ -400,6 +401,7 @@ open (check `gh pr list --state open`). Everything below is now ArtaSite's to fi
      confirm it arrives from support@ and renders in a real mail client;
    - a real failing check with the VM powered (Builder A owns the VM; outside any real booking window), then
      confirm one restart, exactly one mail to arash@artaquest.org and the test host, and the red badge.
+
    Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in #164 (2026-12-14); live check still pending.
 3. **Verify the host badge UI** in the meeting room: Relay ready ✓ / not ready ✗ (why) / starting /
    off, and the admin page (wp-admin → AQ Security → ArtaCast Live: **Start relay now**, **Run checks
@@ -409,6 +411,7 @@ open (check `gh pr list --state open`). Everything below is now ArtaSite's to fi
    - in the meeting room as host, with the VM running: the pill for ready ✓, starting, not ready ✗ (with the
      reason), checking again, status unknown and off, colours included, updating within about 10 s;
    - on the admin page: click each of the four buttons (Stop asks for confirmation) and read the messages.
+
    Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in #164 (2026-12-14); live check still pending.
 4. **The 60-minute booking rule — done (#149, plugin 1.25.70).** Decided by Arash (2026-12-13):
    there must be at least 60 minutes of prep time, and moves keep the floor. #149 added the
