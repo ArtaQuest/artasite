@@ -9,11 +9,13 @@
  * HTTPS, failed-login rate limit, JSON-RPC (initialize version negotiation, ping, tools/list schema,
  * prompts/list, prompts/get, notifications → 202, batches, unknown method), tool errors as isError
  * results, the commit guards (no main, no Co-authored-by, no secrets), review_submit (self-review
- * guard, comment marker, PR body updating), lean responses (gh_pr_files pagination/filtering,
- * gh_ci_log failing-step extraction & 8000-char cap, global MAX_TEXT truncation, terse <=120-char
- * tool descriptions), the merge procedure (draft, head SHA, green checks, squash subject "(#N)",
- * clean body), the relay guard (live, silent relay, T-35 … end+30), relay_stop refusing inside a
- * window, redaction, code extraction, and that no token or secret ever reaches the audit log.
+ * guard, comment marker, PR body updating), gh_pr_comments (issue + review comments, since, limit,
+ * capping), task board (task_next, task_claim, task_report, token-derived identity and auth refusals),
+ * lean responses (gh_pr_files pagination/filtering, gh_ci_log failing-step extraction & 8000-char cap,
+ * global MAX_TEXT truncation, terse <=120-char tool descriptions), the merge procedure (draft, head
+ * SHA, green checks, squash subject "(#N)", clean body), the relay guard (live, silent relay,
+ * T-35 … end+30), relay_stop refusing inside a window, redaction, code extraction, and that no token
+ * or secret ever reaches the audit log.
  *
  * Run: php wp-content/plugins/aquest/tools/test-mcp.php   (PASS/FAIL per assertion; non-zero exit on failure)
  */
@@ -141,7 +143,7 @@ namespace {
 	$r = Mcp::serve( $tok['A'], $rpc( 'tools/list' ) );
 	$tools = $r->data['result']['tools'];
 	$names = array_column( $tools, 'name' );
-	check( count( $tools ) >= 26 && in_array( 'gh_merge_pr', $names, true ) && in_array( 'review_submit', $names, true ) && in_array( 'relay_guard', $names, true ) && in_array( 'mail_codes', $names, true ), 'tools/list has the tool set (' . count( $tools ) . ')' );
+	check( count( $tools ) >= 30 && in_array( 'gh_merge_pr', $names, true ) && in_array( 'review_submit', $names, true ) && in_array( 'gh_pr_comments', $names, true ) && in_array( 'task_next', $names, true ) && in_array( 'task_claim', $names, true ) && in_array( 'task_report', $names, true ) && in_array( 'relay_guard', $names, true ) && in_array( 'mail_codes', $names, true ), 'tools/list has the tool set (' . count( $tools ) . ')' );
 	$schemas_ok = true;
 	$terse_ok   = true;
 	foreach ( $tools as $t ) {
@@ -498,13 +500,16 @@ namespace {
 	// ── prompts/list & prompts/get ──
 	$r = Mcp::serve( $tok['B'], $rpc( 'prompts/list' ) )->data['result'];
 	$pnames = array_column( $r['prompts'], 'name' );
-	check( [ 'actor', 'critic', 'fix' ] === $pnames, 'prompts/list returns actor, critic, fix' );
+	check( [ 'actor', 'critic', 'fix', 'next' ] === $pnames, 'prompts/list returns actor, critic, fix, next' );
 	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
 		if ( preg_match( '#/contents/docs/neon-prompts/critic\.md\?ref=main$#', $url ) ) {
 			return [ 200, json_encode( [ 'content' => base64_encode( "Critic {{neon}} reviewing #{{pr}} ({{task}}). Call review_submit." ) ] ) ];
 		}
 		if ( preg_match( '#/contents/docs/neon-prompts/actor\.md\?ref=main$#', $url ) ) {
 			return [ 200, json_encode( [ 'content' => base64_encode( "Actor {{neon}} doing {{task}} PR={{pr}}." ) ] ) ];
+		}
+		if ( preg_match( '#/contents/docs/neon-prompts/next\.md\?ref=main$#', $url ) ) {
+			return [ 200, json_encode( [ 'content' => base64_encode( "You are {{neon}}. Call task_next, task_claim, task_report." ) ] ) ];
 		}
 		return null;
 	};
@@ -513,6 +518,8 @@ namespace {
 	check( false !== strpos( $ptxt, 'Critic Neon C reviewing #42 (lean mcp).' ), 'prompts/get substitutes {{pr}}, {{task}} and defaults {{neon}} to caller' );
 	$r = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'actor', 'arguments' => [ 'task' => 'build X', 'neon' => 'Neon D', 'pr' => '9' ] ] ) )->data['result'];
 	check( 'Actor Neon D doing build X PR=9.' === ( $r['messages'][0]['content']['text'] ?? '' ), 'prompts/get honours explicit {{neon}} argument' );
+	$r = Mcp::serve( $tok['B'], $rpc( 'prompts/get', [ 'name' => 'next', 'arguments' => [] ] ) )->data['result'];
+	check( false !== strpos( $r['messages'][0]['content']['text'] ?? '', 'You are Neon B. Call task_next' ), 'prompts/get next works with no arguments and defaults {{neon}} to caller' );
 	$d = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'nope', 'arguments' => [] ] ) )->data;
 	check( -32602 === $d['error']['code'], 'prompts/get unknown prompt → -32602' );
 	$d = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'critic', 'arguments' => [] ] ) )->data;
@@ -653,6 +660,269 @@ namespace {
 		&& false !== strpos( (string) $GLOBALS['rev_patch'], '- **All MUSTs fixed:** no' ),
 		'review_submit REQUEST_CHANGES updates verdict/score and sets All MUSTs fixed: no'
 	);
+	$GLOBALS['gh_r2'] = null;
+
+	// ── gh_pr_comments ──
+	$GLOBALS['gh_calls'] = [];
+	$r = Mcp::serve( '', $rpc( 'tools/call', [ 'name' => 'gh_pr_comments', 'arguments' => [ 'pr' => 77 ] ] ) );
+	check( 401 === $r->status && ! $GLOBALS['gh_calls'], 'gh_pr_comments refuses unauthenticated call → 401' );
+	$r = $call( 'gh_pr_comments', [ 'pr' => 0 ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'positive PR number' ) && ! $GLOBALS['gh_calls'], 'gh_pr_comments refuses non-positive pr' );
+	$r = $call( 'gh_pr_comments', [ 'pr' => 77, 'since' => 'yesterday' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'ISO-8601' ) && ! $GLOBALS['gh_calls'], 'gh_pr_comments refuses invalid since timestamp' );
+	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
+		if ( 'GET' === $method && preg_match( '#/issues/77/comments\?#', $url ) ) {
+			return [ 200, json_encode( [
+				[ 'id' => 1, 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-14T23:00:00Z', 'body' => 'Previous day comment' ],
+				[ 'id' => 2, 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T10:00:00Z', 'body' => 'First issue comment' ],
+				[ 'id' => 4, 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T12:00:00Z', 'body' => "<!-- neon-review -->\n" . str_repeat( 'X', Mcp::MAX_COMMENT + 500 ) ],
+			] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/pulls/77/comments\?#', $url ) ) {
+			return [ 200, json_encode( [
+				[ 'id' => 3, 'user' => [ 'login' => 'reviewer' ], 'created_at' => '2026-12-15T11:00:00Z', 'body' => 'Inline review note', 'path' => 'src/Mcp.php', 'line' => 42 ],
+			] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/78/comments\?#', $url ) ) {
+			$many = [];
+			for ( $i = 1; $i <= 100; $i++ ) {
+				$many[] = [ 'id' => $i, 'user' => [ 'login' => 'u' ], 'created_at' => sprintf( '2026-12-15T00:%02d:%02dZ', intdiv( $i, 60 ), $i % 60 ), 'body' => 'c' . $i ];
+			}
+			return [ 200, json_encode( $many ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/pulls/78/comments\?#', $url ) ) {
+			return [ 200, json_encode( [] ) ];
+		}
+		return null;
+	};
+	$r = $call( 'gh_pr_comments', [ 'pr' => 77 ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check(
+		false === $r['isError']
+		&& 77 === $j['pr']
+		&& 4 === $j['count']
+		&& false === $j['truncated']
+		&& 'issue' === $j['comments'][0]['type']
+		&& 'review' === $j['comments'][2]['type']
+		&& 'src/Mcp.php' === ( $j['comments'][2]['path'] ?? '' )
+		&& 42 === ( $j['comments'][2]['line'] ?? 0 )
+		&& 'issue' === $j['comments'][3]['type']
+		&& mb_strlen( $j['comments'][3]['body'] ) <= Mcp::MAX_COMMENT + 20
+		&& false !== strpos( $j['comments'][3]['body'], '…[truncated]' ),
+		'gh_pr_comments merges issue and review comments chronologically and caps long bodies'
+	);
+	$r = $call( 'gh_pr_comments', [ 'pr' => 77, 'since' => '2026-12-15T10:30:00Z' ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 2 === $j['count'] && 'review' === $j['comments'][0]['type'], 'gh_pr_comments honours since filter' );
+	// Date-only since is normalized to UTC midnight and forwarded to GitHub as ISO-8601
+	$GLOBALS['gh_calls'] = [];
+	$r = $call( 'gh_pr_comments', [ 'pr' => 77, 'since' => '2026-12-15' ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check(
+		false === $r['isError']
+		&& 3 === $j['count']
+		&& 'First issue comment' === $j['comments'][0]['body']
+		&& false !== strpos( $GLOBALS['gh_calls'][0][1], 'since=2026-12-15T00%3A00%3A00Z' ),
+		'gh_pr_comments normalizes date-only since to UTC midnight ISO-8601'
+	);
+	$r = $call( 'gh_pr_comments', [ 'pr' => 77, 'limit' => 2 ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 2 === $j['count'] && 4 === $j['total'] && true === $j['truncated'] && 'review' === $j['comments'][0]['type'] && false !== strpos( (string) ( $j['note'] ?? '' ), 'limit or since' ), 'gh_pr_comments enforces limit (keeps latest) and sets truncated hint' );
+	// Hitting GitHub's 100-per-page cap flags truncated even when limit=100
+	$r = $call( 'gh_pr_comments', [ 'pr' => 78, 'limit' => 100 ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check(
+		false === $r['isError']
+		&& 100 === $j['count']
+		&& true === $j['truncated']
+		&& false !== strpos( (string) ( $j['note'] ?? '' ), '100-comment page limit' ),
+		'gh_pr_comments flags truncated when GitHub 100-comment page cap is reached'
+	);
+	$GLOBALS['gh_r2'] = null;
+
+	// ── task board: task_next, task_claim, task_report ──
+	$GLOBALS['gh_calls'] = [];
+	foreach ( [
+		[ 'task_next', [] ],
+		[ 'task_claim', [ 'issue' => 101 ] ],
+		[ 'task_report', [ 'issue' => 101, 'status' => 'done', 'summary' => 'ok' ] ],
+	] as [ $tname, $targs ] ) {
+		$r = Mcp::serve( '', $rpc( 'tools/call', [ 'name' => $tname, 'arguments' => $targs ] ) );
+		check( 401 === $r->status, "$tname refuses unauthenticated call → 401" );
+		$dr = Mcp::call( $tname, $targs );
+		check( $dr['isError'] && false !== strpos( $dr['content'][0]['text'], 'cannot identify calling Neon' ), "$tname refuses direct call without token identity" );
+	}
+	check( ! $GLOBALS['gh_calls'], 'unauthenticated task_* calls never reach GitHub' );
+
+	// task_next refuses mismatched neon argument (never trust an argument)
+	foreach ( [ 'A', 'Neon A', 'neon:C', 'invalid' ] as $spoof ) {
+		$r = $call( 'task_next', [ 'neon' => $spoof ], 'B' );
+		check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'derived from the token' ), "task_next refuses spoofed neon=$spoof for Neon B" );
+	}
+	check( ! $GLOBALS['gh_calls'], 'spoofed task_next calls never reach GitHub' );
+
+	$GLOBALS['task_labels_posted'] = null;
+	$GLOBALS['task_label_deleted'] = null;
+	$GLOBALS['task_comment_posted'] = null;
+	$GLOBALS['task_patch_posted'] = null;
+	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
+		if ( 'GET' === $method && false !== strpos( $url, '/issues?labels=neon-task&state=open' ) ) {
+			return [ 200, json_encode( [
+				[ 'number' => 200, 'state' => 'open', 'title' => 'A PR not an issue', 'created_at' => '2026-12-10T01:00:00Z', 'pull_request' => [ 'url' => 'x' ], 'labels' => [ [ 'name' => 'neon-task' ] ] ],
+				[ 'number' => 201, 'state' => 'open', 'title' => 'Claimed by A', 'created_at' => '2026-12-11T01:00:00Z', 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:A' ] ] ],
+				[ 'number' => 202, 'state' => 'open', 'title' => 'Dual labeled', 'created_at' => '2026-12-11T02:00:00Z', 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:A' ], [ 'name' => 'neon:B' ] ] ],
+				[ 'number' => 204, 'state' => 'open', 'title' => 'Older unassigned', 'body' => 'Unassigned work.', 'created_at' => '2026-12-11T12:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/204', 'labels' => [ [ 'name' => 'neon-task' ] ] ],
+				[ 'number' => 203, 'state' => 'open', 'title' => 'Assigned to B', 'body' => 'Do the thing.', 'created_at' => '2026-12-12T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/203', 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:B' ] ] ],
+			] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/201$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 201, 'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:A' ] ] ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/203$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 203, 'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:B' ] ] ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/204$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 204, 'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ] ] ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/205$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 205, 'state' => 'closed', 'labels' => [ [ 'name' => 'neon-task' ] ] ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/206$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 206, 'state' => 'open', 'labels' => [ [ 'name' => 'bug' ] ] ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/207$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 207, 'state' => 'open', 'pull_request' => [ 'url' => 'x' ], 'labels' => [ [ 'name' => 'neon-task' ] ] ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/208$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 208, 'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:B' ] ] ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/209$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 209, 'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ] ] ] ) ];
+		}
+		if ( 'POST' === $method && preg_match( '#/issues/209/labels$#', $url ) ) {
+			$GLOBALS['task_labels_posted'] = json_decode( $args['body'], true )['labels'] ?? [];
+			// Simulate concurrent claim by Neon A landing before Neon B's label POST completed
+			return [ 200, json_encode( [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:A' ], [ 'name' => 'neon:B' ] ] ) ];
+		}
+		if ( 'POST' === $method && preg_match( '#/issues/(\d+)/labels$#', $url ) ) {
+			$posted = json_decode( $args['body'], true )['labels'] ?? [];
+			$GLOBALS['task_labels_posted'] = $posted;
+			$ret = [ [ 'name' => 'neon-task' ] ];
+			foreach ( $posted as $ln ) { $ret[] = [ 'name' => $ln ]; }
+			return [ 200, json_encode( $ret ) ];
+		}
+		if ( 'DELETE' === $method && preg_match( '#/issues/(\d+)/labels/(.+)$#', $url, $m ) ) {
+			$GLOBALS['task_label_deleted'] = rawurldecode( $m[2] );
+			return [ 200, json_encode( [] ) ];
+		}
+		if ( 'POST' === $method && preg_match( '#/issues/(\d+)/comments$#', $url, $m ) ) {
+			$GLOBALS['task_comment_posted'] = json_decode( $args['body'], true )['body'] ?? '';
+			return [ 201, json_encode( [ 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/' . $m[1] . '#issuecomment-9' ] ) ];
+		}
+		if ( 'PATCH' === $method && preg_match( '#/issues/208$#', $url ) ) {
+			return [ 500, json_encode( [ 'message' => 'Internal Server Error' ] ) ];
+		}
+		if ( 'PATCH' === $method && preg_match( '#/issues/(\d+)$#', $url ) ) {
+			$GLOBALS['task_patch_posted'] = json_decode( $args['body'], true );
+			return [ 200, json_encode( [ 'state' => 'closed' ] ) ];
+		}
+		return null;
+	};
+	// task_next prioritizes caller-assigned neon-task over older unassigned (skipping PRs, neon:A, dual-labeled)
+	$r = $call( 'task_next', [], 'B' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 'Neon B' === $j['neon'] && 203 === $j['task']['number'] && true === $j['task']['assigned'], 'task_next prioritizes caller-assigned neon-task over older unassigned' );
+	// task_next accepts matching neon arg and picks oldest unassigned for Neon C
+	$r = $call( 'task_next', [ 'neon' => 'Neon C' ], 'C' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 'Neon C' === $j['neon'] && 204 === $j['task']['number'] && false === $j['task']['assigned'], 'task_next returns oldest unassigned neon-task for Neon C' );
+
+	// task_claim refusals
+	$r = $call( 'task_claim', [ 'issue' => 201 ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'already claimed by Neon A' ) && null === $GLOBALS['task_labels_posted'] && null === $GLOBALS['task_comment_posted'], 'task_claim refuses issue claimed by another Neon' );
+	$r = $call( 'task_claim', [ 'issue' => 205 ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'not open' ), 'task_claim refuses closed issue' );
+	$r = $call( 'task_claim', [ 'issue' => 206 ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'not labeled neon-task' ), 'task_claim refuses non-neon-task issue' );
+	$r = $call( 'task_claim', [ 'issue' => 207 ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'pull request' ), 'task_claim refuses a pull request' );
+	// task_claim concurrent race rolls back caller label and refuses without posting a comment
+	$GLOBALS['task_labels_posted'] = null; $GLOBALS['task_label_deleted'] = null; $GLOBALS['task_comment_posted'] = null;
+	$r = $call( 'task_claim', [ 'issue' => 209 ], 'B' );
+	check(
+		$r['isError']
+		&& false !== strpos( $r['content'][0]['text'], 'concurrently claimed by Neon A' )
+		&& 'neon:B' === $GLOBALS['task_label_deleted']
+		&& null === $GLOBALS['task_comment_posted'],
+		'task_claim detects concurrent claim race, removes caller label, and refuses without commenting'
+	);
+	// task_claim idempotent when caller already holds the label
+	$GLOBALS['task_labels_posted'] = null; $GLOBALS['task_comment_posted'] = null;
+	$r = $call( 'task_claim', [ 'issue' => 203 ], 'B' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && true === ( $j['already_claimed'] ?? false ) && null === $GLOBALS['task_labels_posted'] && null === $GLOBALS['task_comment_posted'], 'task_claim is idempotent when caller already holds the neon:<X> label' );
+	// task_claim happy path
+	$GLOBALS['task_labels_posted'] = null; $GLOBALS['task_comment_posted'] = null;
+	$r = $call( 'task_claim', [ 'issue' => 204 ], 'B' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check(
+		false === $r['isError']
+		&& [ 'neon:B' ] === $GLOBALS['task_labels_posted']
+		&& 'Claimed by Neon B.' === $GLOBALS['task_comment_posted']
+		&& 'Neon B' === $j['claimed_by']
+		&& 'neon:B' === $j['label'],
+		'task_claim adds caller neon:<X> label and posts claimed comment'
+	);
+
+	// task_report refusals
+	$GLOBALS['task_comment_posted'] = null; $GLOBALS['task_patch_posted'] = null;
+	$r = $call( 'task_report', [ 'issue' => 201, 'status' => 'done', 'summary' => 'hijack' ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'claimed by Neon A' ) && null === $GLOBALS['task_comment_posted'] && null === $GLOBALS['task_patch_posted'], 'task_report refuses reporting on an issue claimed by another Neon' );
+	$r = $call( 'task_report', [ 'issue' => 204, 'status' => 'done', 'summary' => 'closing unclaimed' ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'not claimed by Neon B' ) && null === $GLOBALS['task_comment_posted'] && null === $GLOBALS['task_patch_posted'], 'task_report refuses reporting on or closing an unclaimed issue' );
+	$r = $call( 'task_report', [ 'issue' => 203, 'status' => 'shipped', 'summary' => 'ok' ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'in_progress, blocked, or done' ), 'task_report refuses invalid status' );
+	$r = $call( 'task_report', [ 'issue' => 203, 'status' => 'done', 'summary' => 'leaked ghp_' . str_repeat( 'C', 36 ) ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'GitHub token' ), 'task_report refuses secrets in summary' );
+	$r = $call( 'task_report', [ 'issue' => 203, 'status' => 'in_progress', 'summary' => "<!-- hidden -->\x07\n\t" ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'summary must not be empty' ) && null === $GLOBALS['task_comment_posted'], 'task_report refuses summary that becomes empty after sanitization' );
+	$r = $call( 'task_report', [ 'issue' => 206, 'status' => 'done', 'summary' => 'ok' ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'not labeled neon-task' ), 'task_report refuses non-neon-task issue' );
+	// task_report sanitizes HTML comments, newlines, tabs and control chars in summary
+	$GLOBALS['task_comment_posted'] = null; $GLOBALS['task_patch_posted'] = null;
+	$r = $call( 'task_report', [ 'issue' => 203, 'status' => 'in_progress', 'summary' => "Line 1\n\t<!-- injected -->Line 2\x07\x00   end" ], 'B' );
+	check(
+		false === $r['isError']
+		&& '**Neon B** `in_progress`: Line 1 Line 2 end' === $GLOBALS['task_comment_posted'],
+		'task_report strips HTML comments, control chars, and collapses newlines/tabs in summary'
+	);
+	// task_report in_progress (posts comment, does not close)
+	$GLOBALS['task_comment_posted'] = null; $GLOBALS['task_patch_posted'] = null;
+	$r = $call( 'task_report', [ 'issue' => 203, 'status' => 'in_progress', 'summary' => 'Draft PR opened', 'pr' => 178 ], 'B' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check(
+		false === $r['isError']
+		&& false === $j['closed']
+		&& 178 === $j['pr']
+		&& '**Neon B** `in_progress` (PR #178): Draft PR opened' === $GLOBALS['task_comment_posted']
+		&& null === $GLOBALS['task_patch_posted'],
+		'task_report in_progress posts terse comment without closing issue'
+	);
+	// task_report done (posts comment and closes issue)
+	$GLOBALS['task_comment_posted'] = null; $GLOBALS['task_patch_posted'] = null;
+	$r = $call( 'task_report', [ 'issue' => 203, 'status' => 'done', 'summary' => 'Merged and verified', 'pr' => 178 ], 'B' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check(
+		false === $r['isError']
+		&& true === $j['closed']
+		&& '**Neon B** `done` (PR #178): Merged and verified' === $GLOBALS['task_comment_posted']
+		&& [ 'state' => 'closed' ] === $GLOBALS['task_patch_posted'],
+		'task_report done posts terse comment and closes the issue'
+	);
+	// task_report done partial failure when close PATCH fails
+	$r = $call( 'task_report', [ 'issue' => 208, 'status' => 'done', 'summary' => 'All set' ], 'B' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( $r['isError'] && ! empty( $j['partial'] ) && false !== strpos( (string) ( $j['comment_url'] ?? '' ), '#issuecomment-9' ), 'task_report reports partial failure with comment_url when closing fails' );
 	$GLOBALS['gh_r2'] = null;
 
 	// ── lean responses: gh_pr_files, gh_compare, gh_ci_log failing step, global MAX_TEXT cap ──

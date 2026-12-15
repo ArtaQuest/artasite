@@ -43,7 +43,7 @@ and leaves the OAuth fields empty.
 
 | Tools | Secret |
 |---|---|
-| `gh_*`, `review_submit`, `prompts/get` | `GITHUB_MCP_TOKEN` — fine-grained, ArtaQuest/artasite only (contents, pull requests, actions: write; checks, metadata: read) |
+| `gh_*`, `task_*`, `review_submit`, `prompts/get` | `GITHUB_MCP_TOKEN` — fine-grained, ArtaQuest/artasite only (contents, issues, pull requests, actions: write; checks, metadata: read) |
 | `relay_*` | the existing `CAST_RELAY_AZ_*` service principal (role "ArtaCast Relay Power": read, start, restart, deallocate) |
 | `mail_*` | `MAIL_TITAN_PASSWORD`, over IMAP (`imap.titan.email:993`) — needs PHP's imap extension on the host |
 
@@ -52,7 +52,7 @@ Tool output is scrubbed of those values before it leaves.
 ## Prompts
 
 `initialize` advertises `capabilities.prompts` (`listChanged: false`). `prompts/list` returns the
-three Neon role templates (`actor`, `critic`, `fix`), and `prompts/get` loads
+four Neon role templates (`actor`, `critic`, `fix`, `next`), and `prompts/get` loads
 `docs/neon-prompts/<name>.md` from `main` via the GitHub API (cached 5 minutes in WordPress
 transients) and substitutes `{{pr}}`, `{{task}}`, and `{{neon}}` (defaulting `{{neon}}` to the
 calling Neon from the auth token). Reading from GitHub keeps `docs/neon-prompts/` as the single
@@ -70,9 +70,10 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 | `site_health` | Health self-check: counts and every non-passing check |
 | `gh_get_file` / `gh_tree` / `gh_search` / `gh_branches` / `gh_compare` | Read the repository |
 | `gh_create_branch` / `gh_commit_files` | Branch from main; commit many files in one commit |
-| `gh_list_prs` / `gh_get_pr` / `gh_pr_files` | Pull requests, their body, head SHA, checks, and paginated/filtered file diffs |
+| `gh_list_prs` / `gh_get_pr` / `gh_pr_files` / `gh_pr_comments` | Pull requests, body, head SHA, checks, paginated/filtered file diffs, and PR/review comments |
 | `gh_create_pr` / `gh_update_pr` / `gh_comment` | Open (draft), edit, mark ready, close, comment |
 | `review_submit` | Post a `<!-- neon-review -->` critic comment and update PR protocol fields |
+| `task_next` / `task_claim` / `task_report` | GitHub-issues task board (`neon-task`): pull next issue, claim with `neon:<X>` label, report/close |
 | `gh_ci` / `gh_ci_log` / `gh_rerun` / `gh_update_branch` | CI status, failing-step job log tail, re-run, sync with main |
 | `gh_merge_pr` | The merge procedure below |
 | `relay_status` / `relay_guard` | VM power, `/healthz`, live flag, episode windows, may-power-down verdict |
@@ -87,6 +88,10 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 - **Paginated & filtered `gh_pr_files`.** Supports `page` (default `1`) and `per_page` (default `20`,
   max `100`), and skips lockfiles, minified bundles, source maps, and generated/built asset files
   unless `include_generated: true` is passed (listing skipped paths so nothing is hidden).
+- **Capped `gh_pr_comments`.** Merges PR issue comments and review comments chronologically with
+  `limit` (default `20`, max `100`), optional ISO-8601 `since` filter (date-only `YYYY-MM-DD`
+  normalizes to UTC midnight), a `4,000`-character cap per comment body (`Mcp::MAX_COMMENT`), and
+  explicit `truncated: true` whenever `limit` or GitHub's 100-comment page cap is reached.
 - **Focused `gh_ci_log`.** Extracts only the failing step from GitHub Actions logs with a default
   cap of `8000` characters (`full: true` or a larger `tail` requests more).
 - **Global response cap.** Tool outputs are capped at `24,000` characters (`Mcp::MAX_TEXT`) with an
@@ -104,6 +109,15 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 - **No writes to main.** `gh_commit_files` refuses `main`; commits are refused with a `Co-authored-by:`
   or "generated with" line, a credential-looking file (`.env`, `.pem`) or content that looks like a key
   or matches a vault secret.
+- **Task board (`task_next`, `task_claim`, `task_report`).** Backed by GitHub issues in
+  `ArtaQuest/artasite` labeled `neon-task` (pull requests and closed issues are refused). The calling
+  Neon (`neon:A`…`neon:E`) is always derived from the auth token — a spoofed `neon` argument is
+  refused. `task_next` prioritizes open `neon-task` issues assigned to the caller before unassigned
+  issues (oldest first within each; body capped at `8,000` characters). `task_claim` refuses issues
+  labeled for another Neon, rolls back its label if another Neon concurrently races on claim, and is
+  idempotent if the caller already holds the label. `task_report` requires the caller's own
+  `neon:<X>` label, strips HTML comments and control characters while collapsing whitespace in
+  summaries, scans for secrets, and closes the issue when `status` is `done`.
 - **Critic review** (`review_submit`): identifies the critic from the calling Neon's token and refuses
   self-review if it matches the PR's `Actor` line. Posts one PR comment beginning with
   `<!-- neon-review -->` containing the verdict, 1–10 score, `model_fallback`, `chat_url`, and
