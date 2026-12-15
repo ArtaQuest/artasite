@@ -13,7 +13,7 @@ Tests: `wp-content/plugins/aquest/tools/test-mcp.php` (run by `tools/preflight.s
 | URL (token in the path) | `https://artaquest.com/wp-json/aq/v1/mcp/<token>` — for clients that take only a URL |
 | Transport | Streamable HTTP, **stateless**, JSON responses (no SSE). `POST` only; `GET` answers 405. |
 | Protocol versions | `2025-06-18` (default), `2025-03-26`, `2024-11-05` |
-| Methods | `initialize`, `ping`, `tools/list`, `tools/call`, empty `resources/list` / `prompts/list`; notifications → 202 |
+| Methods | `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, empty `resources/list`; notifications → 202 |
 
 **Gemini** (gemini.google.com → Developer Mode → *Connect to an MCP server*) asks for an `https://`
 **MCP Server URL** and, under *Additional settings → Show more*, only for **OAuth** client credentials.
@@ -43,13 +43,25 @@ and leaves the OAuth fields empty.
 
 | Tools | Secret |
 |---|---|
-| `gh_*` | `GITHUB_MCP_TOKEN` — fine-grained, ArtaQuest/artasite only (contents, pull requests, actions: write; checks, metadata: read) |
+| `gh_*`, `review_submit`, `prompts/get` | `GITHUB_MCP_TOKEN` — fine-grained, ArtaQuest/artasite only (contents, pull requests, actions: write; checks, metadata: read) |
 | `relay_*` | the existing `CAST_RELAY_AZ_*` service principal (role "ArtaCast Relay Power": read, start, restart, deallocate) |
 | `mail_*` | `MAIL_TITAN_PASSWORD`, over IMAP (`imap.titan.email:993`) — needs PHP's imap extension on the host |
 
 Tool output is scrubbed of those values before it leaves.
 
+## Prompts
+
+`initialize` advertises `capabilities.prompts` (`listChanged: false`). `prompts/list` returns the
+three Neon role templates (`actor`, `critic`, `fix`), and `prompts/get` loads
+`docs/neon-prompts/<name>.md` from `main` via the GitHub API (cached 5 minutes in WordPress
+transients) and substitutes `{{pr}}`, `{{task}}`, and `{{neon}}` (defaulting `{{neon}}` to the
+calling Neon from the auth token). Reading from GitHub keeps `docs/neon-prompts/` as the single
+source of truth without duplicating templates inside `wp-content/plugins/aquest/` (since `docs/` is
+not deployed to WordPress).
+
 ## Tools
+
+Every tool description is kept to `<= 120` characters to minimize per-turn schema overhead.
 
 | Tool | What it does |
 |---|---|
@@ -58,13 +70,27 @@ Tool output is scrubbed of those values before it leaves.
 | `site_health` | Health self-check: counts and every non-passing check |
 | `gh_get_file` / `gh_tree` / `gh_search` / `gh_branches` / `gh_compare` | Read the repository |
 | `gh_create_branch` / `gh_commit_files` | Branch from main; commit many files in one commit |
-| `gh_list_prs` / `gh_get_pr` / `gh_pr_files` | Pull requests, their body, head SHA and checks |
+| `gh_list_prs` / `gh_get_pr` / `gh_pr_files` | Pull requests, their body, head SHA, checks, and paginated/filtered file diffs |
 | `gh_create_pr` / `gh_update_pr` / `gh_comment` | Open (draft), edit, mark ready, close, comment |
-| `gh_ci` / `gh_ci_log` / `gh_rerun` / `gh_update_branch` | CI status, job logs, re-run, sync with main |
+| `review_submit` | Post a `<!-- neon-review -->` critic comment and update PR protocol fields |
+| `gh_ci` / `gh_ci_log` / `gh_rerun` / `gh_update_branch` | CI status, failing-step job log tail, re-run, sync with main |
 | `gh_merge_pr` | The merge procedure below |
 | `relay_status` / `relay_guard` | VM power, `/healthz`, live flag, episode windows, may-power-down verdict |
 | `relay_start` / `relay_checks` / `relay_stop` | Start (2 h hold), run checks, deallocate (guarded) |
 | `mail_list` / `mail_read` / `mail_codes` | Titan mailboxes A (arash@) and B (support@): latest mail, a message, verification codes |
+
+## Lean responses & size caps
+
+- **Trimmed GitHub JSON.** Responses keep only the fields a Neon needs (e.g. check runs omit verbose
+  HTML URLs, `gh_tree` caps at 500 entries, `gh_search` caps at 25 items / 200-char fragments, and
+  per-file patches cap at 8,000 characters).
+- **Paginated & filtered `gh_pr_files`.** Supports `page` (default `1`) and `per_page` (default `20`,
+  max `100`), and skips lockfiles, minified bundles, source maps, and generated/built asset files
+  unless `include_generated: true` is passed (listing skipped paths so nothing is hidden).
+- **Focused `gh_ci_log`.** Extracts only the failing step from GitHub Actions logs with a default
+  cap of `8000` characters (`full: true` or a larger `tail` requests more).
+- **Global response cap.** Tool outputs are capped at `24,000` characters (`Mcp::MAX_TEXT`) with an
+  explicit `truncated, ask for more with ...` hint tailored to the tool.
 
 ## Rules enforced in code
 
@@ -78,6 +104,12 @@ Tool output is scrubbed of those values before it leaves.
 - **No writes to main.** `gh_commit_files` refuses `main`; commits are refused with a `Co-authored-by:`
   or "generated with" line, a credential-looking file (`.env`, `.pem`) or content that looks like a key
   or matches a vault secret.
+- **Critic review** (`review_submit`): identifies the critic from the calling Neon's token and refuses
+  self-review if it matches the PR's `Actor` line. Posts one PR comment beginning with
+  `<!-- neon-review -->` containing the verdict, 1–10 score, `model_fallback`, `chat_url`, and
+  MUST/SHOULD/NIT lists, then updates `Critic`, `Critic verdict / score`, and `All MUSTs fixed` in
+  the PR body (`All MUSTs fixed: yes` only when `verdict` is `APPROVE` and `must` is empty) so
+  `tools/pr-protocol-check.py` passes on approval.
 - **Merge** (`gh_merge_pr`): open, not draft, base main, head equal to the `expected_head_sha` the
   critic reviewed, every check run completed green (this includes the PROTOCOL.md check), then a
   **squash** with GitHub's `sha` guard (= `--match-head-commit`), subject `<title> (#N)` and a body
