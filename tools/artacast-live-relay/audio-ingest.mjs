@@ -155,6 +155,12 @@ export function createAudioIngestManager(opts = {}) {
   const loadGuardRecoveryHoldMs = Number(
     opts.loadGuardRecoveryHoldMs ?? env.CAST_AUDIO_LOAD_GUARD_RECOVERY_HOLD_MS ?? recoveryHoldMs
   );
+  const loadGuardMaxRecoveryHoldMs = Number(
+    opts.loadGuardMaxRecoveryHoldMs ?? env.CAST_AUDIO_LOAD_GUARD_MAX_RECOVERY_HOLD_MS ?? Math.max(60000, loadGuardRecoveryHoldMs)
+  );
+  const loadGuardStableResetMs = Number(
+    opts.loadGuardStableResetMs ?? env.CAST_AUDIO_LOAD_GUARD_STABLE_RESET_MS ?? 30000
+  );
   const avSyncCheckIntervalMs = Number(opts.avSyncCheckIntervalMs ?? 30000);
   const requireAvSync = opts.requireAvSync ?? false;
   const helloTimeoutMs = Number(opts.helloTimeoutMs ?? 5000);
@@ -180,6 +186,9 @@ export function createAudioIngestManager(opts = {}) {
   let enhancerRtf = 0;
   let globalQueueMs = 0;
   let lastDegradeAt = 0;
+  let lastPromoteAt = 0;
+  let lastPerLegRtf = 0;
+  let loadGuardEffectiveHoldMs = loadGuardRecoveryHoldMs;
   let loadGuardHealthySince = 0;
   let lastTelemetryAt = 0;
   let enhancerCrashed = false;
@@ -205,6 +214,20 @@ export function createAudioIngestManager(opts = {}) {
       }
     }
 
+    if (enhancedLegs.length > 0) {
+      lastPerLegRtf = effectiveRtf / enhancedLegs.length;
+    }
+
+    if (
+      effectiveRtf <= rtfGate &&
+      lastPromoteAt > 0 &&
+      enhancedLegs.length > 0 &&
+      now - lastPromoteAt >= loadGuardStableResetMs
+    ) {
+      loadGuardEffectiveHoldMs = loadGuardRecoveryHoldMs;
+      lastPromoteAt = 0;
+    }
+
     if (effectiveRtf > rtfGate) {
       loadGuardHealthySince = 0;
       if (enhancedLegs.length > 0 && (lastDegradeAt === 0 || now - lastDegradeAt >= loadGuardCooldownMs)) {
@@ -217,14 +240,26 @@ export function createAudioIngestManager(opts = {}) {
         });
         enhancedLegs[0].enhanceMode = "pass-through";
         lastDegradeAt = now;
+        if (lastPromoteAt > 0 && now - lastPromoteAt <= 2 * loadGuardCooldownMs) {
+          loadGuardEffectiveHoldMs = Math.min(loadGuardMaxRecoveryHoldMs, loadGuardEffectiveHoldMs * 2);
+        }
+        lastPromoteAt = 0;
+        if (enhancedLegs.length === 1) {
+          // Last enhanced leg just degraded: seed recovery hold now so all-pass-through probes after 1 hold.
+          loadGuardHealthySince = now;
+        }
       }
       return;
     }
 
-    if (passThroughLegs.length > 0 && effectiveRtf <= rtfRecoverThreshold) {
+    const hasHeadroom = enhancedLegs.length === 0
+      ? effectiveRtf <= rtfRecoverThreshold
+      : (effectiveRtf <= rtfRecoverThreshold && effectiveRtf + lastPerLegRtf <= rtfRecoverThreshold);
+
+    if (passThroughLegs.length > 0 && hasHeadroom) {
       if (!loadGuardHealthySince) {
         loadGuardHealthySince = now;
-      } else if (now - loadGuardHealthySince >= loadGuardRecoveryHoldMs) {
+      } else if (now - loadGuardHealthySince >= loadGuardEffectiveHoldMs) {
         // Highest priority first: host before guest legs; earliest joined guest first.
         passThroughLegs.sort((a, b) => {
           const pa = a.role === "host" ? 0 : 1;
@@ -234,9 +269,10 @@ export function createAudioIngestManager(opts = {}) {
         });
         passThroughLegs[0].enhanceMode = "enhanced";
         loadGuardHealthySince = 0;
+        lastPromoteAt = now;
       }
     } else {
-      // Hysteresis deadband (rtfRecoverThreshold < effectiveRtf <= rtfGate): hold steady without flapping.
+      // Hysteresis deadband or insufficient per-leg headroom: hold steady without flapping.
       loadGuardHealthySince = 0;
     }
   }
@@ -788,7 +824,7 @@ export function createAudioIngestManager(opts = {}) {
     }
 
     globalQueueMs = computeMaxQueueMs();
-    if (enabled && lastTelemetryAt > 0 && now - lastTelemetryAt >= loadGuardRecoveryHoldMs) {
+    if (enabled && lastTelemetryAt > 0) {
       let anyEnhanced = false;
       let anyPassThrough = false;
       for (const map of sessions.values()) {
@@ -798,6 +834,7 @@ export function createAudioIngestManager(opts = {}) {
         }
       }
       if (!anyEnhanced && anyPassThrough) {
+        enhancerRtf = 0;
         evaluateAdaptiveLoadGuard(now, 0);
       }
     }
