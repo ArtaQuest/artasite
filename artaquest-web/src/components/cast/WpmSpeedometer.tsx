@@ -205,11 +205,23 @@ export function WpmSpeedometer({
 export function WpmSpeedPill({
   wpm,
   avgWpm,
+  mean,
+  std,
+  samples,
+  status,
+  error,
+  speakers,
   open,
   onClick,
 }: {
   wpm: number;
   avgWpm: number;
+  mean?: number;
+  std?: number;
+  samples?: number;
+  status?: string;
+  error?: string | null;
+  speakers?: Array<{ name: string; wpm: number; mean?: number; std?: number; n?: number }>;
   open: boolean;
   onClick: () => void;
 }) {
@@ -221,12 +233,53 @@ export function WpmSpeedPill({
     : zone === "fast" ? "#FFA642"
     : "#8B8E98";
 
+  const unavailable = (status === "unsupported" || status === "error") && wpm === 0;
+  const n = samples ?? 0;
+  const statLabel =
+    n >= 2 && mean !== undefined && std !== undefined
+      ? ` · μ ${Math.round(mean)} σ ${Math.round(std)}`
+      : n >= 1 && mean !== undefined
+        ? ` · μ ${Math.round(mean)}`
+        : "";
+  const label = unavailable ? "– WPM" : `${wpm} WPM${statLabel}`;
+
+  const speakerNote =
+    speakers && speakers.length > 0
+      ? ` · ${speakers
+          .map((s) => {
+            const sn = s.n ?? 0;
+            const sStat =
+              sn >= 2 && s.mean !== undefined && s.std !== undefined
+                ? ` (μ ${Math.round(s.mean)} σ ${Math.round(s.std)}, n=${sn})`
+                : sn >= 1 && s.mean !== undefined
+                  ? ` (μ ${Math.round(s.mean)}, n=${sn})`
+                  : "";
+            return `${s.name}: ${s.wpm} WPM${sStat}`;
+          })
+          .join(", ")}`
+      : "";
+
+  const title =
+    unavailable && status === "unsupported"
+      ? "No speech recognition in this browser — click for speedometer & auto-transcript"
+      : unavailable && status === "error"
+        ? `Speech recognition failed${error ? `: ${error}` : ""} — click for speedometer & auto-transcript`
+        : `Live speaking speed (${wpm} WPM · target ${TARGET_WPM} WPM${
+            n >= 2 && mean !== undefined && std !== undefined
+              ? ` · μ ${Math.round(mean)} σ ${Math.round(std)} (n=${n})`
+              : n >= 1 && mean !== undefined
+                ? ` · μ ${Math.round(mean)} (n=${n})`
+                : avgWpm > 0
+                  ? ` · avg ${avgWpm} WPM`
+                  : ""
+          })${speakerNote} — click for speedometer & auto-transcript`;
+
   return (
     <button
       type="button"
       onClick={onClick}
       aria-expanded={open}
-      title={`Live speaking speed (${wpm} WPM · target ${TARGET_WPM} WPM${avgWpm > 0 ? ` · avg ${avgWpm} WPM` : ""}) — click for speedometer & auto-transcript`}
+      title={title}
       className={cx(
         "inline-flex h-10 shrink-0 items-center gap-2 rounded-pill px-3 text-[12.5px] font-semibold tabular-nums",
         open ? "bg-yang text-on-accent" : "border border-line text-ink-2 hover:border-yin-ink hover:text-ink",
@@ -239,7 +292,7 @@ export function WpmSpeedPill({
         </g>
         <circle cx="14" cy="17" r="2" fill={open ? "currentColor" : dotColor} />
       </svg>
-      <span data-ay-skip="1">{wpm} WPM</span>
+      <span data-ay-skip="1">{label}</span>
     </button>
   );
 }

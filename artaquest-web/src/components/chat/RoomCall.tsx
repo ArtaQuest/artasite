@@ -22,6 +22,7 @@ import {
   getEdgeAudioMode, getEdgeHandle, persistEdgeAudioMode, releaseAudioTrack, setStreamMicEnabled, type EdgeAudioMode,
 } from "../../lib/edge-audio";
 import { applyEdgeFallbackToStream, replaceStreamAudioTrack } from "../../lib/edge-audio-stream";
+import { physicalMicId, selectedMicValue } from "../../lib/device-select";
 import { RAW_AUDIO_CONSENT_COPY, RawAudioLegController, type RawLegState } from "../../lib/raw-audio-leg";
 import { useLiveTranscript } from "../../lib/live-transcript";
 import { isAcademicSpec, type EpisodeSpec } from "../../lib/episode-frame";
@@ -359,6 +360,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   /** Every remote <video>, by uid — for picture-in-picture and the speaker output. */
   const videoEls = useRef(new Map<number, HTMLVideoElement>());
   const [sinkId, setSinkId] = useState(() => devicePrefs().out || "");
+  const [micChoice, setMicChoice] = useState(() => devicePrefs().mic || "");
+  const committedMicRef = useRef(devicePrefs().mic || "");
+  const micSwitchSeq = useRef(0);
   const hostId = episode?.host_id || room.owner;
   const isHost = hostId === me;
 
@@ -404,18 +408,30 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     setEdgeFallback(null);
     const s = media.current;
     if (!s) return;
-    const prefMic = devicePrefs().mic || "";
+    const reqId = ++micSwitchSeq.current;
+    const prefMic = committedMicRef.current || devicePrefs().mic || "";
     try {
       let track: MediaStreamTrack;
+      let usedMic = prefMic;
       try {
         track = await openDevice("mic", prefMic, modeRef.current, { onEdgeFallback: handleEdgeFallback });
       } catch (e) {
         if (!prefMic) throw e;
+        usedMic = "";
         track = await openDevice("mic", "", modeRef.current, { onEdgeFallback: handleEdgeFallback });
+      }
+      if (reqId !== micSwitchSeq.current || torn.current) {
+        void releaseAudioTrack(track);
+        return;
       }
       replaceStreamAudioTrack(s, track);
       setStreamMicEnabled(s, micOnRef.current);
       for (const c of calls.current.values()) c.replaceAudio(track);
+      if (usedMic !== prefMic) {
+        committedMicRef.current = "";
+        setMicChoice("");
+      }
+      rememberDevices({ mic: usedMic });
       setLocal(new MediaStream(s.getTracks()));
     } catch (e) {
       setErr(mediaErrorMessage(e));
@@ -689,6 +705,10 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     (uid: number) => room.members.find((m2) => m2.id === uid)?.name || (uid === me ? "You" : "Guest"),
     [room.members, me],
   );
+  const localAudioTrack = local?.getAudioTracks()[0] ?? null;
+  const physicalAudioTrack = localAudioTrack
+    ? ((getEdgeHandle(localAudioTrack)?.sourceTrack as unknown as MediaStreamTrack | undefined) ?? localAudioTrack)
+    : null;
   const transcript = useLiveTranscript({
     enabled: true,
     micOn,
@@ -696,6 +716,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     myName: memberName(me),
     callStartedAt: startedAt.current,
     nameFor: memberName,
+    audioTrack: physicalAudioTrack,
     broadcastCaption: (pkt) => broadcastData(pkt as unknown as Record<string, unknown>),
   });
   const paceAdapter = useTranscriptSpeechAdapter({
@@ -703,6 +724,19 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     hostUid: hostId,
     enabled: !!episode && isAcademicSpec(episode),
   });
+  const myWpmStat = transcript.wpmStats[me];
+  const pillSpeakers = Object.entries(transcript.wpmStats)
+    .map(([u, st]) => {
+      const uid = Number(u);
+      return {
+        name: uid === 0 ? "Live mix" : memberName(uid),
+        wpm: transcript.speakerWpm[uid] ?? 0,
+        mean: st.mean,
+        std: st.std,
+        n: st.n,
+      };
+    })
+    .filter((s) => s.wpm > 0 || s.n > 0);
 
   /** Handle direct peer-to-peer RTCDataChannel packets (live broadcast state, captions, WPM). */
   const onPeerDataRef = useRef<(uid: number, raw: string) => void>(() => {});
@@ -864,21 +898,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
    * muted stays muted on the new microphone.
    */
   async function switchDevice(kind: "cam" | "mic", deviceId: string) {
-    rememberDevices(kind === "cam" ? { cam: deviceId } : { mic: deviceId });
     const s = media.current;
-    if (!s) return;
-    try {
-      const track = await openDevice(kind, deviceId, modeRef.current, { onEdgeFallback: handleEdgeFallback });
-      if (kind === "mic") {
-        if (getEdgeHandle(track)?.getMetrics().activeMode !== "native-fallback") setEdgeFallback(null);
-        s.getAudioTracks().forEach((t) => {
-          if (t !== track) { void releaseAudioTrack(t); s.removeTrack(t); }
-        });
-        if (!s.getAudioTracks().includes(track)) s.addTrack(track);
-        setStreamMicEnabled(s, micOn);
-        for (const c of calls.current.values()) c.replaceAudio(track);
-        void rawLegRef.current?.switchDevice(deviceId);
-      } else {
+    if (kind === "cam") {
+      rememberDevices({ cam: deviceId });
+      if (!s) return;
+      try {
+        const track = await openDevice(kind, deviceId, modeRef.current, { onEdgeFallback: handleEdgeFallback });
         track.enabled = camOn;
         if (sharing) {
           camTrack.current?.stop();
@@ -888,9 +913,31 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           s.addTrack(track);
           for (const c of calls.current.values()) { c.replaceVideo(track); tellCall(c, modeRef.current); }
         }
+        setLocal(new MediaStream(s.getTracks()));
+      } catch (e) {
+        setErr(mediaErrorMessage(e));
       }
+      return;
+    }
+    if (!s) return;
+    const reqId = ++micSwitchSeq.current;
+    setMicChoice(deviceId);
+    try {
+      const track = await openDevice("mic", deviceId, modeRef.current, { onEdgeFallback: handleEdgeFallback });
+      if (reqId !== micSwitchSeq.current || torn.current) {
+        void releaseAudioTrack(track);
+        return;
+      }
+      if (getEdgeHandle(track)?.getMetrics().activeMode !== "native-fallback") setEdgeFallback(null);
+      replaceStreamAudioTrack(s, track);
+      setStreamMicEnabled(s, micOnRef.current);
+      for (const c of calls.current.values()) c.replaceAudio(track);
+      void rawLegRef.current?.switchDevice(deviceId);
+      committedMicRef.current = deviceId;
+      rememberDevices({ mic: deviceId });
       setLocal(new MediaStream(s.getTracks()));
     } catch (e) {
+      if (reqId === micSwitchSeq.current) setMicChoice(committedMicRef.current);
       setErr(mediaErrorMessage(e));
     }
   }
@@ -1359,6 +1406,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           wpm={transcript.wpm}
           avgWpm={transcript.avgWpm}
           speakerWpm={transcript.speakerWpm}
+          wpmStats={transcript.wpmStats}
           asrActive={transcript.asrActive}
           nameFor={memberName}
           requestId={episode?.request_id}
@@ -1376,7 +1424,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         </div>
       )}
       {panel === "devices" && (
-        <Devices local={local} sinkId={sinkId}
+        <Devices local={local} micChoice={micChoice} sinkId={sinkId}
           onCam={(id) => void switchDevice("cam", id)} onMic={(id) => void switchDevice("mic", id)}
           onOut={(id) => { setSinkId(id); rememberDevices({ out: id }); }}
           onNote={say} />
@@ -1488,6 +1536,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         <WpmSpeedPill
           wpm={transcript.wpm}
           avgWpm={transcript.avgWpm}
+          mean={myWpmStat?.mean}
+          std={myWpmStat?.std}
+          samples={myWpmStat?.n}
+          status={transcript.asrStatus}
+          error={transcript.asrError}
+          speakers={pillSpeakers}
           open={panel === "pace"}
           onClick={() => setPanel((p) => (p === "pace" ? "" : "pace"))}
         />
@@ -1746,8 +1800,8 @@ function same(a: LinkReport | undefined, b: LinkReport): boolean {
  * `replaceTrack` upstairs, so nothing here waits on the network. The speaker list is empty on
  * Safari and Firefox, which have no `setSinkId`; the row is simply absent there.
  */
-function Devices({ local, sinkId, onCam, onMic, onOut, onNote }: {
-  local: MediaStream | null; sinkId: string;
+function Devices({ local, micChoice, sinkId, onCam, onMic, onOut, onNote }: {
+  local: MediaStream | null; micChoice: string; sinkId: string;
   onCam: (id: string) => void; onMic: (id: string) => void; onOut: (id: string) => void; onNote: (s: string) => void;
 }) {
   const [list, setList] = useState<{ cams: MediaDeviceInfo[]; mics: MediaDeviceInfo[]; outs: MediaDeviceInfo[] } | null>(null);
@@ -1762,7 +1816,15 @@ function Devices({ local, sinkId, onCam, onMic, onOut, onNote }: {
   const camTrack = local?.getVideoTracks()[0];
   const micTrack = local?.getAudioTracks()[0];
   const curCam = camTrack?.getSettings?.().deviceId || "";
-  const curMic = micTrack?.getSettings?.().deviceId || "";
+  const liveMic = physicalMicId(micTrack, getEdgeHandle);
+  const curMic = list
+    ? selectedMicValue({
+        liveId: liveMic,
+        chosenId: micChoice,
+        prefId: devicePrefs().mic || "",
+        mics: list.mics,
+      })
+    : "";
   // Background blur, where the platform does it for us (Chrome on a Mac or Windows machine with a
   // camera that supports effects). A capability that is absent hides the switch; nothing is drawn
   // in software here — a blur that costs the call its frame rate is not a feature.
@@ -1780,12 +1842,13 @@ function Devices({ local, sinkId, onCam, onMic, onOut, onNote }: {
   const canSink = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
   if (!list) return <p className="text-[12px] text-ink-3">Looking for your devices…</p>;
   const nameFor = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
+  const micInList = curMic !== "" && list.mics.some((d) => d.deviceId === curMic);
   return (
     <div className="grid gap-2.5 rounded-card border border-line bg-veil/[0.04] p-2.5 sm:grid-cols-3" data-ay-skip="1">
       {list.mics.length > 0 && (
         <label className="block text-[12px] text-ink-3">Microphone
-          <select className={`${sel} mt-1`} value={curMic} onChange={(e) => onMic(e.target.value)}>
-            {!curMic && <option value="">Default</option>}
+          <select className={`${sel} mt-1`} value={micInList ? curMic : ""} onChange={(e) => onMic(e.target.value)}>
+            {!micInList && <option value="">Default</option>}
             {list.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{nameFor(d, i, "Microphone")}</option>)}
           </select>
         </label>

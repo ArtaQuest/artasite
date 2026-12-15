@@ -36,6 +36,7 @@ export function TranscriptPanel({
   wpm,
   avgWpm,
   speakerWpm,
+  wpmStats,
   asrActive,
   nameFor,
   requestId,
@@ -47,6 +48,7 @@ export function TranscriptPanel({
   wpm: number;
   avgWpm: number;
   speakerWpm: Record<number, number>;
+  wpmStats?: Record<number, { n: number; mean: number; std: number }>;
   asrActive: boolean;
   nameFor: (uid: number) => string;
   requestId?: number;
@@ -102,7 +104,7 @@ export function TranscriptPanel({
                 key={s.uid}
                 className="inline-flex items-center gap-1 rounded-pill border border-line bg-space-1 px-2.5 py-0.5 text-[11px] tabular-nums text-ink-2">
                 <span className="max-w-[110px] truncate font-semibold text-ink">{s.uid === 0 ? "Live mix" : nameFor(s.uid)}</span>
-                <span>· {s.rate} WPM</span>
+                <span>· {s.rate} WPM{wpmStats?.[s.uid]?.n ? ` · μ ${Math.round(wpmStats[s.uid].mean)}${wpmStats[s.uid].n >= 2 ? ` / σ ${Math.round(wpmStats[s.uid].std)}` : ""} (${wpmStats[s.uid].n})` : ""}</span>
               </span>
             ))}
           </div>
