@@ -1260,7 +1260,7 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
   assert.deepEqual(legModes(), ["host:pass-through", "guest:pass-through"]);
 
   // Host promotes after ONE loadGuardRecoveryHoldMs (5000 ms total since last leg degraded, not 2x = 10000 ms)
-  fakeNow += 4400; // 20 + 600 + 4400 = 5020 ms since host degraded
+  fakeNow += 4380; // 20 + 600 + 4400 = 5020 ms since host degraded
   pushFrames(1);
   mgr.stepBroadcast(98, fakeNow);
   assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"], "host must promote after one recovery hold");
