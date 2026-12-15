@@ -11,7 +11,7 @@ import {
 const YIN_BLUE = "#42A6FF";
 const YANG_ORANGE = "#FFA642";
 const RARE_PURPLE = "#A642FF";
-const SPREAD_LAG_MS = 10_000;
+const SPREAD_LAG_MS = 14_000;
 
 function insertSorted(arr: number[], value: number): void {
   if (arr.length === 0 || value >= arr[arr.length - 1]) {
@@ -387,7 +387,7 @@ export function NeonCMeters({ adapter }: { adapter: SpeechStreamAdapter }) {
     });
 
     // 1 Hz on the same monotonic clock as WordToken (performance.now), delayed by SPREAD_LAG_MS
-    // so utterance-spread words always flush into 10 s bins in monotonic order.
+    // (14 s to match asr_worker MAX_UTTER_FRAMES) so utterance-spread words flush in monotonic order.
     const intervalId = window.setInterval(() => {
       const cut = performance.now() - SPREAD_LAG_MS;
       const flush = (

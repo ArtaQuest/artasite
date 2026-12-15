@@ -228,14 +228,14 @@ export function WpmSpeedometer({
           fontSize="9.5"
           fontWeight="700"
           letterSpacing="1.6"
-          fontFamily="ui-sans-serif, system-ui, sans-serif">
+          fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif">
           WPM · TARGET {TARGET_WPM}
         </text>
       </svg>
 
-      <div className="mt-0.5 flex w-full items-center justify-between gap-2 border-t border-white/10 pt-2 text-[11.5px]">
+      <div className="mt-0.5 flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-white/10 pt-2 text-[11.5px]">
         <span className={cx("font-semibold", zoneTone)}>{zoneLabel}</span>
-        <span className="flex items-center gap-1.5 tabular-nums text-[#B8B8C2]">
+        <span className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 tabular-nums text-[#B8B8C2]">
           {badge && (
             <span className={badge.tone} title={`Pace trend: ${badge.label}`}>
               {badge.arrow} {badge.label}
