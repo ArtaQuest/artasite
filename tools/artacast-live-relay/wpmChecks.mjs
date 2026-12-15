@@ -1,4 +1,5 @@
 // ART-W1 acceptance tests + shared constants/vector parity checks (imported by test.mjs).
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,6 +143,22 @@ export async function runWpmChecks(ok) {
         ? `test_relay_overlay_150_27: startOverlayPump wrote PNG frame (${bytes} bytes)`
         : "test_relay_overlay_150_27: startOverlayPump skipped PNG write (canvas not installed)",
     );
+  }
+
+  // ── Python relay tests (asr_worker tail trim + finish-config parity) ──
+  for (const [label, args] of [
+    ["python: test_asr_worker.py", ["-m", "unittest", "test_asr_worker.py"]],
+    ["python: test-finish-config.py", ["test-finish-config.py"]],
+  ]) {
+    let passed = false;
+    let detail = "";
+    try {
+      execFileSync("python3", args, { cwd: HERE, stdio: "pipe", encoding: "utf8" });
+      passed = true;
+    } catch (err) {
+      detail = err?.stderr?.trim() || err?.message || String(err);
+    }
+    ok(passed, detail ? `${label} (${detail})` : label);
   }
 
   // ── fetchIngestUrl room_id + pushWpmSnapshot resilience ──

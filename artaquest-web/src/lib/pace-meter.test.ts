@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   AccelAlertTracker,
@@ -92,6 +93,81 @@ describe("LivePaceMeter", () => {
     const rCleared = withInterim.tick(43);
     assert.ok((rCleared.feltSpeedWpm as number) < 100);
   });
+});
+
+describe("TEDx fixture replays", () => {
+  type FixtureOp = ["push", number] | ["phrase", number, number, number] | ["interim", number, number, number];
+  type FixtureScript = {
+    name: string;
+    delay: number;
+    seconds: number;
+    pre: FixtureOp[];
+    per_second: Record<string, FixtureOp[]>;
+  };
+
+  function replayFixture(filename: string, includeInterims: boolean) {
+    const url = new URL(`../../../docs/pacing/tedx/fixtures/${filename}`, import.meta.url);
+    const script = JSON.parse(readFileSync(url, "utf8")) as FixtureScript;
+    const meter = new LivePaceMeter({ displayDelayS: script.delay });
+    const apply = (op: FixtureOp) => {
+      if (op[0] === "push") meter.push(op[1]);
+      else if (op[0] === "phrase") meter.pushPhrase(op[1], op[2], op[3]);
+      else if (includeInterims) meter.setInterim(op[1], op[2], op[3]);
+    };
+    for (const op of script.pre) apply(op);
+    const readings = [];
+    for (let sec = 1; sec <= script.seconds; sec += 1) {
+      for (const op of script.per_second[String(sec)] ?? []) apply(op);
+      readings.push(meter.tick(sec));
+    }
+    return { script, readings };
+  }
+
+  for (const filename of ["case1.json", "case2.json"] as const) {
+    it(`replays ${filename} with warm-up bounds and higher active pace than finals-only`, () => {
+      const withInterims = replayFixture(filename, true);
+      const finalsOnly = replayFixture(filename, false);
+
+      assert.equal(withInterims.readings.length, withInterims.script.seconds);
+
+      let sumWith = 0;
+      let sumFinals = 0;
+      let count = 0;
+
+      for (const r of withInterims.readings) {
+        if (r.at < 30) {
+          assert.equal(r.feltSpeedWpm, null, `${filename} at=${r.at} should still warm up speed`);
+        } else {
+          assert.ok(
+            r.feltSpeedWpm !== null && Number.isFinite(r.feltSpeedWpm) && r.feltSpeedWpm >= 0,
+            `${filename} at=${r.at} should have finite non-negative feltSpeedWpm`,
+          );
+          sumWith += r.feltSpeedWpm;
+          count += 1;
+        }
+        if (r.at < 40) {
+          assert.equal(r.feltAccelWpmPerS, null, `${filename} at=${r.at} should still warm up accel`);
+        } else {
+          assert.ok(
+            r.feltAccelWpmPerS !== null && Number.isFinite(r.feltAccelWpmPerS),
+            `${filename} at=${r.at} should have finite feltAccelWpmPerS`,
+          );
+        }
+      }
+
+      for (const r of finalsOnly.readings) {
+        if (r.at >= 30 && r.feltSpeedWpm !== null) sumFinals += r.feltSpeedWpm;
+      }
+
+      const meanWith = sumWith / count;
+      const meanFinals = sumFinals / count;
+      assert.ok(meanWith >= 100 && meanWith <= 220, `${filename} mean speed ${meanWith.toFixed(1)} out of TEDx range`);
+      assert.ok(
+        meanWith > meanFinals + 5,
+        `${filename}: interims (${meanWith.toFixed(1)} WPM) should avoid finals-only lag (${meanFinals.toFixed(1)} WPM)`,
+      );
+    });
+  }
 });
 
 describe("countSpokenWords", () => {
