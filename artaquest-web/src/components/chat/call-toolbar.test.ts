@@ -38,8 +38,16 @@ describe("call toolbar menu state", () => {
       { openTileUid: null, openMenu: "audio", paceOpen: true, focus: true, handled: true },
     );
     assert.deepEqual(
+      handleCallEscape({ openTileUid: 0, openMenu: "", paceOpen: false, focus: true }),
+      { openTileUid: null, openMenu: "", paceOpen: false, focus: true, handled: true },
+    );
+    assert.deepEqual(
       handleCallEscape({ openTileUid: null, openMenu: "audio", paceOpen: true, focus: true }),
       { openTileUid: null, openMenu: "", paceOpen: true, focus: true, handled: true },
+    );
+    assert.deepEqual(
+      handleCallEscape({ openMenu: "audio", paceOpen: false, focus: true }),
+      { openTileUid: null, openMenu: "", paceOpen: false, focus: true, handled: true },
     );
     assert.deepEqual(
       handleCallEscape({ openTileUid: null, openMenu: "", paceOpen: true, focus: true }),
