@@ -25,6 +25,31 @@ export const NOISE_FILTER_OPTIONS: ReadonlyArray<{ value: "rnnoise" | "auto" | "
   { value: "off", label: "Off" },
 ];
 
+export const ROOM_CONTAINER_SELECTOR = 'section[aria-label="Room"]';
+export const ROOM_COMPOSER_SELECTOR =
+  'textarea[data-aq-room-composer="1"], textarea[aria-label="Room message"]';
+
+/** Minimal DOM-free structural types so `findRoomComposer` can be unit-tested in Node. */
+export interface ComposerQueryRoot {
+  querySelector(selector: string): unknown;
+}
+
+export interface CallSectionNode {
+  closest(selector: string): ComposerQueryRoot | null;
+  readonly parentElement: ComposerQueryRoot | null;
+}
+
+/**
+ * Resolve the room message composer scoped to this call's room container
+ * rather than performing a document-wide query.
+ */
+export function findRoomComposer<T = unknown>(
+  callRoot: CallSectionNode | null | undefined,
+): T | null {
+  const container = callRoot?.closest(ROOM_CONTAINER_SELECTOR) ?? callRoot?.parentElement ?? null;
+  return (container?.querySelector(ROOM_COMPOSER_SELECTOR) as T | null) ?? null;
+}
+
 /** Toggle a toolbar popover: clicking the open menu closes it; clicking another swaps directly. */
 export function toggleMenu(current: CallMenu, target: Exclude<CallMenu, "">): CallMenu {
   return current === target ? "" : target;

@@ -3,7 +3,10 @@ import { describe, it } from "node:test";
 import {
   DARK_SURFACE_CLASS,
   NOISE_FILTER_OPTIONS,
+  ROOM_COMPOSER_SELECTOR,
+  ROOM_CONTAINER_SELECTOR,
   audioButtonLabel,
+  findRoomComposer,
   handleCallEscape,
   isNoiseFilterActive,
   participantsButtonLabel,
@@ -11,6 +14,8 @@ import {
   toggleMenu,
   toggleStageView,
   videoButtonLabel,
+  type CallMenu,
+  type CallSectionNode,
 } from "./call-toolbar.ts";
 
 describe("call toolbar menu state", () => {
@@ -19,6 +24,12 @@ describe("call toolbar menu state", () => {
     assert.equal(toggleMenu("audio", "video"), "video");
     assert.equal(toggleMenu("video", "video"), "");
     assert.equal(toggleMenu("more", "participants"), "participants");
+
+    const menus: Array<Exclude<CallMenu, "">> = ["audio", "video", "participants", "react", "more"];
+    for (const target of menus) {
+      assert.equal(toggleMenu("", target), target);
+      assert.equal(toggleMenu(target, target), "");
+    }
   });
 
   it("closes open menus on Escape before closing pace panel or exiting focus mode", () => {
@@ -38,6 +49,65 @@ describe("call toolbar menu state", () => {
       handleCallEscape({ openMenu: "", paceOpen: false, focus: false }),
       { openMenu: "", paceOpen: false, focus: false, handled: false },
     );
+  });
+});
+
+describe("scoped room composer lookup", () => {
+  it("queries inside the enclosing Room section before falling back to parentElement", () => {
+    const roomComposer = { id: "room-a-composer" };
+    const parentComposer = { id: "parent-composer" };
+    let closestSelector = "";
+    let queriedSelector = "";
+
+    const callNode: CallSectionNode = {
+      closest(selector: string) {
+        closestSelector = selector;
+        return {
+          querySelector(sel: string) {
+            queriedSelector = sel;
+            return roomComposer;
+          },
+        };
+      },
+      parentElement: {
+        querySelector() {
+          return parentComposer;
+        },
+      },
+    };
+
+    assert.equal(findRoomComposer(callNode), roomComposer);
+    assert.equal(closestSelector, ROOM_CONTAINER_SELECTOR);
+    assert.equal(queriedSelector, ROOM_COMPOSER_SELECTOR);
+  });
+
+  it("falls back to parentElement when no enclosing Room section matches", () => {
+    const fallbackComposer = { id: "parent-composer" };
+    const callNode: CallSectionNode = {
+      closest() {
+        return null;
+      },
+      parentElement: {
+        querySelector(sel: string) {
+          return sel === ROOM_COMPOSER_SELECTOR ? fallbackComposer : null;
+        },
+      },
+    };
+
+    assert.equal(findRoomComposer(callNode), fallbackComposer);
+  });
+
+  it("returns null when callRoot is missing or the room container has no composer", () => {
+    assert.equal(findRoomComposer(null), null);
+    assert.equal(findRoomComposer(undefined), null);
+
+    const emptyNode: CallSectionNode = {
+      closest() {
+        return { querySelector: () => null };
+      },
+      parentElement: null,
+    };
+    assert.equal(findRoomComposer(emptyNode), null);
   });
 });
 
