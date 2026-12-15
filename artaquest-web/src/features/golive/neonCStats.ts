@@ -1,3 +1,5 @@
+import { PACE_TARGETS, countSpokenWords } from "../../lib/pace-meter.ts";
+
 export interface WordToken {
   speakerId: "host" | "guest";
   text: string;
@@ -10,6 +12,9 @@ export interface WordToken {
    * uses that same clock — mixing the two flushes every open bin immediately.
    */
   timestampMs: number;
+  /** Optional utterance start/end on the same monotonic clock so words spread evenly over the span. */
+  startMs?: number;
+  endMs?: number;
 }
 
 export interface SpeechStreamAdapter {
@@ -42,10 +47,10 @@ export interface SpeakerMetricsSnapshot {
   paceInZonePct: number;
   // Steadiness (SD of 10s WPM bins)
   cumulativeStdWpm: number; // Welford over all committed bins (for "Talk" readout)
-  rollingStdWpm: number; // Sample SD over rolling window of last 3 completed bins (30s)
+  rollingStdWpm: number; // Sample SD over rolling window of last 6 completed bins (60s)
   emaStdWpm: number; // EMA of rollingStdWpm for smooth live needle
   steadinessZoneState: SteadinessZoneState;
-  steadinessInZone: boolean; // True strictly for ENGAGING (29-39 WPM)
+  steadinessInZone: boolean; // True strictly for ENGAGING (24-32 WPM, TEDx 6-bin IQR)
   steadinessInZonePct: number;
   bothInZone: boolean;
 }
@@ -53,24 +58,24 @@ export interface SpeakerMetricsSnapshot {
 export const NEON_C_TARGETS = {
   binDurationMs: 10_000,
   minActiveBinMs: 5_000,
-  rollingWindowBins: 3, // 3 x 10s = 30s rolling window for steadiness SD
+  rollingWindowBins: 6, // 6 x 10s = 60s rolling window for steadiness SD (matches TEDx 6-bin SD)
   emaTauMs: 60_000,
   pace: {
     min: 70,
     max: 230,
-    targetCenter: 148,
-    sdReference: 27.6,
-    zoneLow: 120,
-    zoneHigh: 176,
+    targetCenter: PACE_TARGETS.meanTarget,
+    sdReference: PACE_TARGETS.steadinessTarget,
+    zoneLow: PACE_TARGETS.meanGreenMin,
+    zoneHigh: PACE_TARGETS.meanGreenMax,
   },
   steadiness: {
     min: 0,
     max: 75,
-    medianCenter: 33.6,
-    engagingLow: 29, // IQR p25 (29.4 -> 29)
-    engagingHigh: 39, // IQR p75 (39.2 -> 39)
-    acceptableLow: 26, // p10 (25.8 -> 26)
-    acceptableHigh: 47, // p90 (47.4 -> 47)
+    medianCenter: PACE_TARGETS.steadinessTarget,
+    engagingLow: PACE_TARGETS.steadinessGreenMin, // TEDx 6-bin IQR p25 (24)
+    engagingHigh: PACE_TARGETS.steadinessGreenMax, // TEDx 6-bin IQR p75 (32)
+    acceptableLow: PACE_TARGETS.steadinessAcceptableMin, // TEDx per-talk p10 (21)
+    acceptableHigh: PACE_TARGETS.steadinessAcceptableMax, // TEDx per-talk p90 (37)
   },
 } as const;
 
@@ -84,16 +89,17 @@ export function classifySteadiness(stdWpm: number): SteadinessZoneState {
 }
 
 export function formatSteadinessZoneLabel(state: SteadinessZoneState): string {
+  const { engagingLow, engagingHigh, acceptableLow, acceptableHigh } = NEON_C_TARGETS.steadiness;
   switch (state) {
     case "monotone":
-      return "MONOTONE <26";
+      return `MONOTONE <${acceptableLow}`;
     case "acceptable-low":
     case "acceptable-high":
-      return "ACCEPTABLE 26–47";
+      return `ACCEPTABLE ${acceptableLow}–${acceptableHigh}`;
     case "engaging":
-      return "ENGAGING 29–39";
+      return `ENGAGING ${engagingLow}–${engagingHigh}`;
     case "erratic":
-      return "ERRATIC >47";
+      return `ERRATIC >${acceptableHigh}`;
   }
 }
 
@@ -286,7 +292,7 @@ export class SpeakerStatsTracker {
 
     const alpha = 1 - Math.exp(-NEON_C_TARGETS.binDurationMs / NEON_C_TARGETS.emaTauMs);
 
-    // Pace display EMA — seeded from the first real bin, never from the 148 resting value
+    // Pace display EMA — seeded from the first real bin, never from the 150 resting value
     if (this.emaMean === null) {
       this.emaMean = binWpm;
     } else {
@@ -363,13 +369,26 @@ export function computePostProductionMetrics(
   const tracker = new SpeakerStatsTracker(speakerId);
   const sorted = [...tokens]
     .filter((t) => t.speakerId === speakerId && Number.isFinite(t.timestampMs))
-    .sort((a, b) => a.timestampMs - b.timestampMs);
+    .sort((a, b) => (a.startMs ?? a.timestampMs) - (b.startMs ?? b.timestampMs));
 
   let maxMonotonicMs = 0;
   for (const token of sorted) {
-    if (token.timestampMs > maxMonotonicMs) maxMonotonicMs = token.timestampMs;
-    const words = token.text.trim().split(/\s+/).filter(Boolean).length;
-    if (words > 0) {
+    const words = countSpokenWords(token.text);
+    if (words <= 0) continue;
+    const hasSpan =
+      token.startMs !== undefined &&
+      token.endMs !== undefined &&
+      Number.isFinite(token.startMs) &&
+      Number.isFinite(token.endMs) &&
+      token.endMs > token.startMs;
+    if (hasSpan) {
+      const span = (token.endMs as number) - (token.startMs as number);
+      if ((token.endMs as number) > maxMonotonicMs) maxMonotonicMs = token.endMs as number;
+      for (let i = 0; i < words; i += 1) {
+        tracker.pushWord((token.startMs as number) + ((i + 0.5) * span) / words, 1);
+      }
+    } else {
+      if (token.timestampMs > maxMonotonicMs) maxMonotonicMs = token.timestampMs;
       tracker.pushWord(token.timestampMs, words);
     }
   }

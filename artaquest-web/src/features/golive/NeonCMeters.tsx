@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { countSpokenWords } from "../../lib/pace-meter";
 import {
   formatSteadinessZoneLabel,
   NEON_C_TARGETS,
@@ -10,6 +11,22 @@ import {
 const YIN_BLUE = "#42A6FF";
 const YANG_ORANGE = "#FFA642";
 const RARE_PURPLE = "#A642FF";
+const SPREAD_LAG_MS = 10_000;
+
+function insertSorted(arr: number[], value: number): void {
+  if (arr.length === 0 || value >= arr[arr.length - 1]) {
+    arr.push(value);
+    return;
+  }
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid] <= value) lo = mid + 1;
+    else hi = mid;
+  }
+  arr.splice(lo, 0, value);
+}
 
 function valueToAngle(value: number, min: number, max: number): number {
   const clamped = Math.max(min, Math.min(max, value));
@@ -141,7 +158,7 @@ function MeterGauge({ kind, snapshot }: { kind: "pace" | "steadiness"; snapshot:
 
   const zoneStatusLabel = isPace
     ? inZone
-      ? "TARGET 120–176"
+      ? `TARGET ${NEON_C_TARGETS.pace.zoneLow}–${NEON_C_TARGETS.pace.zoneHigh}`
       : value < NEON_C_TARGETS.pace.zoneLow
         ? "SLOW"
         : "FAST"
@@ -323,6 +340,10 @@ function SpeakerCluster({
 export function NeonCMeters({ adapter }: { adapter: SpeechStreamAdapter }) {
   const hostTrackerRef = useRef(new SpeakerStatsTracker("host"));
   const guestTrackerRef = useRef(new SpeakerStatsTracker("guest"));
+  const hostPendingRef = useRef<number[]>([]);
+  const guestPendingRef = useRef<number[]>([]);
+  const hostWatermarkRef = useRef<number>(Number.NEGATIVE_INFINITY);
+  const guestWatermarkRef = useRef<number>(Number.NEGATIVE_INFINITY);
 
   const [snapshots, setSnapshots] = useState<{
     host: SpeakerMetricsSnapshot;
@@ -334,21 +355,57 @@ export function NeonCMeters({ adapter }: { adapter: SpeechStreamAdapter }) {
 
   useEffect(() => {
     const unsubscribe = adapter.subscribe((token) => {
-      const words = token.text.trim().split(/\s+/).filter(Boolean).length;
+      const words = countSpokenWords(token.text);
       if (words === 0) return;
 
-      if (token.speakerId === "host") {
-        hostTrackerRef.current.pushWord(token.timestampMs, words);
+      const isHost = token.speakerId === "host";
+      const pending = isHost ? hostPendingRef.current : guestPendingRef.current;
+      const watermark = isHost ? hostWatermarkRef.current : guestWatermarkRef.current;
+
+      const hasSpan =
+        token.startMs !== undefined &&
+        token.endMs !== undefined &&
+        Number.isFinite(token.startMs) &&
+        Number.isFinite(token.endMs) &&
+        token.endMs > token.startMs;
+
+      if (hasSpan) {
+        const end = Math.max(token.endMs as number, watermark);
+        const start = Math.max(token.startMs as number, watermark, end - SPREAD_LAG_MS);
+        const span = end - start;
+        if (span <= 0) {
+          for (let i = 0; i < words; i += 1) insertSorted(pending, end);
+        } else {
+          for (let i = 0; i < words; i += 1) {
+            insertSorted(pending, start + ((i + 0.5) * span) / words);
+          }
+        }
       } else {
-        guestTrackerRef.current.pushWord(token.timestampMs, words);
+        const ts = Math.max(token.timestampMs, watermark);
+        for (let i = 0; i < words; i += 1) insertSorted(pending, ts);
       }
     });
 
-    // 1 Hz on the same monotonic clock as WordToken.timestampMs (performance.now, not Date.now).
+    // 1 Hz on the same monotonic clock as WordToken (performance.now), delayed by SPREAD_LAG_MS
+    // so utterance-spread words always flush into 10 s bins in monotonic order.
     const intervalId = window.setInterval(() => {
-      const now = performance.now();
-      hostTrackerRef.current.tick(now);
-      guestTrackerRef.current.tick(now);
+      const cut = performance.now() - SPREAD_LAG_MS;
+      const flush = (
+        tracker: SpeakerStatsTracker,
+        pending: number[],
+        wmRef: { current: number },
+      ) => {
+        let consumed = 0;
+        while (consumed < pending.length && pending[consumed] <= cut) {
+          tracker.pushWord(pending[consumed], 1);
+          consumed += 1;
+        }
+        if (consumed > 0) pending.splice(0, consumed);
+        if (cut > wmRef.current) wmRef.current = cut;
+        tracker.tick(cut);
+      };
+      flush(hostTrackerRef.current, hostPendingRef.current, hostWatermarkRef);
+      flush(guestTrackerRef.current, guestPendingRef.current, guestWatermarkRef);
       setSnapshots({
         host: hostTrackerRef.current.getSnapshot(),
         guest: guestTrackerRef.current.getSnapshot(),
