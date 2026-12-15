@@ -3,6 +3,7 @@ import type { CallMode, CallState, LinkReport } from "../../lib/webrtc";
 import { Avatar } from "../ui";
 import { nameClass } from "../../lib/fmt";
 import { CALL_MODES, callModePref, linkShortfall, useVideoLive } from "./callmode";
+import { DARK_SURFACE_CLASS } from "./call-toolbar";
 
 /**
  * The 1:1 call surface — edge-to-edge stage, bottom-left name tags, and emoji toolbar.
@@ -10,6 +11,9 @@ import { CALL_MODES, callModePref, linkShortfall, useVideoLive } from "./callmod
  * Also hosts the two shared call-quality components (`CallModeChoice` and `LinkNote`) imported
  * by `RoomCall` and `Meet`.
  */
+
+const FOCUSABLE_SEL =
+  'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
 export function CallModeChoice({ value, onChange, compact, suggested }: {
   value: CallMode;
@@ -127,13 +131,21 @@ export function CallPanel({
   const [full, setFull] = useState(false);
   const [quality, setQuality] = useState(false);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const qualityTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const qualityPopoverRef = useRef<HTMLDivElement | null>(null);
   const remoteVideo = useVideoLive(remote);
   const [prefMode] = useState(callModePref);
   const effMode = mode ?? prefMode;
   const showQuality = !!onMode;
+  const hasLinkShortfall = !!link && !!linkShortfall(link, effMode);
 
   useEffect(() => {
     if (!quality) return;
+    const pop = qualityPopoverRef.current;
+    if (pop) {
+      const first = pop.querySelector<HTMLElement>(FOCUSABLE_SEL);
+      (first ?? pop).focus();
+    }
     const onOutside = (e: PointerEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
         setQuality(false);
@@ -151,8 +163,12 @@ export function CallPanel({
       if (e.key !== "Escape") return;
       e.stopPropagation();
       e.preventDefault();
-      if (quality) setQuality(false);
-      else if (full) setFull(false);
+      if (quality) {
+        setQuality(false);
+        qualityTriggerRef.current?.focus();
+      } else if (full) {
+        setFull(false);
+      }
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
@@ -171,8 +187,8 @@ export function CallPanel({
   return (
     <section
       className={full
-        ? "fixed inset-0 z-[90] flex flex-col bg-[#0d0d0f] text-ink"
-        : "flex flex-col overflow-hidden border-b border-line bg-[#0d0d0f] text-ink"}
+        ? `fixed inset-0 z-[90] flex flex-col bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`
+        : `flex flex-col overflow-hidden border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
       aria-label="Call">
       <div className={`relative ${full ? "min-h-0 flex-1" : "h-[46vh] max-h-[360px] min-h-[240px] sm:h-[340px]"} w-full overflow-hidden bg-black`}>
         <Video stream={remote} label="The other person" className="h-full w-full" />
@@ -229,87 +245,105 @@ export function CallPanel({
         )}
       </div>
 
-      {link && (
+      {hasLinkShortfall && (
         <div className="border-t border-white/10 bg-[#161619] px-3 py-1.5">
           <LinkNote link={link} mode={effMode} />
         </div>
       )}
 
-      {/* Zoom-style dark bottom toolbar */}
+      {/* Zoom-style dark bottom toolbar (toolbar before popovers in DOM order for keyboard Tab flow) */}
       <div ref={toolbarRef} className="relative border-t border-white/10 bg-[#161619]">
-        {showQuality && quality && (
-          <div
-            className="absolute bottom-full start-2 end-2 z-30 mb-2 rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-3 sm:end-auto sm:w-[340px]"
-            role="dialog"
-            aria-label="Call quality"
-          >
-            <CallModeChoice value={effMode} onChange={(m) => { onMode?.(m); setQuality(false); }} compact />
-            <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
-              Sound is what a call is. Everything above trades picture for it, and none of it interrupts the call.
-            </p>
-          </div>
-        )}
-
-        <div role="toolbar" aria-label="Call controls" className="flex items-center gap-1 overflow-x-auto px-2 py-2 sm:gap-1.5 sm:px-3">
-          <button
-            type="button"
-            onClick={onMic}
-            aria-label={micOn ? "Mute audio" : "Unmute audio"}
-            aria-pressed={!micOn}
-            title={micOn ? "Mute" : "Unmute"}
-            className={`${tbBtn} ${micOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
-          >
-            <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onCam}
-            aria-label={camOn ? "Stop video" : "Start video"}
-            aria-pressed={!camOn}
-            title={camOn ? "Camera off" : "Camera on"}
-            className={`${tbBtn} ${camOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
-          >
-            <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
-          </button>
-
-          {showQuality && (
+        <div role="toolbar" aria-label="Call controls" className="flex items-center gap-1.5 px-2 py-2 sm:px-3">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5">
             <button
               type="button"
-              onClick={() => setQuality((q) => !q)}
-              aria-expanded={quality}
-              aria-haspopup="dialog"
-              aria-label="Call quality"
-              className={`${tbBtn} ${quality ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
+              onClick={onMic}
+              aria-label={micOn ? "Mute audio" : "Unmute audio"}
+              aria-pressed={!micOn}
+              title={micOn ? "Mute" : "Unmute"}
+              className={`${tbBtn} ${micOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">📶</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Quality</span>
+              <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setFull((f) => !f)}
-            aria-label={full ? "Exit full screen" : "Full screen"}
-            aria-pressed={full}
-            className={`${tbBtn} ${full ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
-          >
-            <span className="text-[20px] leading-none" aria-hidden="true">⛶</span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">{full ? "Exit" : "Full"}</span>
-          </button>
+            <button
+              type="button"
+              onClick={onCam}
+              aria-label={camOn ? "Stop video" : "Start video"}
+              aria-pressed={!camOn}
+              title={camOn ? "Camera off" : "Camera on"}
+              className={`${tbBtn} ${camOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
+            </button>
+
+            {showQuality && (
+              <button
+                ref={qualityTriggerRef}
+                type="button"
+                onClick={() => {
+                  setQuality((q) => {
+                    if (q) qualityTriggerRef.current?.focus();
+                    return !q;
+                  });
+                }}
+                aria-expanded={quality}
+                aria-haspopup="dialog"
+                aria-label="Call quality"
+                className={`${tbBtn} ${quality ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
+              >
+                <span className="text-[20px] leading-none" aria-hidden="true">📶</span>
+                <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Quality</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setFull((f) => !f)}
+              aria-label={full ? "Exit full screen" : "Full screen"}
+              aria-pressed={full}
+              className={`${tbBtn} ${full ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">🖥️</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">{full ? "Exit" : "Full"}</span>
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={onHangup}
             aria-label="Leave call"
-            className={`ms-auto inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
+            className={`inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
           >
             <span className="text-[18px] leading-none" aria-hidden="true">❌</span>
             <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">Leave</span>
           </button>
         </div>
+
+        {showQuality && quality && (
+          <div
+            ref={qualityPopoverRef}
+            tabIndex={-1}
+            className={`fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 sm:w-[340px]`}
+            role="dialog"
+            aria-label="Call quality"
+          >
+            <CallModeChoice
+              value={effMode}
+              onChange={(m) => {
+                onMode?.(m);
+                setQuality(false);
+                qualityTriggerRef.current?.focus();
+              }}
+              compact
+            />
+            <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
+              Sound is what a call is. Everything above trades picture for it, and none of it interrupts the call.
+            </p>
+          </div>
+        )}
       </div>
     </section>
   );
