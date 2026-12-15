@@ -1326,7 +1326,7 @@ final class Mcp {
 		}
 		if ( $start < 0 ) { $start = max( 0, $err_idx - 500 ); }
 		$end = min( count( $lines ) - 1, $err_idx + 40 );
-		for ( $i = $err_idx + 1; $i <= $end; $i-- ) {
+		for ( $i = $err_idx + 1; $i <= $end; $i++ ) {
 			if ( false !== strpos( $lines[ $i ], '##[group]' ) || false !== strpos( $lines[ $i ], 'Post job cleanup' ) ) {
 				$end = $i - 1;
 				break;
