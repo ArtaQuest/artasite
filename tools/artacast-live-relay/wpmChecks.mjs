@@ -20,6 +20,20 @@ export async function runWpmChecks(ok) {
     "parity: relay wpm-constants.json is byte-identical to shared/wpm-constants.json",
   );
 
+  // ── finish-config.json pace target parity with shared/wpm-constants.json ──
+  {
+    const finishCfg = JSON.parse(fs.readFileSync(path.join(HERE, "finish-config.json"), "utf8"));
+    const p = finishCfg.pace || {};
+    ok(
+      p.target_mean_wpm === WPM_CONSTANTS.MEAN_TARGET
+        && p.target_mean_sd === WPM_CONSTANTS.STD_TARGET
+        && Array.isArray(p.engaging_sd_band)
+        && p.engaging_sd_band[0] === WPM_CONSTANTS.STD_GREEN_MIN
+        && p.engaging_sd_band[1] === WPM_CONSTANTS.STD_GREEN_MAX,
+      `parity: finish-config.json pace targets match shared/wpm-constants.json (${p.target_mean_wpm} / ${p.target_mean_sd} / ${JSON.stringify(p.engaging_sd_band)})`,
+    );
+  }
+
   // ── golden vector parity with shared/wpm-vectors.json ──
   const vectors = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "shared/wpm-vectors.json"), "utf8"));
   for (const v of vectors) {
@@ -145,20 +159,36 @@ export async function runWpmChecks(ok) {
     );
   }
 
-  // ── Python relay tests (asr_worker tail trim + finish-config parity) ──
-  for (const [label, args] of [
-    ["python: test_asr_worker.py", ["-m", "unittest", "test_asr_worker.py"]],
-    ["python: test-finish-config.py", ["test-finish-config.py"]],
-  ]) {
+  // ── Python relay tests (asr_worker tail trim, plus test-finish-config.py when numpy is installed) ──
+  {
     let passed = false;
     let detail = "";
     try {
-      execFileSync("python3", args, { cwd: HERE, stdio: "pipe", encoding: "utf8" });
+      execFileSync("python3", ["-m", "unittest", "test_asr_worker.py"], { cwd: HERE, stdio: "pipe", encoding: "utf8" });
       passed = true;
     } catch (err) {
       detail = err?.stderr?.trim() || err?.message || String(err);
     }
-    ok(passed, detail ? `${label} (${detail})` : label);
+    ok(passed, detail ? `python: test_asr_worker.py (${detail})` : "python: test_asr_worker.py");
+
+    let hasNumpy = false;
+    try {
+      execFileSync("python3", ["-c", "import numpy"], { cwd: HERE, stdio: "pipe" });
+      hasNumpy = true;
+    } catch {
+      hasNumpy = false;
+    }
+    if (hasNumpy) {
+      let finishPassed = false;
+      let finishDetail = "";
+      try {
+        execFileSync("python3", ["test-finish-config.py"], { cwd: HERE, stdio: "pipe", encoding: "utf8" });
+        finishPassed = true;
+      } catch (err) {
+        finishDetail = err?.stderr?.trim() || err?.message || String(err);
+      }
+      ok(finishPassed, finishDetail ? `python: test-finish-config.py (${finishDetail})` : "python: test-finish-config.py");
+    }
   }
 
   // ── fetchIngestUrl room_id + pushWpmSnapshot resilience ──
