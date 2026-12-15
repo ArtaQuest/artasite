@@ -741,6 +741,15 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
       expectedSpeakers: null,
     });
 
+    const mockSpawn = () => {
+      const proc = new EventEmitter();
+      proc.stdin = new PassThrough();
+      proc.stderr = new PassThrough();
+      proc.stdio = [null, null, null, null, new PassThrough()];
+      proc.kill = () => {};
+      return proc;
+    };
+
     const ws1 = makeAsyncCloseWs();
     attachIngestConnection(ws1, req, {
       secret: serverSecret,
@@ -748,14 +757,17 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
       audioIngest: mgr,
       sessions,
       targets: ["youtube.com"],
+      spawn: mockSpawn,
     });
     ws1.emit("message", JSON.stringify({ t: "hello", ticket }), false);
     await new Promise((r) => setImmediate(r));
     assert.equal(ws1.sent.at(-1)?.t, "ready");
     assert.equal(sessions.get(601)?.ws, ws1);
 
-    // Attach broadcast with null expectedSpeakers (CAST_AUDIO_EXPECTED_SPEAKERS=1 env must NOT override)
-    mgr.attachBroadcast(601, new PassThrough(), { startTimer: false, expectedSpeakers: null });
+    // First binary chunk triggers attachIngestConnection -> attachBroadcast with null expectedSpeakers
+    // (CAST_AUDIO_EXPECTED_SPEAKERS=1 env must NOT override)
+    ws1.emit("message", Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), true);
+    assert.equal(mgr.getHealthz().broadcasts.length, 1);
     assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, null);
 
     // {"t":"speakers"} updates expectedSpeakers on the active broadcast
@@ -783,6 +795,7 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
       audioIngest: mgr,
       sessions,
       targets: ["youtube.com"],
+      spawn: mockSpawn,
     });
     ws2.emit("message", JSON.stringify({ t: "hello", ticket }), false);
     await new Promise((r) => setImmediate(r));
@@ -800,6 +813,72 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
 
     // Active ws2 closing DOES detach the broadcast
     ws2.emit("close");
+    assert.equal(mgr.getHealthz().broadcasts.length, 0);
+
+    // WP ingest response carrying expected_speaker_uids [host, guest] flows through fetchIngestUrl -> attachIngestConnection
+    const ticket602 = sealTicket({ r: 602, e: Math.floor(Date.now() / 1000) + 120 }, serverSecret);
+    const ws3 = makeAsyncCloseWs();
+    attachIngestConnection(ws3, req, {
+      secret: serverSecret,
+      fetchIngestUrl: (args) => fetchIngestUrl({
+        ...args,
+        secret: serverSecret,
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            request_id: 602,
+            room_id: 0,
+            rtmps_url: "rtmps://a.rtmp.youtube.com/live2/test-key",
+            expected_speaker_uids: [10, 11],
+          }),
+        }),
+      }),
+      audioIngest: mgr,
+      sessions,
+      targets: ["youtube.com"],
+      spawn: mockSpawn,
+    });
+    ws3.emit("message", JSON.stringify({ t: "hello", ticket: ticket602 }), false);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ws3.sent.at(-1)?.t, "ready");
+    ws3.emit("message", Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), true);
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, 2);
+    ws3.emit("close");
+    assert.equal(mgr.getHealthz().broadcasts.length, 0);
+
+    // Invalid expected_speaker_uids from WP still fails safe to null through attachIngestConnection
+    const ticket603 = sealTicket({ r: 603, e: Math.floor(Date.now() / 1000) + 120 }, serverSecret);
+    const ws4 = makeAsyncCloseWs();
+    attachIngestConnection(ws4, req, {
+      secret: serverSecret,
+      fetchIngestUrl: (args) => fetchIngestUrl({
+        ...args,
+        secret: serverSecret,
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            request_id: 603,
+            room_id: 0,
+            rtmps_url: "rtmps://a.rtmp.youtube.com/live2/test-key",
+            expected_speaker_uids: [10, "bad"],
+          }),
+        }),
+      }),
+      audioIngest: mgr,
+      sessions,
+      targets: ["youtube.com"],
+      spawn: mockSpawn,
+    });
+    ws4.emit("message", JSON.stringify({ t: "hello", ticket: ticket603 }), false);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ws4.sent.at(-1)?.t, "ready");
+    ws4.emit("message", Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), true);
+    assert.equal(mgr.getHealthz().broadcasts[0].expectedSpeakers, null);
+    ws4.emit("close");
     assert.equal(mgr.getHealthz().broadcasts.length, 0);
   } finally {
     mgr.close();
@@ -991,16 +1070,200 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
   mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
   assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through", "guest:pass-through"]);
 
-  // Next recovery hold restores guest 1, then guest 2
-  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  // Next recovery hold restores guest 1, then guest 2 when per-leg headroom allows (effectiveRtf + lastPerLegRtf <= 0.48)
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 20, now: fakeNow });
   fakeNow += 5100;
-  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 20, now: fakeNow });
   assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced", "guest:pass-through"]);
 
-  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 20, now: fakeNow });
   fakeNow += 5100;
-  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 20, now: fakeNow });
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 20, now: fakeNow });
   assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced", "guest:enhanced"]);
+
+  mgr.close();
+}
+
+// 14. Adaptive load guard anti-flapping: per-leg headroom check, exponential backoff, and stability reset
+{
+  let fakeNow = 50000;
+  const hostTicket = sealTicket({ r: 97, uid: 10, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const guestTicket = sealTicket({ r: 97, uid: 11, role: "guest", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+
+  const mgr = createAudioIngestManager({
+    env: { CAST_AUDIO_ENHANCER_ENABLED: "1", CAST_AUDIO_RTF_LIMIT: "0.85" },
+    secret: SECRET,
+    now: () => fakeNow,
+    rtfGate: 0.65,
+    rtfRecoverThreshold: 0.48,
+    loadGuardCooldownMs: 2000,
+    loadGuardRecoveryHoldMs: 5000,
+    loadGuardMaxRecoveryHoldMs: 60000,
+    loadGuardStableResetMs: 30000,
+    disableHostWebmTap: true,
+    directEnhance: (_spk, pcm) => pcm,
+    decoderFactory: ({ onPcm }) => ({ write(p, m) { onPcm(p, m); return true; }, close() {} }),
+  });
+
+  const wsHost = makeWs();
+  const wsGuest = makeWs();
+  mgr.handleConnection(wsHost);
+  mgr.handleConnection(wsGuest);
+  wsHost.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: hostTicket }), false);
+  wsGuest.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: guestTicket }), false);
+  const legModes = () => mgr.getHealthz().legs.map((l) => `${l.role}:${l.mode}`);
+
+  // 2 enhanced legs breach rtfGate -> guest degrades to pass-through
+  mgr.updateEnhancerTelemetry({ rtf: 0.70, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"]);
+
+  // Flapping scenario: 1 enhanced leg sits at 0.38 <= 0.48, but adding a 2nd leg would reach ~0.76 > 0.48 -> must NOT promote
+  for (let i = 0; i < 6; i++) {
+    fakeNow += 5000;
+    mgr.updateEnhancerTelemetry({ rtf: 0.38, qMs: 10, now: fakeNow });
+    assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"], "insufficient per-leg headroom must prevent flapping");
+  }
+
+  // Headroom opens (0.20 + 0.20 = 0.40 <= 0.48) -> promotes after 1x hold (5000 ms)
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  fakeNow += 5100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced"]);
+
+  // Rapid degradation within 2 * loadGuardCooldownMs (1000 ms <= 4000 ms) doubles effective hold to 10000 ms
+  fakeNow += 1000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"]);
+
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  fakeNow += 5100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"], "backed-off hold (10000 ms) must not promote at 5100 ms");
+  fakeNow += 5000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced"], "promotes after backed-off 10000 ms hold");
+
+  // Second rapid degrade -> effective hold doubles to 20000 ms
+  fakeNow += 1000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"]);
+
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  fakeNow += 15000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"], "backed-off hold (20000 ms) must not promote at 15000 ms");
+  fakeNow += 5100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced"]);
+
+  // Third and fourth rapid degrades -> 40000 ms, then capped at 60000 ms
+  fakeNow += 1000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 10, now: fakeNow });
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  fakeNow += 40100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced"]);
+
+  fakeNow += 1000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 10, now: fakeNow });
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  fakeNow += 55000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"], "capped 60000 ms hold must not promote at 55000 ms");
+  fakeNow += 5100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced"], "promotes at 60000 ms cap");
+
+  // Sustained stability (>= 30000 ms enhanced without degrading) resets backoff back to 5000 ms
+  fakeNow += 30000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.40, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced"]);
+
+  // Subsequent degrade followed by low RTF recovers after base 5000 ms hold (not 60000 ms)
+  fakeNow += 1000;
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"]);
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  fakeNow += 5100;
+  mgr.updateEnhancerTelemetry({ rtf: 0.20, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:enhanced"], "backoff must reset to base hold after stability");
+
+  mgr.close();
+}
+
+// 15. All-pass-through stepBroadcast resets enhancerRtf to 0 and promotes host after one recovery hold
+{
+  let fakeNow = 60000;
+  const hostTicket = sealTicket({ r: 98, uid: 10, role: "host", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+  const guestTicket = sealTicket({ r: 98, uid: 11, role: "guest", e: Math.floor(Date.now() / 1000) + 120, kind: "raw-audio" }, SECRET);
+
+  const mgr = createAudioIngestManager({
+    env: { CAST_AUDIO_ENHANCER_ENABLED: "1", CAST_AUDIO_RTF_LIMIT: "0.85" },
+    secret: SECRET,
+    now: () => fakeNow,
+    rtfGate: 0.65,
+    rtfRecoverThreshold: 0.48,
+    loadGuardCooldownMs: 2000,
+    loadGuardRecoveryHoldMs: 5000,
+    recoveryHoldMs: 500,
+    disableHostWebmTap: true,
+    directEnhance: (_spk, pcm) => pcm,
+    decoderFactory: ({ onPcm }) => ({ write(p, m) { onPcm(p, m); return true; }, close() {} }),
+  });
+
+  mgr.attachBroadcast(98, new PassThrough(), { startTimer: false, expectedSpeakers: [10, 11] });
+  const wsHost = makeWs();
+  const wsGuest = makeWs();
+  mgr.handleConnection(wsHost);
+  mgr.handleConnection(wsGuest);
+  wsHost.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: hostTicket }), false);
+  wsGuest.emit("message", JSON.stringify({ t: "hello", kind: "raw-audio", ticket: guestTicket }), false);
+  const legModes = () => mgr.getHealthz().legs.map((l) => `${l.role}:${l.mode}`);
+
+  const tone = makeTonePcm(4000, 440);
+  let seq = 0;
+  const pushFrames = (count) => {
+    for (let i = 0; i < count; i++, seq++) {
+      wsHost.emit("message", packFrame(seq, seq * FRAME_SAMPLES, tone), true);
+      wsGuest.emit("message", packFrame(seq, seq * FRAME_SAMPLES, tone), true);
+    }
+  };
+
+  pushFrames(4);
+  mgr.stepBroadcast(98, fakeNow);
+  fakeNow += 600;
+  pushFrames(1);
+  let res = mgr.stepBroadcast(98, fakeNow);
+  assert.equal(res.usingFallback, false);
+
+  // Degrade guest, then degrade host with RTF > rtfLimit (0.92 > 0.85) so all legs are pass-through
+  mgr.updateEnhancerTelemetry({ rtf: 0.72, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"]);
+  fakeNow += 2100;
+  pushFrames(1);
+  mgr.updateEnhancerTelemetry({ rtf: 0.92, qMs: 10, now: fakeNow });
+  assert.deepEqual(legModes(), ["host:pass-through", "guest:pass-through"]);
+  assert.equal(mgr.getHealthz().fallbackActive, true);
+
+  // Next stepBroadcast with all legs pass-through resets stale enhancerRtf to 0 immediately
+  fakeNow += 20;
+  pushFrames(1);
+  mgr.stepBroadcast(98, fakeNow);
+  assert.equal(mgr.getHealthz().enhancerRtf, 0, "all-pass-through must reset enhancerRtf to 0");
+  assert.deepEqual(legModes(), ["host:pass-through", "guest:pass-through"]);
+
+  // Broadcast recovers from fallback after recoveryHoldMs (500 ms) without being stuck on stale enhancerRtf
+  fakeNow += 600;
+  pushFrames(1);
+  res = mgr.stepBroadcast(98, fakeNow);
+  assert.equal(res.usingFallback, false, "stale enhancerRtf must not keep broadcast fallback active");
+  assert.deepEqual(legModes(), ["host:pass-through", "guest:pass-through"]);
+
+  // Host promotes after ONE loadGuardRecoveryHoldMs (5000 ms total since last leg degraded, not 2x = 10000 ms)
+  fakeNow += 4380; // 20 + 600 + 4400 = 5020 ms since host degraded
+  pushFrames(1);
+  mgr.stepBroadcast(98, fakeNow);
+  assert.deepEqual(legModes(), ["host:enhanced", "guest:pass-through"], "host must promote after one recovery hold");
 
   mgr.close();
 }

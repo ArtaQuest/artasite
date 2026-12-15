@@ -1065,13 +1065,23 @@ final class CastLive {
 		if ( '' === (string) ( $r['yt_stream'] ?? '' ) ) { return Rest::err( 'not_ready', 'YouTube stream is not provisioned yet.', 409 ); }
 		[ $ok, $target ] = self::stream_rtmps_url( $r );
 		if ( ! $ok ) { return Rest::err( 'youtube', $target, 502 ); }
+		$expected_speaker_uids = [];
+		$requester_id          = (int) ( $r['requester_id'] ?? 0 );
+		$partner_id            = (int) ( $r['partner_id'] ?? 0 );
+		if ( $requester_id > 0 ) {
+			$expected_speaker_uids[] = $requester_id;
+		}
+		if ( $partner_id > 0 && $partner_id !== $requester_id ) {
+			$expected_speaker_uids[] = $partner_id;
+		}
 		$res = new \WP_REST_Response( [
-			'ok'           => true,
-			'request_id'   => (int) $r['id'],
-			'room_id'      => (int) ( $m['room_id'] ?? 0 ),
-			'broadcast_id' => (string) ( $r['yt_broadcast'] ?? '' ),
-			'stream_id'    => (string) ( $r['yt_stream'] ?? '' ),
-			'rtmps_url'    => $target,
+			'ok'                    => true,
+			'request_id'            => (int) $r['id'],
+			'room_id'               => (int) ( $m['room_id'] ?? 0 ),
+			'broadcast_id'          => (string) ( $r['yt_broadcast'] ?? '' ),
+			'stream_id'             => (string) ( $r['yt_stream'] ?? '' ),
+			'rtmps_url'             => $target,
+			'expected_speaker_uids' => $expected_speaker_uids,
 		], 200 );
 		$res->header( 'Cache-Control', 'no-store, private' );
 		$res->header( 'Pragma', 'no-cache' );
