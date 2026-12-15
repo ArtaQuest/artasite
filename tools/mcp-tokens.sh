@@ -16,8 +16,14 @@ if [ "$#" -gt 1 ] || { [ -n "$MODE" ] && [ "$MODE" != "--rotate" ] && [ "$MODE" 
   echo "usage: tools/mcp-tokens.sh [--rotate|--hashes]" >&2; exit 2
 fi
 umask 077
-mkdir -p "$(dirname "$FILE")"
-touch "$FILE"; chmod 600 "$FILE"
+if [ "$MODE" = "--hashes" ]; then
+  if [ ! -f "$FILE" ]; then
+    echo "token file does not exist: $FILE — run without --hashes" >&2; exit 1
+  fi
+else
+  mkdir -p "$(dirname "$FILE")"
+  touch "$FILE"; chmod 600 "$FILE"
+fi
 python3 - "$FILE" "$MODE" <<'PY'
 import hashlib, os, re, secrets, sys
 path, mode = sys.argv[1], sys.argv[2]
