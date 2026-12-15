@@ -2,59 +2,16 @@
 // Regenerated with node:module stripTypeScriptTypes so the relay image (plain Node,
 // no SPA tree) can run the same tracker. tools/artacast-live-relay/neonCChecks.mjs fails if the two diverge.
 
-                            
-                              
-               
-     
-                                                                               
-                                                                                
-                                                                           
-                                                           
-                                                                            
-                                                                              
-     
-                      
- 
-
-                                      
-                                                             
- 
+import { WPM_CONSTANTS, countWords } from "./wpm.mjs";
 
 /**
  * Host meter: the episode host, plus the relay's mixed caption (uid 0), which has no diarization.
  * Every other participant is the guest meter. A show has one guest; extra voices share that meter.
  */
-export function paceSpeakerId(uid        , hostUid        )                   {
+export function paceSpeakerId(uid, hostUid) {
   if (uid === hostUid || uid === 0) return "host";
   return "guest";
 }
-
-                                 
-              
-                    
-              
-                     
-              
-
-                                         
-                              
-                   
-                    
-                            
-                     
-                      
-                        
-                                    
-                                                                                   
-                                                                                        
-                                                                   
-                                           
-                                                                      
-                              
-                      
- 
-
-import { WPM_CONSTANTS } from "./wpm.mjs";
 
 export const NEON_C_TARGETS = {
   binDurationMs: WPM_CONSTANTS.BIN_MS,
@@ -78,9 +35,9 @@ export const NEON_C_TARGETS = {
     acceptableLow: WPM_CONSTANTS.STD_GREEN_MIN,
     acceptableHigh: WPM_CONSTANTS.STD_GREEN_MAX,
   },
-}         ;
+};
 
-export function classifySteadiness(stdWpm        )                      {
+export function classifySteadiness(stdWpm) {
   if (stdWpm === null || stdWpm === undefined || !Number.isFinite(stdWpm)) return "monotone";
   const { engagingLow, engagingHigh } = NEON_C_TARGETS.steadiness;
   if (stdWpm < engagingLow) return "monotone";
@@ -88,7 +45,7 @@ export function classifySteadiness(stdWpm        )                      {
   return "erratic";
 }
 
-export function formatSteadinessZoneLabel(state                     )         {
+export function formatSteadinessZoneLabel(state) {
   switch (state) {
     case "monotone":
       return `LOW <${WPM_CONSTANTS.STD_GREEN_MIN}`;
@@ -99,7 +56,7 @@ export function formatSteadinessZoneLabel(state                     )         {
   }
 }
 
-function sampleStdDev(values                   )                {
+function sampleStdDev(values) {
   if (values.length < 2) return null;
   let mean = 0;
   for (let i = 0; i < values.length; i++) {
@@ -114,39 +71,39 @@ function sampleStdDev(values                   )                {
 }
 
 export class SpeakerStatsTracker {
-                   speakerId                  ;
+  speakerId;
 
   // High-water monotonic clock observed across tokens and ticks
-          latestMonotonicMs                = null;
+  latestMonotonicMs = null;
 
   // Active 10-second bin tracking (in monotonic ms)
-          currentBinIndex                = null;
-          currentBinWords = 0;
-          firstTokenMsInBin                = null;
-          lastTokenMsInBin                = null;
+  currentBinIndex = null;
+  currentBinWords = 0;
+  firstTokenMsInBin = null;
+  lastTokenMsInBin = null;
 
   // Welford online state for cumulative mean and cumulative SD across bins
-          n = 0;
-          mean         = NEON_C_TARGETS.pace.targetCenter;
-          m2 = 0;
+  n = 0;
+  mean = NEON_C_TARGETS.pace.targetCenter;
+  m2 = 0;
 
   // Rolling window of completed 10-second bin WPMs (last 6 bins = 60s)
-                   completedBinWpms           = [];
+  completedBinWpms = [];
 
   // Display EMAs (initialized only from real observations, never fake constants)
-          emaMean                = null;
-          emaStd                = null;
+  emaMean = null;
+  emaStd = null;
 
   // In-zone bin counters (active committed bins)
-          paceInZoneBins = 0;
-          steadinessInZoneBins = 0;
-          steadinessEvaluatedBins = 0;
+  paceInZoneBins = 0;
+  steadinessInZoneBins = 0;
+  steadinessEvaluatedBins = 0;
 
-  constructor(speakerId                  ) {
+  constructor(speakerId) {
     this.speakerId = speakerId;
   }
 
-          advanceMonotonicClock(candidateMs        )                {
+  advanceMonotonicClock(candidateMs) {
     if (!Number.isFinite(candidateMs)) return null;
     if (this.latestMonotonicMs === null || candidateMs >= this.latestMonotonicMs) {
       this.latestMonotonicMs = candidateMs;
@@ -157,7 +114,7 @@ export class SpeakerStatsTracker {
   /**
    * Pushes a word count at a monotonic timestamp `timestampMs` (same clock domain as `tick`).
    */
-         pushWord(timestampMs        , wordCount = 1)       {
+  pushWord(timestampMs, wordCount = 1) {
     if (!Number.isFinite(timestampMs) || wordCount <= 0) return;
 
     const priorClock = this.latestMonotonicMs;
@@ -206,7 +163,7 @@ export class SpeakerStatsTracker {
    * Advances the tracker along the same monotonic clock (`nowMs`, e.g., `performance.now()`)
    * and flushes completed 10-second bins once elapsed time passes their boundary.
    */
-         tick(nowMs        )       {
+  tick(nowMs) {
     if (!Number.isFinite(nowMs)) return;
     const monoNowMs = this.advanceMonotonicClock(nowMs);
     if (monoNowMs === null || this.currentBinIndex === null) return;
@@ -227,7 +184,7 @@ export class SpeakerStatsTracker {
    * Flushes a partial bin at end-of-stream using monotonic `endMonotonicMs`
    * only if active span >= minActiveBinMs (5s).
    */
-         flushCurrentBin(endMonotonicMs         )       {
+  flushCurrentBin(endMonotonicMs) {
     if (this.currentBinIndex === null) return;
     const candidateEnd =
       endMonotonicMs ??
@@ -242,9 +199,9 @@ export class SpeakerStatsTracker {
     this.lastTokenMsInBin = null;
   }
 
-          finalizeCurrentBin(referenceEndMs        , fullWindowCompleted         )       {
+  finalizeCurrentBin(referenceEndMs, fullWindowCompleted) {
     const binDuration = NEON_C_TARGETS.binDurationMs;
-    const binStartMs = this.currentBinIndex  * binDuration;
+    const binStartMs = this.currentBinIndex * binDuration;
 
     if (this.currentBinWords <= 0 || this.firstTokenMsInBin === null) {
       return;
@@ -266,7 +223,7 @@ export class SpeakerStatsTracker {
     this.commitBinWpm(binWpm);
   }
 
-          commitBinWpm(binWpm        )       {
+  commitBinWpm(binWpm) {
     this.n += 1;
 
     // Welford update for cumulative mean & variance across bins
@@ -288,7 +245,7 @@ export class SpeakerStatsTracker {
 
     const alpha = 1 - Math.exp(-NEON_C_TARGETS.binDurationMs / NEON_C_TARGETS.emaTauMs);
 
-    // Pace display EMA — seeded from the first real bin, never from the 148 resting value
+    // Pace display EMA — seeded from the first real bin, never from the 150 resting value
     if (this.emaMean === null) {
       this.emaMean = binWpm;
     } else {
@@ -318,7 +275,7 @@ export class SpeakerStatsTracker {
     }
   }
 
-         getSnapshot()                         {
+  getSnapshot() {
     const cumulativeStd = this.n > 1 ? Math.sqrt(this.m2 / (this.n - 1)) : 0;
     const rollingStd = sampleStdDev(this.completedBinWpms) ?? 0;
 
@@ -358,20 +315,30 @@ export class SpeakerStatsTracker {
  * Pure post-production report calculation over a transcript normalized onto a
  * single monotonic millisecond timeline (`timestampMs`, e.g., offset from recording start).
  */
-export function computePostProductionMetrics(
-  speakerId                  ,
-  tokens                      ,
-)                         {
+export function computePostProductionMetrics(speakerId, tokens) {
   const tracker = new SpeakerStatsTracker(speakerId);
   const sorted = [...tokens]
     .filter((t) => t.speakerId === speakerId && Number.isFinite(t.timestampMs))
-    .sort((a, b) => a.timestampMs - b.timestampMs);
+    .sort((a, b) => (a.startMs ?? a.timestampMs) - (b.startMs ?? b.timestampMs));
 
   let maxMonotonicMs = 0;
   for (const token of sorted) {
-    if (token.timestampMs > maxMonotonicMs) maxMonotonicMs = token.timestampMs;
-    const words = token.text.trim().split(/\s+/).filter(Boolean).length;
-    if (words > 0) {
+    const words = countWords(token.text);
+    if (words <= 0) continue;
+    const hasSpan =
+      token.startMs !== undefined &&
+      token.endMs !== undefined &&
+      Number.isFinite(token.startMs) &&
+      Number.isFinite(token.endMs) &&
+      token.endMs > token.startMs;
+    if (hasSpan) {
+      const span = token.endMs - token.startMs;
+      if (token.endMs > maxMonotonicMs) maxMonotonicMs = token.endMs;
+      for (let i = 0; i < words; i += 1) {
+        tracker.pushWord(token.startMs + ((i + 0.5) * span) / words, 1);
+      }
+    } else {
+      if (token.timestampMs > maxMonotonicMs) maxMonotonicMs = token.timestampMs;
       tracker.pushWord(token.timestampMs, words);
     }
   }
