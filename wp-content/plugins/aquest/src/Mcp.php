@@ -279,6 +279,14 @@ final class Mcp {
 		if ( ! isset( $all[ $name ] ) ) {
 			return [ 'rpc_error' => [ -32602, 'Invalid params: unknown prompt ' . mb_substr( $name, 0, 60 ) ] ];
 		}
+		if ( $args && array_keys( $args ) === range( 0, count( $args ) - 1 ) ) {
+			return [ 'rpc_error' => [ -32602, 'Invalid params: "arguments" must be an object of string values.' ] ];
+		}
+		foreach ( $args as $k => $v ) {
+			if ( null !== $v && ! is_scalar( $v ) ) {
+				return [ 'rpc_error' => [ -32602, 'Invalid params: argument ' . mb_substr( (string) $k, 0, 60 ) . ' must be a scalar value.' ] ];
+			}
+		}
 		$meta = $all[ $name ];
 		foreach ( $meta['arguments'] as $arg ) {
 			if ( ! empty( $arg['required'] ) && ( ! isset( $args[ $arg['name'] ] ) || '' === trim( (string) $args[ $arg['name'] ] ) ) ) {
@@ -303,11 +311,11 @@ final class Mcp {
 		}
 		$neon = trim( (string) ( $args['neon'] ?? '' ) );
 		if ( '' === $neon && '' !== self::$letter ) { $neon = 'Neon ' . self::$letter; }
-		$text = strtr( $tpl, [
+		$text = self::redact( strtr( $tpl, [
 			'{{pr}}'   => (string) ( $args['pr'] ?? '' ),
 			'{{task}}' => (string) ( $args['task'] ?? '' ),
 			'{{neon}}' => $neon,
-		] );
+		] ) );
 		self::audit( self::$letter, 'prompt:' . $name, 'ok' );
 		return [
 			'description' => $meta['description'],
@@ -333,7 +341,7 @@ final class Mcp {
 			'gh_tree'          => [ 'gh_tree', 'List repo files recursively under a path prefix at a ref.', [ 'prefix' => $s( 'Path prefix' ), 'ref' => $s( 'Default main' ) ], [] ],
 			'gh_search'        => [ 'gh_search', 'Search code in ArtaQuest/artasite on the default branch.', [ 'query' => $s( 'Search terms' ) ], [ 'query' ] ],
 			'gh_branches'      => [ 'gh_branches', 'List repository branches with their head SHA.', [], [] ],
-			'gh_compare'       => [ 'gh_compare', 'Diff two refs: commits and per-file patches.', [ 'base' => $s( 'Default main' ), 'head' => $s( 'Branch or SHA' ) ], [ 'head' ] ],
+			'gh_compare'       => [ 'gh_compare', 'Diff two refs: commits and per-file patches.', [ 'base' => $s( 'Default main' ), 'head' => $s( 'Branch or SHA' ), 'include_generated' => $b( 'Include lockfiles, minified and generated files' ) ], [ 'head' ] ],
 			'gh_create_branch' => [ 'gh_create_branch', 'Create a branch from a ref (default main).', [ 'branch' => $s( 'New branch name' ), 'from' => $s( 'Default main' ) ], [ 'branch' ] ],
 			'gh_commit_files'  => [ 'gh_commit_files', 'Commit 1-100 file edits/deletes to a non-main branch; blocks secrets and trailers.', [ 'branch' => $s( 'Target branch' ), 'message' => $s( 'Commit message' ), 'files' => [ 'type' => 'array', 'items' => [ 'type' => 'object', 'properties' => [ 'path' => [ 'type' => 'string' ], 'content' => [ 'type' => 'string' ], 'delete' => [ 'type' => 'boolean' ], 'executable' => [ 'type' => 'boolean', 'description' => 'Set +x (default keeps current mode)' ] ], 'required' => [ 'path' ] ] ] ], [ 'branch', 'message', 'files' ] ],
 			'gh_list_prs'      => [ 'gh_list_prs', 'List pull requests (open, closed, or all).', [ 'state' => $s( 'open (default), closed or all' ) ], [] ],
@@ -412,7 +420,7 @@ final class Mcp {
 	}
 
 	private static function result( $out, $err, $tool = '' ) {
-		$text = is_string( $out ) ? $out : wp_json_encode( $out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		$text = is_string( $out ) ? $out : wp_json_encode( $out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
 		if ( false === $text ) { $text = '[the result could not be encoded as JSON]'; }
 		$text = self::redact( (string) $text );
 		if ( mb_strlen( $text ) > self::MAX_TEXT ) {
@@ -650,17 +658,21 @@ final class Mcp {
 	}
 
 	private static function t_gh_compare( $a ) {
-		$base = self::ref( $a, 'base' );
+		$base    = self::ref( $a, 'base' );
+		$inc_gen = ! empty( $a['include_generated'] );
 		[ $code, $j, $raw ] = self::gh( 'GET', '/compare/' . rawurlencode( $base ) . '...' . rawurlencode( self::ref( $a, 'head' ) ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		$commits = array_map( function ( $c ) { return substr( (string) ( $c['sha'] ?? '' ), 0, 10 ) . ' ' . strtok( (string) ( $c['commit']['message'] ?? '' ), "\n" ); }, (array) ( $j['commits'] ?? [] ) );
 		$kept = []; $skipped = [];
 		foreach ( (array) ( $j['files'] ?? [] ) as $f ) {
 			$fn = (string) ( $f['filename'] ?? '' );
-			if ( self::is_noisy_file( $fn ) ) { $skipped[] = $fn; } else { $kept[] = $f; }
+			if ( ! $inc_gen && self::is_noisy_file( $fn ) ) { $skipped[] = $fn; } else { $kept[] = $f; }
 		}
 		$res = [ 'status' => $j['status'] ?? '', 'ahead_by' => $j['ahead_by'] ?? 0, 'behind_by' => $j['behind_by'] ?? 0, 'commits' => $commits, 'files' => self::files_out( $kept ) ];
-		if ( $skipped ) { $res['skipped'] = $skipped; }
+		if ( $skipped ) {
+			$res['skipped'] = $skipped;
+			$res['skipped_note'] = 'Pass include_generated:true to inspect skipped lockfiles/minified/generated files.';
+		}
 		return $res;
 	}
 
@@ -900,25 +912,36 @@ final class Mcp {
 	private static function same_neon_party( $actor, $letter ) {
 		$norm_actor = strtolower( (string) preg_replace( '/\s+/', ' ', trim( (string) $actor ) ) );
 		if ( $norm_actor === strtolower( 'neon ' . $letter ) ) { return true; }
-		return 1 === preg_match( '/\bneon\s+' . preg_quote( $letter, '/' ) . '\b/i', (string) $actor );
+		if ( 1 === preg_match( '/\bneon\s+' . preg_quote( $letter, '/' ) . '\b/i', (string) $actor ) ) { return true; }
+		$email = self::EMAILS[ $letter ] ?? '';
+		if ( '' !== $email && false !== stripos( (string) $actor, $email ) ) { return true; }
+		return false;
 	}
 
-	/** Update Critic, Critic verdict / score, and All MUSTs fixed lines in a PR body (appends any missing). */
+	/** Update Critic, Critic verdict / score, and All MUSTs fixed lines in a PR body (ignores HTML comments, preserves CRLF, appends missing). */
 	public static function update_pr_review_body( $body, $critic, $verdict_val, $musts_val ) {
-		$out = (string) $body;
+		$out   = (string) $body;
+		$eol   = false !== strpos( $out, "\r\n" ) ? "\r\n" : "\n";
+		$saved = [];
+		$out   = (string) preg_replace_callback( '/<!--.*?-->/s', function ( $m ) use ( &$saved ) {
+			$tok = "\x00AQCMT" . count( $saved ) . "\x00";
+			$saved[ $tok ] = $m[0];
+			return $tok;
+		}, $out );
 		$fields = [
-			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic\b(?![ \t]+verdict\b)[ \t]*\**[ \t]*:\**).*$/im', $critic, '- **Critic:** ' . $critic ],
-			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic[ \t]+verdict(?:[ \t]*\/[ \t]*|[ \t]+)score\b[ \t]*\**[ \t]*:\**).*$/im', $verdict_val, '- **Critic verdict / score:** ' . $verdict_val ],
-			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*all[ \t]+musts[ \t]+fixed\b[ \t]*\**[ \t]*:\**).*$/im', $musts_val, '- **All MUSTs fixed:** ' . $musts_val ],
+			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic\b(?![ \t]+verdict\b)[ \t]*\**[ \t]*:\**)[^\r\n]*(\r?)$/im', $critic, '- **Critic:** ' . $critic ],
+			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*critic[ \t]+verdict(?:[ \t]*\/[ \t]*|[ \t]+)score\b[ \t]*\**[ \t]*:\**)[^\r\n]*(\r?)$/im', $verdict_val, '- **Critic verdict / score:** ' . $verdict_val ],
+			[ '/^([ \t]*[-*]*[ \t]*\**[ \t]*all[ \t]+musts[ \t]+fixed\b[ \t]*\**[ \t]*:\**)[^\r\n]*(\r?)$/im', $musts_val, '- **All MUSTs fixed:** ' . $musts_val ],
 		];
 		$missing = [];
 		foreach ( $fields as [ $re, $val, $fallback_line ] ) {
 			$count = 0;
-			$out = (string) preg_replace_callback( $re, function ( $m ) use ( $val ) { return $m[1] . ' ' . $val; }, $out, 1, $count );
+			$out = (string) preg_replace_callback( $re, function ( $m ) use ( $val ) { return $m[1] . ' ' . $val . $m[2]; }, $out, 1, $count );
 			if ( 0 === $count ) { $missing[] = $fallback_line; }
 		}
+		if ( $saved ) { $out = strtr( $out, $saved ); }
 		if ( $missing ) {
-			$out = rtrim( $out ) . ( '' === trim( $out ) ? '' : "\n\n" ) . implode( "\n", $missing ) . "\n";
+			$out = rtrim( $out ) . ( '' === trim( $out ) ? '' : $eol . $eol ) . implode( $eol, $missing ) . $eol;
 		}
 		return $out;
 	}
@@ -952,16 +975,26 @@ final class Mcp {
 		}
 		$fallback = ! empty( $a['model_fallback'] );
 		$chat_url = trim( (string) ( $a['chat_url'] ?? '' ) );
-		if ( '' !== $chat_url && '' !== ( $w = self::looks_secret( $chat_url ) ) ) {
-			return [ 'error' => 'refused: chat_url contains what looks like ' . $w ];
+		if ( '' !== $chat_url ) {
+			if ( 1 !== preg_match( '#^https://\S+$#i', $chat_url ) ) {
+				return [ 'error' => 'chat_url must be a valid https:// URL with no whitespace' ];
+			}
+			if ( '' !== ( $w = self::looks_secret( $chat_url ) ) ) {
+				return [ 'error' => 'refused: chat_url contains what looks like ' . $w ];
+			}
 		}
 
 		[ $code, $pr, $raw ] = self::gh( 'GET', '/pulls/' . $n );
 		if ( 200 !== $code ) { return self::gh_err( $code, $pr, $raw ); }
+		if ( ! empty( $pr['merged'] ) ) { return [ 'error' => 'refused: PR #' . $n . ' is already merged' ]; }
+		if ( 'open' !== ( $pr['state'] ?? '' ) ) { return [ 'error' => 'refused: PR #' . $n . ' is not open (state: ' . (string) ( $pr['state'] ?? 'unknown' ) . ')' ]; }
 		$body   = (string) ( $pr['body'] ?? '' );
 		$critic = 'Neon ' . self::$letter;
 		$actor  = self::pr_body_actor( $body );
-		if ( '' !== $actor && self::same_neon_party( $actor, self::$letter ) ) {
+		if ( '' === $actor ) {
+			return [ 'error' => 'refused: PR body has no Actor field — cannot verify critic differs from actor' ];
+		}
+		if ( self::same_neon_party( $actor, self::$letter ) ) {
 			return [ 'error' => 'refused: self-review forbidden — Critic (' . $critic . ') matches PR Actor (' . $actor . ')' ];
 		}
 
@@ -983,12 +1016,19 @@ final class Mcp {
 
 		[ $c_code, $cj, $c_raw ] = self::gh( 'POST', '/issues/' . $n . '/comments', [ 'body' => $comment_body ] );
 		if ( 201 !== $c_code ) { return self::gh_err( $c_code, $cj, $c_raw ); }
+		$comment_url = (string) ( $cj['html_url'] ?? '' );
 
 		$pr_verdict = ( 'APPROVE' === $verdict ? 'Approve' : 'Request changes' ) . ', ' . $score_str . '/10';
 		$musts_val  = ( 'APPROVE' === $verdict && ! $lists['must'] ) ? 'yes' : 'no';
 		$new_body   = self::update_pr_review_body( $body, $critic, $pr_verdict, $musts_val );
 		[ $u_code, $uj, $u_raw ] = self::gh( 'PATCH', '/pulls/' . $n, [ 'body' => $new_body ] );
-		if ( 200 !== $u_code ) { return self::gh_err( $u_code, $uj, $u_raw ); }
+		if ( 200 !== $u_code ) {
+			return [
+				'error'       => 'review comment was posted (' . $comment_url . '), but updating the PR body failed (GitHub HTTP ' . $u_code . '): ' . mb_substr( (string) ( $uj['message'] ?? $u_raw ), 0, 200 ),
+				'comment_url' => $comment_url,
+				'partial'     => true,
+			];
+		}
 
 		return [
 			'number'          => $n,
@@ -996,7 +1036,7 @@ final class Mcp {
 			'verdict'         => $verdict,
 			'score'           => $score,
 			'all_musts_fixed' => $musts_val,
-			'comment_url'     => $cj['html_url'] ?? '',
+			'comment_url'     => $comment_url,
 			'body_updated'    => true,
 		];
 	}
@@ -1016,7 +1056,8 @@ final class Mcp {
 	}
 
 	/** Extract only the failing step from a GitHub Actions job log; falls back to full log when no error marker is found. */
-	public static function extract_failing_step( $raw ) {
+	public static function extract_failing_step( $raw, &$matched = false ) {
+		$matched = false;
 		$lines = preg_split( '/\r?\n/', (string) $raw );
 		if ( ! is_array( $lines ) || ! $lines ) { return (string) $raw; }
 		$err_idx = -1;
@@ -1035,6 +1076,7 @@ final class Mcp {
 			}
 		}
 		if ( $err_idx < 0 ) { return (string) $raw; }
+		$matched = true;
 		$start = -1;
 		for ( $i = $err_idx; $i >= 0; $i-- ) {
 			if ( false !== strpos( $lines[ $i ], '##[group]' ) ) { $start = $i; break; }
@@ -1060,14 +1102,15 @@ final class Mcp {
 			[ $code, $raw ] = self::http( 'GET', $loc, [ 'timeout' => 25, 'redirection' => 0, 'headers' => [ 'User-Agent' => 'artasite-mcp' ] ] );
 			if ( 200 !== (int) $code ) { return [ 'error' => 'HTTP ' . (int) $code . ' downloading the log' ]; }
 		} elseif ( 200 !== $code ) { return [ 'error' => 'GitHub HTTP ' . $code . ' reading the log' ]; }
-		$full = ! empty( $a['full'] );
-		$src  = $full ? (string) $raw : self::extract_failing_step( (string) $raw );
-		$tail = max( 500, min( 50000, (int) ( $a['tail'] ?? self::DEFAULT_LOG_TAIL ) ) );
+		$full    = ! empty( $a['full'] );
+		$matched = false;
+		$src     = $full ? (string) $raw : self::extract_failing_step( (string) $raw, $matched );
+		$tail    = max( 500, min( 22000, (int) ( $a['tail'] ?? self::DEFAULT_LOG_TAIL ) ) );
 		$truncated = mb_strlen( $src ) > $tail;
 		$out = [
 			'job_id' => (int) $a['job_id'],
 			'bytes'  => strlen( (string) $raw ),
-			'scope'  => $full ? 'full' : 'failing_step',
+			'scope'  => ( $full || ! $matched ) ? 'full' : 'failing_step',
 			'tail'   => $truncated ? mb_substr( $src, -$tail ) : $src,
 		];
 		if ( $truncated ) { $out['note'] = 'truncated, ask for more with tail or full:true'; }
