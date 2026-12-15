@@ -85,7 +85,7 @@ export async function runNeonCChecks(ok) {
     ok(/-c:v libx264/.test(joined) && /-b:v 10000k/.test(joined), "overlay: the shipping H.264 rate control stays");
   }
 
-  // ── unified targets (Mean 150 / 117–183, Std 18 / 12–24) ──
+  // ── unified TEDx targets (Mean 150 / 120–180, Std 27 / 24–32) ──
   ok(
     NEON_C_TARGETS.pace.targetCenter === WPM_CONSTANTS.MEAN_TARGET
       && NEON_C_TARGETS.pace.zoneLow === WPM_CONSTANTS.MEAN_GREEN_MIN
@@ -93,9 +93,15 @@ export async function runNeonCChecks(ok) {
       && NEON_C_TARGETS.steadiness.medianCenter === WPM_CONSTANTS.STD_TARGET
       && NEON_C_TARGETS.steadiness.engagingLow === WPM_CONSTANTS.STD_GREEN_MIN
       && NEON_C_TARGETS.steadiness.engagingHigh === WPM_CONSTANTS.STD_GREEN_MAX,
-    "stats: NEON_C_TARGETS matches shared Mean 150 (117–183) and Std 18 (12–24)",
+    "stats: NEON_C_TARGETS matches shared Mean 150 (120–180) and Std 27 (24–32)",
   );
-  ok(classifySteadiness(11) === "monotone" && classifySteadiness(12) === "engaging" && classifySteadiness(24) === "engaging" && classifySteadiness(25) === "erratic", "stats: classifySteadiness edges match 12 / 24");
+  ok(
+    classifySteadiness(23) === "monotone"
+      && classifySteadiness(24) === "engaging"
+      && classifySteadiness(32) === "engaging"
+      && classifySteadiness(33) === "erratic",
+    "stats: classifySteadiness edges match 24 / 32",
+  );
 
   // ── one PNG, when the canvas package is installed ──
   const tr = new WpmTracker();

@@ -30,8 +30,9 @@ class ConfigLoadingTest(unittest.TestCase):
         self.assertEqual(cfg["editorial_model"], "gemini-3.5-flash-lite")
         self.assertIs(cfg["audio_only"], True)
         self.assertIs(cfg["render_audiograms"], True)
-        self.assertEqual(cfg["pace"]["target_mean_wpm"], 148.0)
-        self.assertEqual(cfg["pace"]["engaging_sd_band"], [29.0, 39.0])
+        self.assertEqual(cfg["pace"]["target_mean_wpm"], 150.0)
+        self.assertEqual(cfg["pace"]["target_mean_sd"], 27.0)
+        self.assertEqual(cfg["pace"]["engaging_sd_band"], [24.0, 32.0])
         self.assertEqual(cfg["pace"]["ema_alpha"], 0.25)
         self.assertEqual(cfg["trim"]["noise_db"], -45.0)
         self.assertEqual(cfg["default_personas"]["host_name"], "Emre Karahan")
@@ -43,6 +44,9 @@ class ConfigLoadingTest(unittest.TestCase):
         self.assertEqual(cfg["asr_model"], "gemini-3.5-flash-lite")
         self.assertEqual(cfg["editorial_model"], "gemini-3.5-flash-lite")
         self.assertEqual(cfg["pace"]["bin_s"], 10.0)
+        self.assertEqual(cfg["pace"]["target_mean_wpm"], 150.0)
+        self.assertEqual(cfg["pace"]["target_mean_sd"], 27.0)
+        self.assertEqual(cfg["pace"]["engaging_sd_band"], [24.0, 32.0])
         self.assertIn("host_honor", cfg["default_personas"])
 
     def test_partial_file_merges_nested_objects(self):

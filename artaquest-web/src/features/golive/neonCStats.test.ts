@@ -31,37 +31,37 @@ function commitBins(tracker: SpeakerStatsTracker, binWpms: readonly number[]) {
 }
 
 describe("pace and steadiness zones", () => {
-  it("classifies steadiness with engaging strictly 29–39 and acceptable 26–47 around it", () => {
-    assert.equal(classifySteadiness(25.999), "monotone");
-    assert.equal(formatSteadinessZoneLabel("monotone"), "MONOTONE <26");
+  it("classifies steadiness with TEDx engaging 24–32 and acceptable 21–37 around it", () => {
+    assert.equal(classifySteadiness(20.999), "monotone");
+    assert.equal(formatSteadinessZoneLabel("monotone"), "MONOTONE <21");
 
-    assert.equal(classifySteadiness(26), "acceptable-low");
-    assert.equal(classifySteadiness(28.9), "acceptable-low");
-    assert.equal(formatSteadinessZoneLabel("acceptable-low"), "ACCEPTABLE 26–47");
+    assert.equal(classifySteadiness(21), "acceptable-low");
+    assert.equal(classifySteadiness(23.9), "acceptable-low");
+    assert.equal(formatSteadinessZoneLabel("acceptable-low"), "ACCEPTABLE 21–37");
 
-    assert.equal(classifySteadiness(29), "engaging");
-    assert.equal(classifySteadiness(33.6), "engaging");
-    assert.equal(classifySteadiness(39), "engaging");
-    assert.equal(formatSteadinessZoneLabel("engaging"), "ENGAGING 29–39");
+    assert.equal(classifySteadiness(24), "engaging");
+    assert.equal(classifySteadiness(27), "engaging");
+    assert.equal(classifySteadiness(32), "engaging");
+    assert.equal(formatSteadinessZoneLabel("engaging"), "ENGAGING 24–32");
 
-    assert.equal(classifySteadiness(39.001), "acceptable-high");
-    assert.equal(classifySteadiness(47), "acceptable-high");
-    assert.equal(formatSteadinessZoneLabel("acceptable-high"), "ACCEPTABLE 26–47");
+    assert.equal(classifySteadiness(32.001), "acceptable-high");
+    assert.equal(classifySteadiness(37), "acceptable-high");
+    assert.equal(formatSteadinessZoneLabel("acceptable-high"), "ACCEPTABLE 21–37");
 
-    assert.equal(classifySteadiness(47.001), "erratic");
-    assert.equal(formatSteadinessZoneLabel("erratic"), "ERRATIC >47");
+    assert.equal(classifySteadiness(37.001), "erratic");
+    assert.equal(formatSteadinessZoneLabel("erratic"), "ERRATIC >37");
   });
 
-  it("keeps the published pace target and the within-talk SD center", () => {
-    assert.equal(NEON_C_TARGETS.pace.targetCenter, 148);
-    assert.equal(NEON_C_TARGETS.pace.sdReference, 27.6);
+  it("keeps the unified TEDx pace target (150, green 120–180) and steadiness center (27, IQR 24–32)", () => {
+    assert.equal(NEON_C_TARGETS.pace.targetCenter, 150);
+    assert.equal(NEON_C_TARGETS.pace.sdReference, 27);
     assert.equal(NEON_C_TARGETS.pace.zoneLow, 120);
-    assert.equal(NEON_C_TARGETS.pace.zoneHigh, 176);
-    assert.equal(NEON_C_TARGETS.steadiness.medianCenter, 33.6);
-    assert.equal(NEON_C_TARGETS.steadiness.engagingLow, 29);
-    assert.equal(NEON_C_TARGETS.steadiness.engagingHigh, 39);
-    assert.equal(NEON_C_TARGETS.steadiness.acceptableLow, 26);
-    assert.equal(NEON_C_TARGETS.steadiness.acceptableHigh, 47);
+    assert.equal(NEON_C_TARGETS.pace.zoneHigh, 180);
+    assert.equal(NEON_C_TARGETS.steadiness.medianCenter, 27);
+    assert.equal(NEON_C_TARGETS.steadiness.engagingLow, 24);
+    assert.equal(NEON_C_TARGETS.steadiness.engagingHigh, 32);
+    assert.equal(NEON_C_TARGETS.steadiness.acceptableLow, 21);
+    assert.equal(NEON_C_TARGETS.steadiness.acceptableHigh, 37);
   });
 });
 
@@ -69,21 +69,21 @@ describe("running pace and steadiness stats", () => {
   it("rests the needle on the pace target and does not invent a steadiness seed", () => {
     const snap = new SpeakerStatsTracker("host").getSnapshot();
     assert.equal(snap.binCount, 0);
-    assert.equal(snap.emaMeanWpm, 148);
+    assert.equal(snap.emaMeanWpm, 150);
     assert.equal(snap.cumulativeMeanWpm, 0);
     assert.equal(snap.emaStdWpm, 0);
     assert.equal(snap.steadinessZoneState, "monotone");
     assert.equal(snap.steadinessInZone, false);
   });
 
-  it("seeds the pace EMA from the first real bin instead of blending it toward 148", () => {
+  it("seeds the pace EMA from the first real bin instead of blending it toward 150", () => {
     const tracker = new SpeakerStatsTracker("host");
-    tracker.pushWord(1_000, 25);
+    tracker.pushWord(1_000, 20); // 120 WPM
     tracker.tick(10_000);
     const snap = tracker.getSnapshot();
     assert.equal(snap.binCount, 1);
-    assert.equal(snap.cumulativeMeanWpm, 150);
-    assert.equal(snap.emaMeanWpm, 150);
+    assert.equal(snap.cumulativeMeanWpm, 120);
+    assert.equal(snap.emaMeanWpm, 120);
     assert.equal(snap.rollingStdWpm, 0);
     assert.equal(snap.emaStdWpm, 0);
     assert.equal(snap.paceInZone, true);
@@ -134,7 +134,7 @@ describe("running pace and steadiness stats", () => {
     closeTo(snap.rollingStdWpm, rolling, 1);
     assert.ok(snap.rollingStdWpm > snap.cumulativeStdWpm);
     assert.equal(snap.steadinessInZone, snap.steadinessZoneState === "engaging");
-    assert.equal(snap.paceInZonePct, 0);
+    assert.equal(snap.paceInZonePct, 25); // 2 of 8 bins are 180 WPM (inside 120–180)
   });
 
   it("matches a known Welford mean and counts pace-zone bins", () => {
@@ -145,9 +145,9 @@ describe("running pace and steadiness stats", () => {
     const mean = binWpms.reduce((s, v) => s + v, 0) / binWpms.length;
     closeTo(snap.cumulativeMeanWpm, mean, 1);
     closeTo(snap.cumulativeStdWpm, referenceSampleStd(binWpms), 1);
-    const inZone = binWpms.filter((w) => w >= 120 && w <= 176).length;
+    const inZone = binWpms.filter((w) => w >= 120 && w <= 180).length;
     assert.equal(snap.paceInZonePct, Math.round((inZone / binWpms.length) * 100));
-    assert.equal(snap.emaMeanWpm === 148, false);
+    assert.equal(snap.emaMeanWpm === 150, false);
   });
 });
 

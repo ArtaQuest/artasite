@@ -1,4 +1,10 @@
-import { TARGET_WPM, classifyPace } from "../../lib/live-transcript";
+import {
+  TARGET_WPM,
+  classifyPace,
+  useLivePaceMeta,
+  type AccelDirection,
+  type AccelState,
+} from "../../lib/live-transcript";
 import { cx } from "../ui";
 
 /**
@@ -7,11 +13,13 @@ import { cx } from "../ui";
  * Geometry:
  *   - 240° sweep from −120° (0 WPM, bottom-left) through 0° (150 WPM target, top 12 o'clock)
  *     to +120° (300 WPM, bottom-right).
- *   - Colour bands follow Orbit v2:
+ *   - Colour bands follow Orbit v2 (TEDx-calibrated):
  *       0–120 WPM   Yin blue (#42A6FF)   — unhurried / pausing
  *       120–180 WPM Emerald  (#22C55E)   — optimal 150 WPM cruising zone
  *       180–225 WPM Yang     (#FFA642)   — brisk / high RPM
  *       225–300 WPM Redline  (#EF4444)   — rushing
+ *   - Needle renders the 30 s trailing speed (`feltSpeedWpm`, 2 s display delay, no EMA);
+ *     acceleration arrow renders `feltAccelWpmPerS` (calm < 1 WPM/s, alert > 2.5 WPM/s held >= 3 s).
  */
 
 const MAX_WPM = 300;
@@ -44,32 +52,63 @@ function arcPath(r: number, wpmFrom: number, wpmTo: number): string {
 const MAJOR_TICKS = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300];
 const MINOR_TICKS = Array.from({ length: 31 }, (_, i) => i * 10).filter((v) => v % 30 !== 0);
 
+function accelBadge(
+  state: AccelState,
+  direction: AccelDirection,
+): { arrow: string; label: string; tone: string } | null {
+  if (state === "warmup") return null;
+  if (state === "calm") return { arrow: "→", label: "Steady", tone: "text-[#9E9EAA]" };
+  if (state === "alert") {
+    return direction === "up"
+      ? { arrow: "↑", label: "Speeding up", tone: "text-red-400 font-bold" }
+      : { arrow: "↓", label: "Slowing down", tone: "text-red-400 font-bold" };
+  }
+  return direction === "up"
+    ? { arrow: "↗", label: "Rising", tone: "text-yang" }
+    : { arrow: "↘", label: "Easing", tone: "text-yang" };
+}
+
 export function WpmSpeedometer({
   wpm,
   avgWpm,
   asrActive,
+  warmingUp,
+  accelState,
+  accelDirection,
   className,
 }: {
   wpm: number;
   avgWpm: number;
   asrActive?: boolean;
+  warmingUp?: boolean;
+  accelState?: AccelState;
+  accelDirection?: AccelDirection;
   className?: string;
 }) {
-  const angle = wpmToDeg(wpm);
-  const zone = classifyPace(wpm);
-  const delta = wpm - TARGET_WPM;
-  const zoneLabel =
-    zone === "idle" ? (asrActive ? "Listening…" : "Idle")
+  const liveMeta = useLivePaceMeta();
+  const isWarmingUp = warmingUp ?? liveMeta.warmingUp;
+  const resolvedAccelState = accelState ?? liveMeta.accelState;
+  const resolvedAccelDir = accelDirection ?? liveMeta.accelDirection;
+
+  const displayWpm = isWarmingUp ? 0 : wpm;
+  const angle = wpmToDeg(displayWpm);
+  const zone = classifyPace(displayWpm);
+  const delta = displayWpm - TARGET_WPM;
+  const zoneLabel = isWarmingUp
+    ? "Warming up…"
+    : zone === "idle" ? (asrActive ? "Listening…" : "Idle")
     : zone === "slow" ? "Below cruise"
     : zone === "target" ? "On target · 150 cruise"
     : "High pace";
 
-  const zoneTone =
-    zone === "target" ? "text-emerald-400"
+  const zoneTone = isWarmingUp
+    ? "text-ink-3"
+    : zone === "target" ? "text-emerald-400"
     : zone === "slow" ? "text-yin-ink"
     : zone === "fast" ? "text-yang"
     : "text-ink-3";
 
+  const badge = isWarmingUp ? null : accelBadge(resolvedAccelState, resolvedAccelDir);
   const targetTop = polar(R_OUTER + 7, 0);
 
   return (
@@ -79,7 +118,11 @@ export function WpmSpeedometer({
         className,
       )}
       data-ay-skip="1"
-      aria-label={`Speaking speed ${wpm} words per minute, target ${TARGET_WPM}`}>
+      aria-label={
+        isWarmingUp
+          ? `Speaking speed warming up, target ${TARGET_WPM} words per minute`
+          : `Speaking speed ${displayWpm} words per minute, target ${TARGET_WPM}`
+      }>
       <svg viewBox="0 0 260 192" className="h-44 w-64 select-none overflow-visible" role="img" aria-hidden>
         <defs>
           <radialGradient id="aq-speedo-face" cx="50%" cy="58%" r="56%">
@@ -148,12 +191,12 @@ export function WpmSpeedometer({
           );
         })}
 
-        {/* Speedometer needle — GPU-smoothed rotation around (CX, CY) */}
+        {/* Speedometer needle — CSS transition (~0.4s) on 30 s trailing speed, no extra EMA */}
         <g
           style={{
             transform: `rotate(${angle.toFixed(1)}deg)`,
             transformOrigin: `${CX}px ${CY}px`,
-            transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
+            transition: "transform 400ms cubic-bezier(0.22, 1, 0.36, 1)",
           }}>
           <polygon
             points={`${CX},${CY - (R_ARC - 10)} ${CX - 3.6},${CY + 12} ${CX + 3.6},${CY + 12}`}
@@ -175,7 +218,7 @@ export function WpmSpeedometer({
           fontSize="26"
           fontWeight="800"
           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
-          {wpm}
+          {isWarmingUp ? "–" : displayWpm}
         </text>
         <text
           x={CX}
@@ -185,16 +228,23 @@ export function WpmSpeedometer({
           fontSize="9.5"
           fontWeight="700"
           letterSpacing="1.6"
-          fontFamily="ui-sans-serif, system-ui, sans-serif">
+          fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif">
           WPM · TARGET {TARGET_WPM}
         </text>
       </svg>
 
-      <div className="mt-0.5 flex w-full items-center justify-between gap-2 border-t border-white/10 pt-2 text-[11.5px]">
+      <div className="mt-0.5 flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-white/10 pt-2 text-[11.5px]">
         <span className={cx("font-semibold", zoneTone)}>{zoneLabel}</span>
-        <span className="tabular-nums text-[#B8B8C2]">
-          {wpm > 0 ? `${delta >= 0 ? "+" : ""}${delta} vs ${TARGET_WPM}` : `Target ${TARGET_WPM}`}
-          {avgWpm > 0 ? ` · Avg ${avgWpm}` : ""}
+        <span className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 tabular-nums text-[#B8B8C2]">
+          {badge && (
+            <span className={badge.tone} title={`Pace trend: ${badge.label}`}>
+              {badge.arrow} {badge.label}
+            </span>
+          )}
+          <span>
+            {!isWarmingUp && displayWpm > 0 ? `${delta >= 0 ? "+" : ""}${delta} vs ${TARGET_WPM}` : `Target ${TARGET_WPM}`}
+            {avgWpm > 0 ? ` · Avg ${avgWpm}` : ""}
+          </span>
         </span>
       </div>
     </div>
@@ -210,6 +260,9 @@ export function WpmSpeedPill({
   samples,
   status,
   error,
+  warmingUp,
+  accelState,
+  accelDirection,
   speakers,
   open,
   onClick,
@@ -221,19 +274,29 @@ export function WpmSpeedPill({
   samples?: number;
   status?: string;
   error?: string | null;
+  warmingUp?: boolean;
+  accelState?: AccelState;
+  accelDirection?: AccelDirection;
   speakers?: Array<{ name: string; wpm: number; mean?: number; std?: number; n?: number }>;
   open: boolean;
   onClick: () => void;
 }) {
-  const zone = classifyPace(wpm);
-  const angle = wpmToDeg(wpm);
-  const dotColor =
-    zone === "target" ? "#22C55E"
+  const liveMeta = useLivePaceMeta();
+  const isWarmingUp = warmingUp ?? liveMeta.warmingUp;
+  const resolvedAccelState = accelState ?? liveMeta.accelState;
+  const resolvedAccelDir = accelDirection ?? liveMeta.accelDirection;
+
+  const displayWpm = isWarmingUp ? 0 : wpm;
+  const zone = classifyPace(displayWpm);
+  const angle = wpmToDeg(displayWpm);
+  const dotColor = isWarmingUp
+    ? "#8B8E98"
+    : zone === "target" ? "#22C55E"
     : zone === "slow" ? "#42A6FF"
     : zone === "fast" ? "#FFA642"
     : "#8B8E98";
 
-  const unavailable = (status === "unsupported" || status === "error") && wpm === 0;
+  const unavailable = (status === "unsupported" || status === "error") && displayWpm === 0 && !isWarmingUp;
   const n = samples ?? 0;
   const statLabel =
     n >= 2 && mean !== undefined && std !== undefined
@@ -241,7 +304,17 @@ export function WpmSpeedPill({
       : n >= 1 && mean !== undefined
         ? ` · μ ${Math.round(mean)}`
         : "";
-  const label = unavailable ? "– WPM" : `${wpm} WPM${statLabel}`;
+  const trendArrow =
+    !isWarmingUp && (resolvedAccelState === "alert" || resolvedAccelState === "amber")
+      ? resolvedAccelState === "alert"
+        ? (resolvedAccelDir === "up" ? " ↑" : " ↓")
+        : (resolvedAccelDir === "up" ? " ↗" : " ↘")
+      : "";
+  const label = unavailable
+    ? "– WPM"
+    : isWarmingUp
+      ? "Warming up…"
+      : `${displayWpm} WPM${trendArrow}${statLabel}`;
 
   const speakerNote =
     speakers && speakers.length > 0
@@ -264,15 +337,17 @@ export function WpmSpeedPill({
       ? "No speech recognition in this browser — click for speedometer & auto-transcript"
       : unavailable && status === "error"
         ? `Speech recognition failed${error ? `: ${error}` : ""} — click for speedometer & auto-transcript`
-        : `Live speaking speed (${wpm} WPM · target ${TARGET_WPM} WPM${
-            n >= 2 && mean !== undefined && std !== undefined
-              ? ` · μ ${Math.round(mean)} σ ${Math.round(std)} (n=${n})`
-              : n >= 1 && mean !== undefined
-                ? ` · μ ${Math.round(mean)} (n=${n})`
-                : avgWpm > 0
-                  ? ` · avg ${avgWpm} WPM`
-                  : ""
-          })${speakerNote} — click for speedometer & auto-transcript`;
+        : isWarmingUp
+          ? `Warming up 30 s speaking speed window (target ${TARGET_WPM} WPM) — click for speedometer & auto-transcript`
+          : `Live speaking speed (${displayWpm} WPM · target ${TARGET_WPM} WPM${
+              n >= 2 && mean !== undefined && std !== undefined
+                ? ` · μ ${Math.round(mean)} σ ${Math.round(std)} (n=${n})`
+                : n >= 1 && mean !== undefined
+                  ? ` · μ ${Math.round(mean)} (n=${n})`
+                  : avgWpm > 0
+                    ? ` · avg ${avgWpm} WPM`
+                    : ""
+            })${speakerNote} — click for speedometer & auto-transcript`;
 
   return (
     <button
@@ -287,7 +362,7 @@ export function WpmSpeedPill({
       <svg viewBox="0 0 28 20" className="h-4 w-6 shrink-0" aria-hidden>
         <path d="M 3 17 A 11 11 0 0 1 25 17" fill="none" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2.4" strokeLinecap="round" />
         <path d="M 9.2 7.2 A 11 11 0 0 1 18.8 7.2" fill="none" stroke="#22C55E" strokeWidth="2.6" strokeLinecap="round" />
-        <g style={{ transform: `rotate(${angle.toFixed(1)}deg)`, transformOrigin: "14px 17px", transition: "transform 260ms ease-out" }}>
+        <g style={{ transform: `rotate(${angle.toFixed(1)}deg)`, transformOrigin: "14px 17px", transition: "transform 400ms ease-out" }}>
           <line x1="14" y1="17" x2="14" y2="7" stroke={open ? "currentColor" : dotColor} strokeWidth="2" strokeLinecap="round" />
         </g>
         <circle cx="14" cy="17" r="2" fill={open ? "currentColor" : dotColor} />

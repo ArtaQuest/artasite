@@ -1,9 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RelayTranscriptMsg } from "./cast-live";
+import {
+  AccelAlertTracker,
+  LivePaceMeter,
+  PACE_TARGETS,
+  RelayClockAligner,
+  countSpokenWords,
+  type AccelDirection,
+  type AccelState,
+} from "./pace-meter";
 import { RoomWpmStats, type SpeakerWpmStat } from "./wpm-stats";
 
-export const TARGET_WPM = 150;
-const WINDOW_MS = 60_000;
+export { countSpokenWords, PACE_TARGETS, type AccelDirection, type AccelState };
+
+export const TARGET_WPM = PACE_TARGETS.meanTarget;
 
 export type TranscriptLine = {
   id: string;
@@ -34,16 +44,10 @@ export type CaptionPacket = {
 export type PaceZone = "idle" | "slow" | "target" | "fast";
 export type AsrStatus = "unsupported" | "listening" | "error" | "off";
 
-export function countSpokenWords(text: string): number {
-  const clean = text.trim();
-  if (!clean) return 0;
-  return clean.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-}
-
 export function classifyPace(wpm: number): PaceZone {
   if (wpm <= 0) return "idle";
-  if (wpm < 120) return "slow";
-  if (wpm <= 180) return "target";
+  if (wpm < PACE_TARGETS.meanGreenMin) return "slow";
+  if (wpm <= PACE_TARGETS.meanGreenMax) return "target";
   return "fast";
 }
 
@@ -96,27 +100,75 @@ export function subscribeRelayTranscript(fn: RelayListener): () => void {
   return () => { relayListeners.delete(fn); };
 }
 
+export type LivePaceMeta = {
+  warmingUp: boolean;
+  feltSpeedWpm: number | null;
+  feltAccelWpmPerS: number | null;
+  accelState: AccelState;
+  accelDirection: AccelDirection;
+};
+
+const INITIAL_PACE_META: LivePaceMeta = {
+  warmingUp: false,
+  feltSpeedWpm: null,
+  feltAccelWpmPerS: null,
+  accelState: "warmup",
+  accelDirection: "flat",
+};
+
+let latestPaceMeta: LivePaceMeta = INITIAL_PACE_META;
+const paceMetaListeners = new Set<() => void>();
+
+function setLatestPaceMeta(next: LivePaceMeta): void {
+  if (
+    latestPaceMeta.warmingUp === next.warmingUp &&
+    latestPaceMeta.feltSpeedWpm === next.feltSpeedWpm &&
+    latestPaceMeta.feltAccelWpmPerS === next.feltAccelWpmPerS &&
+    latestPaceMeta.accelState === next.accelState &&
+    latestPaceMeta.accelDirection === next.accelDirection
+  ) {
+    return;
+  }
+  latestPaceMeta = next;
+  for (const fn of paceMetaListeners) fn();
+}
+
+function subscribePaceMeta(fn: () => void): () => void {
+  paceMetaListeners.add(fn);
+  return () => { paceMetaListeners.delete(fn); };
+}
+
+export function useLivePaceMeta(): LivePaceMeta {
+  return useSyncExternalStore(subscribePaceMeta, () => latestPaceMeta, () => INITIAL_PACE_META);
+}
+
 export type TranscriptSnapshot = {
   wpm: number;
   avgWpm: number;
   meanWpm: number;
   stdWpm: number;
+  feltSpeedWpm: number | null;
+  feltAccelWpmPerS: number | null;
   totalWords: number;
   plain: string;
   vtt: string;
   lines: TranscriptLine[];
 };
 
-let latestSnapshot: TranscriptSnapshot = {
+const INITIAL_SNAPSHOT: TranscriptSnapshot = {
   wpm: 0,
   avgWpm: 0,
   meanWpm: 0,
   stdWpm: 0,
+  feltSpeedWpm: null,
+  feltAccelWpmPerS: null,
   totalWords: 0,
   plain: "",
   vtt: "",
   lines: [],
 };
+
+let latestSnapshot: TranscriptSnapshot = INITIAL_SNAPSHOT;
 
 export function currentTranscriptSnapshot(): TranscriptSnapshot {
   return latestSnapshot;
@@ -172,11 +224,16 @@ function statsEqual(
 }
 
 /**
- * Dual-source realtime auto-transcript & 150 WPM pacing hook:
+ * Dual-source realtime auto-transcript & TEDx-calibrated 150 WPM pacing hook:
  *   1. Local browser SpeechRecognition on each participant's unmuted mic, shared over WebRTC
  *      RTCDataChannel (~15ms, speaker-attributed, zero database writes).
  *   2. Azure live relay faster-whisper stream events (`emitRelayTranscript`) when streaming live,
  *      providing server-side fallback/coverage whenever browser SpeechRecognition is unavailable.
+ *
+ * Uses `LivePaceMeter({ displayDelayS: 2 })` per speaker anchored to the meter's own speech start
+ * on one unified `Date.now()` call clock, feeding both final phrases and interim hypotheses. Needle
+ * displays the 30 s trailing speed (`feltSpeedWpm`) updated once per second with no extra EMA;
+ * warm-up holds speed for the first 30 s and acceleration for the first 40 s (and resets on Clear).
  */
 export function useLiveTranscript({
   enabled,
@@ -201,6 +258,11 @@ export function useLiveTranscript({
   const [interims, setInterims] = useState<Record<number, InterimLine>>({});
   const [wpm, setWpm] = useState(0);
   const [avgWpm, setAvgWpm] = useState(0);
+  const [feltSpeedWpm, setFeltSpeedWpm] = useState<number | null>(null);
+  const [feltAccelWpmPerS, setFeltAccelWpmPerS] = useState<number | null>(null);
+  const [accelState, setAccelState] = useState<AccelState>("warmup");
+  const [accelDirection, setAccelDirection] = useState<AccelDirection>("flat");
+  const [warmingUp, setWarmingUp] = useState(false);
   const [speakerWpm, setSpeakerWpm] = useState<Record<number, number>>({});
   const [wpmStats, setWpmStats] = useState<Record<number, SpeakerWpmStat>>({});
   const [asrActive, setAsrActive] = useState(false);
@@ -211,10 +273,14 @@ export function useLiveTranscript({
 
   const linesRef = useRef<TranscriptLine[]>([]);
   const interimsRef = useRef<Record<number, InterimLine>>({});
+  const metersRef = useRef<Map<number, LivePaceMeter>>(new Map());
+  const meterOriginRelMsRef = useRef<number | null>(null);
+  const relayClockRef = useRef<RelayClockAligner>(new RelayClockAligner());
+  const accelTrackerRef = useRef<AccelAlertTracker>(new AccelAlertTracker());
+  const lastTickSecRef = useRef<number>(0);
   const statsRef = useRef<RoomWpmStats>(new RoomWpmStats());
   const seenFinalIdsRef = useRef<Set<string>>(new Set());
   const firstSpeechAtRef = useRef(0);
-  const relayWpmRef = useRef<{ wpm: number; avg: number; at: number }>({ wpm: 0, avg: 0, at: 0 });
   const nameForRef = useRef(nameFor);
   const myNameRef = useRef(myName);
   const broadcastRef = useRef(broadcastCaption);
@@ -229,15 +295,58 @@ export function useLiveTranscript({
     meRef.current = me;
   }, [nameFor, myName, broadcastCaption, callStartedAt, me]);
 
+  // Reset module-level pace/transcript state on unmount so a new call never inherits stale readings
+  useEffect(() => () => {
+    setLatestPaceMeta(INITIAL_PACE_META);
+    latestSnapshot = INITIAL_SNAPSHOT;
+  }, []);
+
+  const meterFor = useCallback((uid: number): LivePaceMeter => {
+    let m = metersRef.current.get(uid);
+    if (!m) {
+      m = new LivePaceMeter({ displayDelayS: PACE_TARGETS.displayDelayS });
+      metersRef.current.set(uid, m);
+    }
+    return m;
+  }, []);
+
+  const clearInterimFor = useCallback((uid: number) => {
+    metersRef.current.get(uid)?.clearInterim();
+    setInterims((cur) => {
+      if (!(uid in cur)) return cur;
+      const next = { ...cur };
+      delete next[uid];
+      interimsRef.current = next;
+      return next;
+    });
+  }, []);
+
   const ingestCaption = useCallback((uid: number, speaker: string, pkt: Omit<CaptionPacket, "t">) => {
     const clean = pkt.text.trim();
-    if (!clean) return;
-    const now = Date.now();
-    if (!firstSpeechAtRef.current) {
-      firstSpeechAtRef.current = Math.max(1, now - Math.max(1000, pkt.endMs - pkt.startMs));
+    if (!clean) {
+      if (!pkt.final) clearInterimFor(uid);
+      return;
     }
+    const now = Date.now();
+    const startMs = Math.max(0, Number.isFinite(pkt.startMs) ? pkt.startMs : 0);
+    const endMs = Math.max(startMs + 100, Number.isFinite(pkt.endMs) ? pkt.endMs : startMs + 800);
+    const words = countSpokenWords(clean);
+
+    if (words > 0) {
+      if (!firstSpeechAtRef.current) {
+        firstSpeechAtRef.current = Math.max(1, now - Math.max(1000, endMs - startMs));
+      }
+      if (meterOriginRelMsRef.current === null) {
+        meterOriginRelMsRef.current = startMs;
+      }
+    }
+
+    const originMs = meterOriginRelMsRef.current ?? startMs;
+    const meterStartS = Math.max(0, (startMs - originMs) / 1000);
+    const meterEndS = Math.max(meterStartS + 0.1, (endMs - originMs) / 1000);
+
     if (pkt.final) {
-      const words = countSpokenWords(clean);
+      metersRef.current.get(uid)?.clearInterim();
       if (words > 0) {
         if (!seenFinalIdsRef.current.has(pkt.id)) {
           seenFinalIdsRef.current.add(pkt.id);
@@ -245,10 +354,8 @@ export function useLiveTranscript({
             const oldest = seenFinalIdsRef.current.values().next().value;
             if (oldest !== undefined) seenFinalIdsRef.current.delete(oldest);
           }
-          const spanMs =
-            Number.isFinite(pkt.startMs) && Number.isFinite(pkt.endMs) && pkt.endMs > pkt.startMs
-              ? pkt.endMs - pkt.startMs
-              : undefined;
+          meterFor(uid).pushPhrase(words, meterStartS, meterEndS);
+          const spanMs = endMs > startMs ? endMs - startMs : undefined;
           statsRef.current.pushWords(uid, words, undefined, spanMs);
         }
         const entry: TranscriptLine = {
@@ -256,8 +363,8 @@ export function useLiveTranscript({
           uid,
           speaker,
           text: clean,
-          startMs: Math.max(0, pkt.startMs),
-          endMs: Math.max(pkt.startMs + 800, pkt.endMs),
+          startMs,
+          endMs: Math.max(startMs + 800, endMs),
           words,
         };
         setLines((cur) => {
@@ -267,31 +374,40 @@ export function useLiveTranscript({
           return next;
         });
       }
-      setInterims((cur) => {
-        if (!(uid in cur)) return cur;
-        const next = { ...cur };
-        delete next[uid];
-        interimsRef.current = next;
-        return next;
-      });
+      clearInterimFor(uid);
     } else {
+      if (words > 0) {
+        meterFor(uid).setInterim(words, meterStartS, meterEndS);
+      } else {
+        metersRef.current.get(uid)?.clearInterim();
+      }
       setInterims((cur) => {
         const next = { ...cur, [uid]: { uid, speaker, text: clean, updatedAt: now } };
         interimsRef.current = next;
         return next;
       });
     }
-  }, []);
+  }, [meterFor, clearInterimFor]);
 
   const onPeerCaption = useCallback((uid: number, raw: Record<string, unknown>) => {
     if (typeof raw.text !== "string" || typeof raw.id !== "string") return;
     const speaker = nameForRef.current(uid) || "Guest";
+    // Align peer utterance span onto this browser's call clock so all meters share one clock.
+    const relNowMs = Math.max(0, Date.now() - startRef.current);
+    const rawStart = Number(raw.startMs);
+    const rawEnd = Number(raw.endMs);
+    const spanMs =
+      Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd > rawStart
+        ? Math.min(20_000, Math.max(200, rawEnd - rawStart))
+        : 2000;
+    const endMs = Math.max(200, relNowMs);
+    const startMs = Math.max(0, endMs - spanMs);
     ingestCaption(uid, speaker, {
       id: raw.id,
       text: raw.text,
       final: !!raw.final,
-      startMs: Number(raw.startMs) || Math.max(0, Date.now() - startRef.current - 2000),
-      endMs: Number(raw.endMs) || Math.max(0, Date.now() - startRef.current),
+      startMs,
+      endMs,
     });
   }, [ingestCaption]);
 
@@ -300,25 +416,25 @@ export function useLiveTranscript({
     if (!enabled) return;
     return subscribeRelayTranscript((ev) => {
       const now = Date.now();
-      if (typeof ev.wpm === "number") {
-        relayWpmRef.current = { wpm: ev.wpm, avg: Number(ev.wpm_avg) || 0, at: now };
-      }
       const text = (ev.text || "").trim();
       if (!text) return;
       // Avoid duplicating if local/peer browser SpeechRecognition finalized a line in the last 3.5s
       const recentLocal = linesRef.current.some((l) => l.uid !== 0 && now - (startRef.current + l.endMs) < 3500);
-      if (recentLocal) return;
-      const startMs = ev.start_s != null ? Math.round(ev.start_s * 1000) : Math.max(0, now - startRef.current - 2500);
-      const endMs = ev.end_s != null ? Math.round(ev.end_s * 1000) : Math.max(startMs + 1000, now - startRef.current);
+      if (recentLocal) {
+        clearInterimFor(0);
+        return;
+      }
+      const relNowS = Math.max(0, (now - startRef.current) / 1000);
+      const aligned = relayClockRef.current.align(ev.start_s, ev.end_s, relNowS, !!ev.final);
       ingestCaption(0, "Live mix", {
-        id: `relay-${startMs}-${ev.final ? "f" : "i"}`,
+        id: `relay-${aligned.startMs}-${ev.final ? "f" : "i"}`,
         text,
-        final: ev.final,
-        startMs,
-        endMs,
+        final: !!ev.final,
+        startMs: aligned.startMs,
+        endMs: aligned.endMs,
       });
     });
-  }, [enabled, ingestCaption]);
+  }, [enabled, ingestCaption, clearInterimFor]);
 
   // Local browser SpeechRecognition loop while mic is on
   useEffect(() => {
@@ -381,16 +497,19 @@ export function useLiveTranscript({
             }
           }
           if (interim) {
+            const startMs = utterStartedMs || Math.max(0, nowRel - 1000);
             const pkt: CaptionPacket = {
               t: "caption",
               id: `${me}-interim`,
               text: interim,
               final: false,
-              startMs: utterStartedMs || Math.max(0, nowRel - 1000),
-              endMs: nowRel,
+              startMs,
+              endMs: Math.max(startMs + 200, nowRel),
             };
             ingestCaption(me, myNameRef.current || "You", pkt);
             broadcastRef.current(pkt);
+          } else if (me in interimsRef.current) {
+            clearInterimFor(me);
           }
         };
         rec.onerror = (ev) => {
@@ -448,24 +567,24 @@ export function useLiveTranscript({
       try { rec?.stop(); } catch { /* already stopped */ }
       setAsrActive(false);
     };
-  }, [enabled, micOn, me, audioTrack, ingestCaption]);
+  }, [enabled, micOn, me, audioTrack, ingestCaption, clearInterimFor]);
 
-  // Smooth 500ms WPM ticker (rolling 60s window + EMA smoothing for the car speedometer needle)
+  // 1 Hz LivePaceMeter ticker (30 s trailing feltSpeedWpm, 2 s display delay, no EMA)
   useEffect(() => {
     if (!enabled) return;
-    let smoothed = 0;
     const iv = window.setInterval(() => {
       const now = Date.now();
-      const relNow = Math.max(0, now - startRef.current);
-      const cutoffRel = relNow - WINDOW_MS;
+      const relNowMs = Math.max(0, now - startRef.current);
 
-      // Expire stale interim lines (> 6s without update)
+      // Expire stale interim lines (> 6s without update) and clear them from the meter
       const curInterims = interimsRef.current;
       let prunedInterims: Record<number, InterimLine> | null = null;
       for (const [k, v] of Object.entries(curInterims)) {
         if (now - v.updatedAt > 6000) {
           if (!prunedInterims) prunedInterims = { ...curInterims };
-          delete prunedInterims[Number(k)];
+          const uid = Number(k);
+          delete prunedInterims[uid];
+          metersRef.current.get(uid)?.clearInterim();
         }
       }
       if (prunedInterims) {
@@ -475,74 +594,117 @@ export function useLiveTranscript({
 
       const activeInterims = Object.values(interimsRef.current);
       const allLines = linesRef.current;
-
-      let winWords = 0;
       let totalWords = 0;
-      const perSpeakerWords: Record<number, number> = {};
-
-      for (const l of allLines) {
-        totalWords += l.words;
-        if (l.endMs >= cutoffRel) {
-          // Weight partially overlapping utterances proportionally
-          const span = Math.max(800, l.endMs - l.startMs);
-          const inside = Math.min(span, l.endMs - Math.max(cutoffRel, l.startMs));
-          const w = l.words * Math.max(0, Math.min(1, inside / span));
-          winWords += w;
-          perSpeakerWords[l.uid] = (perSpeakerWords[l.uid] || 0) + w;
-        }
-      }
-      for (const im of activeInterims) {
-        const iw = countSpokenWords(im.text);
-        winWords += iw;
-        totalWords += iw;
-        perSpeakerWords[im.uid] = (perSpeakerWords[im.uid] || 0) + iw;
-      }
+      for (const l of allLines) totalWords += l.words;
+      for (const im of activeInterims) totalWords += countSpokenWords(im.text);
 
       const firstAt = firstSpeechAtRef.current;
-      let rawWpm = 0;
-      let sessionAvg = 0;
-      const perSpeakerRate: Record<number, number> = {};
-
-      if (firstAt > 0) {
-        const winDenomMs = Math.min(WINDOW_MS, Math.max(4000, now - firstAt));
-        rawWpm = winWords > 0 ? (winWords * 60_000) / winDenomMs : 0;
-        const totalDenomMs = Math.max(4000, now - firstAt);
-        sessionAvg = totalWords > 0 ? Math.round((totalWords * 60_000) / totalDenomMs) : 0;
-        for (const [uidStr, sw] of Object.entries(perSpeakerWords)) {
-          perSpeakerRate[Number(uidStr)] = sw > 0 ? Math.round((sw * 60_000) / winDenomMs) : 0;
-        }
-      }
-
-      // Fall back to Azure relay WPM when browser ASR produced nothing locally
-      if (rawWpm === 0 && now - relayWpmRef.current.at < 8000 && relayWpmRef.current.wpm > 0) {
-        rawWpm = relayWpmRef.current.wpm;
-        if (sessionAvg === 0) sessionAvg = relayWpmRef.current.avg;
-      }
-
-      // Automotive speedometer needle damping: responsive rise, smooth coast-down
-      const alpha = rawWpm >= smoothed ? 0.45 : 0.28;
-      smoothed = smoothed * (1 - alpha) + rawWpm * alpha;
-      if (smoothed < 1 && rawWpm === 0) smoothed = 0;
-      const rounded = Math.round(smoothed);
-
-      setWpm((prev) => (prev === rounded ? prev : rounded));
+      const sessionAvg =
+        firstAt > 0 && totalWords > 0
+          ? Math.round((totalWords * 60_000) / Math.max(4000, now - firstAt))
+          : 0;
       setAvgWpm((prev) => (prev === sessionAvg ? prev : sessionAvg));
-      setSpeakerWpm(perSpeakerRate);
+
       statsRef.current.tick();
       const nextStats = statsRef.current.snapshot();
       setWpmStats((prev) => (statsEqual(prev, nextStats) ? prev : nextStats));
       const myStat = nextStats[meRef.current];
 
-      latestSnapshot = {
-        wpm: rounded,
-        avgWpm: sessionAvg,
-        meanWpm: myStat ? myStat.mean : 0,
-        stdWpm: myStat ? myStat.std : 0,
-        totalWords,
-        plain: formatPlainTranscript(allLines),
-        vtt: formatWebVtt(allLines),
-        lines: allLines,
-      };
+      // Tick LivePaceMeter once per integer second anchored to meterOriginRelMsRef
+      const originMs = meterOriginRelMsRef.current;
+      if (originMs === null) return;
+
+      const sec = Math.floor((relNowMs - originMs) / 1000);
+      if (sec < 1) {
+        if (firstAt > 0) {
+          setWarmingUp((prev) => (prev ? prev : true));
+          setLatestPaceMeta({
+            warmingUp: true,
+            feltSpeedWpm: null,
+            feltAccelWpmPerS: null,
+            accelState: "warmup",
+            accelDirection: "flat",
+          });
+        }
+        return;
+      }
+
+      if (sec > lastTickSecRef.current) {
+        lastTickSecRef.current = sec;
+
+        // Exclude uid 0 (mixed relay audio) whenever per-speaker meters exist so speech is never double-counted
+        let hasPerSpeakerMeter = false;
+        for (const uid of metersRef.current.keys()) {
+          if (uid !== 0) {
+            hasPerSpeakerMeter = true;
+            break;
+          }
+        }
+
+        let localFeltSum = 0;
+        let hasLocalFelt = false;
+        let localAccelSum = 0;
+        let hasLocalAccel = false;
+        let relayFelt: number | null = null;
+        let relayAccel: number | null = null;
+        const perSpeakerRate: Record<number, number> = {};
+
+        for (const [uid, meter] of metersRef.current.entries()) {
+          const reading = meter.tick(sec);
+          if (uid === 0) {
+            relayFelt = reading.feltSpeedWpm;
+            relayAccel = reading.feltAccelWpmPerS;
+            if (!hasPerSpeakerMeter && reading.feltSpeedWpm !== null) {
+              perSpeakerRate[0] = Math.round(reading.feltSpeedWpm);
+            }
+          } else {
+            if (reading.feltSpeedWpm !== null) {
+              hasLocalFelt = true;
+              localFeltSum += reading.feltSpeedWpm;
+              perSpeakerRate[uid] = Math.round(reading.feltSpeedWpm);
+            }
+            if (reading.feltAccelWpmPerS !== null) {
+              hasLocalAccel = true;
+              localAccelSum += reading.feltAccelWpmPerS;
+            }
+          }
+        }
+
+        const nextFelt = hasPerSpeakerMeter ? (hasLocalFelt ? localFeltSum : null) : relayFelt;
+        const nextAccel = hasPerSpeakerMeter ? (hasLocalAccel ? localAccelSum : null) : relayAccel;
+        const evalAccel = accelTrackerRef.current.update(nextAccel);
+        const nextWarmingUp = nextFelt === null && (firstAt > 0 || metersRef.current.size > 0);
+        const rounded = nextFelt !== null ? Math.round(nextFelt) : 0;
+
+        setWpm((prev) => (prev === rounded ? prev : rounded));
+        setFeltSpeedWpm((prev) => (prev === nextFelt ? prev : nextFelt));
+        setFeltAccelWpmPerS((prev) => (prev === nextAccel ? prev : nextAccel));
+        setAccelState((prev) => (prev === evalAccel.state ? prev : evalAccel.state));
+        setAccelDirection((prev) => (prev === evalAccel.direction ? prev : evalAccel.direction));
+        setWarmingUp((prev) => (prev === nextWarmingUp ? prev : nextWarmingUp));
+        setSpeakerWpm(perSpeakerRate);
+
+        setLatestPaceMeta({
+          warmingUp: nextWarmingUp,
+          feltSpeedWpm: nextFelt,
+          feltAccelWpmPerS: nextAccel,
+          accelState: evalAccel.state,
+          accelDirection: evalAccel.direction,
+        });
+
+        latestSnapshot = {
+          wpm: rounded,
+          avgWpm: sessionAvg,
+          meanWpm: myStat ? myStat.mean : 0,
+          stdWpm: myStat ? myStat.std : 0,
+          feltSpeedWpm: nextFelt,
+          feltAccelWpmPerS: nextAccel,
+          totalWords,
+          plain: formatPlainTranscript(allLines),
+          vtt: formatWebVtt(allLines),
+          lines: allLines,
+        };
+      }
     }, 500);
     return () => window.clearInterval(iv);
   }, [enabled]);
@@ -550,6 +712,11 @@ export function useLiveTranscript({
   const clearTranscript = useCallback(() => {
     linesRef.current = [];
     interimsRef.current = {};
+    metersRef.current.clear();
+    meterOriginRelMsRef.current = null;
+    relayClockRef.current.reset();
+    accelTrackerRef.current.reset();
+    lastTickSecRef.current = 0;
     firstSpeechAtRef.current = 0;
     statsRef.current.clear();
     seenFinalIdsRef.current.clear();
@@ -557,8 +724,15 @@ export function useLiveTranscript({
     setInterims({});
     setWpm(0);
     setAvgWpm(0);
+    setFeltSpeedWpm(null);
+    setFeltAccelWpmPerS(null);
+    setAccelState("warmup");
+    setAccelDirection("flat");
+    setWarmingUp(false);
     setSpeakerWpm({});
     setWpmStats({});
+    setLatestPaceMeta(INITIAL_PACE_META);
+    latestSnapshot = INITIAL_SNAPSHOT;
   }, []);
 
   return {
@@ -566,6 +740,11 @@ export function useLiveTranscript({
     interims: Object.values(interims),
     wpm,
     avgWpm,
+    feltSpeedWpm,
+    feltAccelWpmPerS,
+    accelState,
+    accelDirection,
+    warmingUp,
     speakerWpm,
     wpmStats,
     asrActive,

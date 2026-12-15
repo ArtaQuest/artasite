@@ -1,5 +1,5 @@
 // Sliding-window combined-speech Words Per Minute tracker calibrated around
-// the shared 60 s Mean 150 WPM / Std 18 WPM targets (wpm-constants.json).
+// the shared TEDx targets: Mean 150 WPM (green 120-180) / Std 27 WPM (green 24-32).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,7 +64,7 @@ export class WpmTracker {
     this.startedAt = null;
     this.firstBucket = null;
     this.totalWords = 0;
-    /** @type {{ at: number, spanMs: number, words: number }[]} */
+    /** @type {{ startMs: number, at: number, spanMs: number, words: number }[]} */
     this.samples = [];
     /** @type {Map<number, number>} */
     this.buckets = new Map();
@@ -95,7 +95,7 @@ export class WpmTracker {
     const b = Math.floor(atMs / BIN_MS);
     if (this.firstBucket === null || b < this.firstBucket) this.firstBucket = b;
     this.totalWords += words;
-    this.samples.push({ at: atMs, spanMs: 0, words });
+    this.samples.push({ startMs: atMs, at: atMs, spanMs: 0, words });
     this.buckets.set(b, (this.buckets.get(b) || 0) + words);
     this.prune(atMs);
     return this.snapshot(atMs);
@@ -104,14 +104,25 @@ export class WpmTracker {
   ingest(text, isFinal, nowMs = Date.now(), spanMs = DENOM_FLOOR_MS) {
     const words = countWords(text);
     const dur = Math.max(500, Number(spanMs) || DENOM_FLOOR_MS);
-    if (this.startedAt === null && words > 0) this.startedAt = Math.max(0, nowMs - dur);
+    const startMs = Math.max(0, nowMs - dur);
+    if (this.startedAt === null && words > 0) this.startedAt = startMs;
     if (isFinal) {
       if (words > 0) {
-        const b = Math.floor(nowMs / BIN_MS);
-        if (this.firstBucket === null || b < this.firstBucket) this.firstBucket = b;
+        const effectiveSpan = Math.max(1, nowMs - startMs);
+        const firstB = Math.floor(startMs / BIN_MS);
+        const lastB = Math.floor(Math.max(startMs, nowMs - 1e-6) / BIN_MS);
+        if (this.firstBucket === null || firstB < this.firstBucket) this.firstBucket = firstB;
+        for (let b = firstB; b <= lastB; b++) {
+          const bStart = b * BIN_MS;
+          const bEnd = bStart + BIN_MS;
+          const overlap = Math.min(nowMs, bEnd) - Math.max(startMs, bStart);
+          if (overlap > 0) {
+            const share = words * (overlap / effectiveSpan);
+            this.buckets.set(b, (this.buckets.get(b) || 0) + share);
+          }
+        }
         this.totalWords += words;
-        this.samples.push({ at: nowMs, spanMs: dur, words });
-        this.buckets.set(b, (this.buckets.get(b) || 0) + words);
+        this.samples.push({ startMs, at: nowMs, spanMs: effectiveSpan, words });
       }
       this.interimWords = 0;
       this.interimAt = 0;
@@ -154,8 +165,18 @@ export class WpmTracker {
         ts: Math.round(nowMs),
       };
     }
+    const cutoff = nowMs - this.windowMs;
     let windowWords = this.interimWords;
-    for (const s of this.samples) windowWords += s.words;
+    for (const s of this.samples) {
+      if (s.spanMs > 0) {
+        const overlap = Math.min(nowMs, s.at) - Math.max(cutoff, s.startMs);
+        if (overlap > 0) {
+          windowWords += s.words * (overlap / s.spanMs);
+        }
+      } else if (s.at >= cutoff && s.at <= nowMs) {
+        windowWords += s.words;
+      }
+    }
     const elapsedWindowMs = Math.min(this.windowMs, Math.max(DENOM_FLOOR_MS, nowMs - this.startedAt));
     const mean = windowWords > 0 ? Math.max(0, Math.round((windowWords * 60_000) / elapsedWindowMs)) : 0;
     const totalElapsedMs = Math.max(DENOM_FLOOR_MS, nowMs - this.startedAt);

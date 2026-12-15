@@ -6,7 +6,7 @@ Stages:
   1. Recording ingest & probe (relay audio-plus-CPU-visual recording or pure audio file)
   2. Audio extraction (48 kHz mono PCM) + CPU FFmpeg afftdn cleanup (-18 LUFS guard)
   3. Diarized word-timestamp transcript via Google AI Studio / Gemini API (config model, default gemini-3.5-flash-lite)
-  4. TEDx speaking-pace analysis (mean 148 ± 27.6 WPM; engaging 10 s SD 29–39 WPM; Welford + EMA)
+  4. TEDx speaking-pace analysis (mean 150 ± 27 WPM; engaging 10 s SD 24–32 WPM; Welford + EMA)
   5. Speech-protected dead-air tightening (FFmpeg silencedetect, never cuts speech)
   6. Zero-drift overlap-add audio EDL (+20 ms margins, 40 ms equal-power crossfade) + two-pass -14 LUFS loudnorm
   7. Audio master (.m4a) + YouTube-ready master (.mp4/.webm: relay CPU-visual trimmed CFR 30 fps BT.709, or CPU audiogram cover for pure audio) + post-mux true-peak recheck (<= -1.0 dBTP)
@@ -41,13 +41,10 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 EPISODE_TARGET_S = 900.0
 PACE_BIN_S = 10.0
 PACE_MIN_PARTIAL_BIN_S = 3.0
-PACE_TARGET_MEAN_WPM = 148.0
-PACE_TARGET_MEAN_SD = 27.6
-PACE_TARGET_MEAN_BAND = (
-    round(PACE_TARGET_MEAN_WPM - PACE_TARGET_MEAN_SD, 1),
-    round(PACE_TARGET_MEAN_WPM + PACE_TARGET_MEAN_SD, 1),
-)
-PACE_TARGET_ENGAGING_SD_BAND = (29.0, 39.0)
+PACE_TARGET_MEAN_WPM = 150.0
+PACE_TARGET_MEAN_SD = 27.0
+PACE_TARGET_MEAN_BAND = (120.0, 180.0)
+PACE_TARGET_ENGAGING_SD_BAND = (24.0, 32.0)
 PACE_DEFAULT_EMA_ALPHA = 0.25
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com"
@@ -520,7 +517,7 @@ def transcribe_with_gemini(wav_path, duration, ctx, api_key, tmp_dir, model):
     return lang, dedupe_hallucinations(all_words)
 
 
-# ── Stage 4 & 5: Pace Analysis (148 ± 27.6 WPM, SD 29–39) & Speech-Protected EDL ──────────────
+# ── Stage 4 & 5: Pace Analysis (150 ± 27 WPM, SD 24–32) & Speech-Protected EDL ──────────────────
 def merge_intervals(intervals):
     pts = sorted((float(a), float(b)) for a, b in intervals if float(b) > float(a))
     if not pts:
@@ -1021,19 +1018,19 @@ def render_pace_chart(pace_report, out_png):
         for sp in ax.spines.values():
             sp.set_color(GRID)
 
-    ax1.axhspan(PACE_TARGET_MEAN_BAND[0], PACE_TARGET_MEAN_BAND[1], color=ORANGE, alpha=0.13, label="TEDx mean band (120.4–175.6)")
+    ax1.axhspan(PACE_TARGET_MEAN_BAND[0], PACE_TARGET_MEAN_BAND[1], color=ORANGE, alpha=0.13, label="TEDx mean band (120–180)")
     ax1.axhline(PACE_TARGET_MEAN_WPM, color=ORANGE, linestyle="--", linewidth=1.0, alpha=0.65)
     ax1.plot(xs, raw_wpm, color=ORANGE, alpha=0.28, linewidth=1.0, label="10 s bin WPM")
     ax1.plot(xs, ema_wpm, color=ORANGE, linewidth=2.2, label="Pace (EMA)")
     ax1.set_ylabel("WPM", color=TEXT, fontsize=9.5, fontweight="bold")
     trimmed_s = float((pace_report.get("edl") or {}).get("trimmed_s", 0.0))
     ax1.set_title(
-        f"ArtaCast Pace — Mean {overall.get('mean_wpm', 0):.1f} WPM (TEDx 148 ± 27.6) · Trimmed {trimmed_s:.1f}s",
+        f"ArtaCast Pace — Mean {overall.get('mean_wpm', 0):.1f} WPM (TEDx 150 ± 27) · Trimmed {trimmed_s:.1f}s",
         color=TEXT, fontsize=10.2, fontweight="bold", loc="left", pad=8,
     )
     ax1.legend(loc="upper right", frameon=True, facecolor=BG, edgecolor=GRID, labelcolor=MUTED, fontsize=7.6, ncol=3)
 
-    ax2.axhspan(PACE_TARGET_ENGAGING_SD_BAND[0], PACE_TARGET_ENGAGING_SD_BAND[1], color=BLUE, alpha=0.18, label="Engaging SD zone (29–39)")
+    ax2.axhspan(PACE_TARGET_ENGAGING_SD_BAND[0], PACE_TARGET_ENGAGING_SD_BAND[1], color=BLUE, alpha=0.18, label="Engaging SD zone (24–32)")
     ax2.plot(xs, run_sd, color=BLUE, linewidth=2.0, label="Running SD (Welford)")
     ax2.plot(xs, ema_sd, color=BLUE, linestyle=":", linewidth=1.5, alpha=0.85, label="Steadiness (EMA SD)")
     ax2.set_ylabel("10 s SD", color=TEXT, fontsize=9.5, fontweight="bold")
@@ -1044,7 +1041,7 @@ def render_pace_chart(pace_report, out_png):
     ax2.xaxis.set_major_locator(MultipleLocator(2.0 if dur_min <= 20.0 else 5.0))
     ax2.set_xlim(0.0, dur_min)
     ax2.set_title(
-        f"Steadiness — Within-Talk 10 s SD {overall.get('sd_wpm', 0):.1f} WPM (Engaging 29–39 · {overall.get('steadiness_status', '')})",
+        f"Steadiness — Within-Talk 10 s SD {overall.get('sd_wpm', 0):.1f} WPM (Engaging 24–32 · {overall.get('steadiness_status', '')})",
         color=TEXT, fontsize=9.4, fontweight="bold", loc="left", pad=6,
     )
     ax2.legend(loc="upper right", frameon=True, facecolor=BG, edgecolor=GRID, labelcolor=MUTED, fontsize=7.6, ncol=3)

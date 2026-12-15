@@ -1395,6 +1395,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             interims={transcript.interims}
             wpm={transcript.wpm}
             avgWpm={transcript.avgWpm}
+            warmingUp={transcript.warmingUp}
+            accelState={transcript.accelState}
+            accelDirection={transcript.accelDirection}
             speakerWpm={transcript.speakerWpm}
             wpmStats={transcript.wpmStats}
             asrActive={transcript.asrActive}
@@ -1795,6 +1798,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               <WpmSpeedPill
                 wpm={transcript.wpm}
                 avgWpm={transcript.avgWpm}
+                warmingUp={transcript.warmingUp}
+                accelState={transcript.accelState}
+                accelDirection={transcript.accelDirection}
                 mean={myWpmStat?.mean}
                 std={myWpmStat?.std}
                 samples={myWpmStat?.n}

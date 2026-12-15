@@ -4,6 +4,8 @@ import {
   formatPlainTranscript,
   formatWebVtt,
   speechRecognitionSupported,
+  type AccelDirection,
+  type AccelState,
   type InterimLine,
   type TranscriptLine,
 } from "../../lib/live-transcript";
@@ -35,6 +37,9 @@ export function TranscriptPanel({
   interims,
   wpm,
   avgWpm,
+  warmingUp,
+  accelState,
+  accelDirection,
   speakerWpm,
   wpmStats,
   asrActive,
@@ -47,6 +52,9 @@ export function TranscriptPanel({
   interims: InterimLine[];
   wpm: number;
   avgWpm: number;
+  warmingUp?: boolean;
+  accelState?: AccelState;
+  accelDirection?: AccelDirection;
   speakerWpm: Record<number, number>;
   wpmStats?: Record<number, { n: number; mean: number; std: number }>;
   asrActive: boolean;
@@ -96,7 +104,15 @@ export function TranscriptPanel({
   return (
     <div className="grid gap-3 rounded-card border border-line bg-veil/[0.04] p-3 md:grid-cols-[272px_minmax(0,1fr)]" aria-label="Live pace and auto-transcript">
       <div className="flex flex-col items-center gap-2">
-        <WpmSpeedometer wpm={wpm} avgWpm={avgWpm} asrActive={asrActive} className="w-full" />
+        <WpmSpeedometer
+          wpm={wpm}
+          avgWpm={avgWpm}
+          asrActive={asrActive}
+          warmingUp={warmingUp}
+          accelState={accelState}
+          accelDirection={accelDirection}
+          className="w-full"
+        />
         {speakerEntries.length > 0 && (
           <div className="flex w-full flex-wrap gap-1.5" data-ay-skip="1">
             {speakerEntries.map((s) => (

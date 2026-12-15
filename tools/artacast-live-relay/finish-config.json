@@ -8,9 +8,9 @@
   "pace": {
     "bin_s": 10.0,
     "min_partial_bin_s": 3.0,
-    "target_mean_wpm": 148.0,
-    "target_mean_sd": 27.6,
-    "engaging_sd_band": [29.0, 39.0],
+    "target_mean_wpm": 150.0,
+    "target_mean_sd": 27.0,
+    "engaging_sd_band": [24.0, 32.0],
     "ema_alpha": 0.25
   },
   "trim": {
