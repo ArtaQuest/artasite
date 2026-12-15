@@ -10,6 +10,19 @@ import { WINDOW, elect, publishAnchor, score as linkScore, type Sample, type Sco
 import { Avatar } from "../ui";
 import { CallModeChoice, LinkNote } from "./CallPanel";
 import { callModePref, deviceSuggestedMode, rememberCallMode, useVideoLive } from "./callmode";
+import {
+  NOISE_FILTER_OPTIONS,
+  audioButtonLabel,
+  handleCallEscape,
+  isNoiseFilterActive,
+  participantsButtonLabel,
+  toggleBoardView,
+  toggleMenu,
+  toggleStageView,
+  videoButtonLabel,
+  type CallMenu,
+  type CallView,
+} from "./call-toolbar";
 import { Whiteboard, type Ping, type Stroke } from "./Whiteboard";
 import { EpisodeRecorder } from "../cast/EpisodeRecorder";
 import { IsoRecorder } from "../cast/IsoRecorder";
@@ -37,35 +50,6 @@ import { useTranscriptSpeechAdapter } from "../../features/golive/speechAdapter"
  * and nobody in the middle, which is the whole reason group calling could be added at all without
  * standing up a server that would see everyone's camera. (A TURN relay, when the Vault holds one,
  * forwards encrypted packets for the pairs that cannot reach each other — it sees nothing.)
- *
- * WHAT THAT COSTS, and why the cap is real: N people is N(N-1)/2 connections, and each person
- * uploads their camera N-1 separate times. Five is about where an ordinary home uplink stops
- * coping, which is why Rooms::MESH_MAX is five and not fifty. Going beyond needs an SFU — a server
- * that decrypts and re-sends the media — i.e. the thing this design exists to avoid.
- *
- * THE OTHER HALF OF THAT COST IS THE DECODER, and it is this component's problem rather than the
- * engine's. Uploading four cameras is what a bad uplink cannot do; DECODING four cameras is what a
- * phone cannot do — four H.264 streams, four <video> compositors and four sets of frames landing
- * every 40ms, on the same silicon that is also encoding your own. So the grid shows only as many
- * remote cameras as the device can honestly carry (`decodeBudget`), gives the picture to WHOEVER IS
- * TALKING, and says plainly that the rest are sound only. A tile with no live video never sits
- * behind a frozen frame pretending otherwise: it goes to an <audio> element, which decodes no video
- * at all, and shows an avatar.
- *
- * GLARE. Two peers who both offer at the same moment end up with two half-negotiated connections
- * and no call. The tie-break is arithmetic rather than timing: THE LOWER USER ID OFFERS, the higher
- * one waits and answers. No negotiation about who negotiates. The same rule decides who sends an
- * ICE RESTART when a path dies: the lower id restarts, the higher id waits, and if nothing comes
- * the higher id asks for a fresh connection with a `bye … retry`.
- *
- * SIGNALLING rides the room's own messages (stored as plain text, like all of ArtaChat; the
- * SDP, with its ICE candidates, is readable by the server) — and `to` addresses each offer at one participant, since in a mesh "an offer" is never for
- * everybody. It is also SLOW and expensive: every signalling message is a row and a poll
- * interval. NOTHING a member touches here is allowed to need one. Quality is `setMode` (encoder
- * parameters); the camera going off is a track stopping inside a sender that stays; the camera
- * coming back is `replaceTrack` into the sendrecv video transceiver the engine negotiates up front
- * for exactly this reason — even for someone who joined with sound only. A different microphone or
- * camera is the same act: `replaceTrack`, no offer, no wait.
  */
 
 type Peer = { uid: number; call: Call; stream: MediaStream | null; state: CallState | string };
@@ -77,13 +61,11 @@ const RUNG: Record<Exclude<CallMode, "auto">, number> = { audio: 0, low: 1, full
 const ROSTER_STALE_MS = 12000;
 
 /** Root-mean-square level above which a voice counts as talking, and how long a new voice has to
- *  hold the floor before it takes the big tile. A picture that swaps on every syllable is worse
- *  than one that does not move at all. */
+ *  hold the floor before it takes the big tile. */
 const SPEAK_MIN = 0.045;
 const SPEAK_HOLD_MS = 1200;
 
-/** ICE restarts per peer before giving up, and the pause before each (ms). The first is immediate;
- *  the rest back off, because a phone in a tunnel is not helped by six offers in six seconds. */
+/** ICE restarts per peer before giving up, and the pause before each (ms). */
 const RESTART_WAIT_MS = [0, 3000, 6000, 12000, 20000, 30000];
 /** The ANSWERING side's patience: reconnecting this long with no restart offer means the other
  *  side never noticed, and a fresh connection is asked for. */
@@ -93,17 +75,9 @@ const ANSWERER_PATIENCE_MS = 15000;
 const CHEERS = ["👍", "👏", "❤️", "😂", "🎉", "🤔"];
 const CHEER_MS = 3500;
 
-/**
- * How many remote cameras this device should DECODE at once.
- *
- * Deliberately pessimistic, and deliberately not clever: every input here is a fact the browser
- * hands over for free, and each one that is missing is treated as "no opinion" rather than as
- * permission. iOS reports no deviceMemory at all, so nothing may depend on it being there.
- */
+/** How many remote cameras this device should DECODE at once. */
 function decodeBudget(peers: number, mode: CallMode, sending: Exclude<CallMode, "auto">, wide: boolean): number {
   if (peers <= 0) return 0;
-  // They asked for a call, not a gallery. Sound only means sound only in both directions — which is
-  // the whole reason it saves a phone's battery rather than just its uplink.
   if (mode === "audio") return 0;
   const nav = navigator as Navigator & {
     deviceMemory?: number;
@@ -112,8 +86,6 @@ function decodeBudget(peers: number, mode: CallMode, sending: Exclude<CallMode, 
   const conn = nav.connection;
   if (conn?.saveData === true) return Math.min(1, peers);
   if (conn?.effectiveType === "2g" || conn?.effectiveType === "slow-2g") return Math.min(1, peers);
-  // The engine has already refused to send our own camera. Decoding a gallery on the same link is
-  // not the thing to spend the recovery on.
   if (sending === "audio") return Math.min(1, peers);
   const cores = nav.hardwareConcurrency || 0;
   const mem = nav.deviceMemory;
@@ -124,18 +96,7 @@ function decodeBudget(peers: number, mode: CallMode, sending: Exclude<CallMode, 
   return Math.min(n, peers);
 }
 
-/**
- * WHO IS TALKING, read from the audio itself.
- *
- * There is no server to tell us, and `RTCRtpReceiver.getSynchronizationSources()` would mean
- * reaching inside the peer connection the engine owns. A Web Audio tap on the MediaStream is the
- * cheap, portable answer: one AnalyserNode per peer, sampled five times a second, connected to
- * NOTHING — the media element is what plays the sound, and connecting a tap to the destination
- * would play it a second time.
- *
- * It degrades to silence rather than to an error: an AudioContext that iOS refuses to resume simply
- * reports no levels, and the grid falls back to roster order.
- */
+/** WHO IS TALKING, read from the audio itself via Web Audio AnalyserNodes. */
 function useSpeakers(entries: { uid: number; stream: MediaStream | null }[], enabled: boolean) {
   const [speaking, setSpeaking] = useState<number[]>([]);
   const [speaker, setSpeaker] = useState(0);
@@ -150,7 +111,7 @@ function useSpeakers(entries: { uid: number; stream: MediaStream | null }[], ena
     if (!Ctor) return;
     let ctx: AudioContext;
     try { ctx = new Ctor(); } catch { return; }
-    void ctx.resume?.().catch(() => undefined); // iOS starts suspended; joining was the gesture
+    void ctx.resume?.().catch(() => undefined);
 
     const taps: { uid: number; src: MediaStreamAudioSourceNode; an: AnalyserNode }[] = [];
     for (const e of streams.current) {
@@ -185,8 +146,6 @@ function useSpeakers(entries: { uid: number; stream: MediaStream | null }[], ena
         if (smoothed > SPEAK_MIN) loud.push(t.uid);
         if (smoothed > bestLevel) { bestLevel = smoothed; best = t.uid; }
       }
-      // Only a CHANGE is worth a render. A steady conversation would otherwise redraw the whole
-      // call five times a second, video elements and all, to say nothing new.
       setSpeaking((cur) => (cur.join(",") === loud.join(",") ? cur : loud));
       const now = Date.now();
       if (best && best !== held) {
@@ -202,8 +161,6 @@ function useSpeakers(entries: { uid: number; stream: MediaStream | null }[], ena
       for (const t of taps) { try { t.src.disconnect(); t.an.disconnect(); } catch { /* already gone */ } }
       void ctx.close().catch(() => undefined);
     };
-    // `key` is the identity of the set of streams being listened to — the entries array itself is
-    // rebuilt every render and would restart the analysers on every tick.
   }, [key, enabled]);
 
   return { speaking, speaker };
@@ -225,14 +182,13 @@ function useBox(ref: React.RefObject<HTMLElement | null>): { w: number; h: numbe
   return box;
 }
 
-/** How many columns give N 16:9 tiles the most pixels inside a W×H box. Pure, so it can be argued
- *  with: try every column count, take the one with the largest tile. */
+/** How many columns give N 16:9 tiles the most pixels inside a W×H box. */
 function fitColumns(n: number, w: number, h: number): { cols: number; tileW: number; tileH: number } {
   if (n <= 0 || w <= 0 || h <= 0) return { cols: 1, tileW: 0, tileH: 0 };
   let best = { cols: 1, tileW: 0, tileH: 0 };
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols);
-    const tw = Math.min((w - (cols - 1) * 4) / cols, ((h - (rows - 1) * 4) / rows) * 16 / 9);
+    const tw = Math.min((w - (cols - 1) * 6) / cols, ((h - (rows - 1) * 6) / rows) * 16 / 9);
     const th = tw * 9 / 16;
     if (tw > best.tileW) best = { cols, tileW: tw, tileH: th };
   }
@@ -249,8 +205,7 @@ function Elapsed({ since }: { since: number }) {
   return <span className="tabular-nums" data-ay-skip="1" title="How long you have been in this call">{text}</span>;
 }
 
-/** Three bars for a link — good, fair, poor — from loss and round trip, the two numbers that
- *  actually decide whether a voice arrives whole. */
+/** Three bars for a link — good, fair, poor — from loss and round trip. */
 function linkGrade(l: LinkReport | undefined): 0 | 1 | 2 | 3 {
   if (!l) return 0;
   if (l.lossPct < 2 && l.rttMs < 250) return 3;
@@ -258,16 +213,27 @@ function linkGrade(l: LinkReport | undefined): 0 | 1 | 2 | 3 {
   return 1;
 }
 
+/** Live device list hook, refreshed on `devicechange` while any device popover is open. */
+function useMediaDevices(active: boolean) {
+  const [list, setList] = useState<{ cams: MediaDeviceInfo[]; mics: MediaDeviceInfo[]; outs: MediaDeviceInfo[] } | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    let dead = false;
+    const read = () => { void listDevices().then((l) => { if (!dead) setList(l); }); };
+    read();
+    navigator.mediaDevices?.addEventListener?.("devicechange", read);
+    return () => { dead = true; navigator.mediaDevices?.removeEventListener?.("devicechange", read); };
+  }, [active]);
+  return list;
+}
+
 export function RoomCall({ room, me, onLeft, episode, meeting }: {
   room: Room;
   me: number;
   onLeft: () => void;
-  /** Present when this call IS a meeting and not an ArtaCast episode: the host gets the same
-   *  recorder over a plain grid, and what comes out takes the identical road home. */
+  /** Present when this call IS a meeting and not an ArtaCast episode. */
   meeting?: { id: number; title: string; hostId: number } | null;
-  /** Present when this call is an ArtaCast recording: the host gets the episode recorder, every
-   *  camera opens on the studio profile (lib/webrtc setStudio), and the room is told when the
-   *  host is recording. */
+  /** Present when this call is an ArtaCast recording. */
   episode?: EpisodeSpec | null;
 }) {
   const [peers, setPeers] = useState<Record<number, Peer>>({});
@@ -288,76 +254,41 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [pings, setPings] = useState<Ping[]>([]);
   const camTrack = useRef<MediaStreamTrack | null>(null);
-  /**
-   * THE STAGE. A teaching session is not a strip of video beside a chat — it is one thing you are
-   * all looking at, with faces around it. `focus` expands the call to the whole screen; `view`
-   * decides what the middle is: everyone the same size, ONE person (or their screen) large with the
-   * rest along the edge, or the board. Everything else (the tools) is a payload, which is
-   * what keeps the set open-ended: another tool is one more variant and one more button.
-   */
   const [focus, setFocus] = useState(false);
-  const [view, setView] = useState<"grid" | "stage" | "board">("grid");
-  /** Who is sharing a screen, by their own announcement — so every device can stage it. */
+  const [view, setView] = useState<CallView>("grid");
   const [sharer, setSharer] = useState(0);
   const [hands, setHands] = useState<Record<number, boolean>>({});
   const [mics, setMics] = useState<Record<number, boolean>>({});
   const [cheers, setCheers] = useState<Record<number, { emoji: string; at: number }>>({});
   const [timerEnds, setTimerEnds] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  /**
-   * WHAT WE SEND, and what the link says about it.
-   *
-   * `mode` is the member's PREFERENCE and may be "auto"; it comes in from the choice they made
-   * before joining (CallPanel.callModePref, written by the meeting's join panel) so that someone
-   * who picked sound only on a train is not asked again at the door. `links` is the engine's own
-   * account of each connection — one report per peer, because in a mesh a bad link is a bad link
-   * to ONE person, not to the room.
-   */
   const [mode, setMode] = useState<CallMode>(callModePref);
   const [suggested] = useState(deviceSuggestedMode);
   const modeRef = useRef(mode);
   const [links, setLinks] = useState<Record<number, LinkReport>>({});
-  /** What every participant says about their own link. A REF, not state: nothing on screen shows
-   *  it, so a score arriving from a fifth peer has no business re-rendering the call. */
   const scores = useRef<ScoreTable>({});
-  /** Our own recent samples, which is what we publish a score from. */
   const samples = useRef<Sample[]>([]);
-  /** The incumbent. A ref, so re-electing does not tear down and rebuild the beat it runs on. */
   const anchorRef = useRef(0);
   const held = useRef(0);
-  // Is a picture actually leaving this device? Every peer connection agrees on this, so any of
-  // them can answer; with no connections yet, nothing has been shed.
   const sendingVideo = Object.values(links).every((l) => l.videoOn !== false);
   const [pins, setPins] = useState<number[]>([]);
-  const [panel, setPanel] = useState<"" | "quality" | "devices" | "cheer" | "host" | "pace">("");
-  const [more, setMore] = useState(false);
+  const [openMenu, setOpenMenu] = useState<CallMenu>("");
+  const [paceOpen, setPaceOpen] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
   const calls = useRef(new Map<number, Call>());
   const seen = useRef(new Set<number>());
   const media = useRef<MediaStream | null>(null);
-  /** The camera being opened RIGHT NOW, so two callers in the same tick share one request. */
   const opening = useRef<Promise<MediaStream | null> | null>(null);
-  /** True between teardown and the next mount: a camera that finishes opening after we have left
-   *  is stopped on arrival instead of being kept. */
   const torn = useRef(false);
   const lastSig = useRef(0);
   const sid = useRef(newCallSid());
-  /** The session id each peer is CURRENTLY offering under. A different one from the same person
-   *  means they threw their side away and built a new one — a reload fast enough that the roster
-   *  never noticed — and the connection we are holding for them is dead. */
   const remoteSid = useRef(new Map<number, string>());
-  /** When each peer's connection was BEGUN, for the handshake watchdog below. */
   const begunAt = useRef(new Map<number, number>());
-  /** ICE restarts attempted per peer since it was last live, and the timer for the next. */
   const restarts = useRef(new Map<number, number>());
   const restartTimers = useRef(new Map<number, number>());
-  /** A tick that makes the offer loop look again without the roster having changed — after a
-   *  connection was torn down to be rebuilt. */
   const [retryTick, setRetryTick] = useState(0);
-  /** The servers the engine builds connections with, fetched once. Offers wait for this — a
-   *  connection built before the relay arrived is exactly the one that then cannot connect. */
   const [iceReady, setIceReady] = useState(false);
   const startedAt = useRef(Date.now());
-  /** Every remote <video>, by uid — for picture-in-picture and the speaker output. */
   const videoEls = useRef(new Map<number, HTMLVideoElement>());
   const [sinkId, setSinkId] = useState(() => devicePrefs().out || "");
   const [micChoice, setMicChoice] = useState("");
@@ -365,6 +296,19 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const micSwitchSeq = useRef(0);
   const hostId = episode?.host_id || room.owner;
   const isHost = hostId === me;
+
+  const deviceList = useMediaDevices(openMenu === "audio" || openMenu === "video");
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onOutside = (e: PointerEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setOpenMenu("");
+      }
+    };
+    document.addEventListener("pointerdown", onOutside);
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [openMenu]);
 
   useEffect(() => {
     micOnRef.current = micOn;
@@ -435,8 +379,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     }
   }
 
-  /** THE STUDIO PROFILE, before any camera opens. Enabled automatically for ArtaCast episodes and
-   *  whenever a recording or live YouTube broadcast is active, then undone on unmount. */
   const studioWanted = !!episode || recOn || liveOn;
   const broadcastRef = useRef(studioWanted);
   useEffect(() => { broadcastRef.current = studioWanted; }, [studioWanted]);
@@ -446,8 +388,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     return () => setStudio(false);
   }, [studioWanted]);
 
-  /** The ICE servers, before the first offer. A failed fetch is not a failed call: after a short
-   *  wait the STUN defaults are used, which is what every call was built with before relays. */
   useEffect(() => {
     let done = false;
     const go = () => { if (!done) { done = true; setIceReady(true); } };
@@ -456,7 +396,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     return () => { window.clearTimeout(t); };
   }, []);
 
-  /** Two columns of tiles or four — read once and on resize, never per render. */
   const [wide, setWide] = useState(() => {
     try { return window.matchMedia("(min-width: 640px)").matches; } catch { return true; }
   });
@@ -465,33 +404,19 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     try { mq = window.matchMedia("(min-width: 640px)"); } catch { return; }
     const on = () => setWide(mq.matches);
     on();
-    // Safari only grew addEventListener on MediaQueryList in 14 — the deprecated form is the
-    // fallback, not the other way round.
     if (mq.addEventListener) { mq.addEventListener("change", on); return () => mq.removeEventListener("change", on); }
     mq.addListener(on);
     return () => mq.removeListener(on);
   }, []);
 
-  // The roster from OUR OWN refresh takes precedence over the parent's slower poll.
   const [roster, setRoster] = useState<number[]>(room.in_call);
-  /** When the roster last actually ANSWERED — not when we last asked. See the prune loop. */
   const rosterOkAt = useRef(Date.now());
-  /** What we were sending before the tab hid, so returning restores the member's pick. */
   const hiddenFrom = useRef<CallMode | null>(null);
   useEffect(() => { setRoster((cur) => (cur.join() === room.in_call.join() ? cur : room.in_call)); }, [room.in_call]);
   const others = roster.filter((u) => u !== me);
   const othersRef = useRef(others);
   othersRef.current = others;
 
-  /**
-   * PUBLISH WHAT OUR LINK IS DOING, AND WORK OUT WHO SHOULD CARRY THE SHARED WORK.
-   *
-   * Every participant sends its own score into the room and every participant reads the same table,
-   * so the election needs no proposal, no vote and no coordinator that could itself be the thing
-   * that fails. The rule lives in lib/anchor.ts, which is pure precisely so it can be tested: steady
-   * beats fast, an unproven link is not a candidate, a quiet one stops being one, and a challenger
-   * has to be clearly better for several rounds running before anything moves.
-   */
   useEffect(() => {
     if (!me) return;
     let stop = false;
@@ -503,63 +428,34 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       const r = elect(scores.current, anchorRef.current, held.current, Date.now());
       held.current = r.held;
       anchorRef.current = r.anchor;
-      // Published for the meeting page's distribution loop — see lib/anchor.ts.
       publishAnchor(room.id, r.anchor);
-      // TWENTY SECONDS, NOT FIVE. The election deliberately moves slowly — a challenger must lead
-      // for three rounds — so sampling four times as often buys no faster a decision, and every beat
-      // is a write competing for the same per-minute room budget as whiteboard strokes and
-      // the call handshake itself.
     }, 20000);
     return () => { stop = true; window.clearInterval(beat); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me, room.id]);
 
-  /* NOTHING IS SHOWN ABOUT THE ANCHOR, deliberately. Who carries the shared work is not a fact a
-     member needs on screen — it changes on its own, it means nothing they can act on, and a line
-     naming somebody invites the reading that the others are somehow lesser. It is published to
-     lib/anchor.ts, where the code that does the work reads it, and that is the whole of its job. */
-
-  /** Send one signalling payload into the room, addressed at one participant. */
   async function signal(p: ChatPayload) {
     const body = encodePayload(p);
-    // A HANDSHAKE IS SENT UNTIL IT IS SENT. One refused write — a rate limit at the edge, a blink of
-    // the network — used to lose an offer for good, and the other side then waited on a connection
-    // nobody was building. The rtc payloads retry with a backoff; the rest get one more try.
     const tries = p.t === "rtc" ? 4 : 2;
     for (let i = 0; i < tries; i++) {
-      // notify 0: a handshake must never ring anybody's bell.
       const ok = await roomsSend(room.id, { body, notify: 0 }).then(() => true).catch(() => false);
       if (ok) return;
       await new Promise((r) => window.setTimeout(r, 1500 * 2 ** i));
     }
   }
 
-  /** A line for the member that goes away by itself. */
   function say(text: string, ms = 6000) {
     setNote(text);
     window.setTimeout(() => setNote((cur) => (cur === text ? null : cur)), ms);
   }
 
-  /**
-   * Open the camera and microphone ONCE and share them across every peer connection.
-   *
-   * Capture belongs to the engine (`openCallMedia`) even though the stream belongs to us: it knows
-   * what each mode is worth asking a camera for, and it insists where a phone has answered a polite
-   * request for 320×180 with 720p. In sound-only mode the camera is never opened at all — that is
-   * the difference between a promise and a setting, and it is why the hardware light stays off.
-   */
   const localMedia = useCallback(async (): Promise<MediaStream | null> => {
     if (media.current) return media.current;
-    // ONE REQUEST, HOWEVER MANY ASK. The roster loop offers to every new peer in the same tick, and
-    // each offer wants the camera; before this, two callers arriving while getUserMedia was still
-    // in flight opened it TWICE, the second stream replaced the first in `media`, and the first —
-    // its hardware light on — was never stopped by anyone, not even by leaving. Measured in dev
-    // (StrictMode mounts twice): two cameras open, one left running after Leave.
     if (opening.current) return opening.current;
     const p = (async () => {
       try {
         const s = await openCallMedia(modeRef.current, { onEdgeFallback: handleEdgeFallback });
-        if (torn.current) { s.getTracks().forEach((t) => { if (t.kind === "audio") void releaseAudioTrack(t); else t.stop(); }); return null; }   // we left while it opened
+        if (torn.current) { s.getTracks().forEach((t) => { if (t.kind === "audio") void releaseAudioTrack(t); else t.stop(); }); return null; }
         media.current = s;
         setLocal(s);
         setCamOn(s.getVideoTracks().length > 0);
@@ -573,15 +469,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     return p;
   }, [handleEdgeFallback]);
 
-  /**
-   * SCREEN SHARING — replace the outgoing video track, do not renegotiate.
-   *
-   * `replaceTrack` swaps what each existing sender is transmitting without a new offer/answer, so
-   * sharing starts instantly and does not risk a fresh handshake failing mid-call. The camera track
-   * is kept so stopping the share can put it straight back; the browser's own "stop sharing" button
-   * fires `onended`, which must be honoured or the call would keep claiming to share a dead track.
-   */
-  /** Whether this browser can share a screen at all — false on every iPhone. */
   const canShare = typeof navigator !== "undefined"
     && typeof navigator.mediaDevices?.getDisplayMedia === "function";
 
@@ -593,7 +480,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       if (!screen) return;
       camTrack.current = media.current?.getVideoTracks()[0] ?? null;
       for (const c of calls.current.values()) c.replaceVideo(screen);
-      // Show the shared screen in our own tile too, so we can see what everyone else is seeing.
       if (media.current) {
         media.current.getVideoTracks().forEach((t) => media.current?.removeTrack(t));
         media.current.addTrack(screen);
@@ -605,10 +491,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       setView("stage");
       void signal({ v: 2, t: "share", on: true });
     } catch (e) {
-      // ONLY A DISMISSAL IS NOT AN ERROR. Everything used to be swallowed here, so a browser that
-      // cannot share at all — every iPhone — gave a button that did nothing, forever, with no
-      // explanation, and a genuine failure looked exactly the same as a change of mind. A swallowed
-      // error hiding a real refusal is a wound this codebase already carries once.
       if ((e as { name?: string })?.name !== "NotAllowedError") setErr(mediaErrorMessage(e));
     }
   }
@@ -627,7 +509,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     void signal({ v: 2, t: "share", on: false });
   }
 
-  /** Drop a peer's connection and forget it, so the offer loop (or their next offer) builds a new one. */
   function forget(uid: number) {
     calls.current.get(uid)?.close();
     calls.current.delete(uid);
@@ -639,19 +520,10 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     setLinks((cur) => { const n = { ...cur }; delete n[uid]; return n; });
   }
 
-  /**
-   * THE PATH TO ONE PERSON DIED. The engine says so; this decides what to do about it.
-   *
-   * The lower id restarts ICE on the existing connection — same tracks, fresh candidates, a relay
-   * if there is one — with a pause that lengthens each time. The higher id waits for that offer,
-   * and if none arrives inside its patience, tears its side down and asks the other to offer
-   * afresh. Neither side ever gives up while the roster still says the other is here: a member in a
-   * tunnel is a member who will come out of it.
-   */
   function onPathLost(uid: number) {
     const c = calls.current.get(uid);
     if (!c || c.closed) return;
-    if (restartTimers.current.has(uid)) return;                        // one attempt in flight
+    if (restartTimers.current.has(uid)) return;
     const n = restarts.current.get(uid) || 0;
     if (me < uid) {
       const wait = RESTART_WAIT_MS[Math.min(n, RESTART_WAIT_MS.length - 1)];
@@ -661,7 +533,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         if (!live || live.closed) return;
         restarts.current.set(uid, n + 1);
         if (n >= RESTART_WAIT_MS.length) {
-          // Restarts have not helped: the connection itself is the problem. Build a new one.
           forget(uid);
           setRetryTick((t) => t + 1);
           return;
@@ -677,7 +548,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         const live = calls.current.get(uid);
         if (!live || live.closed) return;
         const p = peersRef.current[uid];
-        if (p && p.state === "live") return;                            // it healed on its own
+        if (p && p.state === "live") return;
         forget(uid);
         void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current, to: uid, retry: true });
       }, ANSWERER_PATIENCE_MS));
@@ -686,13 +557,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const peersRef = useRef(peers);
   peersRef.current = peers;
 
-  /** Validate a YouTube watch URL announced by the host before rendering a clickable link. */
   function safeYoutubeUrl(u: unknown): string {
     if (typeof u !== "string") return "";
     return /^https:\/\/(www\.youtube\.com\/(watch\?v=|live\/)|youtu\.be\/)[A-Za-z0-9_-]{6,}/.test(u) ? u : "";
   }
 
-  /** Broadcast a small JSON packet over every open P2P RTCDataChannel (~15ms, zero DB writes). */
   function broadcastData(pkt: Record<string, unknown>): void {
     const raw = JSON.stringify(pkt);
     for (const c of calls.current.values()) c.sendData(raw);
@@ -735,7 +604,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     })
     .filter((s) => s.wpm > 0 || s.n > 0);
 
-  /** Handle direct peer-to-peer RTCDataChannel packets (live broadcast state, captions, WPM). */
   const onPeerDataRef = useRef<(uid: number, raw: string) => void>(() => {});
   onPeerDataRef.current = (uid: number, raw: string) => {
     let pkt: Record<string, unknown>;
@@ -752,13 +620,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     }
   };
 
-  /** A connection to one participant, created once. */
   function peerFor(uid: number): Call {
     const have = calls.current.get(uid);
     if (have && !have.closed) return have;
-    // The mode goes in at CONSTRUCTION rather than through setMode afterwards: setMode is a
-    // member's deliberate act and resets the automatic ladder, which is not what a new connection
-    // to a fifth participant means.
     const c = new Call(sid.current + ":" + uid, {
       onState: (st) => {
         if (st === "live") { restarts.current.delete(uid); const t = restartTimers.current.get(uid); if (t) { window.clearTimeout(t); restartTimers.current.delete(uid); } }
@@ -770,9 +634,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       onData: (raw) => onPeerDataRef.current(uid, raw),
       onLink: (r) => {
         setLinks((cur) => (same(cur[uid], r) ? cur : { ...cur, [uid]: r }));
-        // Our own outgoing link, sampled from whichever connection reported. In a mesh these are
-        // separate paths, so the WORST of them is the honest description of what we can promise —
-        // an anchor has to reach everybody, not just its best-connected neighbour.
         samples.current = [...samples.current.slice(-(WINDOW - 1)),
           { kbps: r.kbps, lossPct: r.lossPct, rttMs: r.rttMs, shed: r.videoOn === false }];
       },
@@ -783,13 +644,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     return c;
   }
 
-  /**
-   * THE HANDSHAKE WATCHDOG. A connection that was begun and never went live — an offer that was
-   * never answered, an answer that never arrived, ICE that never completed — is torn down after a
-   * patience and built again. The offering side simply offers afresh; the answering side asks for
-   * a fresh offer with `bye retry`. Without this, one lost message meant a tile that said
-   * "Connecting…" for the whole meeting.
-   */
   const HANDSHAKE_MS = 25000;
   useEffect(() => {
     const t = window.setInterval(() => {
@@ -810,27 +664,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [others.join(",")]);
 
-  /** Hand a call the member's preference. Wrapped because a browser without the encoding API is
-   *  supposed to lose the ceiling, not the call. */
   function tellCall(c: Call, m: CallMode) {
     try { c.setMode(m); } catch { /* no encoding control here — the call still runs */ }
   }
 
-  /**
-   * A HIDDEN TAB SENDS NO PICTURE.
-   *
-   * Holding a phone's screen awake through a call is only defensible if we stop encoding N−1 copies
-   * of a camera nobody is looking at. Dropping to the audio rung costs no renegotiation — the
-   * quality ladder already swaps the track for null — and coming back restores the member's OWN
-   * stored choice, never the device suggestion, or somebody who picked full video would be quietly
-   * demoted every time they checked a notification.
-   */
   useEffect(() => {
     const onVis = () => {
-      // NEVER REMEMBERED. This is the device economising, not the member choosing — and a reload
-      // hides the page on its way out, so persisting the audio rung here meant every member came
-      // back from a reload with no camera and "Sound only" under their own name.
-      // During an episode recording or live YouTube broadcast, never drop the camera on tab switch!
       if (document.visibilityState === "hidden") {
         if (broadcastRef.current) return;
         if (modeRef.current !== "audio") { hiddenFrom.current = modeRef.current; applyMode("audio", false); }
@@ -846,7 +685,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   }, []);
 
   function applyMode(next: CallMode, remember = true) {
-    if (next === modeRef.current) { if (remember) setPanel(""); return; }
+    if (next === modeRef.current) { if (remember) setOpenMenu(""); return; }
     modeRef.current = next;
     setMode(next);
     if (remember) rememberCallMode(next);
@@ -856,8 +695,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     else if (next === "audio" && hasCam) dropCamera();
   }
 
-  /** Sound only: stop the camera track outright. A stopped track leaves its sender in place, so the
-   *  uplink is genuinely idle AND the hardware light is genuinely off. */
   function dropCamera() {
     if (sharing) void stopShare();
     const s = media.current;
@@ -868,15 +705,10 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     setCamOn(false);
   }
 
-  /** The camera again, into senders that already exist — no offer, no answer, no waiting. The
-   *  track is added to the stream every Call already holds, and the second setMode is what makes
-   *  the engine shape the fresh track to the mode it is sending at. */
   async function addCamera(deviceId?: string) {
     const s = media.current;
     if (!s) return;
     try {
-      // The engine opens it: shaped to the mode we are sending at, and dressed (lib/look) like
-      // every other camera track in the call.
       const track = await openCamera(deviceId || devicePrefs().cam, modeRef.current);
       s.getVideoTracks().forEach((t) => { t.stop(); s.removeTrack(t); });
       s.addTrack(track);
@@ -888,12 +720,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     }
   }
 
-  /**
-   * A DIFFERENT CAMERA OR MICROPHONE, mid-call. Open the named device, swap the track into the
-   * shared stream and into every sender. While a screen is being shared the camera is only
-   * remembered — it goes out when the share stops. The mute switch survives the swap: a member who
-   * muted stays muted on the new microphone.
-   */
   async function switchDevice(kind: "cam" | "mic", deviceId: string) {
     const s = media.current;
     if (kind === "cam") {
@@ -941,33 +767,22 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     }
   }
 
-  // Join the roster, and keep it warm — the beacon expires, so it must be refreshed.
-  /**
-   * KEEP THE SCREEN AWAKE, AND TAKE THE LOCK BACK.
-   *
-   * A phone that locks mid-call suspends its timers, drops the roster poll and the presence beacon
-   * with it, and returns to peers that have expired it and a roster it could not read. The lock is
-   * the cheapest half of that fix. The browser RELEASES it whenever the page hides, so it must be
-   * re-requested on the way back — requested once, it is a lock held only until the first
-   * notification. Absent on older iOS Safari, where it must degrade in silence rather than announce
-   * a capability nobody asked about.
-   */
   useEffect(() => {
     type Sentinel = { release: () => Promise<void> };
     const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<Sentinel> } };
     if (!nav.wakeLock) return;
-    let held: Sentinel | null = null;
+    let heldLock: Sentinel | null = null;
     let dead = false;
     const take = () => {
       if (dead || document.visibilityState !== "visible") return;
-      nav.wakeLock?.request("screen").then((sn) => { if (dead) void sn.release(); else held = sn; }).catch(() => undefined);
+      nav.wakeLock?.request("screen").then((sn) => { if (dead) void sn.release(); else heldLock = sn; }).catch(() => undefined);
     };
     take();
     document.addEventListener("visibilitychange", take);
     return () => {
       dead = true;
       document.removeEventListener("visibilitychange", take);
-      void held?.release().catch(() => undefined);
+      void heldLock?.release().catch(() => undefined);
     };
   }, []);
 
@@ -976,19 +791,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     torn.current = false;
     void localMedia();
     void roomsCall(room.id, "join").then((r) => { rosterOkAt.current = Date.now(); setRoster(r.in_call); }).catch(() => undefined);
-    // Every 4s, not 12: this both refreshes the beacon AND returns the roster, which is what tells
-    // us there is somebody new to offer a connection to. At 12s a third person joining a call took
-    // long enough to look broken.
     const t = setInterval(() => { void roomsCall(room.id, "join").then((r) => { rosterOkAt.current = Date.now(); setRoster(r.in_call); }).catch(() => undefined); }, 4000);
-    // Captured here rather than read in the cleanup: by teardown the ref may point somewhere else,
-    // and closing the WRONG map would leave a camera running.
     const open = calls.current;
     const mine = media;
     const timers = restartTimers.current;
     return () => {
       clearInterval(t);
       void roomsCall(room.id, "leave");
-      // Closing every connection is what actually releases the camera and microphone.
       open.forEach((c) => c.close());
       open.clear();
       timers.forEach((id) => window.clearTimeout(id));
@@ -1001,7 +810,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     };
   }, [room.id, localMedia]);
 
-  /** Offer a connection to one person. Used by the roster loop and by a rebuild. */
   async function offerTo(uid: number) {
     const s = await localMedia();
     if (!s) return;
@@ -1012,20 +820,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     } catch (e) { setErr(mediaErrorMessage(e)); }
   }
 
-  // OFFER to everyone below me in uid order; WAIT for everyone above. That is the whole glare rule.
   useEffect(() => {
     if (!iceReady) return;
     for (const uid of others) {
-      if (me > uid) continue;                      // they will offer to me
+      if (me > uid) continue;
       if (calls.current.has(uid)) continue;
       void offerTo(uid);
     }
-    // SOMEBODY LEFT — or we simply could not ask. Both roster reads swallow their failure, so a
-    // phone that locks its screen for thirty seconds comes back with a roster that is not merely
-    // stale but IDENTICAL, and this loop would tear down every peer on the strength of an answer
-    // nobody gave. A gate that cannot read its signal must abstain rather than assume the cheerful
-    // case: holding a dead connection a few seconds longer costs a tile, dropping a live one costs
-    // the call.
     const rosterFresh = Date.now() - rosterOkAt.current < ROSTER_STALE_MS;
     for (const [uid] of rosterFresh ? calls.current : []) {
       if (!others.includes(uid)) {
@@ -1037,15 +838,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [others.join(","), iceReady, retryTick]);
 
-  /** Tell the room where our microphone stands — on arrival and whenever it changes. */
   useEffect(() => {
     void signal({ v: 2, t: "mic", on: micOn });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [micOn]);
 
-  // Read the room's signalling — the same rows the thread reads.
-  // Fires immediately on mount and runs at a fast 600ms cadence while any peer is still handshaking,
-  // relaxing to 1500ms once every peer connection is live.
   useEffect(() => {
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1065,10 +862,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           if (m.legacy) continue;
           const p = decodePayload(m.body);
           if (p.t === "draw") {
-            // The board is shared state, so a stroke from anybody applies to everybody.
             if (p.clear) setStrokes([]);
             else if (p.undo) setStrokes((cur) => {
-              // Undo removes the SENDER'S own last stroke, never somebody else's work.
               const i = [...cur].reverse().findIndex((st) => st.by === m.sender);
               return i < 0 ? cur : cur.filter((_, j) => j !== cur.length - 1 - i);
             });
@@ -1089,8 +884,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           }
           if (p.t === "link") { scores.current[m.sender] = { score: p.score, at: Date.now() }; continue; }
           if (p.t === "cheer") {
-            // Only a recent reaction is shown: the signalling poll can hand over a minute of rows
-            // at once after a stall, and thirty stale thumbs-up would be a parade.
             if (Date.now() - m.at * 1000 < 20000) showCheer(m.sender, p.emoji);
             continue;
           }
@@ -1101,8 +894,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             continue;
           }
           if (p.t === "hush") {
-            // Only the host may ask, and only THIS device can do it — there is no way to reach into
-            // anybody's microphone from outside, which is the point.
             if (m.sender !== hostId) continue;
             if (p.to && p.to !== me) continue;
             if (Date.now() - m.at * 1000 > 20000) continue;
@@ -1116,19 +907,14 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             onLeft();
             continue;
           }
-          if (p.t !== "rtc" || p.to !== me) continue;   // in a mesh, an offer is for ONE person
+          if (p.t !== "rtc" || p.to !== me) continue;
           if (p.kind === "offer" && p.sdp) {
             const have = calls.current.get(m.sender);
             if (p.restart && have && !have.closed) {
-              // A restart on the connection we already hold: renegotiate, never rebuild.
               const answer = await have.renegotiate(p.sdp).catch(() => "");
               if (answer) await signal({ v: 2, t: "rtc", kind: "answer", sid: p.sid, sdp: answer, to: m.sender });
               continue;
             }
-            // A fresh offer from somebody we already hold a connection for means THAT connection is
-            // dead on their side — a reload the roster never noticed, or a rebuild after restarts
-            // failed. Answering on it would be a second offer into a settled peer connection, which
-            // is fatal; drop it and build anew.
             if (have) forget(m.sender);
             remoteSid.current.set(m.sender, p.sid);
             const s = await localMedia();
@@ -1139,7 +925,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           } else if (p.kind === "answer" && p.sdp) {
             await calls.current.get(m.sender)?.accept(p.sdp).catch(() => undefined);
           } else if (p.kind === "bye") {
-            // The host leaving ends any active recording or live broadcast; banners must not outlive them.
             if (m.sender === hostId) { setRecOn(false); setLiveOn(false); setLiveUrl(""); }
             forget(m.sender);
             if (p.retry) setRetryTick((x) => x + 1);
@@ -1162,13 +947,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVis);
     };
-    // peerFor and signal are rebuilt every render. Listing them would tear down and re-subscribe
-    // the signalling poll on every state change — which drops offers mid-handshake, and is the one
-    // thing this loop must never do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.id, me]);
 
-  // The countdown ticks only while there IS one — no idle interval on a call that has no timer.
   useEffect(() => {
     if (!timerEnds) return;
     const t = setInterval(() => setNow(Date.now()), 500);
@@ -1185,7 +966,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   function cheer(emoji: string) {
     showCheer(me, emoji);
     void signal({ v: 2, t: "cheer", emoji });
-    setPanel("");
+    setOpenMenu("");
   }
 
   function setMic(on: boolean) {
@@ -1197,9 +978,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const hasCam = !!local?.getVideoTracks().length;
   function toggleCam() {
     if (!hasCam) {
-      // No camera open at all — sound only, a device the engine judged too small for a picture, or
-      // a camera that refused to open. Asking for one is the same act either way, and it is
-      // instant: the sender is already there.
       if (mode === "audio") applyMode("auto"); else void addCamera();
       return;
     }
@@ -1210,16 +988,33 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     void signal({ v: 2, t: "hand", up: !myHand });
   }
 
-  /**
-   * KEYBOARD. The four things a member does most, one key each, the same keys the other call
-   * products settled on where they agree — and never while typing in the chat beside the call.
-   */
+  function openChat() {
+    setOpenMenu("");
+    if (focus) setFocus(false);
+    window.setTimeout(() => {
+      const boxEl = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Room message"]');
+      if (boxEl) {
+        boxEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        boxEl.focus();
+      }
+    }, 50);
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
+      if (e.key === "Escape") {
+        const res = handleCallEscape({ openMenu, paceOpen, focus });
+        if (res.handled) {
+          e.preventDefault();
+          setOpenMenu(res.openMenu);
+          setPaceOpen(res.paceOpen);
+          setFocus(res.focus);
+        }
+        return;
+      }
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-      if (e.key === "Escape") { if (focus) { setFocus(false); e.preventDefault(); } return; }
       const k = e.key.toLowerCase();
       if (k === "m") { toggleMic(); e.preventDefault(); }
       else if (k === "v") { toggleCam(); e.preventDefault(); }
@@ -1229,13 +1024,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [micOn, hasCam, mode, myHand, focus]);
+  }, [micOn, hasCam, mode, myHand, focus, openMenu, paceOpen]);
 
   const tiles = Object.values(peers);
-
-  /* ── What the link is doing, in one answer for a surface that has up to four of them ──────────
-     The worst connection is the one worth reporting: a member whose picture has gone to ONE person
-     wants to know that, and a headline that averages it away is the same silence as no headline. */
   const reports = Object.values(links);
   const worst = reports.reduce<LinkReport | null>((a, r) => {
     if (!a) return r;
@@ -1243,23 +1034,15 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     return r.lossPct > a.lossPct ? r : a;
   }, null);
   const shed = reports.filter((r) => !r.videoOn).length;
-  /* For the DECODER the question is different: not "is one link bad" but "is this device coping at
-     all". One struggling connection is that connection's problem, and blanking the whole gallery
-     over it would punish everybody for one person's train tunnel. So this one takes the BEST. */
   const coping: Exclude<CallMode, "auto"> = reports.length
     ? reports.reduce<Exclude<CallMode, "auto">>((b, r) => (RUNG[r.sending] > RUNG[b] ? r.sending : b), "audio")
     : (mode === "auto" ? "full" : mode);
 
-  /* ── Who gets decoded ────────────────────────────────────────────────────────────────────────
-     A pinned tile is a member's own instruction and always wins; after that the floor goes to
-     whoever is talking, and then to roster order so the set is stable rather than shuffling. */
   const budget = decodeBudget(tiles.length, mode, coping, wide);
   const { speaking, speaker } = useSpeakers(
     tiles.map((p) => ({ uid: p.uid, stream: p.stream })),
     tiles.length >= 2 || (tiles.length === 1 && budget === 0),
   );
-  /** Who stands on the stage: the member's pin, then whoever is sharing, then whoever is talking,
-   *  then the first face. Our own share stages our own tile. */
   const stageUid = pins[0] || sharer || speaker || tiles[0]?.uid || 0;
   const shown = new Set<number>();
   const cap = Math.min(Math.max(budget, pins.length), tiles.length);
@@ -1268,8 +1051,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     if (peers[uid]) shown.add(uid);
   }
   const hidden = tiles.length - shown.size;
-  // The open/close control only appears once the budget is actually deciding something. On a laptop
-  // with three people it never is, and a call is not improved by a button per face.
   const constrained = hidden > 0 || pins.length > 0;
 
   function togglePin(uid: number) {
@@ -1277,10 +1058,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   }
 
   const nameOf = (uid: number) => room.members.find((m2) => m2.id === uid);
-  const btn = "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-pill px-3 text-[12.5px] font-semibold";
-  const chip = (on: boolean) => `${btn} ${on ? "bg-yang text-on-accent" : "border border-line text-ink-2 hover:border-yin-ink hover:text-ink"}`;
 
-  /** Picture-in-picture: the stage, or whoever is talking, popped out of the tab. */
   const pipOk = typeof document !== "undefined" && !!(document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled;
   async function popOut() {
     const doc = document as Document & { pictureInPictureElement?: Element | null; exitPictureInPicture?: () => Promise<void> };
@@ -1292,7 +1070,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     catch { say("This browser wouldn’t pop the picture out."); }
   }
 
-  /** One face, with everything this component knows about it. */
   const tileFor = (p: Peer, big: boolean) => {
     const who = nameOf(p.uid);
     return <Tile key={p.uid} stream={p.stream} label={who?.name || "Member"} name={who?.name}
@@ -1301,8 +1078,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       speaking={speaking.includes(p.uid)} cheer={cheers[p.uid]?.emoji} cheerAt={cheers[p.uid]?.at}
       grade={linkGrade(links[p.uid])} sinkId={sinkId} sharing={sharer === p.uid}
       big={big}
-      /* OUR budget, said as ours. "Sound only" under someone whose camera is on reads as a
-         statement about THEM — it is this device choosing not to decode a fourth picture. */
       note="Not shown here"
       onToggle={constrained ? () => togglePin(p.uid) : undefined}
       onPin={() => togglePin(p.uid)}
@@ -1310,7 +1085,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       onVideo={(el) => { if (el) videoEls.current.set(p.uid, el); else videoEls.current.delete(p.uid); }} />;
   };
   const myTile = (
-    <Tile key="me" stream={local} label="You" muted mirror={!sharing} name="You" hand={myHand} micOff={!micOn}
+    <Tile key="me" stream={local} label="You" muted mirror={!sharing} name={nameOf(me)?.name || "You"} hand={myHand} micOff={!micOn}
       video={!!local?.getVideoTracks().length} note="Sound only" cheer={cheers[me]?.emoji} cheerAt={cheers[me]?.at} sharing={sharing}
       big={stageUid === me} />
   );
@@ -1331,368 +1106,163 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       onPoint={(x, y) => { setPings((cur) => [...cur.slice(-6), { x, y, at: Date.now(), by: me }]); void signal({ v: 2, t: "point", x, y }); }} />
   );
 
-  // A phone gets two columns, never three: a 393px screen divided three ways is a 128px face.
   const total = tiles.length + 1;
   const gridCols = total <= 1 ? "grid-cols-1"
     : total === 2 ? "grid-cols-1 sm:grid-cols-2"
     : total <= 4 ? "grid-cols-2"
     : "grid-cols-2 sm:grid-cols-3";
 
-  /** ON THE FOCUS STAGE the grid is fitted to the viewport: as many columns as give every face the
-   *  most pixels, and no tile taller than its share of the height — so five people on a laptop are
-   *  five faces on one screen, not a page that scrolls behind the controls. */
   const gridRef = useRef<HTMLDivElement | null>(null);
   const box = useBox(gridRef);
   const fit = focus && view === "grid" ? fitColumns(total, box.w, box.h) : null;
   const fitStyle = fit && fit.tileW > 0
     ? { gridTemplateColumns: `repeat(${fit.cols}, ${Math.floor(fit.tileW)}px)`, justifyContent: "center", alignContent: "center" } as React.CSSProperties
     : undefined;
-  /** OFF THE STAGE the grid still has a height budget: 38% of the viewport for the whole block of
-   *  tiles, whatever the column count. The call sits above the thread inside a section that clips
-   *  its overflow, and one full-width 16:9 tile in a short window ate the section — the toolbar,
-   *  and the member's own chin, went below the fold with nothing to scroll. Width is what is
-   *  capped, because a tile's height follows from its width; the ratio of columns to rows turns
-   *  the block's height budget into a width. */
-  const wideCols = total <= 1 ? 1 : total <= 4 ? 2 : 3;
-  const offStageStyle = { maxWidth: `calc(min(38dvh, 300px) * 16 / 9 * ${wideCols / Math.ceil(total / wideCols)})` } as React.CSSProperties;
 
   const anyHand = Object.entries(hands).some(([, up]) => up);
   const relay = hasRelay();
   const failedPeers = tiles.filter((p) => p.state === "failed" || p.state === "reconnecting");
 
-  const controls = (
-    <div className="flex flex-col gap-2 border-t border-line px-3 py-2">
-      {/* ITS OWN LINE, not a flex sibling of the controls. With `flex-1 truncate` this sentence
-          competed with seven shrink-0 buttons for a 672px column and always lost — it rendered as
-          "You're the ..." even on a 1440px desktop, which is a status line that has stopped telling
-          anyone anything. */}
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] leading-relaxed text-ink-3">
-        <Elapsed since={startedAt.current} />
-        <span>
-          {tiles.length === 0
-            ? "You’re the only one here — invite someone, or just sit for a while."
-            : <>Direct between all <span data-ay-skip="1">{total}</span> of you — no server in between{relay ? ", a relay only where two devices can’t reach each other" : ""}</>}
-        </span>
-      </p>
+  const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  const tbBtn = `inline-flex min-h-[48px] min-w-[56px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-ink transition-colors ${focusRing}`;
+  const tbIdle = "hover:bg-white/10 text-ink/90";
+  const tbActive = "bg-white/15 text-white";
+  const tbAlert = "bg-red-500/20 text-red-300 hover:bg-red-500/30";
+  const caretBtn = `inline-flex min-h-[48px] w-7 shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white ${focusRing}`;
+  const menuShell = "absolute bottom-full start-2 end-2 z-30 mb-2 max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-3 sm:end-auto sm:w-[360px]";
 
-      {/* The truth about the link, in one sentence and never a dialog. */}
-      <LinkNote link={worst} mode={mode} />
-      {failedPeers.length > 0 && (
-        <p className="text-[12px] leading-relaxed text-ink-2" role="status">
-          Reconnecting to <span data-ay-skip="1">{failedPeers.map((p) => nameOf(p.uid)?.name || "someone").join(", ")}</span>…
-          {!relay && failedPeers.some((p) => p.state === "failed") && " Some networks only connect through a relay, and this call has none — a different network on either side usually fixes it."}
-        </p>
-      )}
-      {shed > 0 && shed < reports.length && (
-        <p className="text-[12px] leading-relaxed text-ink-3">
-          Your camera is paused towards <span data-ay-skip="1">{shed}</span> of{" "}
-          <span data-ay-skip="1">{reports.length}</span> — everyone else still sees you
-        </p>
-      )}
-      {hidden > 0 && (
-        <p className="text-[12px] leading-relaxed text-ink-3">
-          Showing <span data-ay-skip="1">{shown.size}</span> of{" "}
-          <span data-ay-skip="1">{tiles.length}</span> cameras. Everyone is still heard — showing fewer at
-          once is what keeps this device up with the sound, and you can open any of them
-        </p>
-      )}
-      {note && <p className="text-[12.5px] leading-relaxed text-ink" role="status">{note}</p>}
-
-      {panel === "pace" && (
-        <TranscriptPanel
-          lines={transcript.lines}
-          interims={transcript.interims}
-          wpm={transcript.wpm}
-          avgWpm={transcript.avgWpm}
-          speakerWpm={transcript.speakerWpm}
-          wpmStats={transcript.wpmStats}
-          asrActive={transcript.asrActive}
-          nameFor={memberName}
-          requestId={episode?.request_id}
-          meetId={episode?.meet_id || meeting?.id}
-          canSave={isHost}
-        />
-      )}
-      {panel === "quality" && (
-        <div className="rounded-card border border-line bg-veil/[0.04] p-2.5">
-          <CallModeChoice value={mode} onChange={applyMode} compact suggested={suggested} />
-          <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
-            Sound is the call. Everything here trades picture for it, and none of it interrupts anything —
-            the change is on the wire before you have let go of the button
-          </p>
-        </div>
-      )}
-      {panel === "devices" && (
-        <Devices local={local} micChoice={micChoice} sinkId={sinkId}
-          onCam={(id) => void switchDevice("cam", id)} onMic={(id) => void switchDevice("mic", id)}
-          onOut={(id) => { setSinkId(id); rememberDevices({ out: id }); }}
-          onNote={say} />
-      )}
-      {panel === "cheer" && (
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="React">
-          {CHEERS.map((e) => (
-            <button key={e} type="button" onClick={() => cheer(e)} aria-label={`React ${e}`}
-              className="grid h-11 w-11 place-items-center rounded-pill border border-line text-[22px] hover:border-yin-ink">
-              <span data-ay-skip="1">{e}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {panel === "host" && isHost && (
-        <div className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-veil/[0.04] p-2.5">
-          <button type="button" className={chip(false)}
-            onClick={() => { void signal({ v: 2, t: "hush" }); say("Asked everyone to mute."); setPanel(""); }}>
-            Mute everyone
-          </button>
-          <button type="button" className={chip(false)}
-            onClick={() => {
-              if (!window.confirm("End the call for everyone here?")) return;
-              void signal({ v: 2, t: "end" }).then(() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); });
-            }}>
-            End for everyone
-          </button>
-          <p className="basis-full text-[12px] leading-relaxed text-ink-3">
-            Muting asks each device to mute itself and tells the member who asked — nothing here can reach into anybody’s microphone. Anyone can unmute again.
-          </p>
-        </div>
-      )}
-
-      {/* SECONDARY: the teaching tools. On a phone they are one press away rather than three rows
-          of buttons over a call that is meant to be the thing on screen. */}
-      <div className={`${more ? "flex" : "hidden"} flex-wrap items-center gap-2 sm:flex`}>
-        <button type="button" onClick={() => setPanel((p) => (p === "cheer" ? "" : "cheer"))} aria-expanded={panel === "cheer"}
-          className={chip(panel === "cheer")}>React</button>
-        <button type="button" onClick={toggleHand} className={chip(myHand)} title="H">
-          {myHand ? "Lower hand" : "Raise hand"}
-        </button>
-        <button type="button"
-          onClick={() => {
-            const ends = timerEnds ? null : Date.now() + 5 * 60 * 1000;
-            setTimerEnds(ends);
-            void signal({ v: 2, t: "timer", ends });
-          }}
-          title="A five-minute countdown everybody sees — for an exercise, or a break"
-          className={chip(!!timerEnds)}>
-          {timerEnds ? "Stop timer" : "Timer"}
-        </button>
-        {/* A CONTROL THAT CANNOT WORK SHOULD SAY SO. getDisplayMedia does not exist on iOS, so this
-            was an inert button on the platform most of these calls happen on. Disabled with its
-            reason is honest; disabled and silent is just a broken button with better manners. */}
-        <button type="button" disabled={!canShare}
-          title={canShare ? undefined : "Your browser can’t share a screen — the whiteboard works here"}
-          onClick={() => { void toggleShare(); }}
-          className={`${chip(sharing)} disabled:opacity-40`}>
-          {sharing ? "Stop sharing" : canShare ? "Share screen" : "Share screen (not here)"}
-        </button>
-        <button type="button" onClick={() => setPanel((p) => (p === "devices" ? "" : "devices"))} aria-expanded={panel === "devices"}
-          className={chip(panel === "devices")}>Devices</button>
-        {pipOk && (
-          <button type="button" onClick={() => void popOut()} className={chip(false)} title="Keep the picture on top while you look at something else">
-            Pop out
-          </button>
-        )}
-        {isHost && tiles.length > 0 && (
-          <button type="button" onClick={() => setPanel((p) => (p === "host" ? "" : "host"))} aria-expanded={panel === "host"}
-            className={chip(panel === "host")}>Host</button>
-        )}
-        {room.managed && typeof navigator !== "undefined" && !!navigator.clipboard && (
-          <button type="button" className={chip(false)}
-            onClick={() => { navigator.clipboard.writeText(window.location.href.split("#")[0]).then(() => say("Link copied. Only people on the guest list can open it.")).catch(() => say("Couldn’t copy — the address bar has the link.")); }}>
-            Copy link
-          </button>
-        )}
-        <button type="button" onClick={() => setFocus((f) => !f)} title="F"
-          className={chip(false)}>{focus ? "Exit focus" : "Focus"}</button>
-      </div>
-
-      {/* PRIMARY: reachable with one thumb, 40px tall, and Leave where a thumb already is. It
-          WRAPS: five pills and a countdown do not fit across 393px, and a control bar that
-          overflows is a control bar with a Leave button nobody can reach. */}
-      {/* Room on the right, on a phone: the shell's floating Arta launcher sits in that corner
-          and was covering the Leave button — the one control that must never be under anything. */}
-      <div className={`flex flex-wrap items-center gap-2 ${focus ? "" : "pe-16 sm:pe-0"}`}>
-        {timerEnds && (
-          <span className={`${btn} ${left <= 10 ? "bg-yang text-on-accent" : "border border-line text-ink"}`}
-            aria-live="polite" data-ay-skip="1">
-            {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-          </span>
-        )}
-        <button type="button" onClick={toggleMic} title="M" aria-pressed={!micOn}
-          className={`${btn} ${micOn ? "border border-line text-ink-2" : "bg-yang text-on-accent"}`}>
-          {micOn ? "Mute" : "Unmute"}
-        </button>
-        {/* The camera button is the PRIVACY lever and stays instant: disabling a track needs no
-            handshake. Bandwidth is the quality control's job, one button along. With no camera open
-            at all this is the way back to one. */}
-        <button type="button" onClick={toggleCam} title="V" aria-pressed={!(hasCam && camOn)}
-          className={`${btn} ${hasCam && camOn ? "border border-line text-ink-2" : "bg-yang text-on-accent"}`}>
-          {!hasCam ? "Camera on" : camOn ? "Camera off" : "Camera on"}
-        </button>
-        <button type="button" onClick={() => setPanel((p) => (p === "quality" ? "" : "quality"))} aria-expanded={panel === "quality"}
-          className={chip(panel === "quality")}>
-          Quality
-        </button>
-        <WpmSpeedPill
-          wpm={transcript.wpm}
-          avgWpm={transcript.avgWpm}
-          mean={myWpmStat?.mean}
-          std={myWpmStat?.std}
-          samples={myWpmStat?.n}
-          status={transcript.asrStatus}
-          error={transcript.asrError}
-          speakers={pillSpeakers}
-          open={panel === "pace"}
-          onClick={() => setPanel((p) => (p === "pace" ? "" : "pace"))}
-        />
-        <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more}
-          className={`${btn} border border-line text-ink-2 sm:hidden`}>
-          {more ? "Less" : "More"}
-        </button>
-        <button type="button" onClick={() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); }}
-          className={`${btn} ms-auto bg-yang px-4 text-on-accent`}>Leave</button>
-      </div>
-    </div>
-  );
-
-  /** The stage: one tile large, the rest along the bottom — a talk, a screen, a face. */
   const stagePeer = stageUid === me ? null : peers[stageUid];
   const stageEl = (
-    <div className={`flex min-h-0 flex-col gap-1 p-1 ${focus ? "flex-1" : ""}`}>
-      <div className={`min-h-0 ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
+    <div className={`flex min-h-0 w-full flex-col gap-1.5 p-1.5 ${focus ? "flex-1" : ""}`}>
+      <div className={`min-h-0 w-full ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
         <div className={focus ? "max-h-full w-full" : "w-full"} style={focus && box.h ? { maxWidth: Math.floor((box.h - 120) * 16 / 9) } : undefined}>
           {stageUid === me ? myTile : stagePeer ? tileFor(stagePeer, true) : myTile}
         </div>
       </div>
-      <div className="flex shrink-0 gap-1 overflow-x-auto">
+      <div className="flex shrink-0 gap-1.5 overflow-x-auto">
         {stageUid !== me && <div className="w-32 shrink-0 sm:w-40">{myTile}</div>}
         {tiles.filter((p) => p.uid !== stageUid).map((p) => <div key={p.uid} className="w-32 shrink-0 sm:w-40">{tileFor(p, false)}</div>)}
       </div>
     </div>
   );
 
+  const participantIds = Array.from(new Set([me, ...roster, ...tiles.map((p) => p.uid)]));
+
   return (
     <section
       className={focus
-        ? "fixed inset-0 z-[95] flex flex-col bg-space-2"
-        // Off the stage the surface NEVER SHRINKS: the meeting page bounds the card (md:max-h-[820px])
-        // so the thread can scroll inside it, and a call block that gave way to the thread put its
-        // own toolbar — and Leave — below the card's edge. The block keeps its height (the grid's
-        // budget above, offStageStyle, is what keeps that height small) and the thread takes the rest.
-        : "flex shrink-0 flex-col border-b border-line bg-space-1"}
+        ? "fixed inset-0 z-[95] flex flex-col bg-[#0d0d0f] text-ink"
+        : "flex shrink-0 flex-col border-b border-line bg-[#0d0d0f] text-ink"}
       aria-label="Room call">
 
-      {/* WHAT EVERYONE IS LOOKING AT. One stage with a switch, rather than a video strip that a
-          whiteboard appears underneath — in a lesson the board or the shared screen IS the session,
-          and the faces belong around it. */}
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-line px-2 py-1.5" role="tablist" aria-label="Stage">
-        {([["grid", "Everyone"], ["stage", sharer ? "Shared screen" : "Speaker"], ["board", "Whiteboard"]] as const).map(([k, label]) => (
-          <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
-            className={`${btn} ${view === k ? "bg-veil/[0.12] text-ink" : "text-ink-3 hover:text-ink"}`}>
-            {label}
-            {/* "live" ONLY WHEN IT IS. While video is shed the engine remembers a screen share
-                instead of sending it — correctly, a share is a picture and the link cannot carry
-                one — so a badge saying live would be telling the sharer that people can see work
-                nobody is receiving. */}
-            {k === "stage" && sharing && (
-              sendingVideo
-                ? <span className="ms-1 text-[10px] text-yang">live</span>
-                : <span className="ms-1 text-[10px] text-ink-3">paused</span>
-            )}
-          </button>
-        ))}
-        {anyHand && (
-          <span className="ms-auto min-w-0 break-words text-[11.5px] leading-tight text-yang" data-ay-skip="1">
-            ✋ {Object.entries(hands).filter(([, up]) => up).map(([u]) => (Number(u) === me ? "You" : nameOf(Number(u))?.name || "Someone")).join(", ")}
+      {/* Edge-to-edge video stage */}
+      <div className={`relative flex min-h-0 w-full flex-col bg-black ${focus ? "flex-1" : ""}`}>
+        {/* Minimal floating top overlay chips — keeps the stage edge-to-edge without eating bars */}
+        <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11.5px] font-medium text-white/90 backdrop-blur-sm">
+            <Elapsed since={startedAt.current} />
+            {tiles.length === 0 && <span className="hidden text-white/70 sm:inline">· Waiting for others</span>}
           </span>
+          {timerEnds && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold backdrop-blur-sm ${
+                left <= 10 ? "bg-yang text-on-accent" : "bg-black/65 text-white"
+              }`}
+              aria-live="polite"
+              data-ay-skip="1"
+            >
+              <span aria-hidden="true">⏱️</span>
+              {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+            </span>
+          )}
+          {(rawState === "connecting" || rawState === "streaming" || rawState === "reconnecting") && (
+            <span className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm" role="status">
+              <span
+                className={`h-2 w-2 rounded-full ${rawState === "streaming" ? "bg-emerald-500" : "bg-amber-500"}`}
+                aria-hidden="true"
+              />
+              <span>
+                {rawState === "streaming"
+                  ? "Studio audio"
+                  : rawState === "reconnecting"
+                    ? "Studio audio: reconnecting"
+                    : "Studio audio: connecting"}
+              </span>
+              <button
+                type="button"
+                onClick={() => rawLegRef.current?.stop()}
+                className="font-semibold underline underline-offset-2"
+              >
+                Stop
+              </button>
+            </span>
+          )}
+          {anyHand && (
+            <span className="ms-auto inline-flex items-center gap-1 rounded-full bg-yang/90 px-2.5 py-1 text-[11.5px] font-semibold text-on-accent shadow-sm" data-ay-skip="1">
+              <span aria-hidden="true">✋</span>
+              {Object.entries(hands).filter(([, up]) => up).map(([u]) => (Number(u) === me ? "You" : nameOf(Number(u))?.name || "Someone")).join(", ")}
+            </span>
+          )}
+        </div>
+
+        {view === "board" && (
+          <div className={`flex min-h-0 ${focus ? "flex-1" : ""} flex-col`}>{boardEl}</div>
+        )}
+        {view === "stage" && stageEl}
+        {/* HIDDEN, NEVER UNMOUNTED — preserves remote audio playback while whiteboard/stage is active. */}
+        <div
+          ref={gridRef}
+          className={`grid grid-flow-row-dense w-full gap-1.5 p-1.5 ${
+            view !== "grid" ? "hidden" : focus ? "min-h-0 flex-1" : "max-h-[54dvh]"
+          } ${fitStyle ? "" : gridCols}`}
+          style={fitStyle}
+        >
+          {view === "grid" && myTile}
+          {view === "grid" && tiles.map((p) => tileFor(p, p.uid === speaker && tiles.length >= 2 && !fit))}
+        </div>
+
+        {focus && view === "board" && (
+          <div className="grid grid-flow-row-dense shrink-0 grid-cols-3 gap-1.5 border-t border-white/10 p-1.5 sm:grid-cols-6">
+            {myTile}{tiles.map((p) => tileFor(p, false))}
+          </div>
+        )}
+        {!focus && view === "board" && (
+          <div className={`grid grid-flow-row-dense gap-1.5 p-1.5 ${gridCols}`}>{myTile}{tiles.map((p) => tileFor(p, false))}</div>
         )}
       </div>
 
-      {view === "board" && (
-        <div className={`flex min-h-0 ${focus ? "flex-1" : ""} flex-col`}>{boardEl}</div>
-      )}
-      {view === "stage" && stageEl}
-      {/* HIDDEN, NEVER UNMOUNTED. Every peer's audio and video element lives inside a Tile, and
-          unmounting one stops what it is playing — so switching to the whiteboard used to silence
-          the entire call. On a product whose whole promise here is that the SOUND survives, the
-          board was the one control that guaranteed it did not. `display:none` keeps media playing;
-          only the picture goes away, which is all that was ever wanted. The stage view renders its
-          own copy of every tile, so the grid is hidden there too; the stage's tiles carry the media
-          while it is up, and the grid's take over the moment it is shown again. */}
-      <div ref={gridRef} className={`grid grid-flow-row-dense gap-1 p-1 ${
-        view !== "grid" ? "hidden" : focus ? "min-h-0 flex-1" : "mx-auto w-full"} ${fitStyle ? "" : gridCols}`}
-        style={fitStyle ?? (focus ? undefined : offStageStyle)}>
-        {view === "grid" && myTile}
-        {view === "grid" && tiles.map((p) => tileFor(p, p.uid === speaker && tiles.length >= 2 && !fit))}
-      </div>
-
-      {/* On the focus stage the faces stay visible under the board — a lesson where you cannot see
-          anybody's reaction is a screencast, not a session. */}
-      {focus && view === "board" && (
-        <div className="grid grid-flow-row-dense shrink-0 grid-cols-3 gap-1 border-t border-line p-1 sm:grid-cols-6">
-          {myTile}{tiles.map((p) => tileFor(p, false))}
-        </div>
-      )}
-      {/* Off the focus stage the board sits above the faces, which keep playing underneath. */}
-      {!focus && view === "board" && (
-        <div className={`grid grid-flow-row-dense gap-1 p-1 ${gridCols}`}>{myTile}{tiles.map((p) => tileFor(p, false))}</div>
-      )}
-
+      {/* Transient notices, link warnings, and broadcast/recording banners */}
       {err && (
-        <p className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12px] text-yang">
+        <p className="flex flex-wrap items-center gap-2 border-t border-white/10 bg-[#161619] px-3 py-1.5 text-[12px] text-yang">
           <span>{err}</span>
           <button type="button" onClick={() => setErr(null)} className="font-semibold underline underline-offset-2">Dismiss</button>
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-1.5 text-[12px] text-ink" role="group" aria-label="Voice noise filter">
-        <span className="font-semibold">Noise filter</span>
-        {(
-          [
-            { value: "rnnoise", label: "On" },
-            { value: "auto", label: "Auto" },
-            { value: "off", label: "Off" },
-          ] as const
-        ).map((opt) => {
-          const active = edgeMode === opt.value || (opt.value === "rnnoise" && edgeMode === "dfn3");
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => void changeEdgeMode(opt.value)}
-              className={`rounded px-2 py-0.5 text-[11.5px] font-semibold ${active ? "bg-ink text-paper" : "border border-line text-ink"}`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
-        {edgeFallback && (
-          <span className="text-[11.5px] text-yang" role="status">
-            Native fallback active
-          </span>
-        )}
-        {(rawState === "connecting" || rawState === "streaming" || rawState === "reconnecting") && (
-          <span className="ms-auto flex items-center gap-1.5 text-[11.5px]" role="status">
-            <span
-              className={`h-2 w-2 rounded-full ${rawState === "streaming" ? "bg-emerald-500" : "bg-amber-500"}`}
-              aria-hidden
-            />
-            <span>
-              {rawState === "streaming"
-                ? "Studio audio: live"
-                : rawState === "reconnecting"
-                  ? "Studio audio: reconnecting"
-                  : "Studio audio: connecting"}
-            </span>
-            <button
-              type="button"
-              onClick={() => rawLegRef.current?.stop()}
-              className="font-semibold underline underline-offset-2"
-            >
-              Stop
-            </button>
-          </span>
-        )}
-      </div>
+      {(worst || failedPeers.length > 0 || (shed > 0 && shed < reports.length) || hidden > 0 || note) && (
+        <div className="flex flex-col gap-1 border-t border-white/10 bg-[#161619] px-3 py-1.5">
+          <LinkNote link={worst} mode={mode} />
+          {failedPeers.length > 0 && (
+            <p className="text-[12px] leading-relaxed text-ink-2" role="status">
+              Reconnecting to <span data-ay-skip="1">{failedPeers.map((p) => nameOf(p.uid)?.name || "someone").join(", ")}</span>…
+              {!relay && failedPeers.some((p) => p.state === "failed") && " Some networks only connect through a relay, and this call has none — a different network on either side usually fixes it."}
+            </p>
+          )}
+          {shed > 0 && shed < reports.length && (
+            <p className="text-[12px] leading-relaxed text-ink-3">
+              Your camera is paused towards <span data-ay-skip="1">{shed}</span> of{" "}
+              <span data-ay-skip="1">{reports.length}</span> — everyone else still sees you
+            </p>
+          )}
+          {hidden > 0 && (
+            <p className="text-[12px] leading-relaxed text-ink-3">
+              Showing <span data-ay-skip="1">{shown.size}</span> of{" "}
+              <span data-ay-skip="1">{tiles.length}</span> cameras. Everyone is still heard — you can open any tile.
+            </p>
+          )}
+          {note && <p className="text-[12.5px] leading-relaxed text-ink" role="status">{note}</p>}
+        </div>
+      )}
+
       {liveOn && rawState === "awaiting-consent" && (
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-[12px] text-ink" role="region" aria-label={RAW_AUDIO_CONSENT_COPY.title}>
           <div className="min-w-0 flex-1">
@@ -1717,11 +1287,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           </div>
         </div>
       )}
-      {/* EVERYONE IS TOLD. A recording or live stream the guests cannot see is one they did not
-          agree to; the host's device says so through the room, and the banner stays while on air. */}
       {liveOn && !isHost && (
         <p className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden />
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
           <span>{episode ? "This episode is streaming live on YouTube" : "This meeting is streaming live on YouTube"}</span>
           {liveUrl && (
             <a href={liveUrl} target="_blank" rel="noopener noreferrer" data-ay-skip="1"
@@ -1733,7 +1301,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       )}
       {recOn && (episode ? episode.host_id !== me : meeting ? meeting.hostId !== me : false) && (
         <p className="flex items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden /> {episode ? "The host is recording this episode" : "The host is recording this meeting"}
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" /> {episode ? "The host is recording this episode" : "The host is recording this meeting"}
         </p>
       )}
       {episode && isAcademicSpec(episode) && (
@@ -1762,8 +1330,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             setLiveUrl(safe);
           }} />
       )}
-      {/* EVERY MEETING IS RECORDABLE. The host of an ordinary meeting gets the same panel over a
-          plain grid; each guest's own camera is kept at full quality beside it, as on the show. */}
       {!episode && meeting && meeting.hostId === me && (
         <MeetingRecorder meetId={meeting.id} title={meeting.title} local={local} me={me}
           myName={nameOf(me)?.name || "You"}
@@ -1777,14 +1343,423 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       {!episode && meeting && meeting.hostId !== me && (
         <IsoRecorder local={local} on={recOn} meetId={meeting.id} me={me} spec={null} who={nameOf(me)?.name || "guest"} />
       )}
-      {controls}
+
+      {paceOpen && (
+        <div className="border-t border-white/10 bg-[#161619] p-2.5">
+          <TranscriptPanel
+            lines={transcript.lines}
+            interims={transcript.interims}
+            wpm={transcript.wpm}
+            avgWpm={transcript.avgWpm}
+            speakerWpm={transcript.speakerWpm}
+            wpmStats={transcript.wpmStats}
+            asrActive={transcript.asrActive}
+            nameFor={memberName}
+            requestId={episode?.request_id}
+            meetId={episode?.meet_id || meeting?.id}
+            canSave={isHost}
+          />
+        </div>
+      )}
+
+      {/* Zoom-style bottom toolbar + anchored popovers (outside overflow-x-auto so menus never clip) */}
+      <div ref={toolbarRef} className="relative border-t border-white/10 bg-[#161619]">
+        {openMenu === "audio" && (
+          <div className={menuShell} role="dialog" aria-label="Audio settings">
+            <AudioMenu
+              local={local}
+              list={deviceList}
+              micChoice={micChoice}
+              sinkId={sinkId}
+              edgeMode={edgeMode}
+              edgeFallback={edgeFallback}
+              onMic={(id) => void switchDevice("mic", id)}
+              onOut={(id) => { setSinkId(id); rememberDevices({ out: id }); }}
+              onEdgeMode={(m) => void changeEdgeMode(m)}
+            />
+          </div>
+        )}
+
+        {openMenu === "video" && (
+          <div className={menuShell} role="dialog" aria-label="Video settings">
+            <VideoMenu
+              local={local}
+              list={deviceList}
+              onCam={(id) => void switchDevice("cam", id)}
+              onNote={say}
+            />
+          </div>
+        )}
+
+        {openMenu === "participants" && (
+          <div className={menuShell} role="dialog" aria-label="Participants">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-white">
+                Participants <span className="text-ink-3" data-ay-skip="1">({total})</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setOpenMenu("")}
+                aria-label="Close participants"
+                className={`grid h-8 w-8 place-items-center rounded-full text-ink-2 hover:bg-white/10 hover:text-white ${focusRing}`}
+              >
+                ✕
+              </button>
+            </div>
+            <ul className="flex flex-col gap-1.5" data-ay-skip="1">
+              {participantIds.map((uid) => {
+                const who = nameOf(uid);
+                const isSelf = uid === me;
+                const muted = isSelf ? !micOn : mics[uid] === false;
+                const raised = !!hands[uid];
+                const talking = !isSelf && speaking.includes(uid);
+                return (
+                  <li key={uid} className="flex items-center gap-2.5 rounded-xl bg-white/[0.04] px-2.5 py-2">
+                    <Avatar src={who?.avatar} name={who?.name || (isSelf ? "You" : "Guest")} className="h-7 w-7 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-white">
+                      {who?.name || (isSelf ? "You" : "Guest")}
+                      {isSelf && <span className="ms-1 text-[11.5px] text-ink-3">(You)</span>}
+                      {uid === hostId && <span className="ms-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-2">Host</span>}
+                    </span>
+                    {talking && <span className="text-[11px] font-semibold text-yang">Speaking</span>}
+                    {raised && <span title="Hand raised" aria-label="Hand raised">✋</span>}
+                    <span aria-label={muted ? "Muted" : "Audio on"} title={muted ? "Muted" : "Audio on"}>
+                      {muted ? "🔇" : "🎤"}
+                    </span>
+                    {isHost && !isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => { void signal({ v: 2, t: "hush", to: uid }); say(`Asked ${who?.name || "them"} to mute.`); }}
+                        className={`rounded-lg border border-white/15 px-2 py-1 text-[11px] font-semibold text-ink-2 hover:bg-white/10 hover:text-white ${focusRing}`}
+                      >
+                        Mute
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-3">
+              {tiles.length === 0
+                ? "You’re the only one here — invite someone, or just sit for a while."
+                : <>Direct between all <span data-ay-skip="1">{total}</span> of you — no server in between{relay ? ", a relay only where two devices can’t reach each other" : ""}.</>}
+            </p>
+            {(isHost && tiles.length > 0) && (
+              <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => { void signal({ v: 2, t: "hush" }); say("Asked everyone to mute."); setOpenMenu(""); }}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-[12px] font-semibold text-white hover:bg-white/10 ${focusRing}`}
+                >
+                  <span aria-hidden="true">🔇</span> Mute everyone
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!window.confirm("End the call for everyone here?")) return;
+                    void signal({ v: 2, t: "end" }).then(() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); });
+                  }}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl bg-red-600/90 px-3 text-[12px] font-semibold text-white hover:bg-red-500 ${focusRing}`}
+                >
+                  <span aria-hidden="true">❌</span> End for everyone
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {openMenu === "react" && (
+          <div className="absolute bottom-full start-2 end-2 z-30 mb-2 rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-1/2 sm:end-auto sm:w-auto sm:-translate-x-1/2" role="dialog" aria-label="Reactions">
+            <div className="flex flex-wrap items-center justify-center gap-1.5" role="group" aria-label="Quick reactions">
+              {CHEERS.map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  onClick={() => cheer(e)}
+                  aria-label={`React ${e}`}
+                  className={`grid h-11 w-11 place-items-center rounded-xl text-[24px] transition-transform hover:scale-110 hover:bg-white/10 ${focusRing}`}
+                >
+                  <span data-ay-skip="1">{e}</span>
+                </button>
+              ))}
+            </div>
+            <div className="mt-2.5 border-t border-white/10 pt-2.5">
+              <button
+                type="button"
+                onClick={() => { toggleHand(); setOpenMenu(""); }}
+                aria-pressed={myHand}
+                className={`flex h-11 w-full items-center justify-center gap-2 rounded-xl px-3 text-[13px] font-semibold transition-colors ${
+                  myHand ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">✋</span>
+                <span>{myHand ? "Lower hand" : "Raise hand"}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {openMenu === "more" && (
+          <div className="absolute bottom-full end-2 start-2 z-30 mb-2 max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-auto sm:end-3 sm:w-[360px]" role="dialog" aria-label="More call controls">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => { toggleHand(); setOpenMenu(""); }}
+                aria-pressed={myHand}
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
+                  myHand ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">✋</span>
+                <span>{myHand ? "Lower hand" : "Raise hand"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canShare}
+                title={canShare ? undefined : "Your browser can’t share a screen — the whiteboard works here"}
+                onClick={() => { setOpenMenu(""); void toggleShare(); }}
+                aria-pressed={sharing}
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors disabled:opacity-40 ${
+                  sharing ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">🖥️</span>
+                <span>{sharing ? "Stop sharing" : canShare ? "Share screen" : "Share (n/a)"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ends = timerEnds ? null : Date.now() + 5 * 60 * 1000;
+                  setTimerEnds(ends);
+                  void signal({ v: 2, t: "timer", ends });
+                  setOpenMenu("");
+                }}
+                aria-pressed={!!timerEnds}
+                title="A five-minute countdown everybody sees — for an exercise, or a break"
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
+                  timerEnds ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">⏱️</span>
+                <span>{timerEnds ? "Stop timer" : "5 min timer"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setFocus((f) => !f); setOpenMenu(""); }}
+                aria-pressed={focus}
+                title="F"
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
+                  focus ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">⛶</span>
+                <span>{focus ? "Exit full screen" : "Full screen"}</span>
+              </button>
+              {pipOk && (
+                <button
+                  type="button"
+                  onClick={() => { setOpenMenu(""); void popOut(); }}
+                  className={`flex min-h-[44px] items-center gap-2 rounded-xl bg-white/[0.06] px-3 text-start text-[12.5px] font-semibold text-white hover:bg-white/10 ${focusRing}`}
+                >
+                  <span aria-hidden="true">🪟</span>
+                  <span>Pop out</span>
+                </button>
+              )}
+              {room.managed && typeof navigator !== "undefined" && !!navigator.clipboard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(window.location.href.split("#")[0])
+                      .then(() => say("Link copied. Only people on the guest list can open it."))
+                      .catch(() => say("Couldn’t copy — the address bar has the link."));
+                    setOpenMenu("");
+                  }}
+                  className={`flex min-h-[44px] items-center gap-2 rounded-xl bg-white/[0.06] px-3 text-start text-[12.5px] font-semibold text-white hover:bg-white/10 ${focusRing}`}
+                >
+                  <span aria-hidden="true">🔗</span>
+                  <span>Copy link</span>
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
+              <span className="text-[12px] font-semibold text-ink-2">🗣️ Speaking pace & transcript</span>
+              <WpmSpeedPill
+                wpm={transcript.wpm}
+                avgWpm={transcript.avgWpm}
+                mean={myWpmStat?.mean}
+                std={myWpmStat?.std}
+                samples={myWpmStat?.n}
+                status={transcript.asrStatus}
+                error={transcript.asrError}
+                speakers={pillSpeakers}
+                open={paceOpen}
+                onClick={() => { setPaceOpen((v) => !v); setOpenMenu(""); }}
+              />
+            </div>
+
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <p className="mb-2 text-[12px] font-semibold text-ink-2">📶 Call quality</p>
+              <CallModeChoice value={mode} onChange={applyMode} compact suggested={suggested} />
+            </div>
+          </div>
+        )}
+
+        {/* Single Zoom-style bottom toolbar row */}
+        <div
+          role="toolbar"
+          aria-label="Call controls"
+          className={`flex items-center gap-1 overflow-x-auto px-2 py-2 sm:gap-1.5 sm:px-3 ${focus ? "" : "pe-16 sm:pe-3"}`}
+        >
+          {/* 🎤 Audio + ^ caret */}
+          <div className="inline-flex shrink-0 items-center rounded-xl bg-white/[0.04]">
+            <button
+              type="button"
+              onClick={toggleMic}
+              title="M"
+              aria-label={audioButtonLabel(micOn)}
+              aria-pressed={!micOn}
+              className={`${tbBtn} ${micOn ? tbIdle : tbAlert}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => toggleMenu(m, "audio"))}
+              aria-label="Audio settings"
+              aria-expanded={openMenu === "audio"}
+              aria-haspopup="dialog"
+              className={`${caretBtn} ${openMenu === "audio" ? "bg-white/15 text-white" : ""}`}
+            >
+              <span aria-hidden="true">^</span>
+            </button>
+          </div>
+
+          {/* 📹 Video + ^ caret */}
+          <div className="inline-flex shrink-0 items-center rounded-xl bg-white/[0.04]">
+            <button
+              type="button"
+              onClick={toggleCam}
+              title="V"
+              aria-label={videoButtonLabel(hasCam, camOn)}
+              aria-pressed={!(hasCam && camOn)}
+              className={`${tbBtn} ${hasCam && camOn ? tbIdle : tbAlert}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => toggleMenu(m, "video"))}
+              aria-label="Video settings"
+              aria-expanded={openMenu === "video"}
+              aria-haspopup="dialog"
+              className={`${caretBtn} ${openMenu === "video" ? "bg-white/15 text-white" : ""}`}
+            >
+              <span aria-hidden="true">^</span>
+            </button>
+          </div>
+
+          {/* 👥 Participants (with live count) */}
+          <button
+            type="button"
+            onClick={() => setOpenMenu((m) => toggleMenu(m, "participants"))}
+            aria-label={participantsButtonLabel(total)}
+            aria-expanded={openMenu === "participants"}
+            aria-haspopup="dialog"
+            className={`${tbBtn} ${openMenu === "participants" ? tbActive : tbIdle}`}
+          >
+            <span className="inline-flex items-baseline gap-1 text-[20px] leading-none">
+              <span aria-hidden="true">👥</span>
+              <span className="text-[11px] font-bold tabular-nums text-white/90" data-ay-skip="1">{total}</span>
+            </span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Participants</span>
+          </button>
+
+          {/* 💬 Chat */}
+          <button
+            type="button"
+            onClick={openChat}
+            aria-label="Open chat"
+            className={`${tbBtn} ${tbIdle}`}
+          >
+            <span className="text-[20px] leading-none" aria-hidden="true">💬</span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Chat</span>
+          </button>
+
+          {/* ❤️ React */}
+          <button
+            type="button"
+            onClick={() => setOpenMenu((m) => toggleMenu(m, "react"))}
+            aria-label="Reactions"
+            aria-expanded={openMenu === "react"}
+            aria-haspopup="dialog"
+            className={`${tbBtn} ${openMenu === "react" || myHand ? tbActive : tbIdle}`}
+          >
+            <span className="text-[20px] leading-none" aria-hidden="true">❤️</span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">React</span>
+          </button>
+
+          {/* 🧑‍🏫 Whiteboard */}
+          <button
+            type="button"
+            onClick={() => setView((v) => toggleBoardView(v))}
+            aria-label="Toggle whiteboard"
+            aria-pressed={view === "board"}
+            className={`${tbBtn} ${view === "board" ? tbActive : tbIdle}`}
+          >
+            <span className="text-[20px] leading-none" aria-hidden="true">🧑‍🏫</span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Whiteboard</span>
+          </button>
+
+          {/* 🔊 Speaker view */}
+          <button
+            type="button"
+            onClick={() => setView((v) => toggleStageView(v))}
+            aria-label={sharer ? "Toggle shared screen view" : "Toggle speaker view"}
+            aria-pressed={view === "stage"}
+            className={`${tbBtn} ${view === "stage" ? tbActive : tbIdle}`}
+          >
+            <span className="inline-flex items-center gap-1 text-[20px] leading-none">
+              <span aria-hidden="true">🔊</span>
+              {sharing && (
+                <span className={`h-2 w-2 rounded-full ${sendingVideo ? "bg-yang" : "bg-ink-3"}`} aria-hidden="true" />
+              )}
+            </span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Speaker</span>
+          </button>
+
+          {/* ⋯ More */}
+          <button
+            type="button"
+            onClick={() => setOpenMenu((m) => toggleMenu(m, "more"))}
+            aria-label="More options"
+            aria-expanded={openMenu === "more"}
+            aria-haspopup="dialog"
+            className={`${tbBtn} ${openMenu === "more" ? tbActive : tbIdle}`}
+          >
+            <span className="text-[20px] leading-none" aria-hidden="true">⋯</span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">More</span>
+          </button>
+
+          {/* Red ❌ Leave anchored at right */}
+          <button
+            type="button"
+            onClick={() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); }}
+            aria-label="Leave call"
+            className={`ms-auto inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
+          >
+            <span className="text-[18px] leading-none" aria-hidden="true">❌</span>
+            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">Leave</span>
+          </button>
+        </div>
+      </div>
     </section>
   );
 }
 
-/** Two link reports say the same thing when nothing a member could act on has changed. Rounding
- *  hard is the point: a re-render every two seconds per peer, to move a number by 3ms, is a cost
- *  paid by exactly the phone this whole file is about. */
+/** Two link reports say the same thing when nothing a member could act on has changed. */
 function same(a: LinkReport | undefined, b: LinkReport): boolean {
   return !!a && a.sending === b.sending && a.videoOn === b.videoOn && a.reason === b.reason
     && Math.round(a.rttMs / 20) === Math.round(b.rttMs / 20)
@@ -1792,29 +1767,19 @@ function same(a: LinkReport | undefined, b: LinkReport): boolean {
     && Math.round(a.kbps / 50) === Math.round(b.kbps / 50);
 }
 
-/**
- * WHICH CAMERA, MICROPHONE AND SPEAKER — the in-call picker.
- *
- * Labels only exist once a permission has been granted, which in a call it has. Switching is a
- * `replaceTrack` upstairs, so nothing here waits on the network. The speaker list is empty on
- * Safari and Firefox, which have no `setSinkId`; the row is simply absent there.
- */
-function Devices({ local, micChoice, sinkId, onCam, onMic, onOut, onNote }: {
-  local: MediaStream | null; micChoice: string; sinkId: string;
-  onCam: (id: string) => void; onMic: (id: string) => void; onOut: (id: string) => void; onNote: (s: string) => void;
+/** Audio ^ caret menu: microphone picker, speaker picker (where supported), and noise filter. */
+function AudioMenu({ local, list, micChoice, sinkId, edgeMode, edgeFallback, onMic, onOut, onEdgeMode }: {
+  local: MediaStream | null;
+  list: { cams: MediaDeviceInfo[]; mics: MediaDeviceInfo[]; outs: MediaDeviceInfo[] } | null;
+  micChoice: string;
+  sinkId: string;
+  edgeMode: EdgeAudioMode;
+  edgeFallback: string | null;
+  onMic: (id: string) => void;
+  onOut: (id: string) => void;
+  onEdgeMode: (m: EdgeAudioMode) => void;
 }) {
-  const [list, setList] = useState<{ cams: MediaDeviceInfo[]; mics: MediaDeviceInfo[]; outs: MediaDeviceInfo[] } | null>(null);
-  const [blur, setBlur] = useState<boolean | null>(null);
-  useEffect(() => {
-    let dead = false;
-    const read = () => { void listDevices().then((l) => { if (!dead) setList(l); }); };
-    read();
-    navigator.mediaDevices?.addEventListener?.("devicechange", read);
-    return () => { dead = true; navigator.mediaDevices?.removeEventListener?.("devicechange", read); };
-  }, []);
-  const camTrack = local?.getVideoTracks()[0];
   const micTrack = local?.getAudioTracks()[0];
-  const curCam = camTrack?.getSettings?.().deviceId || "";
   const liveMic = physicalMicId(micTrack, getEdgeHandle);
   const curMic = list
     ? selectedMicValue({
@@ -1824,9 +1789,82 @@ function Devices({ local, micChoice, sinkId, onCam, onMic, onOut, onNote }: {
         mics: list.mics,
       })
     : "";
-  // Background blur, where the platform does it for us (Chrome on a Mac or Windows machine with a
-  // camera that supports effects). A capability that is absent hides the switch; nothing is drawn
-  // in software here — a blur that costs the call its frame rate is not a feature.
+  const canSink = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
+  const sel = "mt-1 h-10 w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none";
+  const nameFor = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
+  const micInList = !!list && curMic !== "" && list.mics.some((d) => d.deviceId === curMic);
+
+  return (
+    <div className="flex flex-col gap-3" data-ay-skip="1">
+      {!list ? (
+        <p className="text-[12px] text-ink-3">Looking for your audio devices…</p>
+      ) : (
+        <>
+          {list.mics.length > 0 && (
+            <label className="block text-[12px] font-medium text-ink-2">
+              🎤 Microphone
+              <select className={sel} value={micInList ? curMic : ""} onChange={(e) => onMic(e.target.value)}>
+                {!micInList && <option value="">Default</option>}
+                {list.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{nameFor(d, i, "Microphone")}</option>)}
+              </select>
+            </label>
+          )}
+          {canSink && list.outs.length > 0 && (
+            <label className="block text-[12px] font-medium text-ink-2">
+              🔊 Speaker
+              <select className={sel} value={sinkId} onChange={(e) => onOut(e.target.value)}>
+                <option value="">Default</option>
+                {list.outs.filter((d) => d.deviceId !== "default").map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{nameFor(d, i, "Speaker")}</option>)}
+              </select>
+            </label>
+          )}
+          {list.mics.length === 0 && (!canSink || list.outs.length === 0) && (
+            <p className="text-[12px] text-ink-3">No audio devices to choose between.</p>
+          )}
+        </>
+      )}
+
+      <div className="border-t border-white/10 pt-2.5" role="group" aria-label="Voice noise filter">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] font-semibold text-ink-2">Noise filter</span>
+          {edgeFallback && (
+            <span className="text-[11px] text-yang" role="status">Native fallback active</span>
+          )}
+        </div>
+        <div className="mt-2 grid grid-cols-3 gap-1.5">
+          {NOISE_FILTER_OPTIONS.map((opt) => {
+            const active = isNoiseFilterActive(edgeMode, opt.value);
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onEdgeMode(opt.value)}
+                className={`h-9 rounded-xl text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                  active ? "bg-yang text-on-accent" : "border border-white/15 bg-white/[0.04] text-white hover:bg-white/10"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Video ^ caret menu: camera picker, optional hardware background blur, and Appearance controls. */
+function VideoMenu({ local, list, onCam, onNote }: {
+  local: MediaStream | null;
+  list: { cams: MediaDeviceInfo[]; mics: MediaDeviceInfo[]; outs: MediaDeviceInfo[] } | null;
+  onCam: (id: string) => void;
+  onNote: (s: string) => void;
+}) {
+  const [blur, setBlur] = useState<boolean | null>(null);
+  const camTrack = local?.getVideoTracks()[0];
+  const curCam = camTrack?.getSettings?.().deviceId || "";
+
   useEffect(() => {
     if (!camTrack) { setBlur(null); return; }
     try {
@@ -1837,65 +1875,52 @@ function Devices({ local, micChoice, sinkId, onCam, onMic, onOut, onNote }: {
       } else setBlur(null);
     } catch { setBlur(null); }
   }, [camTrack]);
-  const sel = "h-10 w-full rounded-field border border-line bg-space-1 px-2.5 text-[13px] text-ink";
-  const canSink = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
-  if (!list) return <p className="text-[12px] text-ink-3">Looking for your devices…</p>;
+
+  const sel = "mt-1 h-10 w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none";
   const nameFor = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
-  const micInList = curMic !== "" && list.mics.some((d) => d.deviceId === curMic);
+
   return (
-    <div className="grid gap-2.5 rounded-card border border-line bg-veil/[0.04] p-2.5 sm:grid-cols-3" data-ay-skip="1">
-      {list.mics.length > 0 && (
-        <label className="block text-[12px] text-ink-3">Microphone
-          <select className={`${sel} mt-1`} value={micInList ? curMic : ""} onChange={(e) => onMic(e.target.value)}>
-            {!micInList && <option value="">Default</option>}
-            {list.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{nameFor(d, i, "Microphone")}</option>)}
-          </select>
-        </label>
-      )}
-      {list.cams.length > 0 && (
-        <label className="block text-[12px] text-ink-3">Camera
-          <select className={`${sel} mt-1`} value={curCam} onChange={(e) => onCam(e.target.value)}>
+    <div className="flex flex-col gap-3" data-ay-skip="1">
+      {!list ? (
+        <p className="text-[12px] text-ink-3">Looking for your cameras…</p>
+      ) : list.cams.length > 0 ? (
+        <label className="block text-[12px] font-medium text-ink-2">
+          📹 Camera
+          <select className={sel} value={curCam} onChange={(e) => onCam(e.target.value)}>
             {!curCam && <option value="">Default</option>}
             {list.cams.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{nameFor(d, i, "Camera")}</option>)}
           </select>
         </label>
+      ) : (
+        <p className="text-[12px] text-ink-3">No cameras to choose between.</p>
       )}
-      {canSink && list.outs.length > 0 && (
-        <label className="block text-[12px] text-ink-3">Speaker
-          <select className={`${sel} mt-1`} value={sinkId} onChange={(e) => onOut(e.target.value)}>
-            <option value="">Default</option>
-            {list.outs.filter((d) => d.deviceId !== "default").map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{nameFor(d, i, "Speaker")}</option>)}
-          </select>
-        </label>
-      )}
+
       {blur !== null && camTrack && (
-        <label className="flex items-center gap-2 text-[12.5px] text-ink-2 sm:col-span-3">
-          <input type="checkbox" checked={blur} onChange={(e) => {
-            const on = e.target.checked;
-            camTrack.applyConstraints({ backgroundBlur: on } as MediaTrackConstraints).then(() => setBlur(on)).catch(() => onNote("This camera wouldn’t blur the background."));
-          }} />
+        <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[12.5px] text-white">
+          <input
+            type="checkbox"
+            checked={blur}
+            className="h-4 w-4 accent-yang"
+            onChange={(e) => {
+              const on = e.target.checked;
+              camTrack.applyConstraints({ backgroundBlur: on } as MediaTrackConstraints)
+                .then(() => setBlur(on))
+                .catch(() => onNote("This camera wouldn’t blur the background."));
+            }}
+          />
           Blur my background
         </label>
       )}
-      {list.mics.length === 0 && list.cams.length === 0 && <p className="text-[12px] text-ink-3 sm:col-span-3">No devices to choose between.</p>}
-      {/* HOW YOU LOOK, under which camera. The switches are live on the dressed track the call is
-          already sending, so nothing here renegotiates or reopens anything. */}
-      <div className="sm:col-span-3">
-        <h3 className="text-[12px] font-semibold text-ink-3">Appearance</h3>
+
+      <div className="border-t border-white/10 pt-2.5">
+        <h3 className="mb-1 text-[12px] font-semibold text-ink-2">Appearance</h3>
         <Appearance track={camTrack} />
       </div>
     </div>
   );
 }
 
-/**
- * One face.
- *
- * `video` is not "do they have a camera" — it is "may this device spend a decoder on them". When it
- * is false the stream goes to an <audio> element, which presents no video and therefore decodes
- * none, and the tile says so. The one thing it must never do is show a still frame under a name and
- * let it be read as a live picture.
- */
+/** One face tile on the stage, with bottom-left participant name tag. */
 function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff, video, note, pinned, speaking, big, cheer, cheerAt, grade, sinkId, sharing, onToggle, onPin, onHush, onVideo }: {
   stream: MediaStream | null; label: string; muted?: boolean; mirror?: boolean;
   name?: string; avatar?: string; state?: string; hand?: boolean; micOff?: boolean;
@@ -1915,7 +1940,6 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
     if (stream) el.play().catch(() => undefined);
   }, [stream, video]);
   useEffect(() => { onVideo?.(video ? vid.current : null); return () => onVideo?.(null); }, [video, onVideo]);
-  // The chosen speaker, on whichever element is carrying the sound. Ignored where unsupported.
   useEffect(() => {
     const el = (video ? vid.current : aud.current) as (HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> }) | null;
     if (!el || muted || typeof el.setSinkId !== "function") return;
@@ -1923,12 +1947,12 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
   }, [sinkId, video, muted]);
   const reconnecting = state === "reconnecting" || state === "failed";
   const bars = grade ? (
-    <span className="absolute top-1 start-1 flex items-end gap-px rounded bg-black/50 px-1 py-0.5" aria-label={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"} title={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"}>
+    <span className="absolute top-2 start-2 flex items-end gap-px rounded bg-black/60 px-1.5 py-1" aria-label={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"} title={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"}>
       {[1, 2, 3].map((i) => <span key={i} className={`w-1 rounded-sm ${i <= grade ? (grade === 1 ? "bg-yang" : "bg-white") : "bg-white/30"}`} style={{ height: 3 + i * 3 }} />)}
     </span>
   ) : null;
   return (
-    <div className={`group relative aspect-video overflow-hidden rounded-card bg-black/70 ${
+    <div className={`group relative aspect-video w-full overflow-hidden rounded-xl bg-[#161619] ${
       big ? "col-span-2 sm:col-span-1" : ""} ${speaking && !micOff ? "ring-2 ring-yang" : ""}`}>
       {video ? (
         <video ref={vid} autoPlay playsInline muted={muted} aria-label={label}
@@ -1939,56 +1963,47 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
       {(!stream || !video || !live) && (
         <div className="absolute inset-0 grid place-items-center px-2" data-ay-skip="1">
           <div className="text-center">
-            <Avatar src={avatar} name={name} className="mx-auto h-10 w-10" />
-            {/* A FIXED light ink, not a canvas token. This sits on the tile's own bg-black/70,
-               which is black in BOTH themes — but ink-3 is solved against the page canvas, so
-               in light theme it is a mid grey on a mid grey: 2.24:1 at the default contrast,
-               and 1.74:1 at the highest — raising the contrast setting made it vanish faster.
-               This is the one line that says WHY you cannot see someone. The name chip two
-               lines below already solved it the right way, with text-white on bg-black/60. */}
-            <p className="mt-1 text-[11px] leading-tight text-white/85">
+            <Avatar src={avatar} name={name} className="mx-auto h-12 w-12" />
+            <p className="mt-1.5 text-[11.5px] leading-tight text-white/85">
               {!stream ? (state === "failed" ? "Reconnecting…" : "Connecting…") : reconnecting ? "Reconnecting…" : !video ? note : "Camera off"}
             </p>
           </div>
         </div>
       )}
       {stream && reconnecting && live && (
-        <div className="absolute inset-x-0 top-0 bg-black/60 px-2 py-1 text-center text-[11px] text-white/90" data-ay-skip="1">Reconnecting…</div>
+        <div className="absolute inset-x-0 top-0 bg-black/65 px-2 py-1 text-center text-[11px] text-white/90" data-ay-skip="1">Reconnecting…</div>
       )}
       {cheer && (
-        <span key={cheerAt || 0} className="pointer-events-none absolute inset-0 grid place-items-center text-[48px] drop-shadow-lg" aria-hidden
+        <span key={cheerAt || 0} className="pointer-events-none absolute inset-0 grid place-items-center text-[48px] drop-shadow-lg" aria-hidden="true"
           style={{ animation: "aq-cheer 3.4s ease-out forwards" }}>{cheer}</span>
       )}
       <style>{`@keyframes aq-cheer{0%{opacity:0;transform:translateY(20px) scale(.6)}15%{opacity:1;transform:translateY(0) scale(1.1)}70%{opacity:1;transform:translateY(-10px) scale(1)}100%{opacity:0;transform:translateY(-40px) scale(.9)}}`}</style>
-      <span className="absolute bottom-1 start-1 flex max-w-[80%] items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[10.5px] text-white" data-ay-skip="1">
-        {micOff && <span aria-label="Muted" title="Muted" className="text-yang">🔇</span>}
+      {/* Zoom-style bottom-left participant name tag */}
+      <span className="absolute bottom-2 start-2 flex max-w-[82%] items-center gap-1.5 rounded-md bg-black/70 px-2.5 py-1 text-[12px] font-medium text-white shadow-sm backdrop-blur-sm" data-ay-skip="1">
+        {micOff && <span aria-label="Muted" title="Muted" className="text-red-400">🔇</span>}
         <span className="truncate">{name || label}</span>
         {pinned && <span aria-label="Pinned" title="Pinned">📌</span>}
       </span>
       {bars}
-      {/* Opening a tile is the member overruling the budget, and it has to be reachable with a
-          thumb — 40px, in the corner nothing else uses. */}
       {onToggle && stream && (
         <button type="button" onClick={onToggle}
-          className="absolute bottom-0 end-0 inline-flex h-10 items-center rounded-card px-2.5 text-[11px] font-semibold text-white/90 hover:text-white">
+          className="absolute bottom-1 end-1 inline-flex h-10 items-center rounded-lg bg-black/60 px-2.5 text-[11px] font-semibold text-white/90 hover:text-white">
           {video ? (pinned ? "Close" : "Keep open") : "Show"}
         </button>
       )}
-      {/* The tile's own menu: pin to the stage, and (for the host) ask them to mute. Shown on
-          hover on a pointer device and always reachable on touch through the ⋯ pill. */}
       {(onPin || onHush) && stream && !onToggle && (
-        <div className="absolute end-1 top-1 flex items-center gap-1">
+        <div className="absolute end-2 top-2 flex items-center gap-1">
           {menu && (
-            <span className="flex items-center gap-1 rounded-pill bg-black/70 p-0.5">
-              {onPin && <button type="button" onClick={() => { onPin(); setMenu(false); }} className="rounded-pill px-2 py-1 text-[11px] font-semibold text-white hover:bg-white/15">{pinned ? "Unpin" : "Pin"}</button>}
-              {onHush && <button type="button" onClick={() => { onHush(); setMenu(false); }} className="rounded-pill px-2 py-1 text-[11px] font-semibold text-white hover:bg-white/15">Mute</button>}
+            <span className="flex items-center gap-1 rounded-pill bg-black/75 p-0.5 backdrop-blur-sm">
+              {onPin && <button type="button" onClick={() => { onPin(); setMenu(false); }} className="rounded-pill px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15">{pinned ? "Unpin" : "Pin"}</button>}
+              {onHush && <button type="button" onClick={() => { onHush(); setMenu(false); }} className="rounded-pill px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15">Mute</button>}
             </span>
           )}
           <button type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label={`Options for ${name || label}`}
-            className={`grid h-8 w-8 place-items-center rounded-full bg-black/50 text-[14px] text-white ${menu ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(pointer:coarse)]:opacity-100"}`}>⋯</button>
+            className={`grid h-8 w-8 place-items-center rounded-full bg-black/60 text-[14px] text-white ${menu ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(pointer:coarse)]:opacity-100"}`}>⋯</button>
         </div>
       )}
-      {hand && <span className="absolute bottom-1 end-1 rounded-full bg-yang px-1.5 py-0.5 text-[11px]" title="Hand raised">✋</span>}
+      {hand && <span className="absolute bottom-2 end-2 rounded-full bg-yang px-2 py-0.5 text-[11px] font-semibold text-on-accent" title="Hand raised">✋</span>}
     </div>
   );
 }
