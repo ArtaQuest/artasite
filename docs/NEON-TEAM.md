@@ -102,9 +102,10 @@ both on the same assignment (see [PROTOCOL.md](../PROTOCOL.md) rule 2c).
 | ART-V3 | arta-guy | Neon D | Neon A |
 | E2E-1 (#148 follow-up: M4, M10, M11) | arta-guy | Neon D | Neon E |
 | SITE-S1 (Neon login route SHOULDs) | ArtaSite | Neon B | Neon D |
-| SITE-S2 (leftover E2EE code) | ArtaSite | Neon C | Neon B |
-| SITE-S3 ("encrypted calls" copy; waits for #149 and #153) | ArtaSite | Neon A | Neon D |
+| SITE-S2 (leftover E2EE code) | ArtaSite | Neon C | Neon D |
+| SITE-S3 ("encrypted calls" copy) | ArtaSite | Neon A | Neon D |
 | SITE-S4 (this document) | ArtaSite | Neon D | Neon B |
+| SITE-S5 (handoff docs refresh; supersedes #151) | ArtaSite | Neon C | Neon E |
 
 Pairings of in-flight PRs stay as they are. Update this table as items finish or
 change.
