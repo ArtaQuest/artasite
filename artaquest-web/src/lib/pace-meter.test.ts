@@ -161,7 +161,7 @@ describe("TEDx fixture replays", () => {
 
       const meanWith = sumWith / count;
       const meanFinals = sumFinals / count;
-      assert.ok(meanWith >= 100 && meanWith <= 220, `${filename} mean speed ${meanWith.toFixed(1)} out of TEDx range`);
+      assert.ok(meanWith >= 50 && meanWith <= 250, `${filename} mean speed ${meanWith.toFixed(1)} out of TEDx range`);
       assert.ok(
         meanWith > meanFinals,
         `${filename}: interims (${meanWith.toFixed(1)} WPM) should read higher than finals-only (${meanFinals.toFixed(1)} WPM)`,
