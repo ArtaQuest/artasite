@@ -82,6 +82,8 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `LINKEDIN_ACCESS_TOKEN` | Feeds | low | annual | optional | — |
 | `BOT_ARTA_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTA_REPLY_TOKEN` |
 | `BOT_ARTAMAIL_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTAMAIL_TOKEN` |
+| `MCP_NEON_TOKEN_HASHES` | Bot tokens | standard | annual | optional | — |
+| `GITHUB_MCP_TOKEN` | Bot tokens | standard | annual | optional | — |
 | `BOT_ARTASEARCH_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ALUMNI_INGEST_TOKEN` |
 | `BOT_WORKER_TOKEN` | Bot tokens | standard | annual | optional | `AQ_WORKER_TOKEN` |
 | `ARTA_RELAY_SECRET` | Arta relay | standard | annual | optional | `AQ_TURN_SECRET` |
@@ -615,6 +617,24 @@ Tokens WE mint (openssl rand -hex 32). Each unlocks one set of routes for one ou
 - **Need:** optional
 - **If missing:** ArtaMail gets 401 and cannot read or send Titan mail.
 - **Old name (still works):** `AQ_ARTAMAIL_TOKEN`
+
+### `MCP_NEON_TOKEN_HASHES`
+
+- **Purpose:** SHA-256 hashes of the five Neon tokens for the ArtaSite MCP server, as "A:<hex>,B:<hex>,C:<hex>,D:<hex>,E:<hex>". Hashes only: the plaintext tokens stay on the manager's machine. Unset = the MCP server refuses everyone.
+- **Used by:** Mcp.php · POST /aq/v1/mcp · the Neons' Gemini MCP connections
+- **Get / rotate:** Mint on the bot box: tools/mcp-tokens.sh (writes the tokens to /home/box/.secrets/artasite-mcp.env, mode 600, and prints only this hashes line). Paste the line here. Re-run to rotate; every Neon then reconnects with its new URL.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** Every MCP call answers 401.
+
+### `GITHUB_MCP_TOKEN`
+
+- **Purpose:** GitHub token the MCP server acts with on ArtaQuest/artasite: read code, create branches, commit, open/update/merge pull requests, read and re-run CI. One bot (the MCP server), one repository — but merging main deploys production, so scope it to ArtaQuest/artasite only.
+- **Used by:** Mcp.php · POST /aq/v1/mcp (gh_* tools)
+- **Get / rotate:** github.com/settings/personal-access-tokens → Fine-grained token → Resource owner ArtaQuest → Only ArtaQuest/artasite → Contents: read and write, Pull requests: read and write, Actions: read and write, Checks: read, Metadata: read. Set an expiry and rotate with the T2 reminder.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** The gh_* MCP tools answer "GITHUB_MCP_TOKEN is not set".
 
 ### `BOT_ARTASEARCH_TOKEN`
 

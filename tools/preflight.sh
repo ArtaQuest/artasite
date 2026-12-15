@@ -535,6 +535,14 @@ if [ -f wp-content/plugins/aquest/tools/test-secret-neon.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-secret-neon.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-secret-neon.php failed"; mark; fi
 else skip "test-secret-neon.php missing"; fi
+
+# The ArtaSite MCP server (Mcp.php): per-Neon token auth (hashes only), JSON-RPC, the commit and merge
+# guards, the relay T-35 guard and the audit log — against stubbed WordPress and a scripted GitHub.
+step "MCP server — auth, JSON-RPC, merge and relay guards"
+if [ -f wp-content/plugins/aquest/tools/test-mcp.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-mcp.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-mcp.php failed"; mark; fi
+else skip "test-mcp.php missing"; fi
 # tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
 # status messages. Temp files and made-up values only.
 step "Neon credentials script — merge, token failure, bad replies"

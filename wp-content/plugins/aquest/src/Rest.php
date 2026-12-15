@@ -799,6 +799,15 @@ final class Rest {
 		// 'public' so the handler runs for every caller and audits each attempt; it enforces HTTPS, no-store,
 		// 5/hour/IP + 20/hour overall, and 404-when-unset. Still NO generic secret/{name} route.
 		[ 'GET',    'secret/neon',                       'Vault::rest_neon',  'public' ],
+		// ── ArtaSite MCP server (src/Mcp.php, docs/MCP.md) ─────────────────
+		// Model Context Protocol (Streamable HTTP, stateless JSON) for the five Neons. 'public' so the handler
+		// runs for every caller and audits each attempt; it enforces HTTPS, a per-Neon token checked against the
+		// SHA-256 hashes in MCP_NEON_TOKEN_HASHES (Bearer / X-AQ-MCP header, or the token as the last path
+		// segment for clients that only take a URL), no-store, 600 calls/hour/IP and 20 failed logins/hour/IP.
+		[ 'POST',   'mcp',                               'Mcp::rest_post',   'public' ],
+		[ 'GET',    'mcp',                               'Mcp::rest_get',    'public' ],
+		[ 'POST',   'mcp/(?P<token>[A-Za-z0-9_-]{32,128})', 'Mcp::rest_post', 'public' ],
+		[ 'GET',    'mcp/(?P<token>[A-Za-z0-9_-]{32,128})', 'Mcp::rest_get',  'public' ],
 		// Arash acceptance research (public /data tables; sync token can read plot series).
 		[ 'GET',    'arash/acceptance',                  'ArashAcceptance::acceptance',  'user' ],
 		[ 'GET',    'arash/acceptance/plot-data',         'ArashAcceptance::plot_data',   'user' ],
