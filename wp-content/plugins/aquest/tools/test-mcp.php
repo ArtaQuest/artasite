@@ -5,17 +5,20 @@
  * No WordPress, no database, no network: WP primitives, AQ\Secrets, AQ\Watchdog, AQ\Rest::throttle,
  * AQ\CastRelay and AQ\Health are stubbed and GitHub is a scripted fake behind Mcp::$http.
  *
- * Covers: auth (missing / bad / Bearer / X-AQ-MCP / path token, per-Neon letter, hashes only),
- * HTTPS, failed-login rate limit, JSON-RPC (initialize version negotiation, ping, tools/list schema,
- * prompts/list, prompts/get, notifications → 202, batches, unknown method), tool errors as isError
- * results, the commit guards (no main, no Co-authored-by, no secrets), review_submit (self-review
- * guard, comment marker, PR body updating), gh_pr_comments (issue + review comments, since, limit,
- * capping), task board (task_next, task_claim, task_report, token-derived identity and auth refusals),
- * lean responses (gh_pr_files pagination/filtering, gh_ci_log failing-step extraction & 8000-char cap,
- * global MAX_TEXT truncation, terse <=120-char tool descriptions), the merge procedure (draft, head
- * SHA, green checks, squash subject "(#N)", clean body), the relay guard (live, silent relay,
- * T-35 … end+30), relay_stop refusing inside a window, redaction, code extraction, and that no token
- * or secret ever reaches the audit log.
+ * Covers: auth (missing / bad / Bearer / X-AQ-MCP / path token / get_header variations, per-Neon
+ * letter, hashes only), HTTPS, failed-login & authenticated 600/h rate limits (429 + Retry-After),
+ * JSON-RPC (initialize version negotiation, ping, tools/list schema, prompts/list, prompts/get,
+ * notifications → 202, batches & MAX_BATCH cap, empty [] → 400, unknown method), strict argument
+ * type checking for every tool (-32602 naming the field), tool errors as isError results, the
+ * commit guards (no main, no Co-authored-by, no secrets), review_submit (self-review guard,
+ * comment marker, PR body updating), gh_pr_comments (issue + review comments, since, limit,
+ * capping), task board (task_next, task_claim, task_report, token-derived identity and auth
+ * refusals), lean responses (gh_pr_files pagination/filtering, gh_ci_log failing-step extraction
+ * & 8000-char cap, global MAX_TEXT truncation, terse <=120-char tool descriptions), segment-by-
+ * segment ref encoding, the merge procedure (draft, head SHA, green checks, squash subject "(#N)",
+ * clean body + bare URL handling), the relay guard (live, silent relay, T-35 … end+30), relay_stop
+ * refusing inside a window, redaction, code extraction, and that no token or secret ever reaches
+ * the audit log.
  *
  * Run: php wp-content/plugins/aquest/tools/test-mcp.php   (PASS/FAIL per assertion; non-zero exit on failure)
  */
@@ -23,7 +26,7 @@ namespace {
 	if ( ! defined( 'ABSPATH' ) ) { define( 'ABSPATH', __DIR__ ); }
 	if ( ! defined( 'WP_DEBUG' ) ) { define( 'WP_DEBUG', false ); }
 	if ( ! defined( 'AQ_VERSION' ) ) { define( 'AQ_VERSION', '9.9.9' ); }
-	$GLOBALS['aq_secrets'] = []; $GLOBALS['aq_wd_log'] = []; $GLOBALS['aq_is_ssl'] = true; $GLOBALS['aq_rl'] = [];
+	$GLOBALS['aq_secrets'] = []; $GLOBALS['aq_wd_log'] = []; $GLOBALS['aq_is_ssl'] = true; $GLOBALS['aq_rl'] = []; $GLOBALS['aq_headers'] = [];
 
 	class WP_REST_Response {
 		public $data; public $status; public $headers = [];
@@ -36,6 +39,9 @@ namespace {
 	function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
 	function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
 	function add_filter( $tag, $cb, $prio = 10, $n = 1 ) { $GLOBALS['aq_filters'][ $tag ] = $cb; return true; }
+	if ( ! function_exists( 'getallheaders' ) ) {
+		function getallheaders() { return $GLOBALS['aq_headers'] ?? []; }
+	}
 }
 
 namespace AQ {
@@ -112,7 +118,7 @@ namespace {
 	$GLOBALS['aq_is_ssl'] = true;
 	$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
 	$last = null; for ( $i = 0; $i < 21; $i++ ) { $last = Mcp::serve( str_repeat( 'y', 40 ), $rpc( 'ping' ) ); }
-	check( 429 === $last->status, '21st failed login in an hour → 429' );
+	check( 429 === $last->status && '3600' === ( $last->headers['Retry-After'] ?? '' ), '21st failed login in an hour → 429 with Retry-After' );
 	$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
 
 	// ── JSON-RPC ──
@@ -998,13 +1004,160 @@ namespace {
 		'global MAX_TEXT cap truncates oversized results with "truncated, ask for more with ..."'
 	);
 
+	// ── #175 hardening follow-ups ──
+	// 1. Empty JSON array [] → HTTP 400 + -32600; JSON-RPC batch size cap (MAX_BATCH = 20)
+	$r = Mcp::serve( $tok['A'], '[]' );
+	check( 400 === $r->status && -32600 === $r->data['error']['code'], 'empty JSON array [] → HTTP 400 and -32600' );
+	$batch_ok = [];
+	for ( $i = 1; $i <= Mcp::MAX_BATCH; $i++ ) { $batch_ok[] = [ 'jsonrpc' => '2.0', 'id' => $i, 'method' => 'ping' ]; }
+	$r = Mcp::serve( $tok['A'], json_encode( $batch_ok ) );
+	check( 200 === $r->status && Mcp::MAX_BATCH === count( $r->data ) && Mcp::MAX_BATCH === $r->data[ Mcp::MAX_BATCH - 1 ]['id'], 'batch of MAX_BATCH (20) pings succeeds' );
+	$batch_over = $batch_ok;
+	$batch_over[] = [ 'jsonrpc' => '2.0', 'id' => Mcp::MAX_BATCH + 1, 'method' => 'ping' ];
+	$r = Mcp::serve( $tok['A'], json_encode( $batch_over ) );
+	check( 400 === $r->status && -32600 === $r->data['error']['code'] && null === $r->data['id'] && false !== strpos( $r->data['error']['message'], 'Batch too large' ), 'batch of MAX_BATCH + 1 (21) → HTTP 400 and -32600' );
+
+	// 2. Strict argument type checks for every tool (wrong type → -32602 naming the field)
+	$GLOBALS['aq_rl'] = [];
+	$GLOBALS['gh_calls'] = [];
+	$d = Mcp::serve( $tok['A'], $rpc( 'tools/call', [ 'name' => 'gh_get_file', 'arguments' => [ 'README.md' ] ] ) )->data;
+	check( -32602 === $d['error']['code'], 'tools/call rejects non-associative arguments list → -32602' );
+	$type_cases = [
+		[ 'gh_get_file', [ 'path' => [ 'README.md' ] ], 'path' ],
+		[ 'gh_get_file', [ 'path' => 'README.md', 'ref' => [ 'main' ] ], 'ref' ],
+		[ 'gh_get_file', [ 'path' => 'README.md', 'start_line' => '2' ], 'start_line' ],
+		[ 'gh_get_pr', [ 'number' => '7' ], 'number' ],
+		[ 'gh_get_pr', [ 'number' => true ], 'number' ],
+		[ 'gh_pr_comments', [ 'pr' => 7.5 ], 'pr' ],
+		[ 'gh_compare', [ 'head' => 'feat/x', 'include_generated' => 'true' ], 'include_generated' ],
+		[ 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => '9' ], 'score' ],
+		[ 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => 9, 'must' => 'fix' ], 'must' ],
+		[ 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => 9, 'must' => [ 123 ] ], 'must' ],
+		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => 'not-array' ], 'files' ],
+		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ 'not-object' ] ], 'files' ],
+	];
+	$cases_ok = true;
+	foreach ( $type_cases as [ $tname, $targs, $field ] ) {
+		$d = $prot( $tname, $targs );
+		if ( -32602 !== ( $d['error']['code'] ?? 0 ) || false === strpos( (string) ( $d['error']['message'] ?? '' ), $field ) ) {
+			$cases_ok = false;
+			echo "  type check failed for $tname.$field: " . json_encode( $d ) . "\n";
+		}
+	}
+	check( $cases_ok && ! $GLOBALS['gh_calls'], 'strict argument type checks reject wrong types with -32602 naming the field' );
+
+	// Exhaustive sweep: every property of every tool in tools/list rejects a wrong type with -32602 + field name
+	$valid_for = function ( $schema ) {
+		$t = $schema['type'] ?? 'string';
+		if ( 'integer' === $t ) { return 1; }
+		if ( 'number' === $t ) { return 5; }
+		if ( 'boolean' === $t ) { return true; }
+		if ( 'array' === $t ) { return []; }
+		return 'x';
+	};
+	$wrong_for = function ( $schema ) {
+		$t = $schema['type'] ?? 'string';
+		if ( 'string' === $t ) { return [ 'bad' ]; }
+		if ( 'integer' === $t || 'number' === $t || 'boolean' === $t || 'array' === $t ) { return 'wrong-type'; }
+		return [ 'bad' ];
+	};
+	$all_tools_typed = true;
+	$checked_props = 0;
+	foreach ( $tools as $t ) {
+		$props = is_array( $t['inputSchema']['properties'] ?? null ) ? $t['inputSchema']['properties'] : [];
+		$req   = $t['inputSchema']['required'] ?? [];
+		$base  = [];
+		foreach ( $req as $rk ) { $base[ $rk ] = $valid_for( $props[ $rk ] ?? [] ); }
+		foreach ( $props as $pk => $pschema ) {
+			$checked_props++;
+			$a = $base;
+			$a[ $pk ] = $wrong_for( $pschema );
+			$d = $prot( $t['name'], $a );
+			if ( -32602 !== ( $d['error']['code'] ?? 0 ) || false === strpos( (string) ( $d['error']['message'] ?? '' ), $pk ) ) {
+				$all_tools_typed = false;
+				echo "  sweep failed for {$t['name']}.$pk: " . json_encode( $d ) . "\n";
+			}
+		}
+	}
+	check( $all_tools_typed && $checked_props >= 50 && ! $GLOBALS['gh_calls'], 'every property across all tools (' . $checked_props . ' fields) rejects wrong type with -32602 naming the field' );
+
+	// 3. get_header() helper across WP_REST_Request::get_header(), HTTP_*, REDIRECT_HTTP_*, and getallheaders()
+	$hdr_req = new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami' ] ), $tok['C'] ) {
+		private $b; private $t;
+		function __construct( $b, $t ) { $this->b = $b; $this->t = $t; }
+		function get_url_params() { return []; }
+		function get_body() { return $this->b; }
+		function get_header( $k ) { return 0 === strcasecmp( $k, 'Authorization' ) ? 'Bearer ' . $this->t : null; }
+	};
+	$r = Mcp::rest_post( $hdr_req );
+	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon C' ), 'get_header reads WP_REST_Request::get_header() → Neon C' );
+
+	$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer ' . $tok['E'];
+	$r = Mcp::rest_post( new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami' ] ) ) { private $b; function __construct( $b ) { $this->b = $b; } function get_url_params() { return []; } function get_body() { return $this->b; } } );
+	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon E' ), 'get_header reads REDIRECT_HTTP_AUTHORIZATION → Neon E' );
+	unset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] );
+
+	$_SERVER['REDIRECT_HTTP_X_AQ_MCP'] = $tok['A'];
+	check( $tok['A'] === Mcp::get_header( null, 'X-AQ-MCP' ), 'get_header reads REDIRECT_HTTP_X_AQ_MCP' );
+	unset( $_SERVER['REDIRECT_HTTP_X_AQ_MCP'] );
+
+	$GLOBALS['aq_headers'] = [ 'authorization' => 'Bearer ' . $tok['D'] ];
+	$r = Mcp::rest_post( new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami' ] ) ) { private $b; function __construct( $b ) { $this->b = $b; } function get_url_params() { return []; } function get_body() { return $this->b; } } );
+	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon D' ), 'get_header falls back to getallheaders() (case-insensitive) → Neon D' );
+	$GLOBALS['aq_headers'] = [];
+
+	// 4. Authenticated 600 calls/hour rate limit → 429 with Retry-After and audit entry
+	$_SERVER['REMOTE_ADDR'] = '198.51.100.8';
+	$GLOBALS['aq_rl']['mcp_calls|198.51.100.8'] = 599;
+	$r600 = Mcp::serve( $tok['A'], $rpc( 'ping' ) );
+	$r601 = Mcp::serve( $tok['A'], $rpc( 'ping' ) );
+	check(
+		200 === $r600->status
+		&& 429 === $r601->status
+		&& -32029 === ( $r601->data['error']['code'] ?? 0 )
+		&& '3600' === ( $r601->headers['Retry-After'] ?? '' )
+		&& 'no-store' === ( $r601->headers['Cache-Control'] ?? '' ),
+		'601st authenticated call in an hour → 429 with -32029 and Retry-After: 3600'
+	);
+	$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+
+	// 5. Additional #175 follow-ups: bare URL in bad_body, segment-encoded slash refs, uppercase token hashes
+	check( '' === Mcp::bad_body( "See details:\nhttps://artaquest.com/pr/175\nhttp://example.com/a" ), 'bad_body allows lines starting with bare http(s):// URLs' );
+	$GLOBALS['gh_calls'] = [];
+	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
+		if ( preg_match( '#/commits/feat/sub$#', $url ) ) { return [ 200, json_encode( [ 'sha' => '1111111111111111' ] ) ]; }
+		if ( preg_match( '#/git/trees/feat/sub\?recursive=1$#', $url ) ) { return [ 200, json_encode( [ 'tree' => [] ] ) ]; }
+		if ( preg_match( '#/compare/main\.\.\.feat/sub$#', $url ) ) { return [ 200, json_encode( [ 'status' => 'ahead', 'ahead_by' => 0, 'behind_by' => 0, 'commits' => [], 'files' => [] ] ) ]; }
+		return null;
+	};
+	$r_ci   = $call( 'gh_ci', [ 'ref' => 'feat/sub' ] );
+	$r_tree = $call( 'gh_tree', [ 'ref' => 'feat/sub' ] );
+	$r_cmp  = $call( 'gh_compare', [ 'head' => 'feat/sub' ] );
+	$called_urls = implode( ' ', array_column( $GLOBALS['gh_calls'], 1 ) );
+	check(
+		false === $r_ci['isError']
+		&& false === $r_tree['isError']
+		&& false === $r_cmp['isError']
+		&& false === strpos( $called_urls, 'feat%2Fsub' )
+		&& false !== strpos( $called_urls, '/commits/feat/sub' )
+		&& false !== strpos( $called_urls, '/git/trees/feat/sub?recursive=1' )
+		&& false !== strpos( $called_urls, '/compare/main...feat/sub' ),
+		'slash-containing refs are encoded segment by segment (no %2F) in gh_ci, gh_tree, gh_compare'
+	);
+	$GLOBALS['gh_r2'] = null;
+
+	$orig_hashes = $GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'];
+	$GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'] = 'A:' . strtoupper( hash( 'sha256', $tok['A'] ) );
+	check( 'A' === Mcp::letter_for( $tok['A'] ), 'uppercase SHA-256 hex in MCP_NEON_TOKEN_HASHES still authenticates' );
+	$GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'] = $orig_hashes;
+
 	// ── audit ──
 	$log = implode( "\n", $GLOBALS['aq_wd_log'] );
 	$leak = false;
 	foreach ( $tok as $t ) { if ( false !== strpos( $log, $t ) ) { $leak = true; } }
 	foreach ( [ 'ghsecret-value-123456789', 'titan-pass-987654' ] as $s ) { if ( false !== strpos( $log, $s ) ) { $leak = true; } }
 	check( ! $leak, 'no token or secret in the audit log' );
-	check( false !== strpos( $log, 'mcp neon=B neon_whoami ok' ) && false !== strpos( $log, 'mcp neon=- auth bad-token' ), 'audit names the Neon and the tool' );
+	check( false !== strpos( $log, 'mcp neon=B neon_whoami ok' ) && false !== strpos( $log, 'mcp neon=- auth bad-token' ) && false !== strpos( $log, 'mcp neon=A rate limited' ), 'audit names the Neon, tool, and rate-limit events' );
 
 	echo ( $fails ? "FAIL" : "OK" ) . " test-mcp: " . ( $n - $fails ) . "/$n passed\n";
 	exit( $fails ? 1 : 0 );
