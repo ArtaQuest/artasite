@@ -2,6 +2,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import shlex
 import struct
 import tempfile
 import time
@@ -451,6 +453,46 @@ def _has_real_df3() -> bool:
         return False
 
 
+def _extract_apt_install_packages(dockerfile_text: str) -> set[str]:
+    """Return package names passed to `apt-get install` in Dockerfile RUN layers."""
+    logical_lines = []
+    buf = ""
+    for raw_line in dockerfile_text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            buf += stripped[:-1] + " "
+        else:
+            logical_lines.append(buf + stripped)
+            buf = ""
+    if buf:
+        logical_lines.append(buf)
+
+    packages: set[str] = set()
+    for line in logical_lines:
+        if not re.match(r"^RUN\s+", line, re.IGNORECASE):
+            continue
+        body = re.sub(r"^RUN\s+", "", line, count=1, flags=re.IGNORECASE)
+        for segment in re.split(r"&&|\|\||[;|]", body):
+            try:
+                tokens = shlex.split(segment, comments=True)
+            except ValueError:
+                tokens = segment.split()
+            for i, tok in enumerate(tokens):
+                if tok != "apt-get":
+                    continue
+                j = i + 1
+                while j < len(tokens) and tokens[j].startswith("-"):
+                    j += 1
+                if j < len(tokens) and tokens[j] == "install":
+                    for pkg in tokens[j + 1 :]:
+                        if pkg.startswith("-"):
+                            continue
+                        packages.add(pkg.split("=", 1)[0])
+    return packages
+
+
 class AudioEnhancerWorkerTest(unittest.TestCase):
     def test_pinned_metadata(self):
         self.assertEqual(PINNED_DF3_MODEL_NAME, "DeepFilterNet3")
@@ -464,6 +506,24 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
         self.assertIn('"numpy<2"', text)
         self.assertIn("from df.utils import get_cache_dir", text)
         self.assertNotIn("from df.io import get_cache_dir", text)
+
+    def test_dockerfile_installs_git_via_apt(self):
+        dockerfile = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Dockerfile")
+        with open(dockerfile, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("git", _extract_apt_install_packages(text))
+        # Guard must reject comments or unrelated package names and handle line continuations.
+        self.assertNotIn("git", _extract_apt_install_packages("# install git\nRUN apt-get install -y ffmpeg\n"))
+        self.assertNotIn("git", _extract_apt_install_packages("RUN apt-get install -y git-lfs\n"))
+        self.assertIn(
+            "git",
+            _extract_apt_install_packages(
+                "RUN apt-get update && apt-get install -y --no-install-recommends \\\n"
+                "  # comment inside RUN\n"
+                "  ffmpeg git \\\n"
+                "  && rm -rf /var/lib/apt/lists/*\n"
+            ),
+        )
 
     def test_stub_roundtrip(self):
         pcm = b"\x01\x02" * 480
