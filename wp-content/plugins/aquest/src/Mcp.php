@@ -42,6 +42,7 @@ final class Mcp {
 		'D' => 'arash.asn94@gmail.com',
 		'E' => 'artafather@gmail.com',
 	];
+	const MAX_BATCH        = 20;    // max requests in a single JSON-RPC batch
 	const MAX_TEXT         = 24000; // characters of tool output handed back in one call
 	const MAX_PATCH        = 8000;  // characters per file patch before truncation
 	const MAX_COMMENT      = 4000;  // characters per PR comment body before truncation
@@ -70,7 +71,7 @@ final class Mcp {
 			$url_params = $req->get_url_params();
 			$token = is_array( $url_params ) ? (string) ( $url_params['token'] ?? '' ) : '';
 		}
-		if ( '' === $token ) { $token = self::header_token(); }
+		if ( '' === $token ) { $token = self::header_token( $req ); }
 		$body = is_object( $req ) && method_exists( $req, 'get_body' ) ? (string) $req->get_body() : '';
 		return self::serve( $token, $body );
 	}
@@ -92,20 +93,23 @@ final class Mcp {
 		}
 		$letter = self::letter_for( $token );
 		if ( '' === $letter ) {
-			if ( Rest::throttle( 'mcp_auth', 20, 3600 ) ) { return self::reply( self::rpc_error( null, -32029, 'Too many failed logins.' ), 429 ); }
+			if ( Rest::throttle( 'mcp_auth', 20, 3600 ) ) { return self::reply( self::rpc_error( null, -32029, 'Too many failed logins.' ), 429, [ 'Retry-After' => '3600' ] ); }
 			self::audit( '-', 'auth', '' === $token ? 'no-token' : 'bad-token', $ip );
 			return self::reply( self::rpc_error( null, -32001, '' === $token ? 'Missing access token.' : 'Invalid access token.' ), 401, [ 'WWW-Authenticate' => 'Bearer realm="artasite-mcp"' ] );
 		}
 		if ( Rest::throttle( 'mcp_calls', 600, 3600 ) ) {
 			self::audit( $letter, 'rate', 'limited', $ip );
-			return self::reply( self::rpc_error( null, -32029, 'Rate limited (600 calls/hour).' ), 429 );
+			return self::reply( self::rpc_error( null, -32029, 'Rate limited (600 calls/hour).' ), 429, [ 'Retry-After' => '3600' ] );
 		}
 		self::$letter = $letter;
 		$msg = json_decode( $body, true );
 		if ( JSON_ERROR_NONE !== json_last_error() ) { return self::reply( self::rpc_error( null, -32700, 'Parse error' ), 400 ); }
-		if ( ! is_array( $msg ) ) { return self::reply( self::rpc_error( null, -32600, 'Invalid Request' ), 400 ); }
-		$batch = array_keys( $msg ) === range( 0, count( $msg ) - 1 ) && count( $msg ) > 0;
-		$out   = [];
+		if ( ! is_array( $msg ) || [] === $msg ) { return self::reply( self::rpc_error( null, -32600, 'Invalid Request' ), 400 ); }
+		$batch = array_keys( $msg ) === range( 0, count( $msg ) - 1 );
+		if ( $batch && count( $msg ) > self::MAX_BATCH ) {
+			return self::reply( self::rpc_error( null, -32600, 'Batch too large (max ' . self::MAX_BATCH . ' requests).' ), 400 );
+		}
+		$out = [];
 		foreach ( $batch ? $msg : [ $msg ] as $m ) {
 			$r = self::handle( is_array( $m ) ? $m : [] );
 			if ( null !== $r ) { $out[] = $r; }
@@ -130,16 +134,46 @@ final class Mcp {
 	public static function hashes() {
 		$out = [];
 		foreach ( preg_split( '/[\s,;]+/', (string) Secrets::get( 'MCP_NEON_TOKEN_HASHES' ) ) as $pair ) {
-			if ( preg_match( '/^([A-E]):([0-9a-f]{64})$/', trim( $pair ), $m ) ) { $out[ $m[1] ] = $m[2]; }
+			if ( preg_match( '/^([A-E]):([0-9a-f]{64})$/i', trim( $pair ), $m ) ) { $out[ $m[1] ] = strtolower( $m[2] ); }
 		}
 		return $out;
 	}
 
-	private static function header_token() {
-		if ( ! empty( $_SERVER['HTTP_X_AQ_MCP'] ) ) { return trim( (string) $_SERVER['HTTP_X_AQ_MCP'] ); }
-		foreach ( [ 'HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION' ] as $k ) {
-			if ( isset( $_SERVER[ $k ] ) && preg_match( '/^Bearer\s+(\S+)$/i', (string) $_SERVER[ $k ], $m ) ) { return $m[1]; }
+	/**
+	 * Read a request header (case-insensitive) across WP_REST_Request::get_header(),
+	 * $_SERVER (HTTP_* and REDIRECT_HTTP_*), and getallheaders().
+	 */
+	public static function get_header( $req, $name ) {
+		$name = trim( (string) $name );
+		if ( '' === $name ) { return ''; }
+		if ( is_object( $req ) && method_exists( $req, 'get_header' ) ) {
+			$val = $req->get_header( $name );
+			if ( is_string( $val ) && '' !== trim( $val ) ) { return trim( $val ); }
 		}
+		$key = strtoupper( str_replace( '-', '_', $name ) );
+		foreach ( [ 'HTTP_' . $key, 'REDIRECT_HTTP_' . $key ] as $sk ) {
+			if ( isset( $_SERVER[ $sk ] ) && is_string( $_SERVER[ $sk ] ) && '' !== trim( $_SERVER[ $sk ] ) ) {
+				return trim( $_SERVER[ $sk ] );
+			}
+		}
+		if ( function_exists( 'getallheaders' ) ) {
+			$all = getallheaders();
+			if ( is_array( $all ) ) {
+				foreach ( $all as $hk => $hv ) {
+					if ( 0 === strcasecmp( (string) $hk, $name ) && is_string( $hv ) && '' !== trim( $hv ) ) {
+						return trim( $hv );
+					}
+				}
+			}
+		}
+		return '';
+	}
+
+	private static function header_token( $req = null ) {
+		$x = self::get_header( $req, 'X-AQ-MCP' );
+		if ( '' !== $x ) { return $x; }
+		$auth = self::get_header( $req, 'Authorization' );
+		if ( '' !== $auth && preg_match( '/^Bearer\s+(\S+)$/i', $auth, $m ) ) { return $m[1]; }
 		return '';
 	}
 
@@ -209,7 +243,9 @@ final class Mcp {
 				// failures while running a known tool are CallToolResults with isError.
 				$name = $p['name'] ?? null;
 				$args = $p['arguments'] ?? [];
-				if ( ! is_string( $name ) || ! is_array( $args ) ) { return self::rpc_error( $id, -32602, 'Invalid params: "name" must be a string and "arguments" an object.' ); }
+				if ( ! is_string( $name ) || ! is_array( $args ) || ( $args && array_keys( $args ) === range( 0, count( $args ) - 1 ) ) ) {
+					return self::rpc_error( $id, -32602, 'Invalid params: "name" must be a string and "arguments" an object.' );
+				}
 				if ( '' !== ( $why = self::bad_call( $name, $args ) ) ) { return self::rpc_error( $id, -32602, 'Invalid params: ' . $why ); }
 				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => self::call( $name, $args ) ];
 			case 'resources/list':
@@ -389,23 +425,58 @@ final class Mcp {
 		return $out;
 	}
 
-	/** Why a tools/call can't be dispatched (unknown tool, missing required argument), or ''. */
+	/** Strict JSON-Schema type check for one tool argument; '' = ok. */
+	private static function check_arg_type( $field, $val, array $schema ) {
+		$type = $schema['type'] ?? '';
+		switch ( $type ) {
+			case 'string':
+				return is_string( $val ) ? '' : 'argument ' . $field . ' must be a string';
+			case 'integer':
+				return is_int( $val ) ? '' : 'argument ' . $field . ' must be an integer';
+			case 'number':
+				return ( is_int( $val ) || is_float( $val ) ) ? '' : 'argument ' . $field . ' must be a number';
+			case 'boolean':
+				return is_bool( $val ) ? '' : 'argument ' . $field . ' must be a boolean';
+			case 'array':
+				if ( ! is_array( $val ) || ( $val && array_keys( $val ) !== range( 0, count( $val ) - 1 ) ) ) {
+					return 'argument ' . $field . ' must be an array';
+				}
+				$item_type = $schema['items']['type'] ?? '';
+				if ( 'string' === $item_type ) {
+					foreach ( $val as $item ) {
+						if ( ! is_string( $item ) ) { return 'argument ' . $field . ' must be an array of strings'; }
+					}
+				} elseif ( 'object' === $item_type ) {
+					foreach ( $val as $item ) {
+						if ( ! is_array( $item ) || ( $item && array_keys( $item ) === range( 0, count( $item ) - 1 ) ) ) {
+							return 'argument ' . $field . ' must be an array of objects';
+						}
+					}
+				}
+				return '';
+		}
+		return '';
+	}
+
+	/** Why a tools/call can't be dispatched (unknown tool, missing required argument, wrong type), or ''. */
 	private static function bad_call( $name, array $args ) {
 		$tools = self::tools();
 		if ( ! isset( $tools[ $name ] ) ) { return 'unknown tool ' . mb_substr( $name, 0, 60 ); }
 		foreach ( $tools[ $name ][3] as $r ) {
-			if ( ! isset( $args[ $r ] ) || '' === $args[ $r ] ) { return 'missing argument: ' . $r; }
+			if ( ! array_key_exists( $r, $args ) || null === $args[ $r ] || '' === $args[ $r ] ) { return 'missing argument: ' . $r; }
+		}
+		foreach ( $tools[ $name ][2] as $k => $schema ) {
+			if ( ! array_key_exists( $k, $args ) ) { continue; }
+			$err = self::check_arg_type( $k, $args[ $k ], $schema );
+			if ( '' !== $err ) { return $err; }
 		}
 		return '';
 	}
 
 	/** Run a tool → MCP CallToolResult. Errors are tool results (isError), not protocol errors. */
 	public static function call( $name, array $args ) {
+		if ( '' !== ( $why = self::bad_call( $name, $args ) ) ) { return self::result( [ 'error' => $why ], true, $name ); }
 		$tools = self::tools();
-		if ( ! isset( $tools[ $name ] ) ) { return self::result( [ 'error' => 'unknown tool ' . $name ], true, $name ); }
-		foreach ( $tools[ $name ][3] as $r ) {
-			if ( ! isset( $args[ $r ] ) || '' === $args[ $r ] ) { return self::result( [ 'error' => 'missing argument: ' . $r ], true, $name ); }
-		}
 		try {
 			$out = call_user_func( [ __CLASS__, 't_' . $tools[ $name ][0] ], $args );
 		} catch ( \InvalidArgumentException $e ) {
@@ -527,7 +598,7 @@ final class Mcp {
 			foreach ( (array) ( $r[2] ?? [] ) as $k => $v ) { $h[ strtolower( (string) $k ) ] = $v; }
 			return [ (int) ( $r[0] ?? 0 ), (string) ( $r[1] ?? '' ), $h ];
 		}
-		$res = wp_remote_request( $url, $args );
+		$res = function_exists( 'wp_safe_remote_request' ) ? wp_safe_remote_request( $url, $args ) : wp_remote_request( $url, $args );
 		if ( is_wp_error( $res ) ) { return [ 0, $res->get_error_message(), [] ]; }
 		$h = wp_remote_retrieve_headers( $res );
 		$h = is_object( $h ) && method_exists( $h, 'getAll' ) ? $h->getAll() : (array) $h;
@@ -559,6 +630,11 @@ final class Mcp {
 		return $r;
 	}
 
+	/** Encode a validated ref segment by segment so slash-containing branches work in URL paths. */
+	private static function enc_ref( $ref ) {
+		return implode( '/', array_map( 'rawurlencode', explode( '/', (string) $ref ) ) );
+	}
+
 	/** A ref name git and GitHub accept, and nothing that could change meaning inside a URL or an API path. */
 	public static function valid_ref( $r ) {
 		if ( ! is_string( $r ) || '' === $r || strlen( $r ) > 200 ) { return false; }
@@ -578,7 +654,7 @@ final class Mcp {
 
 	/** A path inside the repo, '' when unsafe: no "." / ".." / empty segments, no leading "/", no NUL or control characters, not .git. */
 	public static function clean_repo_path( $p ) {
-		$p = (string) $p;
+		if ( ! is_string( $p ) ) { return ''; }
 		if ( '' === $p || strlen( $p ) > 500 || preg_match( '/[\x00-\x1f\x7f\\\\]/', $p ) ) { return ''; }
 		if ( '/' === $p[0] || false !== strpos( $p, '//' ) ) { return ''; }
 		if ( '/' === substr( $p, -1 ) ) { $p = substr( $p, 0, -1 ); } // "dir/" is fine for a listing
@@ -617,7 +693,7 @@ final class Mcp {
 
 	private static function t_gh_tree( $a ) {
 		$ref = self::ref( $a );
-		[ $code, $j, $raw ] = self::gh( 'GET', '/git/trees/' . rawurlencode( $ref ) . '?recursive=1' );
+		[ $code, $j, $raw ] = self::gh( 'GET', '/git/trees/' . self::enc_ref( $ref ) . '?recursive=1' );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		$pre = ltrim( (string) ( $a['prefix'] ?? '' ), '/' );
 		$out = [];
@@ -673,7 +749,7 @@ final class Mcp {
 	private static function t_gh_compare( $a ) {
 		$base    = self::ref( $a, 'base' );
 		$inc_gen = ! empty( $a['include_generated'] );
-		[ $code, $j, $raw ] = self::gh( 'GET', '/compare/' . rawurlencode( $base ) . '...' . rawurlencode( self::ref( $a, 'head' ) ) );
+		[ $code, $j, $raw ] = self::gh( 'GET', '/compare/' . self::enc_ref( $base ) . '...' . self::enc_ref( self::ref( $a, 'head' ) ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		$commits = array_map( function ( $c ) { return substr( (string) ( $c['sha'] ?? '' ), 0, 10 ) . ' ' . strtok( (string) ( $c['commit']['message'] ?? '' ), "\n" ); }, (array) ( $j['commits'] ?? [] ) );
 		$kept = []; $skipped = [];
@@ -707,7 +783,7 @@ final class Mcp {
 	private static function t_gh_create_branch( $a ) {
 		$br = trim( (string) $a['branch'] );
 		if ( self::protected_branch( $br ) || ! self::valid_branch( $br ) ) { return [ 'error' => 'bad branch name' ]; }
-		[ $code, $j, $raw ] = self::gh( 'GET', '/commits/' . rawurlencode( self::ref( $a, 'from' ) ) );
+		[ $code, $j, $raw ] = self::gh( 'GET', '/commits/' . self::enc_ref( self::ref( $a, 'from' ) ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		$sha = (string) $j['sha'];
 		[ $code, $j, $raw ] = self::gh( 'POST', '/git/refs', [ 'ref' => 'refs/heads/' . $br, 'sha' => $sha ] );
@@ -990,7 +1066,8 @@ final class Mcp {
 	/** Extract the Actor field value from a PR body (mirrors tools/pr-protocol-check.py). */
 	public static function pr_body_actor( $body ) {
 		$text = (string) preg_replace( '/<!--.*?-->/s', '', (string) $body );
-		if ( preg_match( '/^[ \t]*[-*]*[ \t]*\**[ \t]*actor\b[ \t]*\**[ \t]*:[ \t]*(.*?)\s*$/im', $text, $m ) ) {
+		if ( preg_match( '/^[ \t]*[-*]*[ \t]*\*+[ \t]*actor\b[ \t]*\*+[ \t]*:[ \t]*(.*?)\s*$/im', $text, $m )
+			|| preg_match( '/^[ \t]*[-*]*[ \t]*\**[ \t]*actor\b[ \t]*\**[ \t]*:[ \t]*(.*?)\s*$/im', $text, $m ) ) {
 			return trim( (string) preg_replace( '/\*+/', '', $m[1] ) );
 		}
 		return '';
@@ -1336,7 +1413,7 @@ final class Mcp {
 
 	private static function t_gh_ci( $a ) {
 		$ref = self::ref( $a, 'ref' );
-		[ $code, $c, $raw ] = self::gh( 'GET', '/commits/' . rawurlencode( $ref ) );
+		[ $code, $c, $raw ] = self::gh( 'GET', '/commits/' . self::enc_ref( $ref ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $c, $raw ); }
 		$sha = (string) $c['sha'];
 		$checks = self::checks_for( $sha );
@@ -1425,6 +1502,7 @@ final class Mcp {
 	/** A squash body git would read trailers from (the #167 lesson): any "Key: value" line. '' = clean. */
 	public static function bad_body( $body ) {
 		foreach ( preg_split( '/\R/', (string) $body ) as $line ) {
+			if ( preg_match( '/^\s*https?:\/\//i', $line ) ) { continue; }
 			if ( preg_match( '/^\s*[A-Za-z][A-Za-z0-9-]*:\s*\S/', $line ) ) { return 'the body has a Key: value line git would read as a trailer: "' . mb_substr( trim( $line ), 0, 60 ) . '"'; }
 		}
 		return self::bad_message( 'x' . "\n\n" . $body );
@@ -1493,7 +1571,7 @@ final class Mcp {
 	}
 
 	private static function t_relay_status( $a ) {
-		if ( ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
+		if ( ! class_exists( '\\AQ\\CastRelay' ) || ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
 		$f = self::relay_facts();
 		$s = CastRelay::state();
 		$ep = array_map( function ( $e ) { return [ 'id' => $e[2], 'start_utc' => gmdate( 'Y-m-d H:i', $e[0] ), 'end_utc' => gmdate( 'Y-m-d H:i', $e[1] ), 'relay_on_utc' => gmdate( 'Y-m-d H:i', $e[0] - self::LEAD_S ) ]; }, $f['episodes'] );
@@ -1506,26 +1584,26 @@ final class Mcp {
 	}
 
 	private static function t_relay_guard( $a ) {
-		if ( ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
+		if ( ! class_exists( '\\AQ\\CastRelay' ) || ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
 		$f = self::relay_facts();
 		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'], 60 * max( 0, (int) ( $a['margin_min'] ?? 0 ) ), (bool) $f['healthz_ok'] );
 		return [ 'ok' => $ok, 'reason' => $why, 'power' => $f['power'], 'streams' => $f['streams'], 'live' => $f['live'] ];
 	}
 
 	private static function t_relay_start( $a ) {
-		if ( ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
+		if ( ! class_exists( '\\AQ\\CastRelay' ) || ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
 		return [ 'did' => CastRelay::start_now(), 'note' => 'Kept up for 2 hours, then the schedule deallocates it; relay_stop earlier when done.' ];
 	}
 
 	private static function t_relay_checks( $a ) {
-		if ( ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
+		if ( ! class_exists( '\\AQ\\CastRelay' ) || ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
 		[ $ok, $err ] = CastRelay::test_now();
 		$t = CastRelay::state()['test'] ?? [];
 		return $ok || '' === $err ? [ 'pass' => (bool) $ok, 'test' => $t ] : [ 'error' => $err ];
 	}
 
 	private static function t_relay_stop( $a ) {
-		if ( ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
+		if ( ! class_exists( '\\AQ\\CastRelay' ) || ! CastRelay::managed() ) { return [ 'error' => 'the relay is not managed here (CAST_RELAY_AZ_* unset)' ]; }
 		$f = self::relay_facts();
 		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'], 0, (bool) $f['healthz_ok'] );
 		if ( ! $ok ) { return [ 'error' => 'refused: ' . $why ]; }
@@ -1541,7 +1619,12 @@ final class Mcp {
 		if ( '' === $pw ) { return [ null, 'MAIL_TITAN_PASSWORD is not set' ]; }
 		$user = 'B' === strtoupper( (string) $box ) ? self::EMAILS['B'] : self::EMAILS['A'];
 		$h = @imap_open( '{imap.titan.email:993/imap/ssl}INBOX', $user, $pw, OP_READONLY, 1 );
-		if ( ! $h ) { $e = imap_last_error(); imap_errors(); return [ null, 'IMAP login failed' . ( $e ? ': ' . mb_substr( $e, 0, 120 ) : '' ) ]; }
+		if ( ! $h ) {
+			$e = imap_last_error();
+			imap_errors();
+			if ( function_exists( 'imap_alerts' ) ) { imap_alerts(); }
+			return [ null, 'IMAP login failed' . ( $e ? ': ' . mb_substr( $e, 0, 120 ) : '' ) ];
+		}
 		return [ $h, '' ];
 	}
 
@@ -1551,6 +1634,7 @@ final class Mcp {
 	}
 
 	private static function recent( $h, $limit, $since_min ) {
+		$since_min = max( 0, (int) $since_min );
 		$n = imap_num_msg( $h );
 		$out = [];
 		for ( $i = $n; $i >= 1 && count( $out ) < $limit; $i-- ) {
@@ -1614,7 +1698,7 @@ final class Mcp {
 		[ $h, $err ] = self::imap( $a['mailbox'] ?? 'A' );
 		if ( ! $h ) { return [ 'error' => $err ]; }
 		try {
-			$out = self::recent( $h, max( 1, min( 50, (int) ( $a['limit'] ?? 10 ) ) ), (int) ( $a['since_min'] ?? 0 ) );
+			$out = self::recent( $h, max( 1, min( 50, (int) ( $a['limit'] ?? 10 ) ) ), max( 0, (int) ( $a['since_min'] ?? 0 ) ) );
 		} finally { self::imap_done( $h ); }
 		return [ 'messages' => $out ];
 	}
