@@ -344,7 +344,7 @@ export function RoomThread({
         <div className="flex items-end gap-1.5">
           <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={4000}
             placeholder={alone ? "Leave yourself a note…" : "Message the room…"}
-            aria-label="Room message" dir="auto"
+            aria-label="Room message" data-aq-room-composer="1" dir="auto"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !insideFence(draft)) { e.preventDefault(); void send(); } }}
             className="max-h-[120px] min-h-[42px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-2 focus:border-yin-ink" />
           <button type="button" onClick={() => void send()} disabled={busy || !draft.trim()} aria-label="Send"
