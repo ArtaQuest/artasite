@@ -9,15 +9,15 @@ import {
 import { WINDOW, elect, publishAnchor, score as linkScore, type Sample, type ScoreTable } from "../../lib/anchor";
 import { Avatar } from "../ui";
 import { CallModeChoice, LinkNote } from "./CallPanel";
-import { callModePref, deviceSuggestedMode, rememberCallMode, useVideoLive } from "./callmode";
+import { callModePref, deviceSuggestedMode, linkShortfall, rememberCallMode, useVideoLive } from "./callmode";
 import {
+  DARK_SURFACE_CLASS,
   NOISE_FILTER_OPTIONS,
   audioButtonLabel,
   handleCallEscape,
   isNoiseFilterActive,
   participantsButtonLabel,
   toggleBoardView,
-  toggleMenu,
   toggleStageView,
   videoButtonLabel,
   type CallMenu,
@@ -74,6 +74,9 @@ const ANSWERER_PATIENCE_MS = 15000;
 /** The reactions on offer. Six, on purpose: a palette is a picker, a row is a reflex. */
 const CHEERS = ["👍", "👏", "❤️", "😂", "🎉", "🤔"];
 const CHEER_MS = 3500;
+
+const FOCUSABLE_SEL =
+  'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
 /** How many remote cameras this device should DECODE at once. */
 function decodeBudget(peers: number, mode: CallMode, sending: Exclude<CallMode, "auto">, wide: boolean): number {
@@ -275,6 +278,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [openMenu, setOpenMenu] = useState<CallMenu>("");
   const [paceOpen, setPaceOpen] = useState(false);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const chatFocusTimerRef = useRef<number | null>(null);
   const calls = useRef(new Map<number, Call>());
   const seen = useRef(new Set<number>());
   const media = useRef<MediaStream | null>(null);
@@ -299,8 +305,28 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
 
   const deviceList = useMediaDevices(openMenu === "audio" || openMenu === "video");
 
+  function togglePopover(target: Exclude<CallMenu, "">, trigger: HTMLButtonElement | null) {
+    if (openMenu === target) {
+      setOpenMenu("");
+      (trigger ?? menuTriggerRef.current)?.focus();
+      return;
+    }
+    menuTriggerRef.current = trigger;
+    setOpenMenu(target);
+  }
+
+  function closePopover(restoreFocus = false) {
+    setOpenMenu("");
+    if (restoreFocus) menuTriggerRef.current?.focus();
+  }
+
   useEffect(() => {
     if (!openMenu) return;
+    const pop = popoverRef.current;
+    if (pop) {
+      const first = pop.querySelector<HTMLElement>(FOCUSABLE_SEL);
+      (first ?? pop).focus();
+    }
     const onOutside = (e: PointerEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
         setOpenMenu("");
@@ -309,6 +335,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     document.addEventListener("pointerdown", onOutside);
     return () => document.removeEventListener("pointerdown", onOutside);
   }, [openMenu]);
+
+  useEffect(() => () => {
+    if (chatFocusTimerRef.current !== null) {
+      window.clearTimeout(chatFocusTimerRef.current);
+      chatFocusTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     micOnRef.current = micOn;
@@ -685,7 +718,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   }, []);
 
   function applyMode(next: CallMode, remember = true) {
-    if (next === modeRef.current) { if (remember) setOpenMenu(""); return; }
+    if (next === modeRef.current) { if (remember) closePopover(true); return; }
     modeRef.current = next;
     setMode(next);
     if (remember) rememberCallMode(next);
@@ -966,7 +999,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   function cheer(emoji: string) {
     showCheer(me, emoji);
     void signal({ v: 2, t: "cheer", emoji });
-    setOpenMenu("");
+    closePopover(true);
   }
 
   function setMic(on: boolean) {
@@ -991,8 +1024,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   function openChat() {
     setOpenMenu("");
     if (focus) setFocus(false);
-    window.setTimeout(() => {
-      const boxEl = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Room message"]');
+    if (chatFocusTimerRef.current !== null) window.clearTimeout(chatFocusTimerRef.current);
+    chatFocusTimerRef.current = window.setTimeout(() => {
+      chatFocusTimerRef.current = null;
+      const boxEl = document.querySelector<HTMLTextAreaElement>(
+        'textarea[data-aq-room-composer="1"], textarea[aria-label="Room message"]',
+      );
       if (boxEl) {
         boxEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
         boxEl.focus();
@@ -1005,12 +1042,14 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (e.key === "Escape") {
+        const hadMenu = !!openMenu;
         const res = handleCallEscape({ openMenu, paceOpen, focus });
         if (res.handled) {
           e.preventDefault();
           setOpenMenu(res.openMenu);
           setPaceOpen(res.paceOpen);
           setFocus(res.focus);
+          if (hadMenu && !res.openMenu) menuTriggerRef.current?.focus();
         }
         return;
       }
@@ -1033,6 +1072,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     if (a.videoOn !== r.videoOn) return a.videoOn ? r : a;
     return r.lossPct > a.lossPct ? r : a;
   }, null);
+  const hasLinkShortfall = !!worst && !!linkShortfall(worst, mode);
   const shed = reports.filter((r) => !r.videoOn).length;
   const coping: Exclude<CallMode, "auto"> = reports.length
     ? reports.reduce<Exclude<CallMode, "auto">>((b, r) => (RUNG[r.sending] > RUNG[b] ? r.sending : b), "audio")
@@ -1106,6 +1146,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       onPoint={(x, y) => { setPings((cur) => [...cur.slice(-6), { x, y, at: Date.now(), by: me }]); void signal({ v: 2, t: "point", x, y }); }} />
   );
 
+  const participantIds = Array.from(new Set([me, ...roster, ...tiles.map((p) => p.uid)]));
+  const participantCount = participantIds.length;
   const total = tiles.length + 1;
   const gridCols = total <= 1 ? "grid-cols-1"
     : total === 2 ? "grid-cols-1 sm:grid-cols-2"
@@ -1129,11 +1171,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const tbActive = "bg-white/15 text-white";
   const tbAlert = "bg-red-500/20 text-red-300 hover:bg-red-500/30";
   const caretBtn = `inline-flex min-h-[48px] w-7 shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white ${focusRing}`;
-  const menuShell = "absolute bottom-full start-2 end-2 z-30 mb-2 max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-3 sm:end-auto sm:w-[360px]";
+  const desktopPopH = focus ? "sm:max-h-[65dvh]" : "sm:max-h-[50dvh]";
+  const menuShell = `fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px]`;
 
   const stagePeer = stageUid === me ? null : peers[stageUid];
   const stageEl = (
-    <div className={`flex min-h-0 w-full flex-col gap-1.5 p-1.5 ${focus ? "flex-1" : ""}`}>
+    <div className={`flex min-h-0 w-full flex-1 flex-col gap-1.5 overflow-y-auto p-1.5`}>
       <div className={`min-h-0 w-full ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
         <div className={focus ? "max-h-full w-full" : "w-full"} style={focus && box.h ? { maxWidth: Math.floor((box.h - 120) * 16 / 9) } : undefined}>
           {stageUid === me ? myTile : stagePeer ? tileFor(stagePeer, true) : myTile}
@@ -1146,17 +1189,15 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     </div>
   );
 
-  const participantIds = Array.from(new Set([me, ...roster, ...tiles.map((p) => p.uid)]));
-
   return (
     <section
       className={focus
-        ? "fixed inset-0 z-[95] flex flex-col bg-[#0d0d0f] text-ink"
-        : "flex shrink-0 flex-col border-b border-line bg-[#0d0d0f] text-ink"}
+        ? `fixed inset-0 z-[95] flex flex-col bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`
+        : `flex shrink-0 flex-col border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
       aria-label="Room call">
 
       {/* Edge-to-edge video stage */}
-      <div className={`relative flex min-h-0 w-full flex-col bg-black ${focus ? "flex-1" : ""}`}>
+      <div className={`relative flex min-h-0 w-full flex-col bg-black ${focus ? "flex-1" : "max-h-[54dvh] overflow-hidden"}`}>
         {/* Minimal floating top overlay chips — keeps the stage edge-to-edge without eating bars */}
         <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11.5px] font-medium text-white/90 backdrop-blur-sm">
@@ -1205,15 +1246,21 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           )}
         </div>
 
-        {view === "board" && (
-          <div className={`flex min-h-0 ${focus ? "flex-1" : ""} flex-col`}>{boardEl}</div>
+        {view === "board" && focus && (
+          <div className="flex min-h-0 flex-1 flex-col">{boardEl}</div>
+        )}
+        {view === "board" && !focus && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {boardEl}
+            <div className={`grid grid-flow-row-dense gap-1.5 p-1.5 ${gridCols}`}>{myTile}{tiles.map((p) => tileFor(p, false))}</div>
+          </div>
         )}
         {view === "stage" && stageEl}
         {/* HIDDEN, NEVER UNMOUNTED — preserves remote audio playback while whiteboard/stage is active. */}
         <div
           ref={gridRef}
           className={`grid grid-flow-row-dense w-full gap-1.5 p-1.5 ${
-            view !== "grid" ? "hidden" : focus ? "min-h-0 flex-1" : "max-h-[54dvh]"
+            view !== "grid" ? "hidden" : focus ? "min-h-0 flex-1 overflow-y-auto" : "max-h-[54dvh] min-h-0 flex-1 overflow-y-auto"
           } ${fitStyle ? "" : gridCols}`}
           style={fitStyle}
         >
@@ -1226,9 +1273,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             {myTile}{tiles.map((p) => tileFor(p, false))}
           </div>
         )}
-        {!focus && view === "board" && (
-          <div className={`grid grid-flow-row-dense gap-1.5 p-1.5 ${gridCols}`}>{myTile}{tiles.map((p) => tileFor(p, false))}</div>
-        )}
       </div>
 
       {/* Transient notices, link warnings, and broadcast/recording banners */}
@@ -1238,9 +1282,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <button type="button" onClick={() => setErr(null)} className="font-semibold underline underline-offset-2">Dismiss</button>
         </p>
       )}
-      {(worst || failedPeers.length > 0 || (shed > 0 && shed < reports.length) || hidden > 0 || note) && (
+      {(hasLinkShortfall || failedPeers.length > 0 || (shed > 0 && shed < reports.length) || hidden > 0 || note) && (
         <div className="flex flex-col gap-1 border-t border-white/10 bg-[#161619] px-3 py-1.5">
-          <LinkNote link={worst} mode={mode} />
+          {hasLinkShortfall && <LinkNote link={worst} mode={mode} />}
           {failedPeers.length > 0 && (
             <p className="text-[12px] leading-relaxed text-ink-2" role="status">
               Reconnecting to <span data-ay-skip="1">{failedPeers.map((p) => nameOf(p.uid)?.name || "someone").join(", ")}</span>…
@@ -1362,10 +1406,162 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         </div>
       )}
 
-      {/* Zoom-style bottom toolbar + anchored popovers (outside overflow-x-auto so menus never clip) */}
+      {/* Zoom-style bottom toolbar + anchored popovers (toolbar before popovers in DOM order) */}
       <div ref={toolbarRef} className="relative border-t border-white/10 bg-[#161619]">
+        {/* Single Zoom-style bottom toolbar row: scrollable controls + pinned red ❌ Leave */}
+        <div
+          role="toolbar"
+          aria-label="Call controls"
+          className={`flex items-center gap-1.5 px-2 py-2 sm:px-3 ${focus ? "" : "pe-16 sm:pe-3"}`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5">
+            {/* 🎤 Audio + ^ caret */}
+            <div className="inline-flex shrink-0 items-center rounded-xl bg-white/[0.04]">
+              <button
+                type="button"
+                onClick={toggleMic}
+                title="M"
+                aria-label={audioButtonLabel(micOn)}
+                aria-pressed={!micOn}
+                className={`${tbBtn} ${micOn ? tbIdle : tbAlert}`}
+              >
+                <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
+                <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => togglePopover("audio", e.currentTarget)}
+                aria-label="Audio settings"
+                aria-expanded={openMenu === "audio"}
+                aria-haspopup="dialog"
+                className={`${caretBtn} ${openMenu === "audio" ? "bg-white/15 text-white" : ""}`}
+              >
+                <span aria-hidden="true">^</span>
+              </button>
+            </div>
+
+            {/* 📹 Video + ^ caret */}
+            <div className="inline-flex shrink-0 items-center rounded-xl bg-white/[0.04]">
+              <button
+                type="button"
+                onClick={toggleCam}
+                title="V"
+                aria-label={videoButtonLabel(hasCam, camOn)}
+                aria-pressed={!(hasCam && camOn)}
+                className={`${tbBtn} ${hasCam && camOn ? tbIdle : tbAlert}`}
+              >
+                <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
+                <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => togglePopover("video", e.currentTarget)}
+                aria-label="Video settings"
+                aria-expanded={openMenu === "video"}
+                aria-haspopup="dialog"
+                className={`${caretBtn} ${openMenu === "video" ? "bg-white/15 text-white" : ""}`}
+              >
+                <span aria-hidden="true">^</span>
+              </button>
+            </div>
+
+            {/* 👥 Participants (with live count) */}
+            <button
+              type="button"
+              onClick={(e) => togglePopover("participants", e.currentTarget)}
+              aria-label={participantsButtonLabel(participantCount)}
+              aria-expanded={openMenu === "participants"}
+              aria-haspopup="dialog"
+              className={`${tbBtn} ${openMenu === "participants" ? tbActive : tbIdle}`}
+            >
+              <span className="inline-flex items-baseline gap-1 text-[20px] leading-none">
+                <span aria-hidden="true">👥</span>
+                <span className="text-[11px] font-bold tabular-nums text-white/90" data-ay-skip="1">{participantCount}</span>
+              </span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Participants</span>
+            </button>
+
+            {/* 💬 Chat */}
+            <button
+              type="button"
+              onClick={openChat}
+              aria-label="Open chat"
+              className={`${tbBtn} ${tbIdle}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">💬</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Chat</span>
+            </button>
+
+            {/* ❤️ React */}
+            <button
+              type="button"
+              onClick={(e) => togglePopover("react", e.currentTarget)}
+              aria-label="Reactions"
+              aria-expanded={openMenu === "react"}
+              aria-haspopup="dialog"
+              className={`${tbBtn} ${openMenu === "react" || myHand ? tbActive : tbIdle}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">❤️</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">React</span>
+            </button>
+
+            {/* 🧑‍🏫 Whiteboard */}
+            <button
+              type="button"
+              onClick={() => setView((v) => toggleBoardView(v))}
+              aria-label="Toggle whiteboard"
+              aria-pressed={view === "board"}
+              className={`${tbBtn} ${view === "board" ? tbActive : tbIdle}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">🧑‍🏫</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Whiteboard</span>
+            </button>
+
+            {/* 🔊 Speaker view */}
+            <button
+              type="button"
+              onClick={() => setView((v) => toggleStageView(v))}
+              aria-label={sharer ? "Toggle shared screen view" : "Toggle speaker view"}
+              aria-pressed={view === "stage"}
+              className={`${tbBtn} ${view === "stage" ? tbActive : tbIdle}`}
+            >
+              <span className="inline-flex items-center gap-1 text-[20px] leading-none">
+                <span aria-hidden="true">🔊</span>
+                {sharing && (
+                  <span className={`h-2 w-2 rounded-full ${sendingVideo ? "bg-yang" : "bg-ink-3"}`} aria-hidden="true" />
+                )}
+              </span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Speaker</span>
+            </button>
+
+            {/* ⋯ More */}
+            <button
+              type="button"
+              onClick={(e) => togglePopover("more", e.currentTarget)}
+              aria-label="More options"
+              aria-expanded={openMenu === "more"}
+              aria-haspopup="dialog"
+              className={`${tbBtn} ${openMenu === "more" ? tbActive : tbIdle}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">⋯</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">More</span>
+            </button>
+          </div>
+
+          {/* Red ❌ Leave pinned outside horizontal scroller at right */}
+          <button
+            type="button"
+            onClick={() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); }}
+            aria-label="Leave call"
+            className={`inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
+          >
+            <span className="text-[18px] leading-none" aria-hidden="true">❌</span>
+            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">Leave</span>
+          </button>
+        </div>
+
         {openMenu === "audio" && (
-          <div className={menuShell} role="dialog" aria-label="Audio settings">
+          <div ref={popoverRef} tabIndex={-1} className={menuShell} role="dialog" aria-label="Audio settings">
             <AudioMenu
               local={local}
               list={deviceList}
@@ -1381,7 +1577,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         )}
 
         {openMenu === "video" && (
-          <div className={menuShell} role="dialog" aria-label="Video settings">
+          <div ref={popoverRef} tabIndex={-1} className={menuShell} role="dialog" aria-label="Video settings">
             <VideoMenu
               local={local}
               list={deviceList}
@@ -1392,14 +1588,14 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         )}
 
         {openMenu === "participants" && (
-          <div className={menuShell} role="dialog" aria-label="Participants">
+          <div ref={popoverRef} tabIndex={-1} className={menuShell} role="dialog" aria-label="Participants">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h3 className="text-[13px] font-semibold text-white">
-                Participants <span className="text-ink-3" data-ay-skip="1">({total})</span>
+                Participants <span className="text-ink-3" data-ay-skip="1">({participantCount})</span>
               </h3>
               <button
                 type="button"
-                onClick={() => setOpenMenu("")}
+                onClick={() => closePopover(true)}
                 aria-label="Close participants"
                 className={`grid h-8 w-8 place-items-center rounded-full text-ink-2 hover:bg-white/10 hover:text-white ${focusRing}`}
               >
@@ -1440,15 +1636,15 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               })}
             </ul>
             <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-3">
-              {tiles.length === 0
+              {participantCount <= 1
                 ? "You’re the only one here — invite someone, or just sit for a while."
-                : <>Direct between all <span data-ay-skip="1">{total}</span> of you — no server in between{relay ? ", a relay only where two devices can’t reach each other" : ""}.</>}
+                : <>Direct between all <span data-ay-skip="1">{participantCount}</span> of you — no server in between{relay ? ", a relay only where two devices can’t reach each other" : ""}.</>}
             </p>
             {(isHost && tiles.length > 0) && (
               <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-2.5">
                 <button
                   type="button"
-                  onClick={() => { void signal({ v: 2, t: "hush" }); say("Asked everyone to mute."); setOpenMenu(""); }}
+                  onClick={() => { void signal({ v: 2, t: "hush" }); say("Asked everyone to mute."); closePopover(true); }}
                   className={`inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-[12px] font-semibold text-white hover:bg-white/10 ${focusRing}`}
                 >
                   <span aria-hidden="true">🔇</span> Mute everyone
@@ -1469,7 +1665,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         )}
 
         {openMenu === "react" && (
-          <div className="absolute bottom-full start-2 end-2 z-30 mb-2 rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-1/2 sm:end-auto sm:w-auto sm:-translate-x-1/2" role="dialog" aria-label="Reactions">
+          <div
+            ref={popoverRef}
+            tabIndex={-1}
+            className="fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-1/2 sm:z-30 sm:mb-2 sm:w-auto sm:-translate-x-1/2"
+            role="dialog"
+            aria-label="Reactions"
+          >
             <div className="flex flex-wrap items-center justify-center gap-1.5" role="group" aria-label="Quick reactions">
               {CHEERS.map((e) => (
                 <button
@@ -1486,7 +1688,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             <div className="mt-2.5 border-t border-white/10 pt-2.5">
               <button
                 type="button"
-                onClick={() => { toggleHand(); setOpenMenu(""); }}
+                onClick={() => { toggleHand(); closePopover(true); }}
                 aria-pressed={myHand}
                 className={`flex h-11 w-full items-center justify-center gap-2 rounded-xl px-3 text-[13px] font-semibold transition-colors ${
                   myHand ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
@@ -1500,11 +1702,17 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         )}
 
         {openMenu === "more" && (
-          <div className="absolute bottom-full end-2 start-2 z-30 mb-2 max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-auto sm:end-3 sm:w-[360px]" role="dialog" aria-label="More call controls">
+          <div
+            ref={popoverRef}
+            tabIndex={-1}
+            className={`fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:end-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px]`}
+            role="dialog"
+            aria-label="More call controls"
+          >
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => { toggleHand(); setOpenMenu(""); }}
+                onClick={() => { toggleHand(); closePopover(true); }}
                 aria-pressed={myHand}
                 className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
                   myHand ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
@@ -1517,7 +1725,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                 type="button"
                 disabled={!canShare}
                 title={canShare ? undefined : "Your browser can’t share a screen — the whiteboard works here"}
-                onClick={() => { setOpenMenu(""); void toggleShare(); }}
+                onClick={() => { closePopover(true); void toggleShare(); }}
                 aria-pressed={sharing}
                 className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors disabled:opacity-40 ${
                   sharing ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
@@ -1532,7 +1740,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                   const ends = timerEnds ? null : Date.now() + 5 * 60 * 1000;
                   setTimerEnds(ends);
                   void signal({ v: 2, t: "timer", ends });
-                  setOpenMenu("");
+                  closePopover(true);
                 }}
                 aria-pressed={!!timerEnds}
                 title="A five-minute countdown everybody sees — for an exercise, or a break"
@@ -1545,20 +1753,20 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               </button>
               <button
                 type="button"
-                onClick={() => { setFocus((f) => !f); setOpenMenu(""); }}
+                onClick={() => { setFocus((f) => !f); closePopover(true); }}
                 aria-pressed={focus}
                 title="F"
                 className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
                   focus ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
                 } ${focusRing}`}
               >
-                <span aria-hidden="true">⛶</span>
+                <span aria-hidden="true">🔲</span>
                 <span>{focus ? "Exit full screen" : "Full screen"}</span>
               </button>
               {pipOk && (
                 <button
                   type="button"
-                  onClick={() => { setOpenMenu(""); void popOut(); }}
+                  onClick={() => { closePopover(true); void popOut(); }}
                   className={`flex min-h-[44px] items-center gap-2 rounded-xl bg-white/[0.06] px-3 text-start text-[12.5px] font-semibold text-white hover:bg-white/10 ${focusRing}`}
                 >
                   <span aria-hidden="true">🪟</span>
@@ -1572,7 +1780,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                     navigator.clipboard.writeText(window.location.href.split("#")[0])
                       .then(() => say("Link copied. Only people on the guest list can open it."))
                       .catch(() => say("Couldn’t copy — the address bar has the link."));
-                    setOpenMenu("");
+                    closePopover(true);
                   }}
                   className={`flex min-h-[44px] items-center gap-2 rounded-xl bg-white/[0.06] px-3 text-start text-[12.5px] font-semibold text-white hover:bg-white/10 ${focusRing}`}
                 >
@@ -1594,7 +1802,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                 error={transcript.asrError}
                 speakers={pillSpeakers}
                 open={paceOpen}
-                onClick={() => { setPaceOpen((v) => !v); setOpenMenu(""); }}
+                onClick={() => { setPaceOpen((v) => !v); closePopover(true); }}
               />
             </div>
 
@@ -1604,156 +1812,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             </div>
           </div>
         )}
-
-        {/* Single Zoom-style bottom toolbar row */}
-        <div
-          role="toolbar"
-          aria-label="Call controls"
-          className={`flex items-center gap-1 overflow-x-auto px-2 py-2 sm:gap-1.5 sm:px-3 ${focus ? "" : "pe-16 sm:pe-3"}`}
-        >
-          {/* 🎤 Audio + ^ caret */}
-          <div className="inline-flex shrink-0 items-center rounded-xl bg-white/[0.04]">
-            <button
-              type="button"
-              onClick={toggleMic}
-              title="M"
-              aria-label={audioButtonLabel(micOn)}
-              aria-pressed={!micOn}
-              className={`${tbBtn} ${micOn ? tbIdle : tbAlert}`}
-            >
-              <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setOpenMenu((m) => toggleMenu(m, "audio"))}
-              aria-label="Audio settings"
-              aria-expanded={openMenu === "audio"}
-              aria-haspopup="dialog"
-              className={`${caretBtn} ${openMenu === "audio" ? "bg-white/15 text-white" : ""}`}
-            >
-              <span aria-hidden="true">^</span>
-            </button>
-          </div>
-
-          {/* 📹 Video + ^ caret */}
-          <div className="inline-flex shrink-0 items-center rounded-xl bg-white/[0.04]">
-            <button
-              type="button"
-              onClick={toggleCam}
-              title="V"
-              aria-label={videoButtonLabel(hasCam, camOn)}
-              aria-pressed={!(hasCam && camOn)}
-              className={`${tbBtn} ${hasCam && camOn ? tbIdle : tbAlert}`}
-            >
-              <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setOpenMenu((m) => toggleMenu(m, "video"))}
-              aria-label="Video settings"
-              aria-expanded={openMenu === "video"}
-              aria-haspopup="dialog"
-              className={`${caretBtn} ${openMenu === "video" ? "bg-white/15 text-white" : ""}`}
-            >
-              <span aria-hidden="true">^</span>
-            </button>
-          </div>
-
-          {/* 👥 Participants (with live count) */}
-          <button
-            type="button"
-            onClick={() => setOpenMenu((m) => toggleMenu(m, "participants"))}
-            aria-label={participantsButtonLabel(total)}
-            aria-expanded={openMenu === "participants"}
-            aria-haspopup="dialog"
-            className={`${tbBtn} ${openMenu === "participants" ? tbActive : tbIdle}`}
-          >
-            <span className="inline-flex items-baseline gap-1 text-[20px] leading-none">
-              <span aria-hidden="true">👥</span>
-              <span className="text-[11px] font-bold tabular-nums text-white/90" data-ay-skip="1">{total}</span>
-            </span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Participants</span>
-          </button>
-
-          {/* 💬 Chat */}
-          <button
-            type="button"
-            onClick={openChat}
-            aria-label="Open chat"
-            className={`${tbBtn} ${tbIdle}`}
-          >
-            <span className="text-[20px] leading-none" aria-hidden="true">💬</span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Chat</span>
-          </button>
-
-          {/* ❤️ React */}
-          <button
-            type="button"
-            onClick={() => setOpenMenu((m) => toggleMenu(m, "react"))}
-            aria-label="Reactions"
-            aria-expanded={openMenu === "react"}
-            aria-haspopup="dialog"
-            className={`${tbBtn} ${openMenu === "react" || myHand ? tbActive : tbIdle}`}
-          >
-            <span className="text-[20px] leading-none" aria-hidden="true">❤️</span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">React</span>
-          </button>
-
-          {/* 🧑‍🏫 Whiteboard */}
-          <button
-            type="button"
-            onClick={() => setView((v) => toggleBoardView(v))}
-            aria-label="Toggle whiteboard"
-            aria-pressed={view === "board"}
-            className={`${tbBtn} ${view === "board" ? tbActive : tbIdle}`}
-          >
-            <span className="text-[20px] leading-none" aria-hidden="true">🧑‍🏫</span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Whiteboard</span>
-          </button>
-
-          {/* 🔊 Speaker view */}
-          <button
-            type="button"
-            onClick={() => setView((v) => toggleStageView(v))}
-            aria-label={sharer ? "Toggle shared screen view" : "Toggle speaker view"}
-            aria-pressed={view === "stage"}
-            className={`${tbBtn} ${view === "stage" ? tbActive : tbIdle}`}
-          >
-            <span className="inline-flex items-center gap-1 text-[20px] leading-none">
-              <span aria-hidden="true">🔊</span>
-              {sharing && (
-                <span className={`h-2 w-2 rounded-full ${sendingVideo ? "bg-yang" : "bg-ink-3"}`} aria-hidden="true" />
-              )}
-            </span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Speaker</span>
-          </button>
-
-          {/* ⋯ More */}
-          <button
-            type="button"
-            onClick={() => setOpenMenu((m) => toggleMenu(m, "more"))}
-            aria-label="More options"
-            aria-expanded={openMenu === "more"}
-            aria-haspopup="dialog"
-            className={`${tbBtn} ${openMenu === "more" ? tbActive : tbIdle}`}
-          >
-            <span className="text-[20px] leading-none" aria-hidden="true">⋯</span>
-            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">More</span>
-          </button>
-
-          {/* Red ❌ Leave anchored at right */}
-          <button
-            type="button"
-            onClick={() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); }}
-            aria-label="Leave call"
-            className={`ms-auto inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
-          >
-            <span className="text-[18px] leading-none" aria-hidden="true">❌</span>
-            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">Leave</span>
-          </button>
-        </div>
       </div>
     </section>
   );
@@ -1931,6 +1989,7 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
 }) {
   const vid = useRef<HTMLVideoElement | null>(null);
   const aud = useRef<HTMLAudioElement | null>(null);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const live = useVideoLive(video ? stream : null);
   const [menu, setMenu] = useState(false);
   useEffect(() => {
@@ -1945,6 +2004,26 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
     if (!el || muted || typeof el.setSinkId !== "function") return;
     el.setSinkId(sinkId || "").catch(() => undefined);
   }, [sinkId, video, muted]);
+  useEffect(() => {
+    if (!menu) return;
+    const onOutside = (e: PointerEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      e.preventDefault();
+      setMenu(false);
+    };
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [menu]);
   const reconnecting = state === "reconnecting" || state === "failed";
   const bars = grade ? (
     <span className="absolute top-2 start-2 flex items-end gap-px rounded bg-black/60 px-1.5 py-1" aria-label={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"} title={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"}>
@@ -1992,7 +2071,7 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
         </button>
       )}
       {(onPin || onHush) && stream && !onToggle && (
-        <div className="absolute end-2 top-2 flex items-center gap-1">
+        <div ref={menuWrapRef} className="absolute end-2 top-2 flex items-center gap-1">
           {menu && (
             <span className="flex items-center gap-1 rounded-pill bg-black/75 p-0.5 backdrop-blur-sm">
               {onPin && <button type="button" onClick={() => { onPin(); setMenu(false); }} className="rounded-pill px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15">{pinned ? "Unpin" : "Pin"}</button>}
