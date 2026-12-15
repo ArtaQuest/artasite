@@ -284,10 +284,9 @@ export function CallPanel({
                 ref={qualityTriggerRef}
                 type="button"
                 onClick={() => {
-                  setQuality((q) => {
-                    if (q) qualityTriggerRef.current?.focus();
-                    return !q;
-                  });
+                  const closing = quality;
+                  setQuality(!closing);
+                  if (closing) qualityTriggerRef.current?.focus();
                 }}
                 aria-expanded={quality}
                 aria-haspopup="dialog"
