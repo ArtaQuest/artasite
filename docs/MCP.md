@@ -89,8 +89,9 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
   max `100`), and skips lockfiles, minified bundles, source maps, and generated/built asset files
   unless `include_generated: true` is passed (listing skipped paths so nothing is hidden).
 - **Capped `gh_pr_comments`.** Merges PR issue comments and review comments chronologically with
-  `limit` (default `20`, max `100`), optional ISO-8601 `since` filter, and a `4,000`-character cap
-  per comment body (`Mcp::MAX_COMMENT`).
+  `limit` (default `20`, max `100`), optional ISO-8601 `since` filter (date-only `YYYY-MM-DD`
+  normalizes to UTC midnight), a `4,000`-character cap per comment body (`Mcp::MAX_COMMENT`), and
+  explicit `truncated: true` whenever `limit` or GitHub's 100-comment page cap is reached.
 - **Focused `gh_ci_log`.** Extracts only the failing step from GitHub Actions logs with a default
   cap of `8000` characters (`full: true` or a larger `tail` requests more).
 - **Global response cap.** Tool outputs are capped at `24,000` characters (`Mcp::MAX_TEXT`) with an
@@ -111,10 +112,12 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 - **Task board (`task_next`, `task_claim`, `task_report`).** Backed by GitHub issues in
   `ArtaQuest/artasite` labeled `neon-task` (pull requests and closed issues are refused). The calling
   Neon (`neon:A`…`neon:E`) is always derived from the auth token — a spoofed `neon` argument is
-  refused. `task_next` returns the oldest open `neon-task` issue labeled for the caller or unassigned
-  (body capped at `8,000` characters). `task_claim` and `task_report` refuse issues already labeled
-  for another Neon; `task_report` scans summaries for secrets and closes the issue when `status` is
-  `done`.
+  refused. `task_next` prioritizes open `neon-task` issues assigned to the caller before unassigned
+  issues (oldest first within each; body capped at `8,000` characters). `task_claim` refuses issues
+  labeled for another Neon, rolls back its label if another Neon concurrently races on claim, and is
+  idempotent if the caller already holds the label. `task_report` requires the caller's own
+  `neon:<X>` label, strips HTML comments and control characters while collapsing whitespace in
+  summaries, scans for secrets, and closes the issue when `status` is `done`.
 - **Critic review** (`review_submit`): identifies the critic from the calling Neon's token and refuses
   self-review if it matches the PR's `Actor` line. Posts one PR comment beginning with
   `<!-- neon-review -->` containing the verdict, 1–10 score, `model_fallback`, `chat_url`, and
