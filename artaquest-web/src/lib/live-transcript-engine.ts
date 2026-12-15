@@ -40,10 +40,10 @@ export type CaptionPacket = {
 };
 
 export type RelayTranscriptEvent = {
-  text: string;
-  final: boolean;
-  start_s: number;
-  end_s: number;
+  text?: string;
+  final?: boolean;
+  start_s?: number;
+  end_s?: number;
 };
 
 export type LivePaceMeta = {
