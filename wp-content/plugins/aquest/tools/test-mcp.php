@@ -164,7 +164,7 @@ namespace {
 	$d = Mcp::serve( $tok['A'], $rpc( 'tools/call', [ 'arguments' => [] ] ) )->data;
 	check( -32602 === $d['error']['code'], 'tools/call without a name → -32602' );
 	check( true === Mcp::call( 'no_such', [] )['isError'], 'Mcp::call still answers isError when used directly' );
-	check( false !== strpos( Mcp::call( 'neon_whoami', [] )['content'][0]['text'], '"you": "Neon "' ), 'the Neon letter is reset after serve() (no leak across calls)' );
+	check( false !== strpos( Mcp::call( 'neon_whoami', [] )['content'][0]['text'], '"you":"Neon "' ), 'the Neon letter is reset after serve() (no leak across calls)' );
 
 	// ── scripted GitHub ──
 	$GLOBALS['gh_calls'] = []; $GLOBALS['gh_pr'] = [];
@@ -285,11 +285,11 @@ namespace {
 	$r = $call( 'gh_merge_pr', [ 'number' => 7, 'expected_head_sha' => 'abcdef1', 'body' => 'Clean body.' ] );
 	$put = null; foreach ( $GLOBALS['gh_calls'] as $c ) { if ( 'PUT' === $c[0] ) { $put = json_decode( $c[2], true ); } }
 	check( false === $r['isError'] && $put && 'squash' === $put['merge_method'] && 'abcdef1234567890' === $put['sha'] && 'T (#7)' === $put['commit_title'] && 'Clean body.' === $put['commit_message'], 'merge: squash, match-head-commit, "<title> (#N)", clean body' );
-	check( false !== strpos( $r['content'][0]['text'], '"trailers_clean": true' ), 'merge verifies the commit has no trailers' );
+	check( false !== strpos( $r['content'][0]['text'], '"trailers_clean":true' ), 'merge verifies the commit has no trailers' );
 	// the post-merge fetch failing must not read as "clean"
 	$GLOBALS['gh_nomergefetch'] = true;
 	$r = $call( 'gh_merge_pr', [ 'number' => 7, 'expected_head_sha' => 'abcdef1', 'body' => 'Clean body.' ] );
-	check( false === $r['isError'] && false !== strpos( $r['content'][0]['text'], '"trailers_clean": false' ) && false !== strpos( $r['content'][0]['text'], 'could not re-read' ), 'merge: a failed post-merge fetch → trailers_clean false + note' );
+	check( false === $r['isError'] && false !== strpos( $r['content'][0]['text'], '"trailers_clean":false' ) && false !== strpos( $r['content'][0]['text'], 'could not re-read' ), 'merge: a failed post-merge fetch → trailers_clean false + note' );
 	unset( $GLOBALS['gh_nomergefetch'] );
 	// "Key:value" without a space is still a trailer
 	check( '' !== Mcp::bad_body( "Fine.\nReviewed-by:Neon D" ) && '' !== Mcp::bad_body( "Fine.\nSigned-off-by:x" ), 'bad_body catches Key:value without a space' );
@@ -350,7 +350,7 @@ namespace {
 
 	// ── JSON output ──
 	$d = Mcp::serve( $tok['A'], $rpc( 'tools/call', [ 'name' => 'neon_whoami', 'arguments' => [] ] ) )->data['result'];
-	check( '' !== $d['content'][0]['text'], 'normal results are non-empty' );
+	check( '' !== $d['content'][0]['text'] && false === strpos( $d['content'][0]['text'], "\n  " ), 'normal results are non-empty compact JSON' );
 	$rr = ( new ReflectionMethod( Mcp::class, 'result' ) ); $rr->setAccessible( true );
 	$out = $rr->invoke( null, [ 'log' => "ok \xff\xfe bad bytes" ], false );
 	check( '' !== $out['content'][0]['text'] && false !== strpos( $out['content'][0]['text'], 'bad bytes' ), 'invalid UTF-8 in a result is substituted, not turned into an empty string' );
@@ -517,6 +517,13 @@ namespace {
 	check( -32602 === $d['error']['code'], 'prompts/get unknown prompt → -32602' );
 	$d = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'critic', 'arguments' => [] ] ) )->data;
 	check( -32602 === $d['error']['code'] && false !== strpos( $d['error']['message'], 'missing argument: pr' ), 'prompts/get missing required argument → -32602' );
+	$d = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'critic', 'arguments' => [ '42', 'task' ] ] ) )->data;
+	check( -32602 === $d['error']['code'], 'prompts/get rejects non-associative arguments list → -32602' );
+	$d = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'critic', 'arguments' => [ 'pr' => [ '42' ] ] ] ) )->data;
+	check( -32602 === $d['error']['code'], 'prompts/get rejects non-scalar argument value → -32602' );
+	$r = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'actor', 'arguments' => [ 'task' => 'tok ghsecret-value-123456789' ] ] ) )->data['result'];
+	$rt = $r['messages'][0]['content']['text'] ?? '';
+	check( false === strpos( $rt, 'ghsecret-value-123456789' ) && false !== strpos( $rt, '[redacted]' ), 'prompts/get redacts server secrets from rendered text' );
 	$d = Mcp::serve( $tok['C'], $rpc( 'prompts/get', [ 'name' => 'fix', 'arguments' => [ 'pr' => '5' ] ] ) )->data;
 	check( -32603 === $d['error']['code'], 'prompts/get missing GitHub template → -32603' );
 	$GLOBALS['gh_r2'] = null;
@@ -538,15 +545,46 @@ namespace {
 		&& false !== strpos( $appended, '- **All MUSTs fixed:** no' ),
 		'update_pr_review_body appends missing protocol lines'
 	);
+	$cmt_body = "<!--\n- **Critic:** Neon A\n- **All MUSTs fixed:** yes\n-->\r\n- **Actor:** Neon B\r\n- **Critic:**\r\n- **Critic verdict / score:** <!-- pending -->\r\n- **All MUSTs fixed:** <!-- pending -->\r\n";
+	$upd_cmt = Mcp::update_pr_review_body( $cmt_body, 'Neon D', 'Approve, 9/10', 'yes' );
+	check(
+		false !== strpos( $upd_cmt, "<!--\n- **Critic:** Neon A\n- **All MUSTs fixed:** yes\n-->\r\n" )
+		&& false !== strpos( $upd_cmt, "- **Critic:** Neon D\r\n" )
+		&& false !== strpos( $upd_cmt, "- **Critic verdict / score:** Approve, 9/10\r\n" )
+		&& false !== strpos( $upd_cmt, "- **All MUSTs fixed:** yes\r\n" )
+		&& false === strpos( $upd_cmt, '<!-- pending -->' ),
+		'update_pr_review_body ignores HTML comments and preserves CRLF line endings'
+	);
 
 	$GLOBALS['rev_comment'] = null; $GLOBALS['rev_patch'] = null;
 	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) use ( $tmpl_body ) {
 		if ( 'GET' === $method && preg_match( '#/pulls/88$#', $url ) ) {
-			return [ 200, json_encode( [ 'number' => 88, 'body' => $tmpl_body ] ) ];
+			return [ 200, json_encode( [ 'number' => 88, 'state' => 'open', 'merged' => false, 'body' => $tmpl_body ] ) ];
 		}
-		if ( 'POST' === $method && preg_match( '#/issues/88/comments$#', $url ) ) {
+		if ( 'GET' === $method && preg_match( '#/pulls/89$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 89, 'state' => 'open', 'merged' => false, 'body' => "## Summary\nNo actor line here.\n" ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/pulls/90$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 90, 'state' => 'open', 'merged' => false, 'body' => "- **Actor:** <!-- pending -->\n" ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/pulls/91$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 91, 'state' => 'open', 'merged' => false, 'body' => "- **Actor:** support@artaquest.org\n" ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/pulls/92$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 92, 'state' => 'closed', 'merged' => false, 'body' => $tmpl_body ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/pulls/93$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 93, 'state' => 'closed', 'merged' => true, 'body' => $tmpl_body ] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/pulls/94$#', $url ) ) {
+			return [ 200, json_encode( [ 'number' => 94, 'state' => 'open', 'merged' => false, 'body' => $tmpl_body ] ) ];
+		}
+		if ( 'POST' === $method && preg_match( '#/issues/(\d+)/comments$#', $url, $m ) ) {
 			$GLOBALS['rev_comment'] = json_decode( $args['body'], true )['body'] ?? '';
-			return [ 201, json_encode( [ 'html_url' => 'https://github.com/ArtaQuest/artasite/pull/88#issuecomment-1' ] ) ];
+			return [ 201, json_encode( [ 'html_url' => 'https://github.com/ArtaQuest/artasite/pull/' . $m[1] . '#issuecomment-1' ] ) ];
+		}
+		if ( 'PATCH' === $method && preg_match( '#/pulls/94$#', $url ) ) {
+			return [ 500, json_encode( [ 'message' => 'Internal Server Error' ] ) ];
 		}
 		if ( 'PATCH' === $method && preg_match( '#/pulls/88$#', $url ) ) {
 			$GLOBALS['rev_patch'] = json_decode( $args['body'], true )['body'] ?? '';
@@ -557,11 +595,33 @@ namespace {
 	// Self-review refused (Neon B is Actor)
 	$r = $call( 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => 9 ], 'B' );
 	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'self-review' ) && null === $GLOBALS['rev_comment'] && null === $GLOBALS['rev_patch'], 'review_submit refuses self-review when caller matches PR Actor' );
+	// Missing or blank Actor refused (MUST 1)
+	$r = $call( 'review_submit', [ 'number' => 89, 'verdict' => 'APPROVE', 'score' => 9 ], 'C' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'no Actor field' ) && null === $GLOBALS['rev_comment'], 'review_submit refuses PR with missing Actor field' );
+	$r = $call( 'review_submit', [ 'number' => 90, 'verdict' => 'APPROVE', 'score' => 9 ], 'C' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'no Actor field' ) && null === $GLOBALS['rev_comment'], 'review_submit refuses PR with blank Actor field' );
+	// Actor identified by email refused for same Neon (MUST 1)
+	$r = $call( 'review_submit', [ 'number' => 91, 'verdict' => 'APPROVE', 'score' => 9 ], 'B' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'self-review' ) && null === $GLOBALS['rev_comment'], 'review_submit refuses self-review when Actor uses caller email' );
+	// Closed / merged PR refused before posting (SHOULD 3)
+	$r = $call( 'review_submit', [ 'number' => 92, 'verdict' => 'APPROVE', 'score' => 9 ], 'C' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'not open' ) && null === $GLOBALS['rev_comment'], 'review_submit refuses closed PR before posting comment' );
+	$r = $call( 'review_submit', [ 'number' => 93, 'verdict' => 'APPROVE', 'score' => 9 ], 'C' );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'already merged' ) && null === $GLOBALS['rev_comment'], 'review_submit refuses merged PR before posting comment' );
+	// Invalid chat_url refused (SHOULD 1)
+	foreach ( [ 'http://example.com/chat', 'javascript:alert(1)', 'https://example.com/a b' ] as $bad_url ) {
+		$r = $call( 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => 9, 'chat_url' => $bad_url ], 'C' );
+		check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'https://' ) && null === $GLOBALS['rev_comment'], "review_submit refuses invalid chat_url: $bad_url" );
+	}
 	// Invalid verdict / score refused
 	$r = $call( 'review_submit', [ 'number' => 88, 'verdict' => 'SHIP', 'score' => 9 ], 'C' );
 	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'APPROVE or REQUEST_CHANGES' ), 'review_submit refuses invalid verdict' );
 	$r = $call( 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => 11 ], 'C' );
 	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'between 1 and 10' ), 'review_submit refuses score > 10' );
+	// PATCH failure reports partial state with comment_url (SHOULD 3)
+	$r = $call( 'review_submit', [ 'number' => 94, 'verdict' => 'APPROVE', 'score' => 9 ], 'C' );
+	$rj = json_decode( $r['content'][0]['text'], true );
+	check( $r['isError'] && ! empty( $rj['partial'] ) && 'https://github.com/ArtaQuest/artasite/pull/94#issuecomment-1' === ( $rj['comment_url'] ?? '' ) && false !== strpos( (string) ( $rj['error'] ?? '' ), 'review comment was posted' ), 'review_submit reports partial failure with comment_url when PR body PATCH fails' );
 	// APPROVE with empty must[] → All MUSTs fixed: yes
 	$r = $call( 'review_submit', [
 		'number' => 88, 'verdict' => 'APPROVE', 'score' => 9,
@@ -595,7 +655,7 @@ namespace {
 	);
 	$GLOBALS['gh_r2'] = null;
 
-	// ── lean responses: gh_pr_files, gh_ci_log failing step, global MAX_TEXT cap ──
+	// ── lean responses: gh_pr_files, gh_compare, gh_ci_log failing step, global MAX_TEXT cap ──
 	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
 		if ( preg_match( '#/pulls/99/files\?per_page=5&page=2$#', $url ) ) {
 			return [ 200, json_encode( [
@@ -605,11 +665,24 @@ namespace {
 				[ 'filename' => 'wp-content/themes/artaquest-theme/app/assets/index-abc.js', 'status' => 'modified', 'additions' => 1, 'deletions' => 1, 'patch' => '+gen' ],
 			] ) ];
 		}
+		if ( preg_match( '#/compare/main\.\.\.feat$#', $url ) ) {
+			return [ 200, json_encode( [
+				'status' => 'ahead', 'ahead_by' => 1, 'behind_by' => 0,
+				'commits' => [ [ 'sha' => '1234567890abcdef', 'commit' => [ 'message' => 'feat: x' ] ] ],
+				'files' => [
+					[ 'filename' => 'src/Mcp.php', 'status' => 'modified', 'additions' => 2, 'deletions' => 1, 'patch' => '+a' ],
+					[ 'filename' => 'package-lock.json', 'status' => 'modified', 'additions' => 50, 'deletions' => 2, 'patch' => '+lock' ],
+				],
+			] ) ];
+		}
 		if ( preg_match( '#/actions/jobs/55/logs$#', $url ) ) {
 			$long_step = "##[group]Run setup\nsetup ok\n##[endgroup]\n"
 				. "##[group]Run verify\n" . str_repeat( "step noise line\n", 700 ) . "##[error]FAIL assertion broke\n##[endgroup]\n"
 				. "##[group]Post job cleanup\ncleanup done\n";
 			return [ 200, $long_step ];
+		}
+		if ( preg_match( '#/actions/jobs/56/logs$#', $url ) ) {
+			return [ 200, str_repeat( "ok line\n", 4000 ) ];
 		}
 		return null;
 	};
@@ -619,6 +692,13 @@ namespace {
 	$r = $call( 'gh_pr_files', [ 'number' => 99, 'page' => 2, 'per_page' => 5, 'include_generated' => true ] );
 	$j = json_decode( $r['content'][0]['text'], true );
 	check( 4 === count( $j['files'] ) && empty( $j['skipped'] ), 'gh_pr_files include_generated:true returns skipped files' );
+
+	$r = $call( 'gh_compare', [ 'head' => 'feat' ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( 1 === count( $j['files'] ) && [ 'package-lock.json' ] === ( $j['skipped'] ?? [] ), 'gh_compare skips noisy files by default' );
+	$r = $call( 'gh_compare', [ 'head' => 'feat', 'include_generated' => true ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( 2 === count( $j['files'] ) && empty( $j['skipped'] ), 'gh_compare include_generated:true returns skipped files' );
 
 	$r = $call( 'gh_ci_log', [ 'job_id' => 55 ] );
 	$j = json_decode( $r['content'][0]['text'], true );
@@ -634,6 +714,9 @@ namespace {
 	$r = $call( 'gh_ci_log', [ 'job_id' => 55, 'full' => true, 'tail' => 500 ] );
 	$j = json_decode( $r['content'][0]['text'], true );
 	check( 'full' === $j['scope'] && mb_strlen( $j['tail'] ) <= 500 && false !== strpos( $j['tail'], 'cleanup done' ), 'gh_ci_log full:true returns raw log tail' );
+	$r = $call( 'gh_ci_log', [ 'job_id' => 56, 'tail' => 50000 ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( 'full' === $j['scope'] && 22000 === mb_strlen( $j['tail'] ), 'gh_ci_log reports scope="full" on fallback and clamps tail to 22000 inside MAX_TEXT' );
 	$GLOBALS['gh_r2'] = null;
 
 	// Global response size cap
