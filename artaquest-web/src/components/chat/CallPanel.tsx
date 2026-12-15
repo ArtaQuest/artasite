@@ -5,31 +5,12 @@ import { nameClass } from "../../lib/fmt";
 import { CALL_MODES, callModePref, linkShortfall, useVideoLive } from "./callmode";
 
 /**
- * The call surface — two video elements and four buttons.
+ * The 1:1 call surface — edge-to-edge stage, bottom-left name tags, and emoji toolbar.
  *
- * There is no iframe and no third-party script here any more. Media arrives on a direct
- * peer-to-peer connection (see lib/webrtc.ts), so this component's whole job is to attach two
- * MediaStreams to two <video> elements and offer the controls.
- *
- * It is also where the two SHARED CALL-QUALITY COMPONENTS live — the mode chooser and the one
- * honest line about a link that has stopped carrying video. They sit here because this is the leaf
- * of the three call surfaces: the room mesh and the meeting's join panel import from here, and
- * nothing here imports from either. The plain functions behind them are in ./callmode, because a
- * non-component export beside a component breaks fast refresh for the whole file.
- *
- * ⚠️ `data-ay-skip="1"` on anything carrying the peer's name, for the same reason as every other
- * member string in this surface: the i18n mesh publishes what it can reach into the PUBLIC
- * aq_translations table (see the Messages.tsx header). Live NUMBERS are marked for the same
- * reason — a round-trip time is machine output, and one row per millisecond value is not a
- * translation memory, it is noise leaking into a public table.
+ * Also hosts the two shared call-quality components (`CallModeChoice` and `LinkNote`) imported
+ * by `RoomCall` and `Meet`.
  */
 
-/**
- * The chooser.
- *
- * `compact` is the in-call form (a row of pills beside the other controls); the full form is the
- * one shown before joining, where there is room to say what each choice actually costs.
- */
 export function CallModeChoice({ value, onChange, compact, suggested }: {
   value: CallMode;
   onChange: (m: CallMode) => void;
@@ -75,13 +56,6 @@ export function CallModeChoice({ value, onChange, compact, suggested }: {
   );
 }
 
-/**
- * The honest line, with the numbers folded away behind it.
- *
- * Never a dialog and never an alarm: it is one sentence in the run of the controls, and the detail
- * is one press away for whoever wants it. The engine's own `reason` goes in the detail rather than
- * the headline — it is written for a member but it is not translated, and it can carry numbers.
- */
 export function LinkNote({ link, mode, className }: {
   link: LinkReport | null | undefined; mode: CallMode; className?: string;
 }) {
@@ -115,17 +89,6 @@ export function LinkNote({ link, mode, className }: {
   );
 }
 
-function Ic({ d, size = 18 }: { d: React.ReactNode; size?: number }) {
-  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
-    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>;
-}
-const MIC_ON = <><rect x="9.5" y="3" width="5" height="11" rx="2.5" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4" /></>;
-const MIC_OFF = <><rect x="9.5" y="3" width="5" height="11" rx="2.5" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M3 3l18 18" /></>;
-const CAM_ON = <><rect x="3" y="6" width="13" height="12" rx="2.5" /><path d="m16 10.5 5-3v9l-5-3Z" /></>;
-const CAM_OFF = <><rect x="3" y="6" width="13" height="12" rx="2.5" /><path d="m16 10.5 5-3v9l-5-3ZM3 3l18 18" /></>;
-const HANG = <path d="M3 10.5c5-4 13-4 18 0v3l-4 1-1-3a12 12 0 0 0-8 0l-1 3-4-1Z" />;
-const EXPAND = <path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5" />;
-
 /** Attach a MediaStream to a <video> without React fighting it — srcObject is not an attribute. */
 function Video({ stream, muted, mirror, className, label }: {
   stream: MediaStream | null; muted?: boolean; mirror?: boolean; className?: string; label: string;
@@ -135,7 +98,7 @@ function Video({ stream, muted, mirror, className, label }: {
     const el = ref.current;
     if (!el) return;
     el.srcObject = stream;
-    if (stream) el.play().catch(() => undefined); // autoplay can refuse; controls still work
+    if (stream) el.play().catch(() => undefined);
   }, [stream]);
   return (
     <video ref={ref} autoPlay playsInline muted={muted} aria-label={label}
@@ -157,33 +120,43 @@ export function CallPanel({
   onMic: () => void;
   onCam: () => void;
   onHangup: () => void;
-  /** The last report from Call's onLink. Optional: without it the panel simply says nothing about
-   *  the link, which is what it did before there was anything to say. */
   link?: LinkReport | null;
-  /** The member's standing preference, and the way to change it mid-call. Both optional together:
-   *  the quality control only appears when the caller can actually act on it (Call.setMode). */
   mode?: CallMode;
   onMode?: (m: CallMode) => void;
 }) {
   const [full, setFull] = useState(false);
   const [quality, setQuality] = useState(false);
-  // What is arriving, as opposed to what was negotiated. A frozen last frame under a name is the
-  // dishonest version of this, and it is what a black rectangle already looked like.
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
   const remoteVideo = useVideoLive(remote);
-  // A caller that reports the link without managing the preference still gets an honest line: the
-  // shortfall is measured against what this device would have asked for anyway.
   const [prefMode] = useState(callModePref);
   const effMode = mode ?? prefMode;
   const showQuality = !!onMode;
 
-  // Escape leaves full screen before it does anything else — claimed here so it does not also close
-  // the surrounding dock and drop the member out of a live call.
   useEffect(() => {
-    if (!full) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); setFull(false); } };
+    if (!quality) return;
+    const onOutside = (e: PointerEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setQuality(false);
+      }
+    };
+    document.addEventListener("pointerdown", onOutside);
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [quality]);
+
+  // Escape closes the quality menu first, then exits full screen — claimed here so it does not also
+  // close the surrounding dock and drop the member out of a live call.
+  useEffect(() => {
+    if (!full && !quality) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (quality) setQuality(false);
+      else if (full) setFull(false);
+    };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [full]);
+  }, [full, quality]);
 
   const status =
     state === "calling" ? "Ringing…"
@@ -192,28 +165,29 @@ export function CallPanel({
     : state === "failed" ? "Couldn’t connect"
     : "";
 
+  const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  const tbBtn = `inline-flex min-h-[48px] min-w-[56px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-ink transition-colors ${focusRing}`;
+
   return (
     <section
       className={full
-        ? "fixed inset-0 z-[90] flex flex-col bg-space-1"
-        : "flex flex-col overflow-hidden border-b border-line bg-space-1"}
+        ? "fixed inset-0 z-[90] flex flex-col bg-[#0d0d0f] text-ink"
+        : "flex flex-col overflow-hidden border-b border-line bg-[#0d0d0f] text-ink"}
       aria-label="Call">
-      <div className={`relative ${full ? "min-h-0 flex-1" : "h-[46vh] max-h-[300px] min-h-[220px] sm:h-[300px]"} w-full overflow-hidden bg-black/70`}>
+      <div className={`relative ${full ? "min-h-0 flex-1" : "h-[46vh] max-h-[360px] min-h-[240px] sm:h-[340px]"} w-full overflow-hidden bg-black`}>
         <Video stream={remote} label="The other person" className="h-full w-full" />
-        {/* Nothing to show yet, or sound arriving with no picture behind it — either way, say which
-            it is rather than leaving a black rectangle to be read as a broken call. */}
         {(!remote || !remoteVideo) && (
-          <div className="absolute inset-0 grid place-items-center bg-black/70 px-6 text-center">
+          <div className="absolute inset-0 grid place-items-center bg-[#121215] px-6 text-center">
             <div>
               <span className="mx-auto mb-3 block w-fit" data-ay-skip="1">
                 <Avatar src={peerAvatar} name={peerName} className="h-16 w-16" />
               </span>
-              <p className="text-[15px] font-semibold text-ink" data-ay-skip="1">{peerName}</p>
-              <p className="mt-1 text-[13px] text-ink-3">
+              <p className="text-[15px] font-semibold text-white" data-ay-skip="1">{peerName}</p>
+              <p className="mt-1 text-[13px] text-white/75">
                 {!remote ? (status || "Starting…") : state === "live" ? "Sound only from their side" : (status || "Starting…")}
               </p>
               {state === "failed" && (
-                <p className="mx-auto mt-3 max-w-xs text-[12px] leading-relaxed text-ink-3">
+                <p className="mx-auto mt-3 max-w-xs text-[12px] leading-relaxed text-white/70">
                   A direct connection couldn’t be made — this usually means one of you is on a network that
                   blocks peer-to-peer traffic. Messages are unaffected.
                 </p>
@@ -221,65 +195,119 @@ export function CallPanel({
             </div>
           </div>
         )}
-        {/* Your own camera, small and mirrored — mirrored because everyone expects to see themselves
-            the way a mirror shows them, and muted because hearing yourself is unbearable. */}
+
+        {/* Top-left subtle connection pill */}
+        <span
+          className="pointer-events-none absolute start-2 top-2 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white/85 backdrop-blur-sm"
+          aria-live="polite"
+        >
+          {state === "live" ? "Direct, no server in between" : status || "Connecting…"}
+        </span>
+
+        {/* Bottom-left participant name tag */}
+        <span
+          className="absolute bottom-2 start-2 flex max-w-[75%] items-center gap-1.5 rounded-md bg-black/70 px-2.5 py-1 text-[12px] font-medium text-white shadow-sm backdrop-blur-sm"
+          data-ay-skip="1"
+        >
+          <span className="truncate">{peerName}</span>
+        </span>
+
+        {/* Local PiP tile with its own bottom-left tag */}
         {local && local.getVideoTracks().length > 0 && (
-          <div className="absolute bottom-3 end-3 h-[84px] w-[112px] overflow-hidden rounded-card border border-line shadow-card">
+          <div className="absolute bottom-2 end-2 h-[84px] w-[118px] overflow-hidden rounded-xl border border-white/15 bg-[#161619] shadow-card">
             <Video stream={local} muted mirror label="Your camera" className="h-full w-full" />
             {!camOn && (
-              <div className="absolute inset-0 grid place-items-center bg-space-2/90 text-[10.5px] font-semibold text-ink-3">
+              <div className="absolute inset-0 grid place-items-center bg-[#161619]/90 text-[10.5px] font-semibold text-white/80">
                 Camera off
               </div>
             )}
+            <span className="absolute bottom-1 start-1 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white" data-ay-skip="1">
+              {!micOn && <span aria-label="Muted">🔇</span>}
+              <span>You</span>
+            </span>
           </div>
         )}
       </div>
 
-      {/* The controls, and above them the only two things worth saying in words: what this call is,
-          and — when it happens — why the picture went away. Both stay out of the way of the buttons
-          rather than competing with them for a phone's width. */}
-      <div className="flex flex-col gap-1.5 px-3 py-2">
-        <p className="text-[12px] leading-relaxed text-ink-3" aria-live="polite">
-          {state === "live" ? "Direct, no server in between" : status}
-        </p>
-        <LinkNote link={link} mode={effMode} />
+      {link && (
+        <div className="border-t border-white/10 bg-[#161619] px-3 py-1.5">
+          <LinkNote link={link} mode={effMode} />
+        </div>
+      )}
+
+      {/* Zoom-style dark bottom toolbar */}
+      <div ref={toolbarRef} className="relative border-t border-white/10 bg-[#161619]">
         {showQuality && quality && (
-          <div className="rounded-card border border-line bg-veil/[0.04] p-2.5">
-            <CallModeChoice value={effMode} onChange={(m) => onMode?.(m)} compact />
+          <div
+            className="absolute bottom-full start-2 end-2 z-30 mb-2 rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md sm:start-3 sm:end-auto sm:w-[340px]"
+            role="dialog"
+            aria-label="Call quality"
+          >
+            <CallModeChoice value={effMode} onChange={(m) => { onMode?.(m); setQuality(false); }} compact />
             <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
-              Sound is what a call is. Everything above trades picture for it, and none of it interrupts the call
+              Sound is what a call is. Everything above trades picture for it, and none of it interrupts the call.
             </p>
           </div>
         )}
-        <div className="flex items-center gap-2">
-          {/* 44px on a phone, because the alternative is a member trying to mute themselves twice.
-              Desktop keeps the tighter 36px row it already had. */}
-          <button type="button" onClick={onMic} aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
-            aria-pressed={!micOn} title={micOn ? "Mute" : "Unmute"}
-            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors sm:h-9 sm:w-9 ${
-              micOn ? "text-ink-2 hover:bg-veil/[0.07] hover:text-ink" : "bg-yang text-on-accent"}`}>
-            <Ic d={micOn ? MIC_ON : MIC_OFF} />
+
+        <div role="toolbar" aria-label="Call controls" className="flex items-center gap-1 overflow-x-auto px-2 py-2 sm:gap-1.5 sm:px-3">
+          <button
+            type="button"
+            onClick={onMic}
+            aria-label={micOn ? "Mute audio" : "Unmute audio"}
+            aria-pressed={!micOn}
+            title={micOn ? "Mute" : "Unmute"}
+            className={`${tbBtn} ${micOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
+          >
+            <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
           </button>
-          <button type="button" onClick={onCam} aria-label={camOn ? "Turn camera off" : "Turn camera on"}
-            aria-pressed={!camOn} title={camOn ? "Camera off" : "Camera on"}
-            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors sm:h-9 sm:w-9 ${
-              camOn ? "text-ink-2 hover:bg-veil/[0.07] hover:text-ink" : "bg-yang text-on-accent"}`}>
-            <Ic d={camOn ? CAM_ON : CAM_OFF} />
+
+          <button
+            type="button"
+            onClick={onCam}
+            aria-label={camOn ? "Stop video" : "Start video"}
+            aria-pressed={!camOn}
+            title={camOn ? "Camera off" : "Camera on"}
+            className={`${tbBtn} ${camOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
+          >
+            <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
           </button>
+
           {showQuality && (
-            <button type="button" onClick={() => setQuality((q) => !q)} aria-expanded={quality}
-              className={`inline-flex h-11 shrink-0 items-center rounded-pill border px-3 text-[12.5px] font-semibold transition-colors sm:h-9 ${
-                quality ? "border-yin-ink bg-yin/15 text-yang" : "border-line text-ink-2 hover:border-yin-ink hover:text-ink"}`}>
-              Quality
+            <button
+              type="button"
+              onClick={() => setQuality((q) => !q)}
+              aria-expanded={quality}
+              aria-haspopup="dialog"
+              aria-label="Call quality"
+              className={`${tbBtn} ${quality ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
+            >
+              <span className="text-[20px] leading-none" aria-hidden="true">📶</span>
+              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Quality</span>
             </button>
           )}
-          <button type="button" onClick={() => setFull((f) => !f)} aria-label={full ? "Exit full screen" : "Full screen"}
-            className="ms-auto grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-veil/[0.07] hover:text-ink sm:h-9 sm:w-9">
-            <Ic d={EXPAND} />
+
+          <button
+            type="button"
+            onClick={() => setFull((f) => !f)}
+            aria-label={full ? "Exit full screen" : "Full screen"}
+            aria-pressed={full}
+            className={`${tbBtn} ${full ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
+          >
+            <span className="text-[20px] leading-none" aria-hidden="true">⛶</span>
+            <span className="whitespace-nowrap text-[11px] font-medium leading-tight">{full ? "Exit" : "Full"}</span>
           </button>
-          <button type="button" onClick={onHangup} aria-label="End call"
-            className="grid h-11 w-14 shrink-0 place-items-center rounded-pill bg-yang text-on-accent transition-opacity hover:opacity-90 sm:h-9 sm:w-11">
-            <Ic d={HANG} size={20} />
+
+          <button
+            type="button"
+            onClick={onHangup}
+            aria-label="Leave call"
+            className={`ms-auto inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
+          >
+            <span className="text-[18px] leading-none" aria-hidden="true">❌</span>
+            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">Leave</span>
           </button>
         </div>
       </div>
@@ -287,14 +315,6 @@ export function CallPanel({
   );
 }
 
-/**
- * The incoming-call banner, shown wherever the member happens to be.
- *
- * The server's ring beacon carries WHO is calling but nothing else — the offer itself is a message
- * in the conversation. So "Answer" opens the thread, where the handshake is; that
- * indirection is not a limitation to route around, it is the reason a public database can hold
- * the fact of a call without holding the means to join one.
- */
 export function IncomingCall({ name, avatar, onAnswer, onDismiss }: {
   name: string; avatar?: string; onAnswer: () => void; onDismiss: () => void;
 }) {
@@ -302,9 +322,6 @@ export function IncomingCall({ name, avatar, onAnswer, onDismiss }: {
     <div role="alert"
       className="pointer-events-auto flex items-center gap-3 rounded-card border border-yang/60 bg-space-2 px-3 py-2.5 shadow-card">
       <span className="relative shrink-0" data-ay-skip="1">
-        {/* The shared Avatar, not a bare <img>: it falls back to the member's initial when the URL
-            is missing or fails to load, which a raw tag renders as a broken-image icon — reported
-            from real use as "the profile picture of the person calling isn't showing". */}
         <Avatar src={avatar} name={name} className="h-10 w-10" />
         <span className="absolute -inset-1 animate-ping rounded-full border border-yang/50" aria-hidden />
       </span>
@@ -320,14 +337,6 @@ export function IncomingCall({ name, avatar, onAnswer, onDismiss }: {
   );
 }
 
-/**
- * Said once, before a member's first call, and never again.
- *
- * A direct connection means the other person's device learns your IP address — that is what
- * "direct" is, not a defect in the implementation. A relay would hide it, and the relay is exactly
- * what was removed to stop a third party seeing the video. Both halves of that trade belong in
- * front of the person choosing, not in a source comment.
- */
 export function CallPrivacyNote({ onAccept, onCancel, peerName }: {
   onAccept: () => void; onCancel: () => void; peerName: string;
 }) {
