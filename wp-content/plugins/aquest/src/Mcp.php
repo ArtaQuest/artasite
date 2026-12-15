@@ -157,7 +157,8 @@ final class Mcp {
 
 	/** rest_pre_serve_request: true = "already served" — headers and status went out, no body is echoed. */
 	public static function serve_empty( $served, $result ) {
-		return ( null !== self::$empty && $result === self::$empty ) ? true : $served;
+		if ( null !== self::$empty && $result === self::$empty ) { self::$empty = null; return true; }
+		return $served;
 	}
 
 	private static function audit( $letter, $what, $result, $ip = '' ) {
@@ -177,7 +178,7 @@ final class Mcp {
 		$has_id = array_key_exists( 'id', $m );
 		$id     = $has_id ? $m['id'] : null;
 		if ( null !== $id && ! is_int( $id ) && ! is_string( $id ) && ! is_float( $id ) ) { $id = null; }
-		if ( ! array_key_exists( 'method', $m ) && $has_id && ( isset( $m['result'] ) || isset( $m['error'] ) ) ) { return null; } // a client response
+		if ( ! array_key_exists( 'method', $m ) && $has_id && ( array_key_exists( 'result', $m ) || array_key_exists( 'error', $m ) ) ) { return null; } // a client response
 		if ( '2.0' !== ( $m['jsonrpc'] ?? null ) || ! is_string( $m['method'] ?? null ) || '' === $m['method'] ) { return self::rpc_error( $id, -32600, 'Invalid Request' ); }
 		$method = $m['method'];
 		if ( ! $has_id ) { return null; } // notifications/initialized, notifications/cancelled, …
@@ -238,7 +239,7 @@ final class Mcp {
 			'gh_branches'     => [ 'gh_branches', 'List branches with their head SHA.', [], [] ],
 			'gh_compare'      => [ 'gh_compare', 'Diff between two refs: commits and per-file patches.', [ 'base' => $s( 'Default main' ), 'head' => $s( 'Branch or SHA' ) ], [ 'head' ] ],
 			'gh_create_branch'=> [ 'gh_create_branch', 'Create a branch from a ref (default main).', [ 'branch' => $s( 'New branch name' ), 'from' => $s( 'Default main' ) ], [ 'branch' ] ],
-			'gh_commit_files' => [ 'gh_commit_files', 'Commit files to a branch (never main) in one commit. Each file: {path, content} to write or {path, delete:true}. No Co-authored-by / "generated with" lines; secrets are refused.', [ 'branch' => $s( 'Target branch' ), 'message' => $s( 'Commit message' ), 'files' => [ 'type' => 'array', 'items' => [ 'type' => 'object', 'properties' => [ 'path' => [ 'type' => 'string' ], 'content' => [ 'type' => 'string' ], 'delete' => [ 'type' => 'boolean' ] ], 'required' => [ 'path' ] ] ] ], [ 'branch', 'message', 'files' ] ],
+			'gh_commit_files' => [ 'gh_commit_files', 'Commit files to a branch (never main) in one commit. Each file: {path, content} to write or {path, delete:true}. No Co-authored-by / "generated with" lines; secrets are refused.', [ 'branch' => $s( 'Target branch' ), 'message' => $s( 'Commit message' ), 'files' => [ 'type' => 'array', 'items' => [ 'type' => 'object', 'properties' => [ 'path' => [ 'type' => 'string' ], 'content' => [ 'type' => 'string' ], 'delete' => [ 'type' => 'boolean' ], 'executable' => [ 'type' => 'boolean', 'description' => 'Set the executable bit; default keeps the current mode (new files 644)' ] ], 'required' => [ 'path' ] ] ] ], [ 'branch', 'message', 'files' ] ],
 			'gh_list_prs'     => [ 'gh_list_prs', 'List pull requests.', [ 'state' => $s( 'open (default), closed or all' ) ], [] ],
 			'gh_get_pr'       => [ 'gh_get_pr', 'One pull request: body, head SHA, draft/mergeable state and its check runs.', [ 'number' => $i( 'PR number' ) ], [ 'number' ] ],
 			'gh_pr_files'     => [ 'gh_pr_files', 'Files changed by a pull request, with patches.', [ 'number' => $i( 'PR number' ) ], [ 'number' ] ],
@@ -315,6 +316,7 @@ final class Mcp {
 			$v = (string) Secrets::get( $k );
 			if ( strlen( $v ) >= 8 ) { $text = str_replace( $v, '[redacted]', $text ); }
 		}
+		$text = (string) preg_replace_callback( '#(wp-json/aq/v1/mcp/)([A-Za-z0-9_-]{32,})#', function ( $m ) { return $m[1] . '[redacted]'; }, $text );
 		return $text;
 	}
 
@@ -366,28 +368,51 @@ final class Mcp {
 
 	// ── GitHub ───────────────────────────────────────────────────────────────
 
-	/** GitHub REST on the repo (a path starting with /repos-relative "/…") or absolute (https://…). → [ code, json|null, raw ] */
+	/** GitHub REST on this repo only (a repo-relative path "/…", or /graphql, /search/…). → [ code, json|null, raw, headers ] */
 	private static function gh( $method, $path, $body = null, $accept = 'application/vnd.github+json' ) {
 		$tok = trim( (string) Secrets::get( 'GITHUB_MCP_TOKEN' ) );
 		if ( '' === $tok ) { return [ 0, [ 'message' => 'GITHUB_MCP_TOKEN is not set (wp-admin → AQ Security)' ], '' ]; }
-		$url  = 0 === strpos( $path, 'https://' ) ? $path : ( 0 === strpos( $path, '/graphql' ) || 0 === strpos( $path, '/search/' ) ? self::GH . $path : self::GH . '/repos/' . self::REPO . $path );
-		$args = [ 'method' => $method, 'timeout' => 25, 'redirection' => 5, 'headers' => [
+		$url  = 0 === strpos( $path, '/graphql' ) || 0 === strpos( $path, '/search/' ) ? self::GH . $path : self::GH . '/repos/' . self::REPO . $path;
+		// Never follow redirects: WordPress would carry the Authorization header to wherever GitHub points
+		// (e.g. the pre-signed blob URL of an Actions log). Callers that expect a redirect read Location themselves.
+		$args = [ 'method' => $method, 'timeout' => 25, 'redirection' => 0, 'headers' => [
 			'Authorization'        => 'Bearer ' . $tok,
 			'Accept'               => $accept,
 			'User-Agent'           => 'artasite-mcp',
 			'X-GitHub-Api-Version' => '2022-11-28',
 		] ];
 		if ( null !== $body ) { $args['body'] = wp_json_encode( $body ); $args['headers']['Content-Type'] = 'application/json'; }
-		[ $code, $raw ] = self::http( $method, $url, $args );
+		[ $code, $raw, $hdr ] = array_pad( self::http( $method, $url, $args ), 3, [] );
 		$j = json_decode( (string) $raw, true );
-		return [ (int) $code, is_array( $j ) ? $j : null, (string) $raw ];
+		return [ (int) $code, is_array( $j ) ? $j : null, (string) $raw, is_array( $hdr ) ? $hdr : [] ];
 	}
 
+	/** Test seams may return [ code, body ] or [ code, body, headers ]; real calls return all three. → [ code, body, headers ] */
 	private static function http( $method, $url, array $args ) {
-		if ( is_callable( self::$http ) ) { return call_user_func( self::$http, $method, $url, $args ); }
+		if ( is_callable( self::$http ) ) {
+			$r = (array) call_user_func( self::$http, $method, $url, $args );
+			$h = [];
+			foreach ( (array) ( $r[2] ?? [] ) as $k => $v ) { $h[ strtolower( (string) $k ) ] = $v; }
+			return [ (int) ( $r[0] ?? 0 ), (string) ( $r[1] ?? '' ), $h ];
+		}
 		$res = wp_remote_request( $url, $args );
-		if ( is_wp_error( $res ) ) { return [ 0, $res->get_error_message() ]; }
-		return [ (int) wp_remote_retrieve_response_code( $res ), (string) wp_remote_retrieve_body( $res ) ];
+		if ( is_wp_error( $res ) ) { return [ 0, $res->get_error_message(), [] ]; }
+		$h = wp_remote_retrieve_headers( $res );
+		$h = is_object( $h ) && method_exists( $h, 'getAll' ) ? $h->getAll() : (array) $h;
+		$low = [];
+		foreach ( $h as $k => $v ) { $low[ strtolower( (string) $k ) ] = is_array( $v ) ? end( $v ) : $v; }
+		return [ (int) wp_remote_retrieve_response_code( $res ), (string) wp_remote_retrieve_body( $res ), $low ];
+	}
+
+	/** An https URL on a host GitHub serves Actions logs from. */
+	public static function log_url_ok( $url ) {
+		$u = parse_url( (string) $url );
+		if ( ! is_array( $u ) || 'https' !== strtolower( (string) ( $u['scheme'] ?? '' ) ) || isset( $u['user'] ) || isset( $u['pass'] ) || isset( $u['port'] ) ) { return false; }
+		$host = strtolower( rtrim( (string) ( $u['host'] ?? '' ), '.' ) );
+		foreach ( [ '.githubusercontent.com', '.blob.core.windows.net' ] as $suffix ) {
+			if ( strlen( $host ) > strlen( $suffix ) && substr( $host, -strlen( $suffix ) ) === $suffix ) { return true; }
+		}
+		return false;
 	}
 
 	private static function gh_err( $code, $j, $raw ) {
@@ -445,7 +470,13 @@ final class Mcp {
 			return [ 'dir' => $a['path'], 'ref' => $ref, 'entries' => array_map( function ( $e ) { return ( 'dir' === ( $e['type'] ?? '' ) ? 'dir  ' : 'file ' ) . ( $e['path'] ?? '' ); }, (array) $j ) ];
 		}
 		$text = isset( $j['content'] ) ? (string) base64_decode( (string) $j['content'] ) : '';
-		if ( '' === $text && ! empty( $j['download_url'] ) ) { [ , $text ] = self::http( 'GET', (string) $j['download_url'], [ 'timeout' => 25 ] ); }
+		// Files over 1 MB come back without content: fetch the raw URL, only from raw.githubusercontent.com, with no token.
+		$dl = (string) ( $j['download_url'] ?? '' );
+		if ( '' === $text && (int) ( $j['size'] ?? 0 ) > 0 && 0 === strpos( $dl, 'https://raw.githubusercontent.com/' ) ) {
+			[ $dc, $db ] = self::http( 'GET', $dl, [ 'timeout' => 25, 'redirection' => 0, 'headers' => [ 'User-Agent' => 'artasite-mcp' ] ] );
+			if ( 200 !== (int) $dc ) { return [ 'error' => 'could not download ' . $a['path'] . ' (HTTP ' . (int) $dc . ')' ]; }
+			$text = (string) $db;
+		}
 		$lines = explode( "\n", (string) $text );
 		$from  = max( 1, (int) ( $a['start_line'] ?? 1 ) );
 		$to    = min( count( $lines ), (int) ( $a['end_line'] ?? count( $lines ) ) ?: count( $lines ) );
@@ -541,6 +572,7 @@ final class Mcp {
 			'/\bAKIA[0-9A-Z]{16}\b/' => 'an AWS key',
 			'/\bAIza[0-9A-Za-z_\-]{35}\b/' => 'a Google API key',
 			'/\bxox[abprs]-[A-Za-z0-9-]{10,}/' => 'a Slack token',
+			'#wp-json/aq/v1/mcp/[A-Za-z0-9_-]{32,}#i' => 'an MCP path-token URL',
 		];
 		foreach ( $pats as $re => $what ) { if ( preg_match( $re, (string) $text ) ) { return $what; } }
 		foreach ( [ 'GITHUB_MCP_TOKEN', 'CAST_RELAY_AZ_CLIENT_SECRET', 'MAIL_TITAN_PASSWORD', 'CAST_LIVE_RELAY_SECRET' ] as $k ) {
@@ -558,22 +590,40 @@ final class Mcp {
 		if ( '' !== ( $w = self::looks_secret( $a['message'] ) ) ) { return [ 'error' => 'refused: the commit message contains what looks like ' . $w ]; }
 		$files = is_array( $a['files'] ) ? $a['files'] : [];
 		if ( ! $files || count( $files ) > 100 ) { return [ 'error' => 'files: 1–100 entries' ]; }
-		$tree = [];
+		$want = [];
 		foreach ( $files as $f ) {
 			$p = is_array( $f ) ? self::clean_repo_path( $f['path'] ?? '' ) : '';
 			if ( '' === $p ) { return [ 'error' => 'bad path in files' ]; }
-			if ( preg_match( '#(^|/)\.env($|\.)|\.pem$|id_rsa#i', $p ) && empty( $f['delete'] ) ) { return [ 'error' => 'refused: ' . $p . ' looks like a credential file' ]; }
-			if ( ! empty( $f['delete'] ) ) { $tree[] = [ 'path' => $p, 'mode' => '100644', 'type' => 'blob', 'sha' => null ]; continue; }
-			$c = (string) ( $f['content'] ?? '' );
-			if ( '' !== ( $w = self::looks_secret( $c ) ) ) { return [ 'error' => 'refused: ' . $p . ' contains what looks like ' . $w ]; }
-			$tree[] = [ 'path' => $p, 'mode' => '100644', 'type' => 'blob', 'content' => $c ];
+			$del = ! empty( $f['delete'] );
+			if ( preg_match( '#(^|/)(\.env($|\.)|id_rsa|id_ed25519|id_ecdsa|id_dsa)|\.(pem|key|p12|pfx)$#i', $p ) && ! $del ) { return [ 'error' => 'refused: ' . $p . ' looks like a credential file' ]; }
+			if ( ! $del ) {
+				if ( ! array_key_exists( 'content', $f ) || ! is_string( $f['content'] ) ) { return [ 'error' => 'refused: ' . $p . ' needs a string "content" (or "delete": true)' ]; }
+				if ( '' !== ( $w = self::looks_secret( $f['content'] ) ) ) { return [ 'error' => 'refused: ' . $p . ' contains what looks like ' . $w ]; }
+			}
+			$want[] = [ 'path' => $p, 'delete' => $del, 'content' => $del ? '' : $f['content'], 'exec' => array_key_exists( 'executable', $f ) ? (bool) $f['executable'] : null ];
 		}
 		[ $code, $j, $raw ] = self::gh( 'GET', '/git/ref/heads/' . self::enc_path( $br ) );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
+		// /git/ref/heads/<x> answers with an ARRAY of prefix matches when <x> itself is not a branch.
+		if ( ! isset( $j['object']['sha'] ) || 'refs/heads/' . $br !== (string) ( $j['ref'] ?? '' ) ) { return [ 'error' => 'branch ' . $br . ' does not exist (or the name is only a prefix of other branches)' ]; }
 		$parent = (string) $j['object']['sha'];
 		[ $code, $j, $raw ] = self::gh( 'GET', '/git/commits/' . $parent );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
-		[ $code, $t, $raw ] = self::gh( 'POST', '/git/trees', [ 'base_tree' => (string) $j['tree']['sha'], 'tree' => $tree ] );
+		$base_tree = (string) $j['tree']['sha'];
+		// Keep each existing file's mode (an edit to tools/*.sh must not drop its +x); new files are 100644.
+		[ $code, $bt, $raw ] = self::gh( 'GET', '/git/trees/' . rawurlencode( $base_tree ) . '?recursive=1' );
+		if ( 200 !== $code ) { return self::gh_err( $code, $bt, $raw ); }
+		$modes = [];
+		foreach ( (array) ( $bt['tree'] ?? [] ) as $e ) { if ( isset( $e['path'], $e['mode'] ) ) { $modes[ (string) $e['path'] ] = (string) $e['mode']; } }
+		$tree = [];
+		foreach ( $want as $w ) {
+			$cur = $modes[ $w['path'] ] ?? '';
+			if ( $w['delete'] ) { $tree[] = [ 'path' => $w['path'], 'mode' => '100755' === $cur ? '100755' : '100644', 'type' => 'blob', 'sha' => null ]; continue; }
+			if ( in_array( $cur, [ '120000', '160000' ], true ) ) { return [ 'error' => 'refused: ' . $w['path'] . ' is a symlink or submodule' ]; }
+			$mode = true === $w['exec'] ? '100755' : ( false === $w['exec'] ? '100644' : ( '100755' === $cur ? '100755' : '100644' ) );
+			$tree[] = [ 'path' => $w['path'], 'mode' => $mode, 'type' => 'blob', 'content' => $w['content'] ];
+		}
+		[ $code, $t, $raw ] = self::gh( 'POST', '/git/trees', [ 'base_tree' => $base_tree, 'tree' => $tree ] );
 		if ( 201 !== $code ) { return self::gh_err( $code, $t, $raw ); }
 		[ $code, $c, $raw ] = self::gh( 'POST', '/git/commits', [ 'message' => (string) $a['message'], 'tree' => (string) $t['sha'], 'parents' => [ $parent ] ] );
 		if ( 201 !== $code ) { return self::gh_err( $code, $c, $raw ); }
@@ -689,8 +739,15 @@ final class Mcp {
 	}
 
 	private static function t_gh_ci_log( $a ) {
-		[ $code, , $raw ] = self::gh( 'GET', '/actions/jobs/' . (int) $a['job_id'] . '/logs', null, 'application/vnd.github+json' );
-		if ( 200 !== $code ) { return [ 'error' => 'GitHub HTTP ' . $code . ' reading the log' ]; }
+		[ $code, , $raw, $hdr ] = array_pad( self::gh( 'GET', '/actions/jobs/' . (int) $a['job_id'] . '/logs', null, 'application/vnd.github+json' ), 4, [] );
+		if ( in_array( $code, [ 301, 302, 303, 307, 308 ], true ) ) {
+			$loc = $hdr['location'] ?? '';
+			$loc = is_array( $loc ) ? (string) end( $loc ) : (string) $loc;
+			if ( ! self::log_url_ok( $loc ) ) { return [ 'error' => 'refused: GitHub redirected the log to an unexpected location' ]; }
+			// The pre-signed log URL is fetched WITHOUT the GitHub token (it would leak, and blob storage rejects it).
+			[ $code, $raw ] = self::http( 'GET', $loc, [ 'timeout' => 25, 'redirection' => 0, 'headers' => [ 'User-Agent' => 'artasite-mcp' ] ] );
+			if ( 200 !== (int) $code ) { return [ 'error' => 'HTTP ' . (int) $code . ' downloading the log' ]; }
+		} elseif ( 200 !== $code ) { return [ 'error' => 'GitHub HTTP ' . $code . ' reading the log' ]; }
 		$tail = max( 1000, min( 100000, (int) ( $a['tail'] ?? 30000 ) ) );
 		return [ 'job_id' => (int) $a['job_id'], 'bytes' => strlen( $raw ), 'tail' => mb_substr( $raw, -$tail ) ];
 	}
@@ -730,7 +787,10 @@ final class Mcp {
 		if ( strlen( $want ) < 7 || 0 !== strpos( $head, $want ) ) { return [ 'error' => 'refused: head is ' . $head . ', not the reviewed ' . $want ]; }
 		[ $green, $why ] = self::checks_green( self::checks_for( $head ) );
 		if ( ! $green ) { return [ 'error' => 'refused: ' . $why ]; }
-		$title = trim( (string) $p['title'] ) . ' (#' . $n . ')';
+		$ptitle = trim( (string) $p['title'] );
+		if ( '' !== ( $why = self::bad_message( $ptitle ) ) ) { return [ 'error' => 'refused: the PR title: ' . $why ]; }
+		if ( '' !== ( $w = self::looks_secret( $ptitle ) ) ) { return [ 'error' => 'refused: the PR title contains what looks like ' . $w ]; }
+		$title = preg_match( '/\(#' . $n . '\)$/', $ptitle ) ? $ptitle : $ptitle . ' (#' . $n . ')';
 		[ $code, $m, $raw ] = self::gh( 'PUT', '/pulls/' . $n . '/merge', [ 'merge_method' => 'squash', 'sha' => $head, 'commit_title' => $title, 'commit_message' => $body ] );
 		if ( 200 !== $code ) { return self::gh_err( $code, $m, $raw ); }
 		$sha = (string) ( $m['sha'] ?? '' );
@@ -846,38 +906,65 @@ final class Mcp {
 	}
 
 	private static function body_text( $h, $uid ) {
+		$uid = (int) $uid;
+		if ( $uid <= 0 ) { return ''; }
 		$st = imap_fetchstructure( $h, $uid, FT_UID );
-		$raw = '';
-		if ( $st && ! empty( $st->parts ) ) {
-			foreach ( $st->parts as $k => $part ) {
-				if ( 'PLAIN' === strtoupper( (string) ( $part->subtype ?? '' ) ) || '' === $raw ) {
-					$raw = imap_fetchbody( $h, $uid, (string) ( $k + 1 ), FT_UID | FT_PEEK );
-					$enc = (int) ( $part->encoding ?? 0 );
-					$raw = 3 === $enc ? base64_decode( $raw ) : ( 4 === $enc ? quoted_printable_decode( $raw ) : $raw );
-					if ( 'PLAIN' === strtoupper( (string) ( $part->subtype ?? '' ) ) ) { break; }
-				}
-			}
-		} else {
-			$raw = imap_body( $h, $uid, FT_UID | FT_PEEK );
-			$enc = (int) ( $st->encoding ?? 0 );
-			$raw = 3 === $enc ? base64_decode( $raw ) : ( 4 === $enc ? quoted_printable_decode( $raw ) : $raw );
-		}
+		if ( ! $st ) { return ''; }
+		$found = self::walk_parts( $h, $uid, $st, '' );
+		$raw = null !== $found['plain'] ? $found['plain'] : ( null !== $found['html'] ? $found['html'] : '' );
 		return trim( preg_replace( '/[ \t]+/', ' ', html_entity_decode( wp_strip_all_tags( (string) $raw ) ) ) );
+	}
+
+	/** Depth-first search of a MIME tree (multipart/mixed > multipart/alternative > …) for text/plain, else text/html. */
+	private static function walk_parts( $h, $uid, $part, $section, $depth = 0 ) {
+		$out = [ 'plain' => null, 'html' => null ];
+		if ( $depth > 8 || ! $part ) { return $out; }
+		$type = (int) ( $part->type ?? 0 );
+		if ( ! empty( $part->parts ) && 1 === $type ) {
+			foreach ( $part->parts as $k => $sub ) {
+				$sec = '' === $section ? (string) ( $k + 1 ) : $section . '.' . ( $k + 1 );
+				$r = self::walk_parts( $h, $uid, $sub, $sec, $depth + 1 );
+				if ( null === $out['plain'] && null !== $r['plain'] ) { $out['plain'] = $r['plain']; }
+				if ( null === $out['html'] && null !== $r['html'] ) { $out['html'] = $r['html']; }
+				if ( null !== $out['plain'] ) { break; }
+			}
+			return $out;
+		}
+		if ( 1 === (int) ( $part->ifdisposition ?? 0 ) && 'ATTACHMENT' === strtoupper( (string) ( $part->disposition ?? '' ) ) ) { return $out; }
+		$sub = strtoupper( (string) ( $part->subtype ?? '' ) );
+		if ( 0 !== $type || ! in_array( $sub, [ 'PLAIN', 'HTML' ], true ) ) { return $out; }
+		$raw = '' === $section ? imap_body( $h, $uid, FT_UID | FT_PEEK ) : imap_fetchbody( $h, $uid, $section, FT_UID | FT_PEEK );
+		$enc = (int) ( $part->encoding ?? 0 );
+		$raw = 3 === $enc ? base64_decode( $raw ) : ( 4 === $enc ? quoted_printable_decode( $raw ) : $raw );
+		$charset = '';
+		foreach ( (array) ( $part->parameters ?? [] ) as $pp ) { if ( 'CHARSET' === strtoupper( (string) ( $pp->attribute ?? '' ) ) ) { $charset = strtoupper( (string) ( $pp->value ?? '' ) ); } }
+		if ( '' !== $charset && ! in_array( $charset, [ 'UTF-8', 'US-ASCII', 'ASCII' ], true ) && function_exists( 'mb_convert_encoding' ) ) { $raw = @mb_convert_encoding( (string) $raw, 'UTF-8', $charset ); }
+		$out[ 'PLAIN' === $sub ? 'plain' : 'html' ] = (string) $raw;
+		return $out;
+	}
+
+	/** Close an IMAP handle after flushing queued errors/alerts, so PHP raises no shutdown notices. */
+	private static function imap_done( $h ) {
+		if ( $h ) {
+			if ( function_exists( 'imap_errors' ) ) { imap_errors(); }
+			if ( function_exists( 'imap_alerts' ) ) { imap_alerts(); }
+			imap_close( $h );
+		}
 	}
 
 	private static function t_mail_list( $a ) {
 		[ $h, $err ] = self::imap( $a['mailbox'] ?? 'A' );
 		if ( ! $h ) { return [ 'error' => $err ]; }
-		$out = self::recent( $h, max( 1, min( 50, (int) ( $a['limit'] ?? 10 ) ) ), (int) ( $a['since_min'] ?? 0 ) );
-		imap_close( $h );
+		try {
+			$out = self::recent( $h, max( 1, min( 50, (int) ( $a['limit'] ?? 10 ) ) ), (int) ( $a['since_min'] ?? 0 ) );
+		} finally { self::imap_done( $h ); }
 		return [ 'messages' => $out ];
 	}
 
 	private static function t_mail_read( $a ) {
 		[ $h, $err ] = self::imap( $a['mailbox'] ?? 'A' );
 		if ( ! $h ) { return [ 'error' => $err ]; }
-		$text = self::body_text( $h, (int) $a['uid'] );
-		imap_close( $h );
+		try { $text = self::body_text( $h, (int) $a['uid'] ); } finally { self::imap_done( $h ); }
 		return [ 'uid' => (int) $a['uid'], 'text' => mb_substr( $text, 0, 20000 ) ];
 	}
 
@@ -894,11 +981,12 @@ final class Mcp {
 		[ $h, $err ] = self::imap( $a['mailbox'] ?? 'A' );
 		if ( ! $h ) { return [ 'error' => $err ]; }
 		$out = [];
-		foreach ( self::recent( $h, 20, max( 1, (int) ( $a['since_min'] ?? 30 ) ) ) as $msg ) {
-			$codes = self::codes_in( $msg['subject'] . "\n" . self::body_text( $h, (int) $msg['uid'] ) );
-			if ( $codes ) { $out[] = $msg + [ 'codes' => $codes ]; }
-		}
-		imap_close( $h );
+		try {
+			foreach ( self::recent( $h, 20, max( 1, (int) ( $a['since_min'] ?? 30 ) ) ) as $msg ) {
+				$codes = self::codes_in( $msg['subject'] . "\n" . self::body_text( $h, (int) $msg['uid'] ) );
+				if ( $codes ) { $out[] = $msg + [ 'codes' => $codes ]; }
+			}
+		} finally { self::imap_done( $h ); }
 		return [ 'found' => $out ];
 	}
 }

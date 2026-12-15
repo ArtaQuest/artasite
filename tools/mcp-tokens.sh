@@ -12,6 +12,9 @@
 set -euo pipefail
 FILE="${MCP_ENV_FILE:-/home/box/.secrets/artasite-mcp.env}"
 MODE="${1:-}"
+if [ "$#" -gt 1 ] || { [ -n "$MODE" ] && [ "$MODE" != "--rotate" ] && [ "$MODE" != "--hashes" ]; }; then
+  echo "usage: tools/mcp-tokens.sh [--rotate|--hashes]" >&2; exit 2
+fi
 umask 077
 mkdir -p "$(dirname "$FILE")"
 touch "$FILE"; chmod 600 "$FILE"
