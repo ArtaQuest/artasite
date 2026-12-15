@@ -36,8 +36,27 @@
       "mean": 150,
       "std": 17.8,
       "meanZone": "green",
-      "stdZone": "green",
+      "stdZone": "low",
       "bins": [132, 168, 132, 168, 138, 162]
+    }
+  },
+  {
+    "name": "target_std_27",
+    "events": [
+      { "at": 0, "words": 20 },
+      { "at": 10000, "words": 30 },
+      { "at": 20000, "words": 21 },
+      { "at": 30000, "words": 29 },
+      { "at": 40000, "words": 22 },
+      { "at": 50000, "words": 28 }
+    ],
+    "now": 60000,
+    "expected": {
+      "mean": 150,
+      "std": 26.8,
+      "meanZone": "green",
+      "stdZone": "green",
+      "bins": [120, 180, 126, 174, 132, 168]
     }
   },
   {

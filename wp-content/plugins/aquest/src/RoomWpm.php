@@ -25,18 +25,25 @@ final class RoomWpm {
 
 	/** Byte-parity mirror of shared/wpm-constants.json (verified by tools/test-room-wpm.php). */
 	const CONSTANTS = [
-		'WINDOW_MS'      => 60000,
-		'BIN_MS'         => 10000,
-		'BINS'           => 6,
-		'DENOM_FLOOR_MS' => 4000,
-		'MEAN_TARGET'    => 150,
-		'MEAN_GREEN_MIN' => 117,
-		'MEAN_GREEN_MAX' => 183,
-		'STD_TARGET'     => 18,
-		'STD_GREEN_MIN'  => 12,
-		'STD_GREEN_MAX'  => 24,
-		'STALE_MS'       => 5000,
-		'PUSH_MS'        => 1500,
+		'WINDOW_MS'          => 60000,
+		'NEEDLE_WINDOW_S'    => 30,
+		'DISPLAY_DELAY_S'    => 2,
+		'WARMUP_SPEED_S'     => 30,
+		'WARMUP_ACCEL_S'     => 40,
+		'BIN_MS'             => 10000,
+		'BINS'               => 6,
+		'DENOM_FLOOR_MS'     => 4000,
+		'MEAN_TARGET'        => 150,
+		'MEAN_GREEN_MIN'     => 120,
+		'MEAN_GREEN_MAX'     => 180,
+		'STD_TARGET'         => 27,
+		'STD_GREEN_MIN'      => 24,
+		'STD_GREEN_MAX'      => 32,
+		'ACCEL_CALM_MAX'     => 1,
+		'ACCEL_ALERT_MIN'    => 2.5,
+		'ACCEL_ALERT_HOLD_S' => 3,
+		'STALE_MS'           => 5000,
+		'PUSH_MS'            => 1500,
 	];
 
 	const MAX_WORDS_PER_POST = 100;

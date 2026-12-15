@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.80
+ * Version:     1.25.81
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.80' );
+define( 'AQ_VERSION', '1.25.81' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -506,7 +506,7 @@ add_action( 'template_redirect', function () {
  *  these core pages are indexable. The theme already serves the SPA on is_404(). */
 add_action( 'template_redirect', function () {
 	if ( ! is_404() ) { return; }
-	$path = trim( (string) wp_parse_url( $_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH ), '/' );
+	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 	if ( preg_match( '#^courses/([a-z0-9-]+)$#', $path, $m )
 		&& AQ\Data::col( 'SELECT 1 FROM ' . AQ\Data::t( 'aq_courses' ) . ' WHERE slug = %s', [ $m[1] ] ) ) {
 		status_header( 200 );
