@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RelayTranscriptMsg } from "./cast-live";
+import { RoomWpmStats, type SpeakerWpmStat } from "./wpm-stats";
 
 export const TARGET_WPM = 150;
 const WINDOW_MS = 60_000;
@@ -31,6 +32,7 @@ export type CaptionPacket = {
 };
 
 export type PaceZone = "idle" | "slow" | "target" | "fast";
+export type AsrStatus = "unsupported" | "listening" | "error" | "off";
 
 export function countSpokenWords(text: string): number {
   const clean = text.trim();
@@ -97,6 +99,8 @@ export function subscribeRelayTranscript(fn: RelayListener): () => void {
 export type TranscriptSnapshot = {
   wpm: number;
   avgWpm: number;
+  meanWpm: number;
+  stdWpm: number;
   totalWords: number;
   plain: string;
   vtt: string;
@@ -106,6 +110,8 @@ export type TranscriptSnapshot = {
 let latestSnapshot: TranscriptSnapshot = {
   wpm: 0,
   avgWpm: 0,
+  meanWpm: 0,
+  stdWpm: 0,
   totalWords: 0,
   plain: "",
   vtt: "",
@@ -132,7 +138,7 @@ type SpeechRecInstance = {
   onresult: ((ev: SpeechRecEvent) => void) | null;
   onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
-  start: () => void;
+  start: (audioTrack?: MediaStreamTrack) => void;
   stop: () => void;
 };
 type SpeechRecCtor = new () => SpeechRecInstance;
@@ -150,6 +156,21 @@ export function speechRecognitionSupported(): boolean {
   return !!speechRecognitionCtor();
 }
 
+function statsEqual(
+  a: Record<number, SpeakerWpmStat>,
+  b: Record<number, SpeakerWpmStat>,
+): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    const sa = a[Number(k)];
+    const sb = b[Number(k)];
+    if (!sb || sa.n !== sb.n || sa.mean !== sb.mean || sa.std !== sb.std) return false;
+  }
+  return true;
+}
+
 /**
  * Dual-source realtime auto-transcript & 150 WPM pacing hook:
  *   1. Local browser SpeechRecognition on each participant's unmuted mic, shared over WebRTC
@@ -164,6 +185,7 @@ export function useLiveTranscript({
   myName,
   callStartedAt,
   nameFor,
+  audioTrack,
   broadcastCaption,
 }: {
   enabled: boolean;
@@ -172,6 +194,7 @@ export function useLiveTranscript({
   myName: string;
   callStartedAt: number;
   nameFor: (uid: number) => string;
+  audioTrack?: MediaStreamTrack | null;
   broadcastCaption: (pkt: CaptionPacket) => void;
 }) {
   const [lines, setLines] = useState<TranscriptLine[]>([]);
@@ -179,23 +202,32 @@ export function useLiveTranscript({
   const [wpm, setWpm] = useState(0);
   const [avgWpm, setAvgWpm] = useState(0);
   const [speakerWpm, setSpeakerWpm] = useState<Record<number, number>>({});
+  const [wpmStats, setWpmStats] = useState<Record<number, SpeakerWpmStat>>({});
   const [asrActive, setAsrActive] = useState(false);
+  const [asrStatus, setAsrStatus] = useState<AsrStatus>(() =>
+    speechRecognitionSupported() ? "off" : "unsupported",
+  );
+  const [asrError, setAsrError] = useState<string | null>(null);
 
   const linesRef = useRef<TranscriptLine[]>([]);
   const interimsRef = useRef<Record<number, InterimLine>>({});
+  const statsRef = useRef<RoomWpmStats>(new RoomWpmStats());
+  const seenFinalIdsRef = useRef<Set<string>>(new Set());
   const firstSpeechAtRef = useRef(0);
   const relayWpmRef = useRef<{ wpm: number; avg: number; at: number }>({ wpm: 0, avg: 0, at: 0 });
   const nameForRef = useRef(nameFor);
   const myNameRef = useRef(myName);
   const broadcastRef = useRef(broadcastCaption);
   const startRef = useRef(callStartedAt);
+  const meRef = useRef(me);
 
   useEffect(() => {
     nameForRef.current = nameFor;
     myNameRef.current = myName;
     broadcastRef.current = broadcastCaption;
     startRef.current = callStartedAt;
-  }, [nameFor, myName, broadcastCaption, callStartedAt]);
+    meRef.current = me;
+  }, [nameFor, myName, broadcastCaption, callStartedAt, me]);
 
   const ingestCaption = useCallback((uid: number, speaker: string, pkt: Omit<CaptionPacket, "t">) => {
     const clean = pkt.text.trim();
@@ -207,6 +239,18 @@ export function useLiveTranscript({
     if (pkt.final) {
       const words = countSpokenWords(clean);
       if (words > 0) {
+        if (!seenFinalIdsRef.current.has(pkt.id)) {
+          seenFinalIdsRef.current.add(pkt.id);
+          if (seenFinalIdsRef.current.size > 1000) {
+            const oldest = seenFinalIdsRef.current.values().next().value;
+            if (oldest !== undefined) seenFinalIdsRef.current.delete(oldest);
+          }
+          const spanMs =
+            Number.isFinite(pkt.startMs) && Number.isFinite(pkt.endMs) && pkt.endMs > pkt.startMs
+              ? pkt.endMs - pkt.startMs
+              : undefined;
+          statsRef.current.pushWords(uid, words, undefined, spanMs);
+        }
         const entry: TranscriptLine = {
           id: pkt.id,
           uid,
@@ -279,10 +323,23 @@ export function useLiveTranscript({
   // Local browser SpeechRecognition loop while mic is on
   useEffect(() => {
     const Ctor = speechRecognitionCtor();
-    if (!enabled || !micOn || !Ctor) return;
+    if (!Ctor) {
+      setAsrStatus("unsupported");
+      setAsrError(null);
+      setAsrActive(false);
+      return;
+    }
+    if (!enabled || !micOn) {
+      setAsrStatus("off");
+      setAsrError(null);
+      setAsrActive(false);
+      return;
+    }
     let dead = false;
     let rec: SpeechRecInstance | null = null;
     let restartTimer: number | null = null;
+    let backoffMs = 0;
+    let pendingDelayMs = 350;
     let utterStartedMs = 0;
     let seq = 0;
 
@@ -295,6 +352,10 @@ export function useLiveTranscript({
         rec.lang = (typeof navigator !== "undefined" && navigator.language) ? navigator.language : "en-US";
         rec.onresult = (ev) => {
           if (dead) return;
+          backoffMs = 0;
+          setAsrActive(true);
+          setAsrStatus("listening");
+          setAsrError(null);
           const nowRel = Math.max(0, Date.now() - startRef.current);
           let interim = "";
           for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -333,19 +394,49 @@ export function useLiveTranscript({
           }
         };
         rec.onerror = (ev) => {
-          if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+          if (dead) return;
+          const code = ev?.error || "unknown";
+          if (code === "not-allowed" || code === "service-not-allowed") {
             dead = true;
             setAsrActive(false);
+            setAsrStatus("error");
+            setAsrError(code);
+            return;
           }
+          if (code === "no-speech" || code === "aborted") {
+            pendingDelayMs = 350;
+            return;
+          }
+          backoffMs = backoffMs ? Math.min(30_000, backoffMs * 2) : 1000;
+          pendingDelayMs = backoffMs;
+          setAsrActive(false);
+          setAsrStatus("error");
+          setAsrError(code);
         };
         rec.onend = () => {
           if (dead) return;
-          restartTimer = window.setTimeout(boot, 350);
+          const delay = pendingDelayMs;
+          pendingDelayMs = 350;
+          restartTimer = window.setTimeout(boot, delay);
         };
-        rec.start();
+        if (audioTrack && audioTrack.readyState !== "ended") {
+          try {
+            rec.start(audioTrack);
+          } catch {
+            rec.start();
+          }
+        } else {
+          rec.start();
+        }
         setAsrActive(true);
+        if (backoffMs === 0) {
+          setAsrStatus("listening");
+          setAsrError(null);
+        }
       } catch {
         setAsrActive(false);
+        setAsrStatus("error");
+        setAsrError("start-failed");
       }
     };
 
@@ -357,7 +448,7 @@ export function useLiveTranscript({
       try { rec?.stop(); } catch { /* already stopped */ }
       setAsrActive(false);
     };
-  }, [enabled, micOn, me, ingestCaption]);
+  }, [enabled, micOn, me, audioTrack, ingestCaption]);
 
   // Smooth 500ms WPM ticker (rolling 60s window + EMA smoothing for the car speedometer needle)
   useEffect(() => {
@@ -437,10 +528,16 @@ export function useLiveTranscript({
       setWpm((prev) => (prev === rounded ? prev : rounded));
       setAvgWpm((prev) => (prev === sessionAvg ? prev : sessionAvg));
       setSpeakerWpm(perSpeakerRate);
+      statsRef.current.tick();
+      const nextStats = statsRef.current.snapshot();
+      setWpmStats((prev) => (statsEqual(prev, nextStats) ? prev : nextStats));
+      const myStat = nextStats[meRef.current];
 
       latestSnapshot = {
         wpm: rounded,
         avgWpm: sessionAvg,
+        meanWpm: myStat ? myStat.mean : 0,
+        stdWpm: myStat ? myStat.std : 0,
         totalWords,
         plain: formatPlainTranscript(allLines),
         vtt: formatWebVtt(allLines),
@@ -454,10 +551,14 @@ export function useLiveTranscript({
     linesRef.current = [];
     interimsRef.current = {};
     firstSpeechAtRef.current = 0;
+    statsRef.current.clear();
+    seenFinalIdsRef.current.clear();
     setLines([]);
     setInterims({});
     setWpm(0);
     setAvgWpm(0);
+    setSpeakerWpm({});
+    setWpmStats({});
   }, []);
 
   return {
@@ -466,7 +567,10 @@ export function useLiveTranscript({
     wpm,
     avgWpm,
     speakerWpm,
+    wpmStats,
     asrActive,
+    asrStatus,
+    asrError,
     onPeerCaption,
     clearTranscript,
   };
