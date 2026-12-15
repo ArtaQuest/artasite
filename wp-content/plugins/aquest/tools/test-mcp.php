@@ -1136,7 +1136,14 @@ namespace {
 
 	// 5. Additional #175 follow-ups: bare URL in bad_body, segment-encoded slash refs, clean_repo_path non-string, token hash case
 	check( '' === Mcp::bad_body( "See details:\nhttps://artaquest.com/pr/175\nhttp://example.com/a" ), 'bad_body allows lines starting with bare http(s):// URLs' );
-	check( '' === Mcp::clean_repo_path( null ) && '' === Mcp::clean_repo_path( 123 ) && '' === Mcp::clean_repo_path( [ 'README.md' ] ), 'clean_repo_path rejects non-string inputs (null, int, array)' );
+	check(
+		'' === Mcp::clean_repo_path( null )
+		&& '' === Mcp::clean_repo_path( 123 )
+		&& '' === Mcp::clean_repo_path( true )
+		&& '' === Mcp::clean_repo_path( [ 'README.md' ] )
+		&& '' === Mcp::clean_repo_path( (object) [ 'path' => 'README.md' ] ),
+		'clean_repo_path rejects non-string inputs (null, int, bool, array, object)'
+	);
 	$GLOBALS['gh_calls'] = [];
 	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
 		if ( preg_match( '#/commits/feat/sub$#', $url ) ) { return [ 200, json_encode( [ 'sha' => '1111111111111111' ] ) ]; }
