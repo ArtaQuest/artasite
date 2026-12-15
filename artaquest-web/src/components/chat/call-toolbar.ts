@@ -10,6 +10,15 @@ export type CallMenu = "" | "audio" | "video" | "participants" | "react" | "more
 export type CallView = "grid" | "stage" | "board";
 export type NoiseFilterMode = "off" | "rnnoise" | "dfn3" | "auto";
 
+/**
+ * Always-dark CSS custom property scope for call surfaces (`RoomCall` and `CallPanel`),
+ * so toolbar labels, menus, and nested shared components (`CallModeChoice`, `LinkNote`,
+ * `Appearance`, `TranscriptPanel`, `WpmSpeedPill`) stay WCAG-AA readable under
+ * `html[data-theme="light"]` and any contrast ramp setting.
+ */
+export const DARK_SURFACE_CLASS =
+  "[color-scheme:dark] [--color-space-1:#0d0d0f] [--color-space-2:#161619] [--color-space-3:#202024] [--color-ink:#f4f4f5] [--color-ink-2:#a6a8b0] [--color-ink-3:#8b8e98] [--color-line:#2a2a31] [--color-yang-ink:#ffb866] [--color-yin-ink:#6eb9ff] [--color-rare-ink:#d19eff] [--color-veil:#ffffff] [--color-on-accent:#0d0d0f] [--color-focus:#6eb9ff] [--color-rose-200:#fecdd3] [--color-rose-300:#fda4af] [--color-rose-400:#fb7185]";
+
 export const NOISE_FILTER_OPTIONS: ReadonlyArray<{ value: "rnnoise" | "auto" | "off"; label: string }> = [
   { value: "rnnoise", label: "On" },
   { value: "auto", label: "Auto" },
