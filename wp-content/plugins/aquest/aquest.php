@@ -506,7 +506,7 @@ add_action( 'template_redirect', function () {
  *  these core pages are indexable. The theme already serves the SPA on is_404(). */
 add_action( 'template_redirect', function () {
 	if ( ! is_404() ) { return; }
-	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	$path = trim( (string) wp_parse_url( $_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH ), '/' );
 	if ( preg_match( '#^courses/([a-z0-9-]+)$#', $path, $m )
 		&& AQ\Data::col( 'SELECT 1 FROM ' . AQ\Data::t( 'aq_courses' ) . ' WHERE slug = %s', [ $m[1] ] ) ) {
 		status_header( 200 );
