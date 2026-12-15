@@ -44,6 +44,12 @@ def rms_s16le(buf: bytes) -> float:
     return math.sqrt(acc / n)
 
 
+def utterance_end_s(utter_start_frame: int, stream_frames: int, quiet_frames: int) -> float:
+    """Return utterance end time in seconds with the trailing pause silence trimmed."""
+    end_frame = max(utter_start_frame + 1, stream_frames - max(0, quiet_frames))
+    return round(end_frame * 0.1, 2)
+
+
 def emit(obj: dict) -> None:
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -84,6 +90,7 @@ def main() -> int:
         if len(utter_buf) < FRAME_BYTES * 3:
             return
         pcm = np.frombuffer(bytes(utter_buf), dtype=np.int16).astype(np.float32) / 32768.0
+        # Keep without_timestamps=True in this PR; enabling word_timestamps is a planned follow-up.
         segs, _ = model.transcribe(
             pcm,
             language=lang,
@@ -99,7 +106,7 @@ def main() -> int:
                 "text": text,
                 "final": is_final,
                 "start_s": round(utter_start_frame * 0.1, 2),
-                "end_s": round(stream_frames * 0.1, 2),
+                "end_s": utterance_end_s(utter_start_frame, stream_frames, quiet_frames),
             })
 
     stdin = sys.stdin.buffer
