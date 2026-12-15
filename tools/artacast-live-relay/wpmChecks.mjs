@@ -159,6 +159,27 @@ export async function runWpmChecks(ok) {
     );
   }
 
+  // ── Web pace-meter & live-transcript dedupe unit tests ──
+  {
+    let passed = false;
+    let detail = "";
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          "--test",
+          "artaquest-web/src/lib/pace-meter.test.ts",
+          "artaquest-web/src/lib/live-transcript.test.ts",
+        ],
+        { cwd: REPO_ROOT, stdio: "pipe", encoding: "utf8" },
+      );
+      passed = true;
+    } catch (err) {
+      detail = err?.stderr?.trim() || err?.stdout?.trim() || err?.message || String(err);
+    }
+    ok(passed, detail ? `web: pace-meter & live-transcript tests (${detail})` : "web: pace-meter & live-transcript tests");
+  }
+
   // ── Python relay tests (asr_worker tail trim, plus test-finish-config.py when numpy is installed) ──
   {
     let passed = false;

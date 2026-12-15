@@ -1,45 +1,34 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RelayTranscriptMsg } from "./cast-live";
 import {
-  AccelAlertTracker,
-  LivePaceMeter,
+  INITIAL_PACE_META,
+  LiveTranscriptEngine,
+  type CaptionPacket,
+  type InterimLine,
+  type LivePaceMeta,
+  type TranscriptLine,
+} from "./live-transcript-engine";
+import {
   PACE_TARGETS,
-  RelayClockAligner,
   countSpokenWords,
   type AccelDirection,
   type AccelState,
 } from "./pace-meter";
-import { RoomWpmStats, type SpeakerWpmStat } from "./wpm-stats";
+import type { SpeakerWpmStat } from "./wpm-stats";
 
-export { countSpokenWords, PACE_TARGETS, type AccelDirection, type AccelState };
+export {
+  countSpokenWords,
+  LiveTranscriptEngine,
+  PACE_TARGETS,
+  type AccelDirection,
+  type AccelState,
+  type CaptionPacket,
+  type InterimLine,
+  type LivePaceMeta,
+  type TranscriptLine,
+};
 
 export const TARGET_WPM = PACE_TARGETS.meanTarget;
-
-export type TranscriptLine = {
-  id: string;
-  uid: number;
-  speaker: string;
-  text: string;
-  startMs: number;
-  endMs: number;
-  words: number;
-};
-
-export type InterimLine = {
-  uid: number;
-  speaker: string;
-  text: string;
-  updatedAt: number;
-};
-
-export type CaptionPacket = {
-  t: "caption";
-  id: string;
-  text: string;
-  final: boolean;
-  startMs: number;
-  endMs: number;
-};
 
 export type PaceZone = "idle" | "slow" | "target" | "fast";
 export type AsrStatus = "unsupported" | "listening" | "error" | "off";
@@ -99,22 +88,6 @@ export function subscribeRelayTranscript(fn: RelayListener): () => void {
   relayListeners.add(fn);
   return () => { relayListeners.delete(fn); };
 }
-
-export type LivePaceMeta = {
-  warmingUp: boolean;
-  feltSpeedWpm: number | null;
-  feltAccelWpmPerS: number | null;
-  accelState: AccelState;
-  accelDirection: AccelDirection;
-};
-
-const INITIAL_PACE_META: LivePaceMeta = {
-  warmingUp: false,
-  feltSpeedWpm: null,
-  feltAccelWpmPerS: null,
-  accelState: "warmup",
-  accelDirection: "flat",
-};
 
 let latestPaceMeta: LivePaceMeta = INITIAL_PACE_META;
 const paceMetaListeners = new Set<() => void>();
@@ -271,16 +244,10 @@ export function useLiveTranscript({
   );
   const [asrError, setAsrError] = useState<string | null>(null);
 
-  const linesRef = useRef<TranscriptLine[]>([]);
-  const interimsRef = useRef<Record<number, InterimLine>>({});
-  const metersRef = useRef<Map<number, LivePaceMeter>>(new Map());
-  const meterOriginRelMsRef = useRef<number | null>(null);
-  const relayClockRef = useRef<RelayClockAligner>(new RelayClockAligner());
-  const accelTrackerRef = useRef<AccelAlertTracker>(new AccelAlertTracker());
-  const lastTickSecRef = useRef<number>(0);
-  const statsRef = useRef<RoomWpmStats>(new RoomWpmStats());
-  const seenFinalIdsRef = useRef<Set<string>>(new Set());
-  const firstSpeechAtRef = useRef(0);
+  const engineRef = useRef<LiveTranscriptEngine | null>(null);
+  if (!engineRef.current) {
+    engineRef.current = new LiveTranscriptEngine(callStartedAt);
+  }
   const nameForRef = useRef(nameFor);
   const myNameRef = useRef(myName);
   const broadcastRef = useRef(broadcastCaption);
@@ -293,6 +260,7 @@ export function useLiveTranscript({
     broadcastRef.current = broadcastCaption;
     startRef.current = callStartedAt;
     meRef.current = me;
+    engineRef.current?.setCallStartedAt(callStartedAt);
   }, [nameFor, myName, broadcastCaption, callStartedAt, me]);
 
   // Reset module-level pace/transcript state on unmount so a new call never inherits stale readings
@@ -301,93 +269,27 @@ export function useLiveTranscript({
     latestSnapshot = INITIAL_SNAPSHOT;
   }, []);
 
-  const meterFor = useCallback((uid: number): LivePaceMeter => {
-    let m = metersRef.current.get(uid);
-    if (!m) {
-      m = new LivePaceMeter({ displayDelayS: PACE_TARGETS.displayDelayS });
-      metersRef.current.set(uid, m);
-    }
-    return m;
+  const syncBuffers = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setLines((cur) => (cur === engine.lines ? cur : engine.lines));
+    setInterims((cur) => (cur === engine.interims ? cur : engine.interims));
   }, []);
 
   const clearInterimFor = useCallback((uid: number) => {
-    metersRef.current.get(uid)?.clearInterim();
-    setInterims((cur) => {
-      if (!(uid in cur)) return cur;
-      const next = { ...cur };
-      delete next[uid];
-      interimsRef.current = next;
-      return next;
-    });
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.clearInterimFor(uid)) {
+      setInterims(engine.interims);
+    }
   }, []);
 
   const ingestCaption = useCallback((uid: number, speaker: string, pkt: Omit<CaptionPacket, "t">) => {
-    const clean = pkt.text.trim();
-    if (!clean) {
-      if (!pkt.final) clearInterimFor(uid);
-      return;
-    }
-    const now = Date.now();
-    const startMs = Math.max(0, Number.isFinite(pkt.startMs) ? pkt.startMs : 0);
-    const endMs = Math.max(startMs + 100, Number.isFinite(pkt.endMs) ? pkt.endMs : startMs + 800);
-    const words = countSpokenWords(clean);
-
-    if (words > 0) {
-      if (!firstSpeechAtRef.current) {
-        firstSpeechAtRef.current = Math.max(1, now - Math.max(1000, endMs - startMs));
-      }
-      if (meterOriginRelMsRef.current === null) {
-        meterOriginRelMsRef.current = startMs;
-      }
-    }
-
-    const originMs = meterOriginRelMsRef.current ?? startMs;
-    const meterStartS = Math.max(0, (startMs - originMs) / 1000);
-    const meterEndS = Math.max(meterStartS + 0.1, (endMs - originMs) / 1000);
-
-    if (pkt.final) {
-      metersRef.current.get(uid)?.clearInterim();
-      if (words > 0) {
-        if (!seenFinalIdsRef.current.has(pkt.id)) {
-          seenFinalIdsRef.current.add(pkt.id);
-          if (seenFinalIdsRef.current.size > 1000) {
-            const oldest = seenFinalIdsRef.current.values().next().value;
-            if (oldest !== undefined) seenFinalIdsRef.current.delete(oldest);
-          }
-          meterFor(uid).pushPhrase(words, meterStartS, meterEndS);
-          const spanMs = endMs > startMs ? endMs - startMs : undefined;
-          statsRef.current.pushWords(uid, words, undefined, spanMs);
-        }
-        const entry: TranscriptLine = {
-          id: pkt.id,
-          uid,
-          speaker,
-          text: clean,
-          startMs,
-          endMs: Math.max(startMs + 800, endMs),
-          words,
-        };
-        setLines((cur) => {
-          if (cur.some((x) => x.id === entry.id)) return cur;
-          const next = [...cur.slice(-399), entry];
-          linesRef.current = next;
-          return next;
-        });
-      }
-      clearInterimFor(uid);
-    } else {
-      if (words > 0) {
-        meterFor(uid).setInterim(words, meterStartS, meterEndS);
-      } else {
-        metersRef.current.get(uid)?.clearInterim();
-      }
-      setInterims((cur) => {
-        const next = { ...cur, [uid]: { uid, speaker, text: clean, updatedAt: now } };
-        interimsRef.current = next;
-        return next;
-      });
-    }
-  }, [meterFor, clearInterimFor]);
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.ingestCaption(uid, speaker, pkt);
+    syncBuffers();
+  }, [syncBuffers]);
 
   const onPeerCaption = useCallback((uid: number, raw: Record<string, unknown>) => {
     if (typeof raw.text !== "string" || typeof raw.id !== "string") return;
@@ -415,26 +317,12 @@ export function useLiveTranscript({
   useEffect(() => {
     if (!enabled) return;
     return subscribeRelayTranscript((ev) => {
-      const now = Date.now();
-      const text = (ev.text || "").trim();
-      if (!text) return;
-      // Avoid duplicating if local/peer browser SpeechRecognition finalized a line in the last 3.5s
-      const recentLocal = linesRef.current.some((l) => l.uid !== 0 && now - (startRef.current + l.endMs) < 3500);
-      if (recentLocal) {
-        clearInterimFor(0);
-        return;
-      }
-      const relNowS = Math.max(0, (now - startRef.current) / 1000);
-      const aligned = relayClockRef.current.align(ev.start_s, ev.end_s, relNowS, !!ev.final);
-      ingestCaption(0, "Live mix", {
-        id: `relay-${aligned.startMs}-${ev.final ? "f" : "i"}`,
-        text,
-        final: !!ev.final,
-        startMs: aligned.startMs,
-        endMs: aligned.endMs,
-      });
+      const engine = engineRef.current;
+      if (!engine) return;
+      engine.ingestRelay(ev);
+      syncBuffers();
     });
-  }, [enabled, ingestCaption, clearInterimFor]);
+  }, [enabled, syncBuffers]);
 
   // Local browser SpeechRecognition loop while mic is on
   useEffect(() => {
@@ -508,7 +396,7 @@ export function useLiveTranscript({
             };
             ingestCaption(me, myNameRef.current || "You", pkt);
             broadcastRef.current(pkt);
-          } else if (me in interimsRef.current) {
+          } else if (engineRef.current && me in engineRef.current.interims) {
             clearInterimFor(me);
           }
         };
@@ -573,153 +461,65 @@ export function useLiveTranscript({
   useEffect(() => {
     if (!enabled) return;
     const iv = window.setInterval(() => {
-      const now = Date.now();
-      const relNowMs = Math.max(0, now - startRef.current);
+      const engine = engineRef.current;
+      if (!engine) return;
+      const res = engine.tick(Date.now(), meRef.current);
 
-      // Expire stale interim lines (> 6s without update) and clear them from the meter
-      const curInterims = interimsRef.current;
-      let prunedInterims: Record<number, InterimLine> | null = null;
-      for (const [k, v] of Object.entries(curInterims)) {
-        if (now - v.updatedAt > 6000) {
-          if (!prunedInterims) prunedInterims = { ...curInterims };
-          const uid = Number(k);
-          delete prunedInterims[uid];
-          metersRef.current.get(uid)?.clearInterim();
-        }
+      if (res.interimsChanged) {
+        setInterims(engine.interims);
       }
-      if (prunedInterims) {
-        interimsRef.current = prunedInterims;
-        setInterims(prunedInterims);
-      }
+      setAvgWpm((prev) => (prev === res.sessionAvg ? prev : res.sessionAvg));
+      setWpmStats((prev) => (statsEqual(prev, res.wpmStats) ? prev : res.wpmStats));
 
-      const activeInterims = Object.values(interimsRef.current);
-      const allLines = linesRef.current;
-      let totalWords = 0;
-      for (const l of allLines) totalWords += l.words;
-      for (const im of activeInterims) totalWords += countSpokenWords(im.text);
-
-      const firstAt = firstSpeechAtRef.current;
-      const sessionAvg =
-        firstAt > 0 && totalWords > 0
-          ? Math.round((totalWords * 60_000) / Math.max(4000, now - firstAt))
-          : 0;
-      setAvgWpm((prev) => (prev === sessionAvg ? prev : sessionAvg));
-
-      statsRef.current.tick();
-      const nextStats = statsRef.current.snapshot();
-      setWpmStats((prev) => (statsEqual(prev, nextStats) ? prev : nextStats));
-      const myStat = nextStats[meRef.current];
-
-      // Tick LivePaceMeter once per integer second anchored to meterOriginRelMsRef
-      const originMs = meterOriginRelMsRef.current;
-      if (originMs === null) return;
-
-      const sec = Math.floor((relNowMs - originMs) / 1000);
-      if (sec < 1) {
-        if (firstAt > 0) {
-          setWarmingUp((prev) => (prev ? prev : true));
-          setLatestPaceMeta({
-            warmingUp: true,
-            feltSpeedWpm: null,
-            feltAccelWpmPerS: null,
-            accelState: "warmup",
-            accelDirection: "flat",
-          });
-        }
+      if (res.warmingUpOnly) {
+        setWarmingUp((prev) => (prev ? prev : true));
+        setLatestPaceMeta({
+          warmingUp: true,
+          feltSpeedWpm: null,
+          feltAccelWpmPerS: null,
+          accelState: "warmup",
+          accelDirection: "flat",
+        });
         return;
       }
 
-      if (sec > lastTickSecRef.current) {
-        lastTickSecRef.current = sec;
+      if (!res.meterTicked) return;
 
-        // Exclude uid 0 (mixed relay audio) whenever per-speaker meters exist so speech is never double-counted
-        let hasPerSpeakerMeter = false;
-        for (const uid of metersRef.current.keys()) {
-          if (uid !== 0) {
-            hasPerSpeakerMeter = true;
-            break;
-          }
-        }
+      setWpm((prev) => (prev === res.wpm ? prev : res.wpm));
+      setFeltSpeedWpm((prev) => (prev === res.feltSpeedWpm ? prev : res.feltSpeedWpm));
+      setFeltAccelWpmPerS((prev) => (prev === res.feltAccelWpmPerS ? prev : res.feltAccelWpmPerS));
+      setAccelState((prev) => (prev === res.accelState ? prev : res.accelState));
+      setAccelDirection((prev) => (prev === res.accelDirection ? prev : res.accelDirection));
+      setWarmingUp((prev) => (prev === res.warmingUp ? prev : res.warmingUp));
+      setSpeakerWpm(res.speakerWpm);
 
-        let localFeltSum = 0;
-        let hasLocalFelt = false;
-        let localAccelSum = 0;
-        let hasLocalAccel = false;
-        let relayFelt: number | null = null;
-        let relayAccel: number | null = null;
-        const perSpeakerRate: Record<number, number> = {};
+      setLatestPaceMeta({
+        warmingUp: res.warmingUp,
+        feltSpeedWpm: res.feltSpeedWpm,
+        feltAccelWpmPerS: res.feltAccelWpmPerS,
+        accelState: res.accelState,
+        accelDirection: res.accelDirection,
+      });
 
-        for (const [uid, meter] of metersRef.current.entries()) {
-          const reading = meter.tick(sec);
-          if (uid === 0) {
-            relayFelt = reading.feltSpeedWpm;
-            relayAccel = reading.feltAccelWpmPerS;
-            if (!hasPerSpeakerMeter && reading.feltSpeedWpm !== null) {
-              perSpeakerRate[0] = Math.round(reading.feltSpeedWpm);
-            }
-          } else {
-            if (reading.feltSpeedWpm !== null) {
-              hasLocalFelt = true;
-              localFeltSum += reading.feltSpeedWpm;
-              perSpeakerRate[uid] = Math.round(reading.feltSpeedWpm);
-            }
-            if (reading.feltAccelWpmPerS !== null) {
-              hasLocalAccel = true;
-              localAccelSum += reading.feltAccelWpmPerS;
-            }
-          }
-        }
-
-        const nextFelt = hasPerSpeakerMeter ? (hasLocalFelt ? localFeltSum : null) : relayFelt;
-        const nextAccel = hasPerSpeakerMeter ? (hasLocalAccel ? localAccelSum : null) : relayAccel;
-        const evalAccel = accelTrackerRef.current.update(nextAccel);
-        const nextWarmingUp = nextFelt === null && (firstAt > 0 || metersRef.current.size > 0);
-        const rounded = nextFelt !== null ? Math.round(nextFelt) : 0;
-
-        setWpm((prev) => (prev === rounded ? prev : rounded));
-        setFeltSpeedWpm((prev) => (prev === nextFelt ? prev : nextFelt));
-        setFeltAccelWpmPerS((prev) => (prev === nextAccel ? prev : nextAccel));
-        setAccelState((prev) => (prev === evalAccel.state ? prev : evalAccel.state));
-        setAccelDirection((prev) => (prev === evalAccel.direction ? prev : evalAccel.direction));
-        setWarmingUp((prev) => (prev === nextWarmingUp ? prev : nextWarmingUp));
-        setSpeakerWpm(perSpeakerRate);
-
-        setLatestPaceMeta({
-          warmingUp: nextWarmingUp,
-          feltSpeedWpm: nextFelt,
-          feltAccelWpmPerS: nextAccel,
-          accelState: evalAccel.state,
-          accelDirection: evalAccel.direction,
-        });
-
-        latestSnapshot = {
-          wpm: rounded,
-          avgWpm: sessionAvg,
-          meanWpm: myStat ? myStat.mean : 0,
-          stdWpm: myStat ? myStat.std : 0,
-          feltSpeedWpm: nextFelt,
-          feltAccelWpmPerS: nextAccel,
-          totalWords,
-          plain: formatPlainTranscript(allLines),
-          vtt: formatWebVtt(allLines),
-          lines: allLines,
-        };
-      }
+      const allLines = engine.lines;
+      latestSnapshot = {
+        wpm: res.wpm,
+        avgWpm: res.sessionAvg,
+        meanWpm: res.myStat ? res.myStat.mean : 0,
+        stdWpm: res.myStat ? res.myStat.std : 0,
+        feltSpeedWpm: res.feltSpeedWpm,
+        feltAccelWpmPerS: res.feltAccelWpmPerS,
+        totalWords: res.totalWords,
+        plain: formatPlainTranscript(allLines),
+        vtt: formatWebVtt(allLines),
+        lines: allLines,
+      };
     }, 500);
     return () => window.clearInterval(iv);
   }, [enabled]);
 
   const clearTranscript = useCallback(() => {
-    linesRef.current = [];
-    interimsRef.current = {};
-    metersRef.current.clear();
-    meterOriginRelMsRef.current = null;
-    relayClockRef.current.reset();
-    accelTrackerRef.current.reset();
-    lastTickSecRef.current = 0;
-    firstSpeechAtRef.current = 0;
-    statsRef.current.clear();
-    seenFinalIdsRef.current.clear();
+    engineRef.current?.clear();
     setLines([]);
     setInterims({});
     setWpm(0);
