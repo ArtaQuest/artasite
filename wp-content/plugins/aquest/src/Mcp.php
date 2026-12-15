@@ -134,7 +134,7 @@ final class Mcp {
 	public static function hashes() {
 		$out = [];
 		foreach ( preg_split( '/[\s,;]+/', (string) Secrets::get( 'MCP_NEON_TOKEN_HASHES' ) ) as $pair ) {
-			if ( preg_match( '/^([A-E]):([0-9a-f]{64})$/i', trim( $pair ), $m ) ) { $out[ $m[1] ] = strtolower( $m[2] ); }
+			if ( preg_match( '/^([A-E]):([0-9a-fA-F]{64})$/', trim( $pair ), $m ) ) { $out[ $m[1] ] = strtolower( $m[2] ); }
 		}
 		return $out;
 	}
@@ -447,9 +447,16 @@ final class Mcp {
 						if ( ! is_string( $item ) ) { return 'argument ' . $field . ' must be an array of strings'; }
 					}
 				} elseif ( 'object' === $item_type ) {
-					foreach ( $val as $item ) {
+					$item_props = is_array( $schema['items']['properties'] ?? null ) ? $schema['items']['properties'] : [];
+					foreach ( $val as $idx => $item ) {
 						if ( ! is_array( $item ) || ( $item && array_keys( $item ) === range( 0, count( $item ) - 1 ) ) ) {
 							return 'argument ' . $field . ' must be an array of objects';
+						}
+						foreach ( $item_props as $pk => $pschema ) {
+							if ( ! array_key_exists( $pk, $item ) ) { continue; }
+							if ( 'boolean' === ( $pschema['type'] ?? '' ) && ! is_bool( $item[ $pk ] ) ) {
+								return 'argument ' . $field . '[' . $idx . '].' . $pk . ' must be a boolean';
+							}
 						}
 					}
 				}
@@ -463,12 +470,15 @@ final class Mcp {
 		$tools = self::tools();
 		if ( ! isset( $tools[ $name ] ) ) { return 'unknown tool ' . mb_substr( $name, 0, 60 ); }
 		foreach ( $tools[ $name ][3] as $r ) {
-			if ( ! array_key_exists( $r, $args ) || null === $args[ $r ] || '' === $args[ $r ] ) { return 'missing argument: ' . $r; }
+			if ( ! array_key_exists( $r, $args ) || null === $args[ $r ] ) { return 'missing argument: ' . $r; }
 		}
 		foreach ( $tools[ $name ][2] as $k => $schema ) {
 			if ( ! array_key_exists( $k, $args ) ) { continue; }
 			$err = self::check_arg_type( $k, $args[ $k ], $schema );
 			if ( '' !== $err ) { return $err; }
+		}
+		foreach ( $tools[ $name ][3] as $r ) {
+			if ( '' === $args[ $r ] ) { return 'missing argument: ' . $r; }
 		}
 		return '';
 	}
@@ -1453,7 +1463,7 @@ final class Mcp {
 		}
 		if ( $start < 0 ) { $start = max( 0, $err_idx - 500 ); }
 		$end = min( count( $lines ) - 1, $err_idx + 40 );
-		for ( $i = $err_idx + 1; $i <= $end; $i++ ) {
+		for ( $i = $err_idx + 1; $i <= $end; $i-- < 0 ? 0 : $i++ ) {
 			if ( false !== strpos( $lines[ $i ], '##[group]' ) || false !== strpos( $lines[ $i ], 'Post job cleanup' ) ) {
 				$end = $i - 1;
 				break;

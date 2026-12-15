@@ -1028,6 +1028,7 @@ namespace {
 		[ 'gh_get_file', [ 'path' => 'README.md', 'start_line' => '2' ], 'start_line' ],
 		[ 'gh_get_pr', [ 'number' => '7' ], 'number' ],
 		[ 'gh_get_pr', [ 'number' => true ], 'number' ],
+		[ 'gh_get_pr', [ 'number' => '' ], 'number' ],
 		[ 'gh_pr_comments', [ 'pr' => 7.5 ], 'pr' ],
 		[ 'gh_compare', [ 'head' => 'feat/x', 'include_generated' => 'true' ], 'include_generated' ],
 		[ 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => '9' ], 'score' ],
@@ -1035,6 +1036,9 @@ namespace {
 		[ 'review_submit', [ 'number' => 88, 'verdict' => 'APPROVE', 'score' => 9, 'must' => [ 123 ] ], 'must' ],
 		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => 'not-array' ], 'files' ],
 		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ 'not-object' ] ], 'files' ],
+		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ [ 'path' => 'README.md', 'content' => 'x', 'delete' => 'false' ] ] ], 'delete' ],
+		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ [ 'path' => 'README.md', 'content' => 'x', 'executable' => 'false' ] ] ], 'executable' ],
+		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ [ 'path' => 'README.md', 'content' => 'x', 'delete' => 1 ] ] ], 'delete' ],
 	];
 	$cases_ok = true;
 	foreach ( $type_cases as [ $tname, $targs, $field ] ) {
@@ -1045,6 +1049,15 @@ namespace {
 		}
 	}
 	check( $cases_ok && ! $GLOBALS['gh_calls'], 'strict argument type checks reject wrong types with -32602 naming the field' );
+	$d_int_empty = $prot( 'gh_get_pr', [ 'number' => '' ] );
+	$d_str_empty = $prot( 'gh_get_file', [ 'path' => '' ] );
+	check(
+		-32602 === ( $d_int_empty['error']['code'] ?? 0 )
+		&& false !== strpos( (string) ( $d_int_empty['error']['message'] ?? '' ), 'must be an integer' )
+		&& -32602 === ( $d_str_empty['error']['code'] ?? 0 )
+		&& false !== strpos( (string) ( $d_str_empty['error']['message'] ?? '' ), 'missing argument: path' ),
+		'empty string reports type error for non-string required field and missing argument for required string field'
+	);
 
 	// Exhaustive sweep: every property of every tool in tools/list rejects a wrong type with -32602 + field name
 	$valid_for = function ( $schema ) {
@@ -1121,8 +1134,9 @@ namespace {
 	);
 	$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
 
-	// 5. Additional #175 follow-ups: bare URL in bad_body, segment-encoded slash refs, uppercase token hashes
+	// 5. Additional #175 follow-ups: bare URL in bad_body, segment-encoded slash refs, clean_repo_path non-string, token hash case
 	check( '' === Mcp::bad_body( "See details:\nhttps://artaquest.com/pr/175\nhttp://example.com/a" ), 'bad_body allows lines starting with bare http(s):// URLs' );
+	check( '' === Mcp::clean_repo_path( null ) && '' === Mcp::clean_repo_path( 123 ) && '' === Mcp::clean_repo_path( [ 'README.md' ] ), 'clean_repo_path rejects non-string inputs (null, int, array)' );
 	$GLOBALS['gh_calls'] = [];
 	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
 		if ( preg_match( '#/commits/feat/sub$#', $url ) ) { return [ 200, json_encode( [ 'sha' => '1111111111111111' ] ) ]; }
@@ -1149,6 +1163,8 @@ namespace {
 	$orig_hashes = $GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'];
 	$GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'] = 'A:' . strtoupper( hash( 'sha256', $tok['A'] ) );
 	check( 'A' === Mcp::letter_for( $tok['A'] ), 'uppercase SHA-256 hex in MCP_NEON_TOKEN_HASHES still authenticates' );
+	$GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'] = 'a:' . hash( 'sha256', $tok['A'] );
+	check( '' === Mcp::letter_for( $tok['A'] ) && [] === Mcp::hashes(), 'lowercase Neon letter in MCP_NEON_TOKEN_HASHES is rejected' );
 	$GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'] = $orig_hashes;
 
 	// ── audit ──
