@@ -1,8 +1,8 @@
 # ArtaCast Audio Architecture: Dual-Model, Dual-Channel Voice Pipeline
 
-Status: Phase 1 edge + Phase 2b server/relay pipeline implemented (all flags default-OFF pending 4-vCPU VM benchmark gate)
-Baseline: `ArtaQuest/artasite` `main @ 36575b7`
-Last updated: 2026-12-14
+Status: Phase 1, Phase 2a (edge denoiser default-on, raw-leg client), and Phase 2b (server DF3 and Channel 2 mix) merged; server enhancer and raw-audio flags stay default OFF pending the 4-vCPU VM benchmark gate (edge denoiser is on by default)
+Baseline: `ArtaQuest/artasite` `main @ 1dc4f7d`
+Last updated: 2026-12-15
 
 ## 1. Requirement & Goals
 
@@ -15,7 +15,7 @@ Hard constraints:
 - **Zero regressions & graceful degradation**: ordinary ArtaMeet calls never touch or wake the relay VM; if the edge model fails or overruns CPU, fall back to browser native `noiseSuppression`; if the server leg or model is slow/down, YouTube continues seamlessly on today's host-mixed WebM audio.
 - **VM & quota**: `artacast-relay` is a single `Standard_D4s_v4` (4 vCPU, 16 GB RAM, no GPU) in `spaincentral` (Azure for Students: 6 regional vCPUs max, no GPU quota), deallocated between episodes (starts ~35 min before, stops 30 min after). NSG allows only TCP 80/443 (+22 admin).
 - **CSP & browser security**: `script-src` has **no `blob:`** (AudioWorklets must load from same-origin URLs), `'wasm-unsafe-eval'` is allowed, and no COOP/COEP headers are set (Google OAuth popup compatibility -> no `SharedArrayBuffer` -> single-threaded WASM only).
-- **Feature flags**: every new path is gated and defaults to **OFF**.
+- **Feature flags**: every server and raw-audio path is gated and defaults to **OFF**; the browser edge denoiser is the exception (default `rnnoise` since #169, falling back to native noise suppression on error or CPU overrun).
 
 ## 2. Two-Model / Two-Channel Architecture
 
@@ -84,8 +84,8 @@ Hard constraints:
 ## 3. Capture Graph & Tap Points
 
 1. **Single capture source**: `openCallMedia()` / `openDevice()` calls `getUserMedia` once with `micConstraints(studioOn, { edgeEnhancer })`:
-   - `edgeEnhancer = false` (default): `echoCancellation: true`, `noiseSuppression: true`, `autoGainControl: !studio`, `channelCount: { ideal: 1 }`, `sampleRate: { ideal: 48000 }`, `latency: { ideal: 0.01 }`.
-   - `edgeEnhancer = true`: `noiseSuppression: false` (prevents stacked suppressors / musical noise), `echoCancellation: true`, `autoGainControl: !studio`.
+   - `edgeEnhancer = false` (edge mode `off`, or after a fallback): `echoCancellation: true`, `noiseSuppression: true`, `autoGainControl: !studio`, `channelCount: { ideal: 1 }`, `sampleRate: { ideal: 48000 }`, `latency: { ideal: 0.01 }`.
+   - `edgeEnhancer = true` (default path: `rnnoise`, or `dfn3` / `auto`): `noiseSuppression: false` (prevents stacked suppressors / musical noise), `echoCancellation: true`, `autoGainControl: !studio`.
    - Note on `setStudioAudio()` (F7): AGC-off in studio episodes is enforced at capture via `micConstraints(studioOn)`. `setStudioAudio()` remains exported for backwards compatibility and unit tests, and is not relied upon for initial capture.
 2. **Graph topology**:
    - `MediaStreamAudioSourceNode(sourceTrack)` fans out to:
@@ -97,12 +97,12 @@ Hard constraints:
 
 ## 4. Edge Model Decision & Budgets
 
-| Attribute | RNNoise WASM (Default when enabled) | DeepFilterNet3 WASM (Opt-in `dfn3` tier) | Native Browser APM (Fallback) |
+| Attribute | RNNoise WASM (Default) | DeepFilterNet3 WASM (Opt-in `dfn3` tier) | Native Browser APM (Fallback) |
 | :--- | :--- | :--- | :--- |
 | Algorithmic latency | 10 ms frame + 2.67 ms quantum (~13 ms) `[cited: Element Call / xiph]` | 20 ms window, 10 ms hop, 2-frame lookahead (~40 ms) `[cited: arxiv 2305.08227]` | ~10–15 ms `[assumed]` |
 | Total P2P budget impact | Fits inside 150 ms target (`~133 ms`) `[assumed]` | Near/over 150 ms (`~160 ms`) `[assumed]` | Baseline (`120 ms`) `[measured/budgeted]` |
 | Asset size | ~110–153 KB `.wasm` + ~4 KB worklet JS `[cited]` | ~16 MB model + runtime `[cited]` | 0 KB |
-| CSP compatibility | Same-origin `/wp-content/lite/static/audio/rnnoise-worklet.js` + `.wasm`, single-thread | Requires custom non-`blob:` worklet build | Built-in |
+| CSP compatibility | Same-origin `/wp-content/themes/artaquest-theme/app/audio/rnnoise-worklet.js` + `/wp-content/themes/artaquest-theme/app/audio/rnnoise.wasm` (`EDGE_WORKLET_URL`, `EDGE_WASM_URL`), single-thread | Requires custom non-`blob:` worklet build | Built-in |
 | Fallback trigger | > 6.0 ms/frame sustained over 3 s -> native NS | Gated behind device bench | Always available |
 
 ## 5. Server Model Decision, Two-Tier Design & CPU Budget
@@ -151,7 +151,7 @@ Selected **WSS + Opus (TCP :443)** behind `RawLegSender` / `RawLegReceiver` inte
 ## 9. Authentication, Privacy & Retention
 
 - **Auth**: `POST artacast/live/audio-ticket` (`user` role) verifies caller is host or booked guest of an active (`starting`/`live`) episode and `CAST_RAW_AUDIO_ENABLED=1`, minting AES-256-GCM sealed `{ r, uid, role, e, kind: "raw-audio" }`. No secrets or tickets logged.
-- **CSP (F2)**: Add `wss://artacast-live.spaincentral.cloudapp.azure.com` to `connect-src` in `wp-content/themes/artaquest-theme/functions.php`.
+- **CSP (F2)**: Done in #167. `wp-content/themes/artaquest-theme/functions.php` derives the relay origin from the vault key `CAST_LIVE_RELAY_URL` (`aq_csp_relay_origin()`) and adds it to `connect-src`; regression test `wp-content/plugins/aquest/tools/test-csp-relay.php`.
 - **Privacy & Retention**: Transmitted only during booked live episodes; live buffers ephemeral in RAM (<2 s); optional post-show disk files deleted immediately after finish (hard 24 h backstop sweep); pre-join consent notice must disclose server-side raw audio enhancement.
 
 ## 10. Failure Modes & Automatic Fallbacks
@@ -168,16 +168,16 @@ Selected **WSS + Opus (TCP :443)** behind `RawLegSender` / `RawLegReceiver` inte
 
 ## 11. Feature Flags & Defaults
 
-- Browser: `arta.edgeAudioMode` (`"off"`), `arta.rawLegMode` (`"aec"`), `arta.rawAudioEnabled` (`"0"`).
+- Browser: `arta.edgeAudioMode` (`"rnnoise"`, also accepts `"auto"`, `"dfn3"`, `"off"`), `arta.rawLegMode` (`"aec"`), `arta.rawAudioEnabled` (`"0"`).
 - WordPress: `CAST_RAW_AUDIO_ENABLED` (`0`).
 - Relay: `CAST_AUDIO_ENHANCER_ENABLED` (`0`, default-off), `CAST_AUDIO_ENHANCER_BACKEND` (`"stub"`), `CAST_AUDIO_MAX_SPEAKERS` (`3`), `CAST_AUDIO_RTF_GATE` (`0.65`), `CAST_AUDIO_RTF_RECOVER` (`0.75 * gate`), `CAST_AUDIO_LOAD_GUARD_COOLDOWN_MS` (`2000`), `CAST_AUDIO_LOAD_GUARD_RECOVERY_HOLD_MS` (`5000`), `CAST_AUDIO_RTF_LIMIT` (`0.85`).
 
 ## 12. Rollout, Metrics & Test Plan
 
-1. Land CSP `connect-src` fix and verify live `/ingest` WS.
-2. Ship Phase 1 (edge RNNoise, default OFF) + vendor `rnnoise.wasm`; validate <= 150 ms latency and <= 6 ms/frame.
+1. Land CSP `connect-src` fix (merged, #167) and verify live `/ingest` WS.
+2. Ship Phase 1 (edge RNNoise, now **default ON** with persisted in-call Noise filter toggle: On / Auto / Off, #169) + vendor `rnnoise.wasm`; validate <= 150 ms latency and <= 6 ms/frame.
 3. Deploy Phase 2 to `artacast-relay`; run `bench-audio.mjs` + `bench.mjs` (GO: VM CPU p95 <= 60%, RTF p95 <= 0.65).
-4. Complete Phase 2b (`TODO(phase-2b)` items); verify clap/tone A/V skew <= 45 ms and fallback <= 2.5 s.
+4. Phase 2b merged (#170); verify clap/tone A/V skew <= 45 ms and fallback <= 2.5 s (still open, needs a live run).
 
 ## 13. Ops Runbook
 

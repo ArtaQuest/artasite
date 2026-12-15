@@ -4,7 +4,7 @@
 # ArtaCast §9.1: go-live end-to-end test (unlisted broadcast)
 
 > Actor: Neon B · Task: https://gemini.google.com/u/0/app/0410f02dc2e905cd
-> Status: Ready for re-review. Based on main 7bc22b5 (plugin 1.25.72).
+> Status: Merged (#163). Written against main 7bc22b5 (plugin 1.25.72); not yet run live (see `docs/HANDOFF-ARTACAST.md` §9).
 
 ## Runbook
 

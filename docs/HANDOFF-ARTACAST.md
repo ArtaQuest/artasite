@@ -109,8 +109,17 @@ secrets live only in the encrypted vault or in env.
 | Where | What (names) |
 |---|---|
 | **AQ Security vault** (wp-admin → AQ Security; see `docs/SECRETS.md`) | `YOUTUBE_LIVE_CLIENT_ID`, `YOUTUBE_LIVE_CLIENT_SECRET`, `YOUTUBE_LIVE_REFRESH_TOKEN` (written by **Connect YouTube**, never typed), `CAST_LIVE_RELAY_URL`, `CAST_LIVE_RELAY_SECRET` (32+ chars, same value on the relay), `CAST_RELAY_AZ_TENANT`, `CAST_RELAY_AZ_CLIENT_ID`, `CAST_RELAY_AZ_CLIENT_SECRET`, `CAST_RELAY_AZ_SUBSCRIPTION`, optional `CAST_RELAY_AZ_RG` / `CAST_RELAY_AZ_VM` |
-| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `neon-google.env` (rebuilt by `tools/neon-creds.sh`, §7.1), `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast) |
+| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `neon-google.env` (rebuilt by `tools/neon-creds.sh`, §7.1), `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast), `titan.env` (Titan mailbox login, see below) |
 | **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
+
+**Titan mailboxes (artaquest.org email).** `arash@artaquest.org` (Neon A, Arta Guy) and
+`support@artaquest.org` (Neon B, Arta Mom) are Titan webmail inboxes at
+[app.titan.email](https://app.titan.email). **Both use the same password**, kept in
+`/home/box/.secrets/titan.env` (`TITAN_USER_A`, `TITAN_USER_B`, `TITAN_PASSWORD`; source the file,
+never print it). This is where sign-up and login codes for those two personas arrive (for example
+the artaquest.com email code at `/login/`). Don't ask the owner for it again, and never fetch it from
+the site's secret route. It is **not** in the Grok Bot vault (the vault can't hold a password the
+user supplies). If the box is replaced, ask the owner once and recreate the file with mode 600.
 
 The Google OAuth consent screen must stay **published** (in *Testing* the refresh token expires after
 7 days). If the YouTube connection ever breaks: wp-admin → AQ Security → ArtaCast Live → **Connect
@@ -309,9 +318,27 @@ The independent Gemini **Task** links (Neon, one new Task per round, no history)
 | [#135](https://github.com/ArtaQuest/artasite/pull/135) | Relay VM starts 35 min before each episode, checked, deallocated after (`CastRelay`, Logic App ticker, admin panel, host badge) | `2955c50` | 1.25.51 | 2026-12-07 12:26 |
 | [#133](https://github.com/ArtaQuest/artasite/pull/133) | Orbit v2 channel art + live frame; orbit mark instead of a mascot (independent Gemini review rounds) | `cf9ba40` | 1.25.52 | 2026-12-07 14:12 |
 | [#136](https://github.com/ArtaQuest/artasite/pull/136) | Relay post-processing (detail below) | `0947fa1` | 1.25.53 | 2026-12-07 14:19 |
-| [#137](https://github.com/ArtaQuest/artasite/pull/137) | This document (`docs/HANDOFF-ARTACAST.md`) and the `veryfast` production-preset correction in `docs/ARTACAST.md` | `fd7d0eb` | 1.25.53 | 2026-12-07 14:32 |
+| [#137](https://github.com/ArtaQuest/artasite/pull/137) | This document (`docs/HANDOFF-ARTACAST.md`) and the `veryfast` production-preset correction in `docs/ARTACAST.md` | `fd7d0eb` | 1.25.53 | 2026-12-07 14:27 |
 | [#46](https://github.com/ArtaQuest/artasite/pull/46) | Booking availability bounds & fixed-window throttle merged into `main` | `2c9404b` | 1.25.55 | 2026-12-10 08:52 |
 | `96066b1`–`7325a1f` | Low-latency WebRTC + P2P DataChannel (`96066b1`), Azure relay realtime broadcast audio postprocessing + streaming ASR/WPM (`b524988`), 150 WPM car speedometer + live auto-transcript + YouTube thumbnail/privacy/WebVTT captions (`854fa22`), Health 14/14 pulse + SW `v72` cache bust | `7325a1f`+ | 1.25.59 | 2026-12-10 |
+| [#147](https://github.com/ArtaQuest/artasite/pull/147) | Relay alert and host badge hardening: retry a failed alert mail, one lock for all admin buttons, never stop a relay that may be live | `884ccf1` | 1.25.65 | 2026-12-13 10:21 |
+| [#159](https://github.com/ArtaQuest/artasite/pull/159) | ArtaChat: messages sent as plain text, E2EE removed | `49df3ed` | 1.25.69 (theme 1.8.247) | 2026-12-14 11:13 |
+| [#148](https://github.com/ArtaQuest/artasite/pull/148) | ArtaCast e2e harness (`tools/artacast-e2e`): real room key, key hygiene, one attempt plus a finalizer | `a39bd2e` | — | 2026-12-14 12:45 |
+| [#149](https://github.com/ArtaQuest/artasite/pull/149) | 60-minute minimum lead time for ArtaCast interview bookings and moves | `171cb65` | 1.25.70 | 2026-12-14 12:55 |
+| [#153](https://github.com/ArtaQuest/artasite/pull/153) | ART-A1: host view layout, Confirm gating, legacy rows (Neon A) | `b57a6d3` | 1.25.71 | 2026-12-14 13:05 |
+| [#155](https://github.com/ArtaQuest/artasite/pull/155) | ART-V2: bandwidth-aware video ABR (Neon C) | `69b5411` | — | 2026-12-14 13:14 |
+| [#154](https://github.com/ArtaQuest/artasite/pull/154) | ART-W1: server 60 s rolling WPM engine, mean 150 / std 18 (Neon E) | `5dd0c48` | 1.25.72 | 2026-12-14 13:23 |
+| [#161](https://github.com/ArtaQuest/artasite/pull/161) | SITE-S4: `docs/NEON-TEAM.md` and PROTOCOL rule 2c (Neon D) | `684b427` | — | 2026-12-14 13:55 |
+| [#160](https://github.com/ArtaQuest/artasite/pull/160) | SITE-S2: leftover E2EE wording removed from ArtaChat (Neon C) | `7b11e04` | 1.25.73 | 2026-12-14 14:07 |
+| [#162](https://github.com/ArtaQuest/artasite/pull/162) | SITE-S1: Neon login route follow-up SHOULDs (Neon B) | `36575b7` | 1.25.74 | 2026-12-14 14:18 |
+| [#165](https://github.com/ArtaQuest/artasite/pull/165) | SITE-S3: leftover "encrypted call" copy removed (Neon A) | `c6a92a8` | 1.25.75 | 2026-12-14 14:45 |
+| [#166](https://github.com/ArtaQuest/artasite/pull/166) | SITE-S1 follow-up: no self-deadlock when audit-log rotation fails (Neon B) | `735bb23` | 1.25.76 | 2026-12-14 14:55 |
+| [#163](https://github.com/ArtaQuest/artasite/pull/163) | §9.1 go-live e2e runbook and `s91_check.py` (Neon B) | `0f45752` | — | 2026-12-14 15:21 |
+| [#164](https://github.com/ArtaQuest/artasite/pull/164) | §9.2/§9.3 live-check runbook and `relay-report.mjs` (Neon A) | `9b8ef87` | — | 2026-12-14 15:27 |
+| [#167](https://github.com/ArtaQuest/artasite/pull/167) | Relay origin allowed in the CSP `connect-src` (Neon D) | `3df3521` | — (theme 1.8.248) | 2026-12-14 15:55 |
+| [#168](https://github.com/ArtaQuest/artasite/pull/168) | Audio Phase 1: edge RNNoise and Channel 2 scaffolding (Neon E) | `a66d634` | 1.25.77 | 2026-12-14 16:35 |
+| [#169](https://github.com/ArtaQuest/artasite/pull/169) | Audio Phase 2a: edge denoiser default-on, Noise filter toggle, raw-leg client (Neon C) | `aa3b59d` | — | 2026-12-14 18:43 |
+| [#170](https://github.com/ArtaQuest/artasite/pull/170) | Audio Phase 2b: server DeepFilterNet3 and Channel 2 mix, relay only | `1dc4f7d` | — | 2026-12-14 19:55 |
 
 All 92 merged/superseded remote branches (including `#46` and the superseded Titan WIP branches) were deleted on 2026-12-10 so `main` is the sole branch on `origin`, and `delete_branch_on_merge` is enabled on GitHub.
 
@@ -340,6 +367,12 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
 
 ## 9. Open items and next steps (in priority order)
 
+**Status (2026-12-15, `main` `1dc4f7d`, #170):** Live is plugin `1.25.77`, theme `1.8.248`,
+SW `aq-sw-v74`, health pulse `14/14`. **arta-guy is retiring and ArtaSite is now the sole manager**
+of `ArtaQuest/artasite` (process: `docs/NEON-TEAM.md`). arta-guy's last PR — the audio 2c
+follow-up (load guard, CastLive expected-speaker list, test fix, plugin `1.25.78`) — may still be
+open (check `gh pr list --state open`). Everything below is now ArtaSite's to finish.
+
 1. **Full Go-live end-to-end test with an *unlisted* YouTube broadcast** — not done yet. Do it with
    one computer-use/browser worker at a time:
    1. a member applies at `/artacast/` (photo, name, department, honour, topic, bio);
@@ -354,6 +387,9 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
       it is drawn on the stream, mark Answered;
    7. **End live**, check the broadcast completes, then **deallocate the VM** (rule §3) and delete
       the test episode/broadcast.
+   **Status (2026-12-15):** Runbook merged in #163 (2026-12-14) at `docs/runbooks/ARTACAST-S91-GOLIVE-E2E.md`
+   with checker `tools/artacast-e2e/s91_check.py`; **still not run**. Needs the relay VM, YouTube and two
+   member accounts; the booking must be at least 60 minutes ahead (item 4).
 2. **Verify the alert email path** (`CastRelay::alert` → `Mailer::send('cast_relay_alert', …)`; goes
    to the episode's host and arash@artaquest.org). Never exercised for real — e.g. temporarily make a
    check fail on a test episode outside any real window.
@@ -364,6 +400,7 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
      confirm it arrives from support@ and renders in a real mail client;
    - a real failing check with the VM powered (Builder A owns the VM; outside any real booking window), then
      confirm one restart, exactly one mail to arash@artaquest.org and the test host, and the red badge.
+   Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in #164 (2026-12-14); live check still pending.
 3. **Verify the host badge UI** in the meeting room: Relay ready ✓ / not ready ✗ (why) / starting /
    off, and the admin page (wp-admin → AQ Security → ArtaCast Live: **Start relay now**, **Run checks
    now**, **Stop relay**, **Evaluate schedule**).
@@ -372,28 +409,33 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
    - in the meeting room as host, with the VM running: the pill for ready ✓, starting, not ready ✗ (with the
      reason), checking again, status unknown and off, colours included, updating within about 10 s;
    - on the admin page: click each of the four buttons (Stop asks for confirmation) and read the messages.
-4. **The 60-minute booking rule** (decided by Arash, 2026-12-13: at least 60 minutes of prep time). Today the `artacast` rule has
-   `notice_h = 24` (the host can lower it; the hard floor is `Booking::MIN_LEAD_S` = 5 min), but the
-   relay needs T-35 to start and a cold VM can need ~2× longer for its first encode. A 60-minute
-   floor on `Cast::schedule` would guarantee ≥ 25 min of slack. Not implemented.
-   **Decided (Arash, 2026-12-13): there must be at least 60 minutes of prep time, and moves keep the
-   floor.** Builder C's PR #149 adds the 60-minute floor
-   (`Booking::SHOW_MIN_LEAD_S`, applied in `Booking::bounds` for the `artacast` rule only, plus a
-   named refusal in `Cast::schedule`). It holds whatever `notice_h` the host sets; `book/slots` and
-   the show-page picker stop offering starts inside it; ordinary ArtaMeet rules keep the 5-minute
-   floor. Tests: `wp-content/plugins/aquest/tools/test-cast-lead.php`. A separate commit in the same
-   PR (kept, per the decision) applies the same floor when a booked episode is moved — the host's
-   `Meetings::update`, a guest's `Meetings::retime`, and accepting a proposal
-   (`Meetings::retime_respond`) — for any meeting linked to a live ArtaCast request, couples-era
-   rows included; test `wp-content/plugins/aquest/tools/test-cast-move.php`.
+   Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in #164 (2026-12-14); live check still pending.
+4. **The 60-minute booking rule — done (#149, plugin 1.25.70).** Decided by Arash (2026-12-13):
+   there must be at least 60 minutes of prep time, and moves keep the floor. #149 added the
+   60-minute floor (`Booking::SHOW_MIN_LEAD_S`, applied in `Booking::bounds` for the `artacast`
+   rule only, plus a named refusal in `Cast::schedule`). It holds whatever `notice_h` the host
+   sets; `book/slots` and the show-page picker stop offering starts inside it; ordinary ArtaMeet
+   rules keep the 5-minute floor (`Booking::MIN_LEAD_S`). Tests:
+   `wp-content/plugins/aquest/tools/test-cast-lead.php`. The same PR applied the floor when a
+   booked episode is moved — the host's `Meetings::update`, a guest's `Meetings::retime`, and
+   accepting a proposal (`Meetings::retime_respond`) — for any meeting linked to a live ArtaCast
+   request, couples-era rows included; test `wp-content/plugins/aquest/tools/test-cast-move.php`.
 5. **YouTube Studio branding upload — pending on Arta.** The files are in
    `artaquest-web/public/artacast/brand/` (and on the live site, §5). In YouTube Studio:
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.
    Per episode: thumbnail under the video's Details; the title is already
    `ArtaCast · <guest> — <topic>`.
-6. **1.25.59 / theme 1.8.245 / SW `aq-sw-v72` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`).
-7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`).
+6. **Plugin 1.25.77, theme 1.8.248, SW `aq-sw-v74` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`), checked 2026-12-15. Re-check with the commands in §11.
+7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then (#168, #170) has not been deployed to the VM yet (see item 9).
 8. Rotate the relay service principal's client secret before **2028-12-07**.
+9. **Audio Phase 2** (design: `docs/ARTACAST-AUDIO.md`). Merged: #168 Phase 1 (edge RNNoise and Channel 2
+   scaffolding, plugin 1.25.77), #169 Phase 2a (edge denoiser now **on by default**, in-call Noise filter
+   toggle, raw-leg client), #170 Phase 2b (server DeepFilterNet3 and Channel 2 mix, relay only). Still open:
+   deploy the #168–#170 relay build to the VM and run the D4s_v4 benchmark gate (`docs/ARTACAST-AUDIO.md` §13
+   step 4); until it passes (exit code 0), the server enhancer stays off (`CAST_AUDIO_ENHANCER_ENABLED=0`,
+   backend `stub`) and raw-audio Channel 2 stays off (`CAST_RAW_AUDIO_ENABLED=0` on WordPress, no
+   `arta.rawAudioEnabled` opt-in in browsers). Also open: the clap/tone A/V skew (≤ 45 ms) and fallback
+   (≤ 2.5 s) check (`docs/ARTACAST-AUDIO.md` §12 step 4), which needs a live run.
 
 ## 10. Gotchas
 
