@@ -89,7 +89,7 @@ only runs on traffic, so it can't be the only clock). The power commands use the
 
 ### How I operate it (and how you should)
 
-- The Azure CLI is at `/home/box/azcli/bin/az` on the bot box (logged in via the service principal /
+- The Azure CLI is at `/home/box/.azcli/bin/az` on the bot box (logged in via the service principal /
   Arta's login — check `az account show`).
 - **Use `az vm run-command invoke … --command-id RunShellScript` for anything on the VM. SSH times
   out** (the NSG allows port 22 from one admin IP only). `az vm start|deallocate|get-instance-view`
@@ -478,11 +478,11 @@ curl -s https://artaquest.com/wp-json/aq/v1/version
 # relay up?
 curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz
 # VM state
-/home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
   --query "instanceView.statuses[1].displayStatus" -o tsv
 # start / deallocate (rules in §3!)
-/home/box/azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
-/home/box/azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+/home/box/.azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
+/home/box/.azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
 # the guards
 cd artaquest-web && node scripts/check-artacast-frame.mjs
 cd tools/artacast-live-relay && npm ci && npm test
