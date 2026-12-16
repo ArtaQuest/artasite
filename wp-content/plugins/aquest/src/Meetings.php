@@ -113,7 +113,7 @@ final class Meetings {
 
 	/** Column names, deliberately: the SPA's Meet type mirrors the row, so a reader can hold one set
 	 *  of names for the table, the API and the page. */
-	private static function meet_payload( $m ) {
+	private static function meet_payload( $m, $active_cast = null, $phase = null ) {
 		return [
 			'id'        => (int) $m['id'],
 			'host_id'   => (int) $m['host_id'],
@@ -124,7 +124,7 @@ final class Meetings {
 			'tz'        => (string) $m['tz'],
 			'seats'     => (int) $m['seats'],
 			'status'    => (string) $m['status'],
-			'phase'     => self::phase( $m ),
+			'phase'     => null !== $phase ? (string) $phase : self::phase( $m, $active_cast ),
 			'room_id'   => (int) $m['room_id'],
 			'opened_ts' => (int) $m['opened_ts'],
 			'seq'       => (int) $m['seq'],
@@ -175,22 +175,27 @@ final class Meetings {
 		] );
 	}
 
-	/** Derived from TIMESTAMPS, never from the status column: cron can stall, wall-clock cannot. The
-	 *  one exception is a cancellation, which is a decision rather than a moment. Active ArtaCast
-	 *  broadcasts stay live past end_ts + GRACE_S so reconnecting participants are not locked out. */
-	private static function phase( $m ) {
+	/** Derived from TIMESTAMPS, with explicit terminal status short-circuits ('cancelled' and 'ended'):
+	 *  stalled cron leaves status as 'scheduled'/'live', so wall-clock fallback is preserved. Active
+	 *  ArtaCast broadcasts stay live past end_ts + GRACE_S without synchronous relay HTTP calls on
+	 *  read paths (tick() owns CastRelay::has_active_stream() and disposes the room when it stops). */
+	private static function phase( $m, $active_cast = null ) {
 		if ( 'cancelled' === (string) $m['status'] ) { return 'cancelled'; }
+		if ( 'ended' === (string) $m['status'] )     { return 'ended'; }
 		$now   = Data::now();
 		$start = (int) $m['start_ts'];
 		$end   = (int) $m['end_ts'];
-		if ( $now > $end + self::GRACE_S && ! self::cast_broadcast_active( $m, $now ) ) { return 'ended'; }
+		if ( $now > $end + self::GRACE_S && ! self::cast_broadcast_active( $m, $now, $active_cast ) ) { return 'ended'; }
 		if ( $now < $start - self::OPEN_LEAD_S )  { return 'waiting'; }
 		return (int) $m['room_id'] > 0 ? 'live' : 'open';
 	}
 
 	/** Meet IDs among $meet_ids that have a non-cancelled ArtaCast broadcast in 'starting' or 'live'. */
 	private static function active_cast_meet_ids( array $meet_ids ) {
-		$clean = array_values( array_unique( array_filter( array_map( 'intval', $meet_ids ) ) ) );
+		$clean = array_values( array_unique( array_filter(
+			array_map( 'intval', $meet_ids ),
+			static function ( $id ) { return $id > 0; }
+		) ) );
 		if ( ! $clean ) { return []; }
 		$in   = implode( ',', $clean );
 		$rows = Data::all(
@@ -202,14 +207,20 @@ final class Meetings {
 		return $out;
 	}
 
-	/** Whether a meeting is carrying an active ArtaCast broadcast that must not be ended or disposed. */
-	private static function cast_broadcast_active( $m, $now ) {
+	/** Whether a meeting is carrying an active ArtaCast broadcast on the read path (no HTTP calls).
+	 *  Inside end_ts + LATE_S an active cast row keeps the meeting open/live; past LATE_S it stays
+	 *  live only while a room is still bound (tick() disposes the room and sets status='ended',
+	 *  room_id=0 once CastRelay::has_active_stream() turns false). */
+	private static function cast_broadcast_active( $m, $now, $active_cast = null ) {
 		$mid = (int) ( $m['id'] ?? 0 );
-		if ( $mid <= 0 || ! self::active_cast_meet_ids( [ $mid ] ) ) { return false; }
+		if ( $mid <= 0 ) { return false; }
+		$is_active = is_array( $active_cast )
+			? ! empty( $active_cast[ $mid ] )
+			: ! empty( self::active_cast_meet_ids( [ $mid ] )[ $mid ] );
+		if ( ! $is_active ) { return false; }
 		$late_s = class_exists( '\\AQ\\CastLive' ) ? CastLive::LATE_S : 10800;
 		if ( $now <= (int) $m['end_ts'] + $late_s ) { return true; }
-		return class_exists( '\\AQ\\CastRelay' ) && method_exists( '\\AQ\\CastRelay', 'has_active_stream' )
-			&& (bool) CastRelay::has_active_stream();
+		return (int) ( $m['room_id'] ?? 0 ) > 0;
 	}
 
 	// ── The room substrate (writes through Rooms, reads as projections) ──────
@@ -1000,7 +1011,8 @@ final class Meetings {
 		$past   = 'past' === (string) Rest::p( $req, 'scope', 'upcoming' );
 		$limit  = max( 1, min( 50, Rest::pint( $req, 'limit', 20 ) ) );
 		$cursor = Rest::pint( $req, 'cursor', 0 );
-		$edge   = Data::now() - 3600; // an hour of grace, so a meeting does not vanish while it runs
+		$now    = Data::now();
+		$edge   = $now - 3600; // an hour of grace, so a meeting does not vanish while it runs
 
 		$sql  = 'SELECT m.*, g.rsvp AS my_rsvp FROM ' . Data::t( 'aq_meets' ) . ' m JOIN ' . Data::t( 'aq_meet_guests' ) . ' g'
 			. ' ON g.meet_id = m.id AND g.user_id = %d WHERE m.end_ts ' . ( $past ? '<' : '>=' ) . ' %d';
@@ -1015,9 +1027,20 @@ final class Meetings {
 			$next = (int) $rows[ $limit - 1 ]['sort_key'];
 			$rows = array_slice( $rows, 0, $limit );
 		}
+		// Batch-check active ArtaCast broadcasts once for non-ended/non-cancelled rows past end_ts + GRACE_S
+		// so meet_payload() -> phase() never fires N+1 queries against aq_cast_requests.
+		$past_ids = [];
+		foreach ( $rows as $r ) {
+			$st = (string) ( $r['status'] ?? '' );
+			if ( 'cancelled' === $st || 'ended' === $st ) { continue; }
+			if ( $now > (int) $r['end_ts'] + self::GRACE_S ) {
+				$past_ids[] = (int) $r['id'];
+			}
+		}
+		$active_cast = $past_ids ? self::active_cast_meet_ids( $past_ids ) : [];
 		$items = [];
 		foreach ( $rows as $r ) {
-			$items[] = self::meet_payload( $r ) + [ 'my_rsvp' => (string) ( $r['my_rsvp'] ?? 'none' ) ];
+			$items[] = self::meet_payload( $r, $active_cast ) + [ 'my_rsvp' => (string) ( $r['my_rsvp'] ?? 'none' ) ];
 		}
 		return [
 			'items'     => $items,
@@ -1107,7 +1130,7 @@ final class Meetings {
 		}
 
 		return [
-			'meet'      => self::meet_payload( $m ),
+			'meet'      => self::meet_payload( $m, null, $phase ),
 			'me'        => $uid,
 			'phase'     => $phase,
 			'here'      => $here,
