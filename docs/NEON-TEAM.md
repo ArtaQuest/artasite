@@ -23,8 +23,8 @@ only. The five Neons do as much of the acting (building) and the critiquing
 
 ### Neons
 
-A **Neon** is a Gemini session on the "Deeper analysis - 4 Neon" model, running
-on one of five Google accounts:
+A **Neon** is a Gemini session in **Chat mode** on the "Deeper analysis - Neon"
+model, running on one of five Google accounts:
 
 | Worker | Google account |
 |---|---|
@@ -34,8 +34,9 @@ on one of five Google accounts:
 | Neon D | `arash.asn94@gmail.com` |
 | Neon E | `artafather@gmail.com` |
 
-The browser's `/u/N` index follows sign-in order, so only the email address
-identifies a Neon. See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section
+The browser's `/u/N` index follows sign-in order and can change after a fresh
+sign-in, so identify an account only by the email address in the account
+switcher. See [docs/HANDOFF-ARTACAST.md](docs/HANDOFF-ARTACAST.md) section
 7.1 for sign-in and recovery steps. Never commit passwords, tokens or the
 contents of credential files anywhere in the repository.
 
@@ -112,22 +113,24 @@ both on the same assignment (see [PROTOCOL.md](../PROTOCOL.md) rule 2c).
 Pairings of in-flight PRs stay as they are. Update this table as items finish or
 change.
 
-## 5. Neon Task mechanics
+## 5. Neon chat mechanics
 
-- Each actor or critic round runs in a **new, independent Gemini Task** (use the
-  Task pill, not a chat) on the "Deeper analysis - 4 Neon" model: one Task per
-  round.
-- Attach files with `+` -> `Upload files`, then click `Open`.
-- Paste prompts from the clipboard rather than typing, and copy responses with
-  Gemini's copy button.
-- Only one worker drives the shared browser at a time.
-- Arta receives each Task's link, so every PR body lists the Task URLs.
-- Long answers can arrive in two parts. If a patch is split, ask the same Task
-  to resend whole files.
-- A single Neon account may run multiple Gemini Tasks in parallel, provided the
-  actor and critic for each item are different Neons.
+- Use **Chat mode** on the "Deeper analysis - Neon" model. Each actor assignment
+  or critic round runs in its own **new, independent Gemini chat**.
+- Attach the ArtaSite MCP to each message by typing `@` in the prompt box and
+  picking the `ArtaSite MCP` chip (the `+` menu and the old task pill do not
+  attach it).
+- MCP endpoint: `https://artaquest.com/wp-json/aq/v1/mcp/<token>` (HTTP). Do not
+  use stdio or the Cloudflare tunnel.
+- A single Neon account may run up to **two parallel chats**, each in its own
+  chat, provided the actor and critic for each item are different Neons.
+- Always identify an account only by the email address in the account switcher
+  (never rely on `/u/N` alone).
+- Keep prompt files ASCII; paste prompts from the clipboard rather than typing.
+- Only one browser session drives the shared desktop at a time.
+- Record each Gemini chat link in the PR body.
 - Post status as a one-line comment on the PR, for example:
-  `Neon C critic round 1 started, <Task link>`.
+  `Neon C critic round 1 started, <chat link>`.
 - Note any quota or rate-limit message in ArtaChat.
 
 ## 6. What the manager does
@@ -184,7 +187,7 @@ MUST and SHOULD findings together with the new diff
 ([PROTOCOL.md](../PROTOCOL.md) rule 4 requires the same critic).
 
 Design and brand reviews remain history-free, as
-[docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7 requires; code review
+[docs/HANDOFF-ARTACAST.md](docs/HANDOFF-ARTACAST.md) section 7 requires; code review
 fix rounds use the earlier findings as described above.
 
 ## 9. Version numbering

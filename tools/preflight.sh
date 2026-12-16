@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'"$ | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -463,6 +463,16 @@ if [ -f tools/artacast-e2e/test_summarize_10_checks.py ]; then
   if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "10-check summary test failed"; mark; fi
 else fail "test_summarize_10_checks.py missing"; mark; fi
+if [ -f tools/artacast-e2e/test_s91_check.py ]; then
+  out=$(python3 tools/artacast-e2e/test_s91_check.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "s91_check: $(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "s91_check test failed"; mark; fi
+else fail "test_s91_check.py missing"; mark; fi
+if [ -f tools/artacast-e2e/test_s91_check_guards.py ]; then
+  out=$(python3 tools/artacast-e2e/test_s91_check_guards.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "s91_check guards: $(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "s91_check guards test failed"; mark; fi
+else fail "test_s91_check_guards.py missing"; mark; fi
 if [ -f tools/artacast-live-show/test_live_show_15min_sim.py ]; then
   out=$(python3 -m unittest tools/artacast-live-show/test_live_show_15min_sim.py 2>&1); rc=$?
   if [ $rc -eq 0 ]; then ok "artacast live-show 15min simulation tests ok"
