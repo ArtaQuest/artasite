@@ -248,6 +248,7 @@ export class LiveSender {
   private reconnectTimer: number | null = null;
   private sendChain: Promise<void> = Promise.resolve();
   private sessionGen = 0;
+  private flushingGen: number | null = null;
   private hasStreamed = false;
   private reconnectAttempt = 0;
   private forceRefreshTicket = false;
@@ -321,6 +322,7 @@ export class LiveSender {
     if (!/^wss:\/\//i.test(relayUrl)) return Promise.reject(new Error("The relay address must be wss://."));
 
     this.cancelReconnect();
+    this.flushingGen = null;
     this.sessionGen += 1;
     const gen = this.sessionGen;
     this.teardownTransport();
@@ -542,7 +544,7 @@ export class LiveSender {
     mr.ondataavailable = (ev) => {
       const chunk = ev.data;
       if (!chunk || !chunk.size) return;
-      if (this.ws !== ws || ws.readyState !== WS_OPEN || gen !== this.sessionGen) return;
+      if (this.ws !== ws || ws.readyState !== WS_OPEN || (gen !== this.sessionGen && gen !== this.flushingGen)) return;
       const bufPromise = chunk.arrayBuffer().then(
         (buf) => ({ ok: true as const, buf }),
         () => ({ ok: false as const, buf: null }),
@@ -550,7 +552,7 @@ export class LiveSender {
       this.sendChain = this.sendChain.then(async () => {
         const res = await bufPromise;
         if (!res.ok || !res.buf) return;
-        if (this.ws !== ws || ws.readyState !== WS_OPEN || gen !== this.sessionGen) return;
+        if (this.ws !== ws || ws.readyState !== WS_OPEN || (gen !== this.sessionGen && gen !== this.flushingGen)) return;
         try {
           ws.send(res.buf);
           this.sent += res.buf.byteLength;
@@ -564,7 +566,7 @@ export class LiveSender {
     };
 
     mr.onerror = () => {
-      if (this.mr !== mr || gen !== this.sessionGen) return;
+      if (this.mr !== mr || gen !== this.sessionGen || this.status.phase === "stopping") return;
       this.teardownTransport();
       if (this.hasStreamed && this.autoReconnect && this.reconnectAttempt < this.maxReconnectAttempts) {
         this.scheduleReconnect(gen, "The encoder stopped with an error.");
@@ -583,16 +585,19 @@ export class LiveSender {
   /** End live: stop the encoder, flush any in-flight FIFO chunk reads, close the socket cleanly. */
   stop(quiet = false): Promise<void> {
     this.cancelReconnect();
+    const prevGen = this.sessionGen;
     this.sessionGen += 1;
     const ws = this.ws;
     const mr = this.mr;
     this.activeStream = null;
 
     if (!ws && !mr) {
+      this.flushingGen = null;
       if (!quiet) this.set({ phase: "idle", note: "", reconnectAttempt: 0 });
       return Promise.resolve();
     }
 
+    this.flushingGen = prevGen;
     this.set({ phase: "stopping", note: "Stopping…", reconnectAttempt: 0 });
     if (this.timer !== null) {
       this.deps.clearIntervalFn(this.timer);
@@ -612,6 +617,7 @@ export class LiveSender {
         const guard = this.deps.setTimeoutFn(finish, this.deps.stopFlushTimeoutMs);
         void this.sendChain.then(finish, finish);
       });
+      if (this.flushingGen === prevGen) this.flushingGen = null;
       if (this.ws === ws) this.ws = null;
       try { ws?.close(1000, "end"); } catch { /* gone */ }
       if (!quiet && this.status.phase === "stopping") {
@@ -645,6 +651,7 @@ export class LiveSender {
   }
 
   private teardownTransport() {
+    this.flushingGen = null;
     if (this.timer !== null) {
       this.deps.clearIntervalFn(this.timer);
       this.timer = null;
