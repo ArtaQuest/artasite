@@ -6,6 +6,8 @@ import {
 } from "../lib/api";
 import { isLoggedIn, localePath } from "../lib/wp";
 import { Avatar, Button, EmptyState, ErrorNote, Input, PageHero, Segmented, cx } from "../components/ui";
+import { LifePathChart } from "../components/cast/LifePathChart";
+import type { LifePathPayload } from "../lib/life-path";
 import { VIEWER_TZ, longInstant } from "../lib/booking-time";
 
 /**
@@ -163,7 +165,7 @@ export default function ArtaCastLive() {
     return <div className="mx-auto w-full max-w-[1076px] p-5 text-[13px] text-ink-2" role="status">Loading the room…</div>;
   }
 
-  const g = room.guest;
+  const g = room.guest as CastRoomInfo["guest"] & { life_path?: LifePathPayload | null };
   const st = live?.state || "";
   const vid = live?.video_id || "";
   const showEmbed = !!vid && ["ready", "starting", "live", "complete"].includes(st);
@@ -215,6 +217,17 @@ export default function ArtaCastLive() {
               <p className="mt-1 text-[17px] font-semibold leading-snug text-ink" data-ay-skip="1">{onair.body}</p>
               <p className="mt-1 text-[12px] text-ink-3"><span data-ay-skip="1">{onair.name}</span> · <span data-ay-skip="1">{onair.votes}</span> votes</p>
             </section>
+          )}
+
+          {g.life_path && g.life_path.points.length > 0 && (
+            <LifePathChart
+              birthDate={g.life_path.birth_date}
+              points={g.life_path.points}
+              knots={g.life_path.knots}
+              currentYear={g.life_path.current_year}
+              visibility={g.life_path.visibility}
+              guestName={g.name}
+            />
           )}
 
           {(g.bio || room.host) && (
