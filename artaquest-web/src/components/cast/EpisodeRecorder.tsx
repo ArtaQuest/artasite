@@ -4,6 +4,7 @@ import {
   type EpisodeSpec, type FrameInput,
 } from "../../lib/episode-frame";
 import { LivePanel } from "./LivePanel";
+import { clearAudioMix, syncAudioMix, type AudioNodeLike } from "../../lib/cast-live";
 import { startFrameClock } from "../../lib/frame-clock";
 import { sendForFinishing, sendState, subscribeSend, writeSidecar, writeThumb, type SendState } from "../../lib/episode-upload";
 import { chapterSequence, cursorsAt, firstName } from "../../lib/cast-frame";
@@ -106,9 +107,9 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
   const writing = useRef<Promise<void>>(Promise.resolve());
   const audioCtx = useRef<AudioContext | null>(null);
   const audioDest = useRef<MediaStreamAudioDestinationNode | null>(null);
-  /** Audio tracks already feeding the mix, by track id — a stream object may be rebuilt around the
-   *  same microphone track (a screen share does that), and the same voice must not be mixed twice. */
-  const mixed = useRef<Set<string>>(new Set());
+  /** Audio tracks already feeding the mix, by track id -> source node — prunes ended/replaced tracks
+   *  and avoids double-mixing when a stream wrapper is rebuilt around the same microphone track. */
+  const mixed = useRef<Map<string, AudioNodeLike>>(new Map());
   const startedAt = useRef(0);
   const academic = isAcademicSpec(spec);
   /** The audience question on air now — read by the draw loop each frame. */
@@ -273,23 +274,17 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
   // of the hidden video elements, which would otherwise keep decoding three streams for nobody.
   useEffect(() => () => {
     if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
+    clearAudioMix(mixed.current);
+    void audioCtx.current?.close().catch(() => undefined);
     for (const v of videos.current.values()) { v.pause(); v.srcObject = null; }
     videos.current.clear();
   }, []);
 
-  /** Add every voice not yet in the mix. Sources are the raw MediaStreams — never a media element,
-   *  which a Web Audio tap would mute. Called at Start and again whenever the room changes, so a
-   *  partner who arrives after Record is pressed is heard from their first word. */
+  /** Add every voice not yet in the mix and disconnect any ended or replaced tracks. */
   const feedMix = useCallback(() => {
     const ctx = audioCtx.current, dest = audioDest.current;
     if (!ctx || !dest) return;
-    for (const s of [local, ...peers.map((p) => p.stream)]) {
-      if (!s) continue;
-      for (const t of s.getAudioTracks()) {
-        if (mixed.current.has(t.id)) continue;
-        try { ctx.createMediaStreamSource(new MediaStream([t])).connect(dest); mixed.current.add(t.id); } catch { /* no live audio on it */ }
-      }
-    }
+    syncAudioMix(ctx, dest, [local, ...peers.map((p) => p.stream)], mixed.current);
   }, [local, peers]);
   useEffect(() => { if (rec) feedMix(); }, [rec, feedMix]);
 
@@ -297,12 +292,14 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
     const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
       || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return null;
+    clearAudioMix(mixed.current);
+    void audioCtx.current?.close().catch(() => undefined);
     // 48 kHz, the rate Opus, WebRTC and YouTube's AAC all use: no resampling anywhere in the chain.
     let ctx: AudioContext;
     try { ctx = new AC({ sampleRate: 48000 }); } catch { ctx = new AC(); }
     audioCtx.current = ctx;
     audioDest.current = ctx.createMediaStreamDestination();
-    mixed.current = new Set();
+    mixed.current = new Map();
     feedMix();
     return audioDest.current.stream.getAudioTracks()[0] || null;
   }
@@ -395,10 +392,10 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
         }
       };
       void finish();
+      clearAudioMix(mixed.current);
       audioCtx.current?.close().catch(() => undefined);
       audioCtx.current = null;
       audioDest.current = null;
-      mixed.current = new Set();
       setRec(false);
       onRecState(false);
     };
@@ -474,6 +471,7 @@ export function EpisodeRecorder({ spec, local, peers, me, meetId, onRecState, on
               canvas={canvas}
               local={local}
               peers={peers}
+              me={me}
               onOnAir={setOnAir}
               onLiveState={onLiveState}
               makeThumb={makeThumb}
