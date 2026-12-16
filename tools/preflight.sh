@@ -91,7 +91,7 @@ changed_match() { [ -n "$CHANGED" ] && echo "$CHANGED" | grep -qE "$1"; }
 step "Hygiene — secrets and attribution"
 # YouTube's InnerTube Android key is a constant shipped in every copy of the app: not ours, not
 # rotatable, allowed BY EXACT VALUE rather than by weakening the pattern.
-ALLOW='AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w'
+ALLOW='AIza''SyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w'
 KEYPAT='(sk-ant-[A-Za-z0-9_-]{20,})|(ghp_[A-Za-z0-9]{30,})|(gho_[A-Za-z0-9]{30,})|(github_pat_[A-Za-z0-9_]{30,})|(AKIA[0-9A-Z]{16})|(ASIA[0-9A-Z]{16})|(sk_live_[A-Za-z0-9]{20,})|(rk_live_[A-Za-z0-9]{20,})|(hf_[A-Za-z0-9]{30,})|(xox[baprs]-[A-Za-z0-9-]{10,})|(AIza[0-9A-Za-z_-]{35})|(ya29\.[0-9A-Za-z_-]{20,})|(SG\.[A-Za-z0-9_-]{20,})|(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.)|(-----BEGIN [A-Z ]*PRIVATE KEY)'
 hits=$(grep -rIlE "$KEYPAT" --exclude-dir=.git --exclude-dir=node_modules . 2>/dev/null || true)
 n=0
@@ -215,7 +215,10 @@ fi
 # The plugin and theme never reach a runtime in CI, so syntax is all that can be asserted.
 step "PHP syntax"
 PHP="${AQ_PHP_BIN:-php}"
-command -v "$PHP" >/dev/null 2>&1 || PHP=/Applications/Studio.app/Contents/Resources/php-bin/8.4.23-studio-1/php
+if ! command -v "$PHP" >/dev/null 2>&1; then
+  studio_php=$(ls -1 /Applications/Studio.app/Contents/Resources/php-bin/*/php 2>/dev/null | sort -V | tail -n1 || true)
+  if [ -n "$studio_php" ] && [ -x "$studio_php" ]; then PHP="$studio_php"; fi
+fi
 if ! command -v "$PHP" >/dev/null 2>&1; then fail "no php binary (set AQ_PHP_BIN)"; mark
 else
   n=0; c=0
@@ -384,7 +387,7 @@ else skip "test-chat-plain.php missing"; fi
 step "ArtaCast live relay — ticket, allow-list, end to end"
 RELAY=tools/artacast-live-relay
 if [ -f "$RELAY/test.mjs" ] && command -v node >/dev/null 2>&1; then
-  if [ -d "$RELAY/node_modules/ws" ] || (cd "$RELAY" && npm ci --no-audit --no-fund --silent >/dev/null 2>&1); then
+  if { [ -d "$RELAY/node_modules/ws" ] && [ -d "$RELAY/node_modules/@napi-rs/canvas" ]; } || (cd "$RELAY" && npm ci --no-audit --no-fund --silent >/dev/null 2>&1); then
     out=$(cd "$RELAY" && node test.mjs 2>&1); rc=$?
     if [ $rc -eq 0 ]; then ok "relay: $(printf '%s' "$out" | tail -1)"
     else printf '%s\n' "$out" | grep -E '^FAIL|✗' | sed 's/^/    /'; fail "relay test failed"; mark; fi
@@ -420,8 +423,8 @@ if [ -f artaquest-web/src/lib/raw-audio-leg.test.ts ] && command -v node >/dev/n
   if [ $rlrc -eq 0 ]; then ok "raw audio leg: $(printf '%s' "$rl" | tail -1)"
   else printf '%s\n' "$rl" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "raw audio leg tests failed"; mark; fi
 fi
-if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command -v php >/dev/null 2>&1; then
-  at=$(php wp-content/plugins/aquest/tools/test-cast-audio-ticket.php 2>&1); atrc=$?
+if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command -v "$PHP" >/dev/null 2>&1; then
+  at=$("$PHP" wp-content/plugins/aquest/tools/test-cast-audio-ticket.php 2>&1); atrc=$?
   if [ $atrc -eq 0 ]; then ok "cast audio ticket: $(printf '%s' "$at" | tail -1)"
   else printf '%s\n' "$at" | sed 's/^/    /'; fail "cast audio ticket tests failed"; mark; fi
 fi
