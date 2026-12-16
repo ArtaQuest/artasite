@@ -255,6 +255,9 @@ final class Health {
 			'AlumniSearch::ingest',
 			// Azure Logic App 5-minute clock for the ArtaCast relay VM schedule (takes zero input, self-throttled).
 			'CastRelay::rest_tick',
+			// ArtaSite MCP server: verifies per-Neon SHA-256 tokens (MCP_NEON_TOKEN_HASHES) inside
+			// Mcp::rest_post() via Bearer/X-AQ-MCP header or path segment; sessionless by construction.
+			'Mcp::rest_post',
 		];
 		$open   = [];
 		foreach ( $routes as [ $method, $path, $handler, $auth ] ) {
