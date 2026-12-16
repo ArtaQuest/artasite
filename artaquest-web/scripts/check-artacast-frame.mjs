@@ -21,10 +21,11 @@
 //   • The thumbnail: portrait feathered 440→610, a FILLED #3B1A5E honour badge with a 2.5 px purple
 //     stroke, the hook in Yang with ≥ 80 px to the right edge; no corner icon, no byline (the guest's
 //     name goes in the YouTube title); nothing in YouTube's duration-badge corner.
-//   • The banner: 200 px mark, 36 px gap, 132 px wordmark, 48 px SemiBold broad subtitle (no school or
+//   • The banner: 192 px mark, 36 px gap, 144 px wordmark, 48 px SemiBold broad subtitle (no school or
 //     city names) flush with it, real host portrait (src/assets/founder.webp, never a generated face)
-//     feathered into cosmos, no URL, orbit arcs and dots INSIDE the mobile safe area; the avatar: ring
-//     ink 536/800 on a radial fill, optically centred (+14, −10), no outer ring.
+//     feathered to full cosmos on all edges, no URL, orbit arcs and dots INSIDE the mobile safe area
+//     and clear of the lockup; the avatar: ring ink 536/800 on a radial fill, optically centred
+//     (+14, −10), no outer ring.
 //   • YouTube's loudness target in the finishing script (−14 LUFS, −1 dBTP), and the live encode
 //     numbers set in 1.25.48 (browser→relay 8 Mbit/s, relay→YouTube 10 Mbit/s CBR, 1080p30).
 // Pure node: the TS is bundled with the rolldown the build already installs.
@@ -37,7 +38,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "aq-castframe-"));
 const entry = join(tmp, "entry.ts");
-writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, segmentCue, askerOf, questionLines, showLine, splitHook, cardCopy, drawEpisodeFrame, drawThumbnail, episodeRows, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { BANNER_TYPE, BANNER_BANDS, BANNER_HOST, AVATAR_MARK, BANNER_ARCS, BANNER_SUBTITLES, AVATAR_NUDGE } from ${JSON.stringify(join(web, "scripts/artacast-brand/render.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
+writeFileSync(entry, `export * from ${JSON.stringify(join(web, "src/lib/cast-brand.ts"))};\nexport { ACADEMIC, THUMB_ACADEMIC, segmentCue, askerOf, questionLines, showLine, splitHook, cardCopy, drawEpisodeFrame, drawThumbnail, episodeRows, FRAME_W, FRAME_H, THUMB_W, THUMB_H } from ${JSON.stringify(join(web, "src/lib/episode-frame.ts"))};\nexport { banner, BANNER_TYPE, BANNER_BANDS, BANNER_HOST, AVATAR_MARK, BANNER_ARCS, BANNER_SUBTITLES, AVATAR_NUDGE } from ${JSON.stringify(join(web, "scripts/artacast-brand/render.ts"))};\nexport { SAFE } from ${JSON.stringify(join(web, "src/generated/arta/rig/arta.ts"))};\n`);
 execFileSync(join(web, "node_modules/.bin/rolldown"), [entry, "--format", "esm", "--file", join(tmp, "out.mjs")], { cwd: web, stdio: "pipe" });
 const M = await import(pathToFileURL(join(tmp, "out.mjs")).href);
 
@@ -210,23 +211,54 @@ const recorder = (cw = 10) => {
 // ── 3c. the channel art's numbers ───────────────────────────────────────────────────────────────
 {
   const B = M.BANNER_TYPE, bands = M.BANNER_BANDS, A = M.BANNER_ARCS, H = M.BANNER_HOST;
-  check(B.mark === 200 && B.gap === 36 && B.wordmark === 132 && B.subtitle === 48 && B.subWeight === 600 && B.subGap === 20 && B.tracking === -0.02 && B.kern === 0, "banner: 200 px mark, 36 px gap, 132 px wordmark at −0.02 em (natural a–C kerning), 48 px SemiBold subtitle 20 px below");
+  check(B.mark === 192 && B.gap === 36 && B.wordmark === 144 && B.subtitle === 48 && B.subWeight === 600 && B.subGap === 20 && B.tracking === -0.02 && B.kern === 0, "banner: 192 px mark, 36 px gap, 144 px wordmark at −0.02 em (natural a–C kerning), 48 px SemiBold subtitle 20 px below");
   check(bands.mobile.w === 1546 && bands.mobile.h === 423 && bands.tablet.w === 1855 && bands.desktop.w === 2560, "banner: YouTube's crop bands are 1546 / 1855 / 2560 × 423");
   check(!/bilkent|university|school|college|ankara|istanbul|montr[eé]al|tehran/i.test(M.BANNER_SUBTITLES.join(" ")), "banner: broad subtitle wording with no school or city names");
-  check(M.BANNER_SUBTITLES[1] === "Live Conversations & Ideas", "banner: broad fallback subtitle \"Live Conversations & Ideas\"");
-  check(H.w === 280 && H.gap === 40 && H.featherL >= 60 && H.featherR >= 40, "banner host slot: real portrait 280 px wide, 40 px gap, feathered into cosmos");
+  check(M.BANNER_SUBTITLES[0] === "Live Conversations & Ideas" && M.BANNER_SUBTITLES[1] === "Conversations & Big Ideas", "banner: broad primary and fallback subtitles");
+  check(H.w === 240 && H.gap === 36 && H.featherL >= 60 && H.featherR >= 40, "banner host slot: real portrait 240 px wide, 36 px gap, feathered into cosmos");
   const rs = readFileSync(join(web, "scripts/artacast-brand/render.ts"), "utf8");
+  const hostFn = rs.slice(rs.indexOf("function drawBannerHost("), rs.indexOf("/** The orbit arcs"));
+  check(hostFn.indexOf("ctx.drawImage(host") >= 0 && hostFn.indexOf('globalCompositeOperation = "screen"') > hostFn.indexOf("ctx.drawImage(host"), "drawBannerHost: Yin backlight applied via screen compositing AFTER drawImage");
+  check(!/rgba\(13,13,15,0\.9[0-9]\)/.test(hostFn) && (hostFn.match(/rgba\(13,13,15,1\)/g) || []).length >= 4, "drawBannerHost: all four edges feather to full #0D0D0F opacity (no TV seam)");
   const ban = rs.slice(rs.indexOf("export function banner("), rs.indexOf("/** Square avatar"));
   check(!/artaquest\.com/.test(ban.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")) && /subInk/.test(ban) && B.subInk === "#E6E6EC", "banner: no URL; subtitle #E6E6EC");
   check(/drawBannerHost\(ctx, host/.test(ban), "banner: draws supplied real host photo inside the safe area");
   check(/Math\.floor\(sy\), Math\.ceil\(sy \+ SH\)/.test(ban) && /Math\.floor\(\(W - BANNER_BANDS\.tablet\.w\) \/ 2\)/.test(ban), "safe-area guides: desktop y=508 / 932, tablet x=352 / 2208");
   const gen = readFileSync(join(web, "scripts/artacast-brand/gen.mjs"), "utf8");
-  check(/src\/assets\/founder\.webp/.test(gen) && /AC\.banner\(ctx, false, window\.H\)/.test(gen), "gen.mjs: defaults --host to real photo src/assets/founder.webp and passes window.H to banner()");
+  check(/src\/assets\/founder\.webp/.test(gen) && /AC\.banner\(ctx, false, window\.H\)/.test(gen) && /m\.hasHost/.test(gen) && /!hostLoaded/.test(gen), "gen.mjs: defaults --host to founder.webp, fails loudly if host fails to load, and requires m.hasHost");
   const I = A.inner, WG = A.wings;
   check(I.rings.length === 3 && I.stroke === 2 && I.alpha >= 0.2 && I.alpha <= 0.25 && I.node === 12 && I.glow === 28 && I.glowAlpha === 0.35, "banner arcs: three 2 px arcs at 22%, 12 px nodes with a 28 px glow at 35%");
   const tips = I.rings.map((r) => 1280 - r[0]).concat(I.rings.map((r) => 1280 + r[0]));
   check(tips.every((x) => x >= 507 + 40 && x <= 2053 - 40) && I.rings.every((r) => r[1] <= 212 - 24), "banner arcs: every inner ring tip is ≥ 40 px inside the 1546×423 mobile area (x 507–2053), ≤ 188 px tall of its 212");
   check(WG.stroke === 1 && WG.limits[0] <= 507 && WG.limits[1] >= 2053 && /^#2[0-8]/.test(WG.color), "banner wings: 1 px #26262C arcs only outside the mobile area (x < 500, x > 2060) — very faint");
+  // runtime check of banner() with a font-aware mock canvas recorder so inSafe, arcsOk, hasHost, and flush math run in CI
+  {
+    const ops = [];
+    const bTarget = { canvas: { width: 2560, height: 1440 }, font: "", letterSpacing: "0px", globalCompositeOperation: "source-over" };
+    const bCtx = new Proxy(bTarget, {
+      get: (t, k) => {
+        if (k === "measureText") return (text) => {
+          const px = Number(/(\d+(?:\.\d+)?)px/.exec(t.font)?.[1] || 48);
+          const ls = Number(/(-?\d+(?:\.\d+)?)px/.exec(t.letterSpacing)?.[1] || 0);
+          const factor = /Montserrat/.test(t.font) ? 0.58 : 0.50;
+          return { width: String(text).length * (px * factor + ls) };
+        };
+        if (k === "drawImage") return (img) => { ops.push({ op: "drawImage", img, gco: t.globalCompositeOperation }); };
+        if (k === "fillRect") return () => { ops.push({ op: "fillRect", gco: t.globalCompositeOperation }); };
+        if (k === "createLinearGradient" || k === "createRadialGradient") return () => ({ addColorStop() {} });
+        if (k in t) return t[k];
+        return () => undefined;
+      },
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    const mockHost = { naturalWidth: 540, naturalHeight: 938 };
+    const bm = M.banner(bCtx, false, mockHost);
+    const drawIdx = ops.findIndex((o) => o.op === "drawImage" && o.img === mockHost);
+    const screenIdx = ops.findIndex((o, i) => i > drawIdx && o.op === "fillRect" && o.gco === "screen");
+    check(bm.hasHost && bm.inSafe && bm.arcsOk && bm.arcClear >= 40, `banner runtime: hasHost=${bm.hasHost}, inSafe=${bm.inSafe}, arcsOk=${bm.arcsOk}, arcClear=${bm.arcClear}`);
+    check(Math.abs(bm.subtitleFlush) <= 3 && Math.abs(bm.marginLeft - bm.marginRight) <= 2 && bm.subtitlePx >= 11.5, `banner runtime: flush=${bm.subtitleFlush.toFixed(2)} px, L/R=${bm.marginLeft.toFixed(0)}/${bm.marginRight.toFixed(0)}, phone=${bm.subtitlePx.toFixed(1)} px`);
+    check(drawIdx >= 0 && screenIdx > drawIdx, "banner runtime: host photo drawn before screen-composited Yin backlight");
+  }
   // the avatar: ring ink 536/800 (67%, up from 58%), the circle crop clears all ink, no outer ring
   const ink = (M.MARK.ring + M.MARK.stroke / 2) * M.AVATAR_MARK;
   check(Math.abs(ink - 536) <= 2 && M.AVATAR_MARK >= 568, `avatar: the ring's ink is ${ink.toFixed(0)}/800 (${(ink / 8).toFixed(0)}%, was 58%); nominal mark ${M.AVATAR_MARK} ≥ 568 (71%)`);
