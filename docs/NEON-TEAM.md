@@ -1,5 +1,7 @@
 # Neon Team Operating Process
 
+> Current manager handoff (board, chat links, pending items): [docs/HANDOFF-MANAGER.md](HANDOFF-MANAGER.md).
+
 Standing process for how the two managers and the five Neons share work on
 `ArtaQuest/artasite`. Read this alongside [PROTOCOL.md](../PROTOCOL.md) (who
 builds and who gates) and [CONTRIBUTING.md](../CONTRIBUTING.md) (commit and

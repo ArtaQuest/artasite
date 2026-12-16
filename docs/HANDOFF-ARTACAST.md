@@ -1,5 +1,7 @@
 # Handoff: ArtaMeet + ArtaCast (for an AI bot with zero context)
 
+> **Neon team manager:** start with [docs/HANDOFF-MANAGER.md](HANDOFF-MANAGER.md), the current handoff for the manager of the Neon team (board, assignments, pending items).
+
 Written 2026-12-07 (Europe/Istanbul) by ArtaMeet, Arta's bot, for whoever takes over next. Arta (the
 owner, signs as **Arash**, `arash@artaquest.org`, time zone Europe/Istanbul) asked me to "finish up
 and commit everything and make clear hand off documentation for another bot." Everything in here was
