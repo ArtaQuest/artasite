@@ -1,9 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   ApiError, castFeed, castLiveStart, castLiveState, castLiveStop, castModerate,
   type CastLiveHost, type CastQuestion,
 } from "../../lib/api";
-import { LiveSender, pickLiveType, type LiveStatus } from "../../lib/cast-live";
+import {
+  LiveSender,
+  clearAudioMix,
+  getLivePanelControls,
+  normalizeSpeakerUids,
+  pickLiveType,
+  syncAudioMix,
+  type AudioNodeLike,
+  type LiveStatus,
+} from "../../lib/cast-live";
 import { currentTranscriptSnapshot } from "../../lib/live-transcript";
 import { localePath } from "../../lib/wp";
 import { cx } from "../ui";
@@ -15,6 +24,9 @@ import { cx } from "../ui";
  *   · Go live — one press: the server makes sure the YouTube broadcast exists and hands back a
  *     sealed relay ticket; this browser streams the canvas + the mixed voices to the relay; the
  *     server flips the broadcast to LIVE once YouTube sees the picture (polled here).
+ *   · Reconnect stream — if the relay WebSocket drops while live or starting, auto-reconnect
+ *     retries with exponential backoff and a manual Reconnect stream button stays available
+ *     without ending the YouTube broadcast.
  *   · End live — the broadcast completes; YouTube keeps the recording.
  *   · The audience's questions, ranked by votes, live. "Ask now" puts one ON AIR (shown on the
  *     stream and highlighted in the audience room); "Answered" and "Hide" moderate.
@@ -32,13 +44,15 @@ function clock(s: number) {
   return (h ? `${h}:` : "") + `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`;
 }
 
-export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, onLiveState, makeThumb, isRecording, onStartMaster, onStopMaster }: {
+export function LivePanel({ requestId, liveKey, canvas, local, peers, me, onOnAir, onLiveState, makeThumb, isRecording, onStartMaster, onStopMaster }: {
   requestId: number;
   liveKey: string;
   /** The episode recorder's canvas — the composed picture. */
   canvas: RefObject<HTMLCanvasElement | null>;
   local: MediaStream | null;
   peers: Feed[];
+  /** Current host's user ID, included in expected_speaker_uids sent to the relay. */
+  me?: number;
   /** The question on air now ('' for none) and who asked it (the Q&A's display name) — drawn on the stream by the recorder. */
   onOnAir: (text: string, askedBy?: string) => void;
   /** Announces live broadcast state to everyone in the room. */
@@ -65,10 +79,15 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   const sender = useRef<LiveSender | null>(null);
   const audioCtx = useRef<AudioContext | null>(null);
   const audioDest = useRef<MediaStreamAudioDestinationNode | null>(null);
-  const mixed = useRef<Set<string>>(new Set());
+  const mixed = useRef<Map<string, AudioNodeLike>>(new Map());
   const canStream = !!pickLiveType();
 
   if (!sender.current) sender.current = new LiveSender(setSend);
+
+  const expectedSpeakerUids = useMemo(
+    () => normalizeSpeakerUids([...(me ? [me] : []), ...peers.map((p) => p.uid)]),
+    [me, peers],
+  );
 
   // The YouTube state: every 2s while going live, every 10s otherwise.
   const st = host?.live.state || "";
@@ -112,22 +131,27 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
     return () => window.clearInterval(iv);
   }, [loadQs]);
 
-  /** Every voice in the call, mixed — added again as people join. */
+  /** Every voice in the call, mixed — prunes ended/replaced tracks and adds newcomers. */
   const feedMix = useCallback(() => {
     const ctx = audioCtx.current, dest = audioDest.current;
     if (!ctx || !dest) return;
-    for (const s of [local, ...peers.map((p) => p.stream)]) {
-      if (!s) continue;
-      for (const tr of s.getAudioTracks()) {
-        if (mixed.current.has(tr.id)) continue;
-        try { ctx.createMediaStreamSource(new MediaStream([tr])).connect(dest); mixed.current.add(tr.id); } catch { /* not live */ }
-      }
-    }
+    syncAudioMix(ctx, dest, [local, ...peers.map((p) => p.stream)], mixed.current);
   }, [local, peers]);
-  useEffect(() => { if (send.phase === "streaming") feedMix(); }, [send.phase, feedMix]);
+  useEffect(() => {
+    if (send.phase === "streaming" || send.phase === "reconnecting") feedMix();
+  }, [send.phase, feedMix]);
+
+  // Keep relay informed of dynamic speaker UIDs as peers join/leave mid-broadcast.
+  useEffect(() => {
+    sender.current?.setExpectedSpeakers(expectedSpeakerUids);
+  }, [expectedSpeakerUids, send.phase]);
 
   // Leaving the room ends the sending (YouTube keeps the broadcast until End live or the tick).
-  useEffect(() => () => { sender.current?.stop(true); void audioCtx.current?.close().catch(() => undefined); }, []);
+  useEffect(() => () => {
+    void sender.current?.stop(true);
+    clearAudioMix(mixed.current);
+    void audioCtx.current?.close().catch(() => undefined);
+  }, []);
 
   function buildStream(): MediaStream | null {
     const c = canvas.current;
@@ -135,6 +159,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
     const out = c.captureStream(30);
     const AC = (window as unknown as { AudioContext?: typeof AudioContext }).AudioContext;
     if (AC) {
+      clearAudioMix(mixed.current);
       void audioCtx.current?.close().catch(() => undefined);
       // 48 kHz end to end (WebRTC Opus → this mix → the relay's AAC): nothing is resampled.
       let ctx: AudioContext;
@@ -143,7 +168,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
       // Created after an await in the click handler: make sure it is running, or the voices go out silent.
       if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
       audioDest.current = ctx.createMediaStreamDestination();
-      mixed.current = new Set();
+      mixed.current = new Map();
       feedMix();
       const a = audioDest.current.stream.getAudioTracks()[0];
       if (a) out.addTrack(a);
@@ -154,7 +179,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   async function goLive() {
     setErr(""); setBusy("start");
     try {
-      const thumb = await makeThumb?.().catch(() => "") || "";
+      const thumb = st === "live" ? "" : (await makeThumb?.().catch(() => "") || "");
       const h = await castLiveStart(requestId, { privacy, ...(thumb ? { thumb } : {}) });
       setHost(h);
       if (h.relay) {
@@ -164,7 +189,15 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
           startedMaster.current = true;
           try { await onStartMaster(); } catch { /* live stream still proceeds */ }
         }
-        await sender.current!.start(stream, h.relay.url, h.relay.ticket);
+        await sender.current!.start(stream, h.relay.url, h.relay.ticket, {
+          expectedSpeakerUids,
+          refreshTicket: async () => {
+            const refreshed = await castLiveStart(requestId, { privacy });
+            setHost(refreshed);
+            if (!refreshed.relay) throw new Error("The live relay isn’t available.");
+            return refreshed.relay;
+          },
+        });
       } else {
         setErr("The live relay isn’t set up yet, so this browser can’t send the picture. Set CAST_LIVE_RELAY_URL and CAST_LIVE_RELAY_SECRET.");
       }
@@ -176,7 +209,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   async function endLive() {
     if (!window.confirm("End the live stream? YouTube keeps the recording; the stream cannot be restarted.")) return;
     setErr(""); setBusy("stop");
-    sender.current?.stop();
+    await sender.current?.stop();
     if ((autoMaster || startedMaster.current) && isRecording && onStopMaster) {
       startedMaster.current = false;
       try { onStopMaster(); } catch { /* recorder closes independently */ }
@@ -201,8 +234,13 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
   }
 
   const btn = "inline-flex h-10 shrink-0 items-center rounded-pill px-4 text-[12.5px] font-semibold disabled:opacity-50";
-  const isLive = st === "live";
-  const sending = send.phase === "streaming" || send.phase === "connecting";
+  const controls = getLivePanelControls({
+    ytState: st,
+    sendPhase: send.phase,
+    busy,
+    connected: !!host?.connected,
+  });
+  const { isLive } = controls;
   const words: Record<string, string> = {
     "": "Checking YouTube…", off: "YouTube is not connected", pending: "Creating the broadcast…", failed: "The broadcast could not be created",
     ready: "Ready on YouTube", starting: "Going live — waiting for YouTube to see the picture…", live: "LIVE on YouTube", complete: "The live stream has ended", deleted: "The broadcast was removed",
@@ -216,24 +254,24 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
       <div className="flex flex-wrap items-center gap-2">
         <span className={cx("inline-flex h-6 items-center rounded-pill px-2 text-[11px] font-bold uppercase tracking-wide", isLive ? "bg-red-600 text-white" : "bg-yang/15 text-yang")}>{isLive ? "Live" : "YouTube"}</span>
         <p className="min-w-0 flex-1 text-[13px] font-semibold text-ink">{words[st] ?? st}</p>
-        {!isLive && st !== "complete" && (
-          <>
-            <select
-              aria-label="YouTube broadcast visibility"
-              value={privacy}
-              disabled={!!busy || sending}
-              onChange={(e) => setPrivacy(e.target.value as "public" | "unlisted" | "private")}
-              className="h-10 rounded-pill border border-line bg-space-1 px-3 text-[12.5px] font-semibold text-ink">
-              <option value="public">Public</option>
-              <option value="unlisted">Unlisted</option>
-              <option value="private">Private</option>
-            </select>
-            <button type="button" className={cx(btn, "bg-red-600 text-white")} disabled={!!busy || sending || (!host?.connected && st !== "")} onClick={() => void goLive()}>
-              {busy === "start" ? "Starting…" : st === "starting" ? "Restart" : "Go live"}
-            </button>
-          </>
+        {controls.showPrivacy && (
+          <select
+            aria-label="YouTube broadcast visibility"
+            value={privacy}
+            disabled={!!busy || controls.sendingNow || controls.connecting}
+            onChange={(e) => setPrivacy(e.target.value as "public" | "unlisted" | "private")}
+            className="h-10 rounded-pill border border-line bg-space-1 px-3 text-[12.5px] font-semibold text-ink">
+            <option value="public">Public</option>
+            <option value="unlisted">Unlisted</option>
+            <option value="private">Private</option>
+          </select>
         )}
-        {(isLive || st === "starting" || sending) && (
+        {controls.showStartButton && (
+          <button type="button" className={cx(btn, "bg-red-600 text-white")} disabled={controls.startDisabled} onClick={() => void goLive()}>
+            {controls.startLabel}
+          </button>
+        )}
+        {controls.showEndButton && (
           <button type="button" className={cx(btn, "border border-line text-ink")} disabled={busy === "stop"} onClick={() => void endLive()}>{busy === "stop" ? "Ending…" : "End live"}</button>
         )}
       </div>
@@ -256,7 +294,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, onOnAir, o
       )}
       {host?.live.note && <p className="text-[12.5px] text-ink-2" data-ay-skip="1">{host.live.note}</p>}
       {send.phase !== "idle" && (
-        <p className={cx("text-[12.5px]", send.phase === "error" ? "text-yang" : "text-ink-2")} role="status">
+        <p className={cx("text-[12.5px]", send.phase === "error" || send.phase === "reconnecting" ? "text-yang" : "text-ink-2")} role="status">
           {send.phase === "streaming" && <>Sending · <span data-ay-skip="1">{clock(send.seconds)}</span>{send.kbps > 0 && <> · <span data-ay-skip="1">{send.kbps}</span> kbit/s at the Azure relay</>}{send.postproc && <> · <span data-ay-skip="1">Azure postproc ({send.postproc})</span></>} · </>}
           {send.note}
         </p>
