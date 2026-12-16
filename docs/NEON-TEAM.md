@@ -155,6 +155,7 @@ Spread work evenly: all five Neons should be busy as an Actor or a Critic at any
 
 - Send each Neon one short plain-text prompt (scope, files, branch, PR title). With the ArtaSite MCP connected, the Neon reads, branches, commits, opens the draft PR and fixes CI itself. Don't paste files or apply patches by hand.
 - Queue work transparently as GitHub issues labeled `neon-task` (optionally labeled `neon:A`…`neon:E`). Neons pull their next issue via `task_next`, claim it via `task_claim`, read critic comments via `gh_pr_comments`, and post status / close via `task_report` — or run from the `next` prompt (`docs/neon-prompts/next.md`) with just `"run your next task"`.
+- Neons coordinate directly over the MCP mailbox (`neon_send`, `neon_inbox`, `neon_reply`, `neon_sent`) for handoffs, questions, and broadcasts without waiting on a manager to relay messages by hand.
 - Set every ArtaSite MCP tool to "Always allow" in each Neon up front so Gemini never stalls on a permission prompt.
 - Have critics post verdicts through the MCP (`review_submit`) so the PR protocol fields fill themselves.
 - Check progress with one-line `gh` queries (PR list, check rollup, protocol lines). Skip screenshots, full diffs and long logs unless something failed.
