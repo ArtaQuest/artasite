@@ -187,7 +187,7 @@ export function CallPanel({
   return (
     <section
       className={full
-        ? `fixed inset-0 z-[90] flex flex-col bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`
+        ? `fixed inset-0 z-[90] flex h-[100dvh] flex-col overflow-hidden bg-[#0d0d0f] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-ink ${DARK_SURFACE_CLASS}`
         : `flex flex-col overflow-hidden border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
       aria-label="Call">
       <div className={`relative ${full ? "min-h-0 flex-1" : "h-[42dvh] max-h-[360px] min-h-[200px] sm:h-[340px] [@media(max-height:500px)]:h-[52dvh] [@media(max-height:500px)]:min-h-[160px]"} w-full overflow-hidden bg-black`}>
@@ -246,13 +246,13 @@ export function CallPanel({
       </div>
 
       {hasLinkShortfall && (
-        <div className="border-t border-white/10 bg-[#161619] px-3 py-1.5">
+        <div className="shrink-0 border-t border-white/10 bg-[#161619] px-3 py-1.5">
           <LinkNote link={link} mode={effMode} />
         </div>
       )}
 
       {/* Zoom-style dark bottom toolbar (toolbar before popovers in DOM order for keyboard Tab flow) */}
-      <div ref={toolbarRef} className={`relative border-t border-white/10 bg-[#161619] ${full ? "pb-[env(safe-area-inset-bottom)]" : ""}`}>
+      <div ref={toolbarRef} className={`relative shrink-0 border-t border-white/10 bg-[#161619] ${full ? "pb-[env(safe-area-inset-bottom)]" : ""}`}>
         <div role="toolbar" aria-label="Call controls" className="flex items-center gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2">
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5">
             <button

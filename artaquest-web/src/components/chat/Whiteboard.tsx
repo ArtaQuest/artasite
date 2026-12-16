@@ -41,9 +41,10 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const drawing = useRef<[number, number][] | null>(null);
+  const activePointerId = useRef<number | null>(null);
   const paintRef = useRef<() => void>(() => {});
   const [color, setColor] = useState(COLORS[0]);
-  const [width, setWidth] = useState(3);
+  const [width, setWidth] = useState(4);
   const [tool, setTool] = useState<"pen" | "point">("pen");
 
   /** Repaint everything. Cheap at whiteboard scale, and it means there is exactly one code path for
@@ -122,11 +123,12 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
   function commitStroke() {
     const pts = drawing.current;
     drawing.current = null;
+    activePointerId.current = null;
     if (pts && pts.length) onStroke({ pts, color, w: width });
     paint();
   }
 
-  const btn = "inline-flex min-h-[36px] items-center rounded-pill px-2.5 py-0.5 text-[11.5px] font-semibold sm:px-3";
+  const btn = "inline-flex min-h-[44px] items-center rounded-pill px-2.5 py-0.5 text-[11.5px] font-semibold sm:min-h-[36px] sm:px-3";
   return (
     <div className={tall ? "flex min-h-0 flex-1 flex-col bg-space-1" : "flex shrink-0 flex-col bg-space-1"}>
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-space-2 px-1.5 py-1.5 sm:gap-1.5 sm:px-2">
@@ -139,12 +141,12 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
         <span className="mx-0.5 hidden h-4 w-px bg-line sm:mx-1 sm:inline-block" aria-hidden />
         {COLORS.map((c) => (
           <button key={c} type="button" onClick={() => { setColor(c); setTool("pen"); }} aria-label={`Colour ${c}`}
-            className={`grid h-8 w-8 place-items-center rounded-full sm:h-9 sm:w-9 ${color === c ? "ring-2 ring-ink" : ""}`}
+            className={`grid h-11 w-11 place-items-center rounded-full sm:h-9 sm:w-9 ${color === c ? "ring-2 ring-ink" : ""}`}
             ><span className="h-5 w-5 rounded-full border-2 border-line sm:h-6 sm:w-6" style={{ background: c }} /></button>
         ))}
         {[2, 4, 8].map((w) => (
           <button key={w} type="button" onClick={() => { setWidth(w); setTool("pen"); }} aria-label={`Pen ${w}`}
-            className={`grid h-8 w-8 place-items-center rounded-full sm:h-9 sm:w-9 ${width === w ? "bg-veil/[0.14]" : "hover:bg-veil/[0.07]"}`}>
+            className={`grid h-11 w-11 place-items-center rounded-full sm:h-9 sm:w-9 ${width === w ? "bg-veil/[0.14]" : "hover:bg-veil/[0.07]"}`}>
             <span className="rounded-full bg-ink-2" style={{ width: w + 2, height: w + 2 }} />
           </button>
         ))}
@@ -159,36 +161,40 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
         ref={canvas}
         className={`w-full cursor-crosshair touch-none bg-[#0C1E32] ${
           tall
-            ? "min-h-[180px] flex-1"
+            ? "min-h-[120px] flex-1 sm:min-h-[180px] [@media(max-height:500px)]:min-h-[88px]"
             : "h-[220px] shrink-0 sm:h-[260px] [@media(max-height:500px)]:h-[160px]"
         }`}
         aria-label="Shared whiteboard"
         onPointerDown={(e) => {
+          if (activePointerId.current !== null && activePointerId.current !== e.pointerId) return;
           const c = e.currentTarget;
           if (c.width <= 0 || c.height <= 0) syncBackingStore(c);
           const pt = at(e);
           if (!pt) return;
           if (tool === "point") { onPoint(pt[0], pt[1]); return; }
           e.preventDefault();
+          activePointerId.current = e.pointerId;
           try { c.setPointerCapture(e.pointerId); } catch { /* synthetic or unsupported pointerId */ }
           drawing.current = [pt];
           paint();
         }}
         onPointerMove={(e) => {
-          if (!drawing.current) return;
+          if (!drawing.current || activePointerId.current !== e.pointerId) return;
           const pt = at(e);
           if (!pt) return;
           drawing.current.push(pt);
           paint();
         }}
-        onPointerUp={() => {
+        onPointerUp={(e) => {
+          if (activePointerId.current !== e.pointerId) return;
           commitStroke();
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(e) => {
+          if (activePointerId.current !== e.pointerId) return;
           commitStroke();
         }}
         onPointerLeave={(e) => {
-          if (!drawing.current) return;
+          if (!drawing.current || activePointerId.current !== e.pointerId) return;
           const captured = typeof e.currentTarget.hasPointerCapture === "function"
             && e.currentTarget.hasPointerCapture(e.pointerId);
           if (!shouldCommitOnLeave(captured)) return;

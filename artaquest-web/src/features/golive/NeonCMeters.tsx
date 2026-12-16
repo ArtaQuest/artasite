@@ -365,7 +365,7 @@ export function NeonCMeters({ adapter }: { adapter: SpeechStreamAdapter }) {
     <section
       aria-label="Speaking pace and steadiness telemetry"
       data-ay-skip="1"
-      className="flex w-full shrink-0 flex-wrap items-center justify-center gap-2 border-t border-white/10 bg-[#07080C] px-2 py-2 text-zinc-100 sm:gap-x-6 sm:gap-y-3 sm:px-4 sm:py-3 [@media(max-height:500px)]:py-1.5"
+      className="flex max-h-[30dvh] w-full shrink-0 flex-wrap items-center justify-center gap-2 overflow-y-auto border-t border-white/10 bg-[#07080C] px-2 py-2 text-zinc-100 sm:max-h-none sm:gap-x-6 sm:gap-y-3 sm:px-4 sm:py-3 [@media(max-height:500px)]:max-h-[26dvh] [@media(max-height:500px)]:overflow-y-auto [@media(max-height:500px)]:py-1.5"
     >
       <SpeakerCluster label="HOST" snapshot={snapshots.host} />
       <div className="hidden h-24 w-px bg-gradient-to-b from-transparent via-zinc-800 to-transparent sm:block" />
