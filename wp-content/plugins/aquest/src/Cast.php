@@ -40,7 +40,10 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  */
 final class Cast {
 
-	/** The host's handle. An option so the show can change hands without a deploy; never a secret. */
+	/** The primary host's user id. Renaming a handle must never take the show down. */
+	const HOST_ID_OPTION = 'aq_artacast_host_id';
+	/** Legacy handle fallback (option `aq_artacast_host`, default `'arash'`). Still honoured so an
+	 *  operator can point the show by handle or before `HOST_ID_OPTION` is populated; never a secret. */
 	const HOST_OPTION = 'aq_artacast_host';
 	const HOST_DEFAULT = 'arash';
 
@@ -154,12 +157,12 @@ final class Cast {
 		return false;
 	}
 
-	/** A member who volunteered to host. The primary host (HOST_OPTION) is always one. */
+	/** A member who volunteered to host. The primary host (HOST_ID_OPTION / HOST_OPTION) is always one. */
 	const VOLUNTEER_META = 'aq_cast_host';
 	/** VOLUNTEER HOSTS ARE BY INVITATION NOW. The academic show streams to the ArtaFather YouTube
 	 *  channel, and a host can put it on air — so "any member may volunteer" (right for the couples
 	 *  show, recorded privately) is wrong here. Option '1' reopens volunteering; operators may always
-	 *  volunteer. Until then only the primary host (HOST_OPTION) and operators host. */
+	 *  volunteer. Until then only the primary host (HOST_ID_OPTION / HOST_OPTION) and operators host. */
 	const VOLUNTEERS_OPTION = 'aq_artacast_volunteers';
 
 	public static function volunteers_open() {
@@ -180,12 +183,139 @@ final class Cast {
 
 	// ── Who ────────────────────────────────────────────────────────────────
 
-	/** The host, or null when the configured handle resolves to nobody. */
-	public static function host() {
-		$slug = sanitize_title( (string) get_option( self::HOST_OPTION, self::HOST_DEFAULT ) );
+	/**
+	 * Resolve the primary show host and explain HOW it resolved (read-only; safe for Health::run).
+	 *
+	 * Precedence:
+	 *   1. User id in option `aq_artacast_host_id` (immune to handle renames).
+	 *   2. Handle (or numeric user id) in legacy option `aq_artacast_host` (default `'arash'`).
+	 *   3. Fallback: first non-blocked operator (administrator).
+	 *   4. Fallback: first active volunteer host (preferring one with an open 'artacast' rule).
+	 *
+	 * @return array{user:?object, source:string, configured_id:int, configured_handle:string, warning:string}
+	 */
+	public static function host_status() {
+		$cfg_id = (int) get_option( self::HOST_ID_OPTION, 0 );
+		$raw_h  = trim( (string) get_option( self::HOST_OPTION, self::HOST_DEFAULT ) );
+		$slug   = sanitize_title( '' !== $raw_h ? $raw_h : self::HOST_DEFAULT );
 		if ( '' === $slug ) { $slug = self::HOST_DEFAULT; }
+
+		if ( $cfg_id > 0 ) {
+			$u = get_userdata( $cfg_id );
+			if ( $u ) {
+				return [
+					'user'              => $u,
+					'source'            => 'id',
+					'configured_id'     => $cfg_id,
+					'configured_handle' => $slug,
+					'warning'           => '',
+				];
+			}
+		}
+
+		if ( '' !== $raw_h && ctype_digit( $raw_h ) && (int) $raw_h > 0 ) {
+			$u = get_userdata( (int) $raw_h );
+			if ( $u ) {
+				return [
+					'user'              => $u,
+					'source'            => 'id',
+					'configured_id'     => (int) $raw_h,
+					'configured_handle' => $slug,
+					'warning'           => $cfg_id > 0
+						? 'aq_artacast_host_id (' . $cfg_id . ') did not resolve; fell back to aq_artacast_host #' . (int) $u->ID
+						: '',
+				];
+			}
+		}
+
 		$u = get_user_by( 'slug', $slug );
-		return $u ?: null;
+		if ( $u ) {
+			return [
+				'user'              => $u,
+				'source'            => 'handle',
+				'configured_id'     => $cfg_id,
+				'configured_handle' => $slug,
+				'warning'           => $cfg_id > 0
+					? 'aq_artacast_host_id (' . $cfg_id . ') did not resolve; fell back to handle "' . $slug . '" (#' . (int) $u->ID . ')'
+					: '',
+			];
+		}
+
+		$cfg_desc = $cfg_id > 0
+			? 'id ' . $cfg_id . ' / handle "' . $slug . '"'
+			: 'handle "' . $slug . '"';
+
+		if ( function_exists( 'get_users' ) ) {
+			foreach ( (array) get_users( [ 'role' => 'administrator', 'number' => 50, 'orderby' => 'ID', 'order' => 'ASC' ] ) as $op ) {
+				if ( $op && ! empty( $op->ID ) && ! self::blocked( (int) $op->ID ) ) {
+					return [
+						'user'              => $op,
+						'source'            => 'operator_fallback',
+						'configured_id'     => $cfg_id,
+						'configured_handle' => $slug,
+						'warning'           => 'Configured host (' . $cfg_desc . ') not found; fell back to operator #' . (int) $op->ID . ' — set aq_artacast_host_id',
+					];
+				}
+			}
+
+			$vols = [];
+			foreach ( (array) get_users( [ 'meta_key' => self::VOLUNTEER_META, 'meta_value' => '1', 'number' => 50, 'orderby' => 'ID', 'order' => 'ASC' ] ) as $v ) {
+				if ( $v && ! empty( $v->ID ) && self::is_volunteer_uid( (int) $v->ID ) ) {
+					$vols[] = $v;
+				}
+			}
+			if ( $vols ) {
+				$pick = $vols[0];
+				if ( class_exists( '\\AQ\\Booking' ) && isset( $GLOBALS['wpdb'] ) ) {
+					foreach ( $vols as $v ) {
+						try {
+							if ( Booking::show_rule( (int) $v->ID, self::RULE_SLUG ) ) { $pick = $v; break; }
+						} catch ( \Throwable $e ) { break; }
+					}
+				}
+				return [
+					'user'              => $pick,
+					'source'            => 'volunteer_fallback',
+					'configured_id'     => $cfg_id,
+					'configured_handle' => $slug,
+					'warning'           => 'Configured host (' . $cfg_desc . ') not found; fell back to volunteer host #' . (int) $pick->ID . ' — set aq_artacast_host_id',
+				];
+			}
+		}
+
+		return [
+			'user'              => null,
+			'source'            => 'none',
+			'configured_id'     => $cfg_id,
+			'configured_handle' => $slug,
+			'warning'           => 'Configured host (' . $cfg_desc . ') not found and no operator or volunteer host is available',
+		];
+	}
+
+	/** The primary host, or null when neither configured option nor any fallback resolves. */
+	public static function host() {
+		return self::host_status()['user'];
+	}
+
+	/** Persist the primary host by user id (and mirror their current handle to HOST_OPTION). */
+	public static function set_host( $uid ) {
+		$uid = (int) $uid;
+		if ( $uid <= 0 ) { return false; }
+		$u = get_userdata( $uid );
+		if ( ! $u ) { return false; }
+		update_option( self::HOST_ID_OPTION, $uid );
+		if ( ! empty( $u->user_nicename ) ) {
+			update_option( self::HOST_OPTION, sanitize_title( (string) $u->user_nicename ) );
+		}
+		return true;
+	}
+
+	/** Is this member an active (non-blocked, permitted) volunteer host? Does not call host(). */
+	private static function is_volunteer_uid( $uid ) {
+		$uid = (int) $uid;
+		if ( $uid <= 0 ) { return false; }
+		if ( ! get_user_meta( $uid, self::VOLUNTEER_META, true ) || self::blocked( $uid ) ) { return false; }
+		return self::volunteers_open() || user_can( $uid, 'manage_options' );
 	}
 
 	/** Members an operator has barred from hosting — option `aq_artacast_host_block`, a list of ids
@@ -202,8 +332,10 @@ final class Cast {
 		$out = [];
 		$h = self::host();
 		if ( $h ) { $out[ (int) $h->ID ] = $h; }
-		foreach ( get_users( [ 'meta_key' => self::VOLUNTEER_META, 'meta_value' => '1', 'number' => 50, 'orderby' => 'ID' ] ) as $u ) {
-			if ( self::is_host_uid( $u->ID ) ) { $out[ (int) $u->ID ] = $u; }
+		if ( function_exists( 'get_users' ) ) {
+			foreach ( (array) get_users( [ 'meta_key' => self::VOLUNTEER_META, 'meta_value' => '1', 'number' => 50, 'orderby' => 'ID' ] ) as $u ) {
+				if ( $u && ! empty( $u->ID ) && self::is_volunteer_uid( (int) $u->ID ) ) { $out[ (int) $u->ID ] = $u; }
+			}
 		}
 		return array_values( $out );
 	}
@@ -231,8 +363,7 @@ final class Cast {
 		if ( $uid <= 0 ) { return false; }
 		$h = self::host();
 		if ( $h && (int) $h->ID === $uid ) { return true; }
-		if ( ! get_user_meta( $uid, self::VOLUNTEER_META, true ) || self::blocked( $uid ) ) { return false; }
-		return self::volunteers_open() || user_can( $uid, 'manage_options' );
+		return self::is_volunteer_uid( $uid );
 	}
 
 	/** The host of one request: the one the couple chose, if they are still hosting, else the primary. */
@@ -543,6 +674,16 @@ final class Cast {
 		$uid = Rest::uid();
 		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		$h = self::host();
+		if ( ! $h ) {
+			$picked = Rest::pint( $req, 'host', 0 );
+			if ( $picked > 0 && self::is_host_uid( $picked ) ) {
+				$h = get_userdata( $picked ) ?: null;
+			}
+			if ( ! $h ) {
+				$all = self::hosts();
+				$h   = $all[0] ?? null;
+			}
+		}
 		if ( ! $h ) { return Rest::err( 'no_host', 'The show has no host configured yet.', 503 ); }
 
 		$now = Data::now();
