@@ -472,6 +472,93 @@ namespace {
 	t_ok( ! R::run_checks()['checks'][0][1], '/healthz with a stream already on is not "ready for a new one"' );
 	$az['streams'] = 0;
 
+	// cross-contract: CastRelay::run_checks() secret probe against updated server.mjs replies
+	$captured = [];
+	R::$now = time(); $now = R::$now;
+	R::$ws = function ( $url, $origin, $hello, $timeout ) use ( &$captured, &$now ) {
+		$captured[] = $hello;
+		$base = [ 'ok' => true, 'err' => '', 'cert_to' => $now + 80 * 86400 ];
+		if ( 'selftest' === ( $hello['t'] ?? '' ) ) {
+			return $base + [ 'msg' => [ 't' => 'selftest', 'ok' => true, 'frames' => 240, 'expected' => 240, 'seconds' => 8, 'encode_s' => 8.1, 'note' => 'kept up in real time' ] ];
+		}
+		return $base + [ 'msg' => [ 't' => 'error', 'message' => 'This relay does not forward to that address.' ] ];
+	};
+	$r = R::run_checks();
+	$p0 = $captured[0] ?? [];
+	$ptk = \AQ\CastLive::open( (string) ( $p0['ticket'] ?? '' ), $GLOBALS['T_SECRETS']['CAST_LIVE_RELAY_SECRET'] );
+	t_ok(
+		'hello' === ( $p0['t'] ?? '' )
+		&& 'check' === ( $p0['mime'] ?? '' )
+		&& is_array( $ptk )
+		&& 0 === ( $ptk['r'] ?? null )
+		&& 'rtmps://relay-check.invalid/live2/probe' === ( $ptk['u'] ?? '' )
+		&& ( $now + 300 ) === ( $ptk['e'] ?? 0 ),
+		'probe contract: run_checks() sends {t:"hello",mime:"check"} with sealed {u:".invalid",r:0,e:now+300}'
+	);
+	t_ok( 'pass' === $r['state'] && true === $r['checks'][2][1], 'probe contract: updated server.mjs "This relay does not forward to that address." passes secret check' );
+	R::$ws = function ( $url, $origin, $hello, $timeout ) use ( &$now ) {
+		return [ 'ok' => true, 'err' => '', 'cert_to' => $now + 80 * 86400, 'msg' => [ 't' => 'error', 'message' => 'This ticket has expired — press Go live again.' ] ];
+	};
+	$rexp = R::run_checks();
+	t_ok( false === $rexp['checks'][2][1] && false !== strpos( $rexp['checks'][2][2], 'expired' ) && false === strpos( $rexp['checks'][2][2], 'differs' ), 'probe contract: expired probe fails with expiry message rather than false secret mismatch' );
+	$relay_dir = dirname( __DIR__, 4 ) . '/tools/artacast-live-relay';
+	if ( is_dir( $relay_dir . '/node_modules/ws' ) && is_file( $relay_dir . '/server.mjs' ) ) {
+		$probe_via_node = function ( array $hello, string $relay_secret ) use ( $relay_dir ) {
+			$script = <<<'JS'
+import { EventEmitter } from "node:events";
+import { attachIngestConnection } from "./server.mjs";
+const payload = JSON.parse(process.env.AQ_PROBE_HELLO);
+const ws = new EventEmitter();
+ws.OPEN = 1; ws.readyState = 1;
+const sent = [];
+ws.send = (d) => sent.push(JSON.parse(String(d)));
+ws.close = () => { ws.readyState = 3; ws.emit("close"); };
+let fetched = 0, spawned = 0;
+attachIngestConnection(ws, { headers: {}, socket: { remoteAddress: "127.0.0.1" } }, {
+  secret: process.env.AQ_PROBE_SECRET,
+  targets: ["youtube.com"],
+  sessions: new Map(),
+  fetchIngestUrl: async () => { fetched++; throw new Error("unexpected fetch"); },
+  spawn: () => { spawned++; throw new Error("unexpected spawn"); },
+});
+ws.emit("message", Buffer.from(JSON.stringify(payload)), false);
+setImmediate(() => {
+  process.stdout.write(JSON.stringify({ msg: sent[0] ?? null, fetched, spawned }));
+});
+JS;
+			$desc = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
+			$env  = array_merge( $_ENV, getenv(), [
+				'AQ_PROBE_HELLO'  => wp_json_encode( $hello ),
+				'AQ_PROBE_SECRET' => $relay_secret,
+			] );
+			$proc = @proc_open( [ 'node', '--input-type=module', '-e', $script ], $desc, $pipes, $relay_dir, $env );
+			if ( ! is_resource( $proc ) ) { return null; }
+			fclose( $pipes[0] );
+			$out = stream_get_contents( $pipes[1] );
+			fclose( $pipes[1] ); fclose( $pipes[2] );
+			$rc = proc_close( $proc );
+			return 0 === $rc ? json_decode( (string) $out, true ) : null;
+		};
+		$good_res = $probe_via_node( $p0, $GLOBALS['T_SECRETS']['CAST_LIVE_RELAY_SECRET'] );
+		$bad_res  = $probe_via_node( $p0, $GLOBALS['T_SECRETS']['CAST_LIVE_RELAY_SECRET'] . 'x' );
+		if ( is_array( $good_res ) && is_array( $bad_res ) ) {
+			t_ok(
+				'error' === ( $good_res['msg']['t'] ?? '' )
+				&& false !== stripos( (string) ( $good_res['msg']['message'] ?? '' ), 'does not forward' )
+				&& 0 === (int) $good_res['fetched']
+				&& 0 === (int) $good_res['spawned'],
+				'live server.mjs: matching secret probe returns "does not forward" with 0 ingest fetches and 0 ffmpeg spawns'
+			);
+			t_ok(
+				'error' === ( $bad_res['msg']['t'] ?? '' )
+				&& false !== stripos( (string) ( $bad_res['msg']['message'] ?? '' ), 'not valid' )
+				&& 0 === (int) $bad_res['fetched']
+				&& 0 === (int) $bad_res['spawned'],
+				'live server.mjs: mismatched secret probe returns "not valid" with 0 ingest fetches and 0 ffmpeg spawns'
+			);
+		}
+	}
+
 	// the lock, the 45 s gap, unmanaged
 	$GLOBALS['T_OPT'][ R::LOCK ] = $T;
 	R::$now = $T + 30; $GLOBALS['T_OPT'][ R::OPTION ]['tick_at'] = 0;
