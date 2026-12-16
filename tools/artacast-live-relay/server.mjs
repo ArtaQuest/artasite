@@ -269,8 +269,15 @@ export function attachIngestConnection(ws, req, deps = {}) {
       let meetId = 0;
       if (m.ticket) {
         const tk = openTicket(m.ticket, relaySecret);
-        if (!tk || !(Number(tk.r) > 0)) { bail("This ticket is not valid — press Go live again."); return; }
+        if (!tk) { bail("This ticket is not valid — press Go live again."); return; }
         if (!(Number(tk.e) > Date.now() / 1000)) { bail("This ticket has expired — press Go live again."); return; }
+        // Pre-show secret probe from CastRelay::run_checks(): r === 0 with a disallowed target or mime === "check".
+        // Answer "does not forward" only after authenticating and validating expiry, without fetching ingest or spawning ffmpeg.
+        if (tk.r === 0 && ((typeof tk.u === "string" && tk.u.length > 0 && !targetAllowed(tk.u, targets)) || m.mime === "check")) {
+          bail("This relay does not forward to that address.");
+          return;
+        }
+        if (!(Number(tk.r) > 0)) { bail("This ticket is not valid — press Go live again."); return; }
         reqId = Number(tk.r);
       } else if (bearerAuthed && (Number(m.request_id) > 0 || Number(m.meet_id) > 0)) {
         reqId = Number(m.request_id) || 0;
