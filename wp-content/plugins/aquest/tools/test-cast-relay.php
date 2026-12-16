@@ -6,7 +6,7 @@
  *     the one alert, live streams never stopped, reschedules, cancellations, back-to-back episodes,
  *     the operator's start/stop, a VM somebody started by hand, the nightly safety stop;
  *   · tick(): the same against a fake Azure — what is POSTed and when, the 45 s gap, the lock;
- *   · run_checks(): health, TLS days, the secret proof and the encode self-test.
+ *   · run_checks(): health, TLS days, the secret proof and the encode self-test (with cold-boot retry).
  *
  *   php wp-content/plugins/aquest/tools/test-cast-relay.php     (exit 0 pass, 1 fail, 2 skip)
  */
@@ -73,7 +73,8 @@ namespace {
 	t_ok( R::plan( $T - 30 * $M, $sp, [ 'power' => 'unknown' ], false )[0] === 'wait', 'Azure unsure: wait, never start blind' );
 	$run = [ 'power' => 'running', 'boot_at' => $T - 34 * $M ];
 	t_ok( R::plan( $T - 34 * $M + 30, $sp, $run, false )[0] === 'wait', 'running for 30 s: let it boot' );
-	t_ok( R::plan( $T - 33 * $M, $sp, $run, false )[0] === 'test', 'running for 60 s: first check (no second start — "already running" is a no-op)' );
+	t_ok( R::plan( $T - 34 * $M + 119, $sp, $run, false )[0] === 'wait', 'running for 119 s: still warming up after cold boot' );
+	t_ok( R::plan( $T - 32 * $M, $sp, $run, false )[0] === 'test', 'running for 120 s: first check (no second start — "already running" is a no-op)' );
 	$already = [ 'power' => 'running', 'boot_at' => $T - 5 * $H ];
 	t_ok( R::plan( $T - 35 * $M, $sp, $already, false )[0] === 'test', 'already running when the window opens: no start, but it is checked' );
 	$pass = $run + [ 'test' => [ 'state' => 'pass', 'at' => $T - 32 * $M, 'checked_at' => $T - 32 * $M, 'boot_at' => $T - 34 * $M ] ];
@@ -81,8 +82,8 @@ namespace {
 	t_ok( R::plan( $T - 22 * $M, $sp, $pass, false )[0] === 'recheck', 'ten minutes after a pass: a quick /healthz recheck' );
 	$stale = $pass; $stale['test']['state'] = 'stale';
 	t_ok( R::plan( $T - 20 * $M, $sp, $stale, false )[0] === 'test', 'a failed recheck: the full check again' );
-	$warm = $run + [ 'test' => [ 'state' => 'warming', 'at' => $T - 33 * $M, 'boot_at' => $T - 34 * $M ] ];
-	t_ok( R::plan( $T - 33 * $M + 30, $sp, $warm, false )[0] === 'wait' && R::plan( $T - 32 * $M, $sp, $warm, false )[0] === 'test', 'still booting: check again a minute later' );
+	$warm = $run + [ 'test' => [ 'state' => 'warming', 'at' => $T - 32 * $M, 'boot_at' => $T - 34 * $M ] ];
+	t_ok( R::plan( $T - 32 * $M + 30, $sp, $warm, false )[0] === 'wait' && R::plan( $T - 31 * $M, $sp, $warm, false )[0] === 'test', 'still booting: check again a minute later' );
 	$fail = $run + [ 'test' => [ 'state' => 'fail', 'at' => $T - 28 * $M, 'boot_at' => $T - 34 * $M ] ];
 	t_ok( R::plan( $T - 28 * $M, $sp, $fail, false )[0] === 'restart', 'failed: one automatic restart' );
 	$fail2 = [ 'power' => 'running', 'boot_at' => $T - 27 * $M, 'restarts' => 1, 'test' => [ 'state' => 'fail', 'at' => $T - 22 * $M, 'boot_at' => $T - 27 * $M ] ];
@@ -149,7 +150,7 @@ namespace {
 	};
 	$relay = [ 'probe' => 'does not forward', 'selftest' => true, 'cert_days' => 80 ];
 	$seen = [];
-	R::$ws = function ( $url, $origin, $hello, $timeout ) use ( &$relay, &$seen, &$now ) {
+	$default_ws = function ( $url, $origin, $hello, $timeout ) use ( &$relay, &$seen, &$now ) {
 		$seen[] = $hello;
 		$tk = \AQ\CastLive::open( $hello['ticket'], str_repeat( 'relay-secret-', 4 ) );
 		$base = [ 'ok' => true, 'err' => '', 'cert_to' => $now + $relay['cert_days'] * 86400 ];
@@ -158,6 +159,7 @@ namespace {
 		}
 		return $base + [ 'msg' => [ 't' => 'error', 'message' => 'This ticket names an ingest the relay ' . $relay['probe'] . ' to.' ] ];
 	};
+	R::$ws = $default_ws;
 	$now = 0;
 	$step = function ( $at ) use ( &$now ) { $now = $at; R::$now = $at; R::reset_token(); return R::tick(); };
 	R::$episodes = function ( $n ) use ( &$ep ) { return $ep; };
@@ -169,10 +171,11 @@ namespace {
 	t_ok( $step( $T - 35 * $M ) === 'start' && $az['calls'] === [ 'start' ], 'T-35: Azure is asked to start the VM' );
 	$az['power'] = 'running';
 	t_ok( $step( $T - 34 * $M ) === 'wait', 'T-34: the VM is running — booting' );
-	t_ok( $step( $T - 33 * $M ) === 'test', 'T-33: the checks run' );
+	t_ok( $step( $T - 33 * $M ) === 'wait', 'T-33: 60 s after boot — still warming up before first check' );
+	t_ok( $step( $T - 32 * $M ) === 'test', 'T-32: 120 s after boot — the checks run' );
 	$st = R::state();
 	t_ok( 'pass' === $st['test']['state'] && 4 === count( $st['test']['checks'] ), 'all four checks pass: health, TLS, secret, encode' );
-	t_ok( 'hello' === $seen[0]['t'] && 'selftest' === $seen[1]['t'], 'the secret probe and the self-test went over the WebSocket' );
+	t_ok( 'hello' === $seen[0]['t'] && 'selftest' === $seen[1]['t'] && 2 === count( $seen ), 'the secret probe and one self-test went over the WebSocket (no retry on pass)' );
 	$probe_tk = \AQ\CastLive::open( $seen[0]['ticket'], str_repeat( 'relay-secret-', 4 ) );
 	t_ok( $probe_tk && 'rtmps://relay-check.invalid/live2/probe' === $probe_tk['u'] && $probe_tk['e'] > $now, 'the probe ticket names a .invalid ingest — nothing can be streamed with it' );
 	t_ok( 'ready' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay ready ✓' ), 'the host\'s badge: Relay ready ✓' );
@@ -194,14 +197,15 @@ namespace {
 	$GLOBALS['T_OPT'] = []; $az = [ 'power' => 'deallocated', 'calls' => [], 'streams' => 0, 'health' => true ]; \AQ\Mailer::$sent = [];
 	$relay['selftest'] = false;
 	$step( $T - 35 * $M ); $az['power'] = 'running';
-	$step( $T - 34 * $M );
-	t_ok( $step( $T - 33 * $M ) === 'test' && 'warming' === R::state()['test']['state'], 'a failure 1–5 min after boot counts as still starting' );
-	$step( $T - 32 * $M ); $step( $T - 31 * $M ); $step( $T - 30 * $M );
+	$step( $T - 34 * $M ); $step( $T - 33 * $M );
+	t_ok( $step( $T - 32 * $M ) === 'test' && 'warming' === R::state()['test']['state'], 'a failure 2–5 min after boot counts as still starting' );
+	$step( $T - 31 * $M ); $step( $T - 30 * $M );
 	t_ok( $step( $T - 29 * $M ) === 'test' && 'fail' === R::state()['test']['state'], '5 min after boot: a real failure' );
 	t_ok( 'failed' === R::badge()['state'] && false !== strpos( R::badge()['label'], 'Relay not ready ✗' ) && false !== strpos( R::badge()['label'], 'fell behind' ), 'the host\'s badge: Relay not ready ✗, with the reason' );
 	t_ok( $step( $T - 28 * $M ) === 'restart' && end( $az['calls'] ) === 'restart', 'one automatic restart' );
-	t_ok( $step( $T - 27 * $M ) === 'test' && 'warming' === R::state()['test']['state'], 'after the restart: booting again, failures still count as starting' );
-	for ( $i = 26; $i >= 23; $i-- ) { $step( $T - $i * $M ); }
+	t_ok( $step( $T - 27 * $M ) === 'wait', 'after the restart: 60 s wait during cold-boot warm-up' );
+	t_ok( $step( $T - 26 * $M ) === 'test' && 'warming' === R::state()['test']['state'], 'after the restart: booting again, failures still count as starting' );
+	for ( $i = 25; $i >= 23; $i-- ) { $step( $T - $i * $M ); }
 	t_ok( 'fail' === R::state()['test']['state'] && 0 === count( \AQ\Mailer::$sent ), 'still failing 5 min after the restart (no mail yet)' );
 	t_ok( $step( $T - 22 * $M ) === 'alert', 'then the alert' );
 	$to = array_column( \AQ\Mailer::$sent, 1 );
@@ -269,7 +273,7 @@ namespace {
 	t_ok( 'deallocate' === $a4, '…then a relay that has been silent for an hour is dead, not live: deallocated' );
 	t_ok( R::plan( $E + 40 * $M, $sp, $done, false, true )[0] === 'none' && R::plan( $T - 30 * $M, $sp, $run + [ 'test' => [ 'state' => 'fail', 'at' => $T - 28 * $M, 'boot_at' => $T - 34 * $M ] ], false, true )[0] === 'restart', 'plan: "unsure" blocks only the stop — inside a window a silent relay is still tested, restarted and alerted' );
 	$reset(); $step( $T - 35 * $M ); $az['power'] = 'running'; $az['health'] = false; $step( $T - 34 * $M );
-	t_ok( 'test' === $step( $T - 33 * $M ), 'inside the window a silent relay still gets its checks' );
+	t_ok( 'test' === $step( $T - 32 * $M ), 'inside the window a silent relay still gets its checks after warm-up' );
 
 	// MUST 5 — a restart Azure refused is not "the one restart"
 	$reset(); $az['fail_op'] = 'restart'; $relay['selftest'] = false;
@@ -280,7 +284,7 @@ namespace {
 	t_ok( 'alert' === $step( $T - 26 * $M ), '…and the alert follows' );
 
 	// MUST 6 — every operator button runs under the tick's lock
-	$reset(); $step( $T - 35 * $M ); $az['power'] = 'running'; $step( $T - 34 * $M ); $step( $T - 33 * $M );
+	$reset(); $step( $T - 35 * $M ); $az['power'] = 'running'; $step( $T - 34 * $M ); $step( $T - 32 * $M );
 	$nowx = $T - 25 * $M; R::$now = $nowx; $now = $nowx; R::reset_token();
 	$GLOBALS['T_OPT'][ R::LOCK ] = $nowx - 5; $calls_before = count( $az['calls'] ); $seen_n = count( $seen );
 	t_ok( 'busy' === R::start_now() && R::stop_now() === [ false, R::BUSY_MSG ] && R::test_now() === [ false, R::BUSY_MSG ] && count( $az['calls'] ) === $calls_before && count( $seen ) === $seen_n, 'lock held by a tick: Start / Stop / Run checks all say busy and touch nothing' );
@@ -456,6 +460,51 @@ namespace {
 	$ins = substr( $ins, 0, strpos( $ins, "no database handle" ) );
 	t_ok( false === strpos( substr( $acq, 0, strpos( $acq, "private static function insert_lock" ) ), "add_option( self" ) && 1 === substr_count( $ins, "add_option(" ) && false !== strpos( $ins, "add_option( self::LOCK" ) && false !== strpos( $ins, "INSERT INTO {" ), "lock(): the acquire path claims with a plain INSERT; add_option only in the no-database fallback for the unit tests" );
 	$GLOBALS['T_OPT'] = [];
+
+	// Issue #186 — cold-boot encode self-test false failure: retry once on selftest failure, never on timeout/error
+	$reset();
+	$st_calls = 0;
+	R::$ws = function ( $url, $origin, $hello, $timeout ) use ( &$st_calls, &$now ) {
+		$base = [ 'ok' => true, 'err' => '', 'cert_to' => $now + 80 * 86400 ];
+		if ( 'selftest' === $hello['t'] ) {
+			$st_calls++;
+			if ( 1 === $st_calls ) {
+				return $base + [ 'msg' => [ 't' => 'selftest', 'ok' => false, 'frames' => 240, 'expected' => 240, 'seconds' => 8, 'encode_s' => 22.1, 'note' => 'the encode fell behind real time · encoder used 13% of 2 CPUs' ] ];
+			}
+			return $base + [ 'msg' => [ 't' => 'selftest', 'ok' => true, 'frames' => 240, 'expected' => 240, 'seconds' => 8, 'encode_s' => 9.1, 'note' => 'kept up in real time' ] ];
+		}
+		return $base + [ 'msg' => [ 't' => 'error', 'message' => 'This ticket names an ingest the relay does not forward to.' ] ];
+	};
+	// 5-minute Logic App cadence: start at T-35, running seen at T-30, first test at T-25 (boot_at + 300 s >= SETTLE_S)
+	$step( $T - 35 * $M ); $az['power'] = 'running';
+	t_ok( 'wait' === $step( $T - 30 * $M ), 'cold boot (5-min tick): first running tick waits' );
+	t_ok( 'test' === $step( $T - 25 * $M ) && 2 === $st_calls && 'pass' === R::state()['test']['state'] && false !== strpos( R::state()['test']['checks'][3][2], '9.1s' ), 'cold boot: first encode fails (22.1 s), retry passes (9.1 s) → state is pass' );
+	t_ok( 'ready' === R::badge()['state'] && ! in_array( 'restart', $az['calls'], true ) && 0 === count( \AQ\Mailer::$sent ), 'cold boot: transient encode failure triggers no restart and no alert email' );
+	// Persistent selftest failure: retries once (2 attempts total), then fails
+	$st_calls = 0;
+	R::$ws = function ( $url, $origin, $hello, $timeout ) use ( &$st_calls, &$now ) {
+		$base = [ 'ok' => true, 'err' => '', 'cert_to' => $now + 80 * 86400 ];
+		if ( 'selftest' === $hello['t'] ) {
+			$st_calls++;
+			return $base + [ 'msg' => [ 't' => 'selftest', 'ok' => false, 'frames' => 190, 'expected' => 240, 'seconds' => 8, 'encode_s' => 14.2, 'note' => 'the encode fell behind real time' ] ];
+		}
+		return $base + [ 'msg' => [ 't' => 'error', 'message' => 'This ticket names an ingest the relay does not forward to.' ] ];
+	};
+	$r = R::run_checks();
+	t_ok( 'fail' === $r['state'] && 2 === $st_calls && ! $r['checks'][3][1], 'persistent encode failure: retries once (2 attempts) then fails' );
+	// Timeout / no answer on selftest: does NOT retry (avoids doubling 50 s timeout)
+	$st_calls = 0;
+	R::$ws = function ( $url, $origin, $hello, $timeout ) use ( &$st_calls, &$now ) {
+		$base = [ 'ok' => true, 'err' => '', 'cert_to' => $now + 80 * 86400 ];
+		if ( 'selftest' === $hello['t'] ) {
+			$st_calls++;
+			return [ 'ok' => true, 'msg' => null, 'err' => 'no answer from the relay in 50 s', 'cert_to' => $now + 80 * 86400 ];
+		}
+		return $base + [ 'msg' => [ 't' => 'error', 'message' => 'This ticket names an ingest the relay does not forward to.' ] ];
+	};
+	$r = R::run_checks();
+	t_ok( 'fail' === $r['state'] && 1 === $st_calls && false !== strpos( $r['checks'][3][2], 'no answer' ), 'selftest timeout: no retry (1 attempt) then fails' );
+	R::$ws = $default_ws;
 
 	// the checks themselves
 	$relay['probe'] = 'xx'; $relay['cert_days'] = 3;
