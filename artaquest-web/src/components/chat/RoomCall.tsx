@@ -18,6 +18,7 @@ import {
   handleCallEscape,
   isNoiseFilterActive,
   participantsButtonLabel,
+  shouldShowPaceMeters,
   toggleBoardView,
   toggleMenu,
   toggleStageView,
@@ -40,7 +41,7 @@ import { applyEdgeFallbackToStream, replaceStreamAudioTrack } from "../../lib/ed
 import { physicalMicId, selectedMicValue } from "../../lib/device-select";
 import { RAW_AUDIO_CONSENT_COPY, RawAudioLegController, type RawLegState } from "../../lib/raw-audio-leg";
 import { useLiveTranscript } from "../../lib/live-transcript";
-import { isAcademicSpec, type EpisodeSpec } from "../../lib/episode-frame";
+import type { EpisodeSpec } from "../../lib/episode-frame";
 import { NeonCMeters } from "../../features/golive/NeonCMeters";
 import { useTranscriptSpeechAdapter } from "../../features/golive/speechAdapter";
 
@@ -280,6 +281,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [openTileUid, setOpenTileUid] = useState<number | null>(null);
   const [openMenu, setOpenMenu] = useState<CallMenu>("");
   const [paceOpen, setPaceOpen] = useState(false);
+  const [gaugesOpen, setGaugesOpen] = useState(true);
   const callSectionRef = useRef<HTMLElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -627,7 +629,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const paceAdapter = useTranscriptSpeechAdapter({
     lines: transcript.lines,
     hostUid: hostId,
-    enabled: !!episode && isAcademicSpec(episode),
+    enabled: shouldShowPaceMeters(gaugesOpen),
   });
   const myWpmStat = transcript.wpmStats[me];
   const pillSpeakers = Object.entries(transcript.wpmStats)
@@ -1195,13 +1197,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const failedPeers = tiles.filter((p) => p.state === "failed" || p.state === "reconnecting");
 
   const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
-  const tbBtn = `inline-flex min-h-[48px] min-w-[56px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-ink transition-colors ${focusRing}`;
+  const tbBtn = `inline-flex min-h-[44px] min-w-[48px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-ink transition-colors sm:min-h-[48px] sm:min-w-[56px] sm:px-2.5 sm:py-1.5 ${focusRing}`;
   const tbIdle = "hover:bg-white/10 text-ink/90";
   const tbActive = "bg-white/15 text-white";
   const tbAlert = "bg-red-500/20 text-red-300 hover:bg-red-500/30";
-  const caretBtn = `inline-flex min-h-[48px] w-9 shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white ${focusRing}`;
+  const caretBtn = `inline-flex min-h-[44px] w-8 shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white sm:min-h-[48px] sm:w-9 ${focusRing}`;
   const desktopPopH = focus ? "sm:max-h-[65dvh]" : "sm:max-h-[50dvh]";
-  const menuShell = `fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px]`;
+  const menuShell = `fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`;
 
   const stagePeer = stageUid === me ? null : peers[stageUid];
   const stageEl = (
@@ -1212,8 +1214,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         </div>
       </div>
       <div className="flex shrink-0 gap-1.5 overflow-x-auto">
-        {stageUid !== me && <div className="w-32 shrink-0 sm:w-40">{myTile}</div>}
-        {tiles.filter((p) => p.uid !== stageUid).map((p) => <div key={p.uid} className="w-32 shrink-0 sm:w-40">{tileFor(p, false)}</div>)}
+        {stageUid !== me && <div className="w-28 shrink-0 sm:w-40">{myTile}</div>}
+        {tiles.filter((p) => p.uid !== stageUid).map((p) => <div key={p.uid} className="w-28 shrink-0 sm:w-40">{tileFor(p, false)}</div>)}
       </div>
     </div>
   );
@@ -1226,63 +1228,104 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         : `flex shrink-0 flex-col border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
       aria-label="Room call">
 
-      {/* Edge-to-edge video stage */}
-      <div className={`relative flex min-h-0 w-full flex-col bg-black ${focus ? "flex-1" : "max-h-[54dvh] overflow-hidden"}`}>
-        {/* Minimal floating top overlay chips — keeps the stage edge-to-edge without eating bars */}
-        <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11.5px] font-medium text-white/90 backdrop-blur-sm">
-            <Elapsed since={startedAt.current} />
-            {tiles.length === 0 && <span className="hidden text-white/70 sm:inline">· Waiting for others</span>}
+      {/* Dedicated non-overlapping call status header bar — never overlaps the whiteboard toolbar */}
+      <div
+        role="region"
+        aria-label="Call status"
+        className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-white/10 bg-[#121215] px-2 py-1.5 sm:px-3"
+      >
+        <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/90 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-[11.5px]">
+          <Elapsed since={startedAt.current} />
+          {tiles.length === 0 && (
+            <>
+              <span className="text-white/70 sm:hidden">· Waiting</span>
+              <span className="hidden text-white/70 sm:inline">· Waiting for others</span>
+            </>
+          )}
+        </span>
+        {timerEnds && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold sm:px-2.5 sm:py-1 sm:text-[11.5px] ${
+              left <= 10 ? "bg-yang text-on-accent" : "bg-white/10 text-white"
+            }`}
+            aria-live="polite"
+            data-ay-skip="1"
+          >
+            <span aria-hidden="true">⏱️</span>
+            {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
           </span>
-          {timerEnds && (
+        )}
+        {(rawState === "connecting" || rawState === "streaming" || rawState === "reconnecting") && (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white sm:px-2.5 sm:py-1" role="status">
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold backdrop-blur-sm ${
-                left <= 10 ? "bg-yang text-on-accent" : "bg-black/65 text-white"
-              }`}
-              aria-live="polite"
-              data-ay-skip="1"
+              className={`h-2 w-2 rounded-full ${rawState === "streaming" ? "bg-emerald-500" : "bg-amber-500"}`}
+              aria-hidden="true"
+            />
+            <span>
+              {rawState === "streaming"
+                ? "Studio audio"
+                : rawState === "reconnecting"
+                  ? "Studio audio: reconnecting"
+                  : "Studio audio: connecting"}
+            </span>
+            <button
+              type="button"
+              onClick={() => rawLegRef.current?.stop()}
+              className="font-semibold underline underline-offset-2"
             >
-              <span aria-hidden="true">⏱️</span>
-              {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-            </span>
-          )}
-          {(rawState === "connecting" || rawState === "streaming" || rawState === "reconnecting") && (
-            <span className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm" role="status">
-              <span
-                className={`h-2 w-2 rounded-full ${rawState === "streaming" ? "bg-emerald-500" : "bg-amber-500"}`}
-                aria-hidden="true"
-              />
-              <span>
-                {rawState === "streaming"
-                  ? "Studio audio"
-                  : rawState === "reconnecting"
-                    ? "Studio audio: reconnecting"
-                    : "Studio audio: connecting"}
-              </span>
-              <button
-                type="button"
-                onClick={() => rawLegRef.current?.stop()}
-                className="font-semibold underline underline-offset-2"
-              >
-                Stop
-              </button>
-            </span>
-          )}
-          {anyHand && (
-            <span className="ms-auto inline-flex items-center gap-1 rounded-full bg-yang/90 px-2.5 py-1 text-[11.5px] font-semibold text-on-accent shadow-sm" data-ay-skip="1">
-              <span aria-hidden="true">✋</span>
+              Stop
+            </button>
+          </span>
+        )}
+        {anyHand && (
+          <span className="inline-flex max-w-[160px] items-center gap-1 truncate rounded-full bg-yang/90 px-2 py-0.5 text-[11px] font-semibold text-on-accent shadow-sm sm:max-w-none sm:px-2.5 sm:py-1 sm:text-[11.5px]" data-ay-skip="1">
+            <span aria-hidden="true">✋</span>
+            <span className="truncate">
               {Object.entries(hands).filter(([, up]) => up).map(([u]) => (Number(u) === me ? "You" : nameOf(Number(u))?.name || "Someone")).join(", ")}
             </span>
-          )}
+          </span>
+        )}
+        <div className="ms-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setGaugesOpen((v) => !v)}
+            aria-pressed={gaugesOpen}
+            aria-label={gaugesOpen ? "Hide pace gauges" : "Show pace gauges"}
+            className={`inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors sm:px-2.5 ${
+              gaugesOpen ? "bg-white/15 text-white" : "bg-white/[0.06] text-ink-2 hover:bg-white/10 hover:text-white"
+            } ${focusRing}`}
+          >
+            <span aria-hidden="true">🎛️</span>
+            <span>Gauges</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPaceOpen((v) => !v)}
+            aria-expanded={paceOpen}
+            aria-label="Toggle speaking speedometer and auto-transcript"
+            className={`inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors sm:px-2.5 ${
+              paceOpen ? "bg-yang text-on-accent" : "bg-white/[0.06] text-ink-2 hover:bg-white/10 hover:text-white"
+            } ${focusRing}`}
+            data-ay-skip="1"
+          >
+            <span aria-hidden="true">⏱</span>
+            <span>{transcript.wpm > 0 ? `${transcript.wpm} WPM` : "Pace"}</span>
+          </button>
         </div>
+      </div>
 
+      {/* Edge-to-edge video / whiteboard stage */}
+      <div className={`relative flex min-h-0 w-full flex-col bg-black ${focus ? "flex-1" : view === "board" ? "overflow-y-auto" : "max-h-[54dvh] overflow-hidden [@media(max-height:500px)]:max-h-[58dvh]"}`}>
         {view === "board" && focus && (
           <div className="flex min-h-0 flex-1 flex-col">{boardEl}</div>
         )}
         {view === "board" && !focus && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="flex min-h-0 flex-col">
             {boardEl}
-            <div className={`grid grid-flow-row-dense gap-1.5 p-1.5 ${gridCols}`}>{myTile}{tiles.map((p) => tileFor(p, false))}</div>
+            <div className="flex shrink-0 gap-1.5 overflow-x-auto border-t border-white/10 p-1.5">
+              <div className="w-28 shrink-0 sm:w-36">{myTile}</div>
+              {tiles.map((p) => <div key={p.uid} className="w-28 shrink-0 sm:w-36">{tileFor(p, false)}</div>)}
+            </div>
           </div>
         )}
         {view === "stage" && stageEl}
@@ -1378,7 +1421,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" /> {episode ? "The host is recording this episode" : "The host is recording this meeting"}
         </p>
       )}
-      {episode && isAcademicSpec(episode) && (
+      {shouldShowPaceMeters(gaugesOpen) && (
         <NeonCMeters adapter={paceAdapter} />
       )}
       {episode && episode.host_id !== me && (
@@ -1437,12 +1480,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       )}
 
       {/* Zoom-style bottom toolbar + anchored popovers (toolbar before popovers in DOM order) */}
-      <div ref={toolbarRef} className="relative border-t border-white/10 bg-[#161619]">
+      <div ref={toolbarRef} className={`relative border-t border-white/10 bg-[#161619] ${focus ? "pb-[env(safe-area-inset-bottom)]" : ""}`}>
         {/* Single Zoom-style bottom toolbar row: scrollable controls + pinned red ❌ Leave */}
         <div
           role="toolbar"
           aria-label="Call controls"
-          className={`flex items-center gap-1.5 px-2 py-2 sm:px-3 ${focus ? "" : "pe-16 sm:pe-3"}`}
+          className={`flex items-center gap-1.5 px-1.5 py-1.5 sm:px-3 sm:py-2 ${focus ? "" : "pe-16 sm:pe-3"}`}
         >
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5">
             {/* 🎤 Audio + ^ caret */}
@@ -1455,8 +1498,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                 aria-pressed={!micOn}
                 className={`${tbBtn} ${micOn ? tbIdle : tbAlert}`}
               >
-                <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
-                <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
+                <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
+                <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Audio</span>
               </button>
               <button
                 type="button"
@@ -1480,8 +1523,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                 aria-pressed={!(hasCam && camOn)}
                 className={`${tbBtn} ${hasCam && camOn ? tbIdle : tbAlert}`}
               >
-                <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
-                <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
+                <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">📹</span>
+                <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Video</span>
               </button>
               <button
                 type="button"
@@ -1504,11 +1547,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               aria-haspopup="dialog"
               className={`${tbBtn} ${openMenu === "participants" ? tbActive : tbIdle}`}
             >
-              <span className="inline-flex items-baseline gap-1 text-[20px] leading-none">
+              <span className="inline-flex items-baseline gap-1 text-[18px] leading-none sm:text-[20px]">
                 <span aria-hidden="true">👥</span>
                 <span className="text-[11px] font-bold tabular-nums text-white/90" data-ay-skip="1">{participantCount}</span>
               </span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Participants</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Participants</span>
             </button>
 
             {/* 💬 Chat */}
@@ -1518,8 +1561,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               aria-label="Open chat"
               className={`${tbBtn} ${tbIdle}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">💬</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Chat</span>
+              <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">💬</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Chat</span>
             </button>
 
             {/* ❤️ React */}
@@ -1531,8 +1574,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               aria-haspopup="dialog"
               className={`${tbBtn} ${openMenu === "react" || myHand ? tbActive : tbIdle}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">❤️</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">React</span>
+              <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">❤️</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">React</span>
             </button>
 
             {/* 🧑‍🏫 Whiteboard */}
@@ -1543,8 +1586,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               aria-pressed={view === "board"}
               className={`${tbBtn} ${view === "board" ? tbActive : tbIdle}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">🧑‍🏫</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Whiteboard</span>
+              <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">🧑‍🏫</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Whiteboard</span>
             </button>
 
             {/* 🔊 Speaker view */}
@@ -1555,13 +1598,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               aria-pressed={view === "stage"}
               className={`${tbBtn} ${view === "stage" ? tbActive : tbIdle}`}
             >
-              <span className="inline-flex items-center gap-1 text-[20px] leading-none">
+              <span className="inline-flex items-center gap-1 text-[18px] leading-none sm:text-[20px]">
                 <span aria-hidden="true">🔊</span>
                 {sharing && (
                   <span className={`h-2 w-2 rounded-full ${sendingVideo ? "bg-yang" : "bg-ink-3"}`} aria-hidden="true" />
                 )}
               </span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Speaker</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Speaker</span>
             </button>
 
             {/* ⋯ More */}
@@ -1573,8 +1616,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               aria-haspopup="dialog"
               className={`${tbBtn} ${openMenu === "more" ? tbActive : tbIdle}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">⋯</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">More</span>
+              <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">⋯</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">More</span>
             </button>
           </div>
 
@@ -1583,10 +1626,10 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             type="button"
             onClick={() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); }}
             aria-label="Leave call"
-            className={`inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
+            className={`inline-flex min-h-[44px] min-w-[52px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-2.5 py-1 text-white transition-colors hover:bg-red-500 sm:min-h-[48px] sm:min-w-[60px] sm:px-3.5 sm:py-1.5 ${focusRing}`}
           >
-            <span className="text-[18px] leading-none" aria-hidden="true">❌</span>
-            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">Leave</span>
+            <span className="text-[16px] leading-none sm:text-[18px]" aria-hidden="true">❌</span>
+            <span className="whitespace-nowrap text-[10.5px] font-semibold leading-tight sm:text-[11px]">Leave</span>
           </button>
         </div>
 
@@ -1698,7 +1741,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <div
             ref={popoverRef}
             tabIndex={-1}
-            className="fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-1/2 sm:z-30 sm:mb-2 sm:w-auto sm:-translate-x-1/2"
+            className="fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-1/2 sm:z-30 sm:mb-2 sm:w-auto sm:-translate-x-1/2 [@media(max-height:500px)]:max-h-[75dvh]"
             role="dialog"
             aria-label="Reactions"
           >
@@ -1735,11 +1778,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <div
             ref={popoverRef}
             tabIndex={-1}
-            className={`fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:end-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px]`}
+            className={`fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:end-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`}
             role="dialog"
             aria-label="More call controls"
           >
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-1 gap-1.5 min-[360px]:grid-cols-2">
               <button
                 type="button"
                 onClick={() => { toggleHand(); closePopover(true); }}
@@ -1820,7 +1863,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               )}
             </div>
 
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
               <span className="text-[12px] font-semibold text-ink-2">🗣️ Speaking pace & transcript</span>
               <WpmSpeedPill
                 wpm={transcript.wpm}
