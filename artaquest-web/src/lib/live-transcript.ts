@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { RelayTranscriptMsg } from "./cast-live";
+import {
+  emitRelayTranscript,
+  subscribeRelayTranscript,
+  type RelayTranscriptMsg,
+} from "./relay-transcript-bus";
 import { RoomWpmStats, type SpeakerWpmStat } from "./wpm-stats";
+
+export { emitRelayTranscript, subscribeRelayTranscript };
+export type { RelayTranscriptMsg };
 
 export const TARGET_WPM = 150;
 const WINDOW_MS = 60_000;
@@ -82,19 +89,7 @@ export function formatWebVtt(lines: TranscriptLine[]): string {
   return `WEBVTT\n\n${blocks.join("\n\n")}\n`;
 }
 
-// ── Relay ASR event bus + latest session snapshot (read by LivePanel / recorders on Stop) ──
-
-type RelayListener = (ev: RelayTranscriptMsg) => void;
-const relayListeners = new Set<RelayListener>();
-
-export function emitRelayTranscript(ev: RelayTranscriptMsg): void {
-  for (const fn of relayListeners) fn(ev);
-}
-
-export function subscribeRelayTranscript(fn: RelayListener): () => void {
-  relayListeners.add(fn);
-  return () => { relayListeners.delete(fn); };
-}
+// ── Latest session snapshot (read by LivePanel / recorders on Stop) ──
 
 export type TranscriptSnapshot = {
   wpm: number;
