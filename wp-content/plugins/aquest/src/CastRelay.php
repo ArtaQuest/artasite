@@ -41,7 +41,7 @@ final class CastRelay {
 	const LEAD_S     = 2100;  // start 35 min before the booked start
 	const TAIL_S     = 1800;  // stop 30 min after the booked end
 	const MERGE_S    = 1800;  // windows closer than this are one
-	const WARM_S     = 60;    // after a boot, before the first check
+	const WARM_S     = 120;   // after a boot, before the first check (lets cold-boot OS/Docker settle)
 	const SETTLE_S   = 300;   // a failure this soon after boot counts as "still booting"
 	const RECHECK_S  = 600;   // a quick /healthz while waiting for Go live
 	const RETEST_S   = 300;   // after an alert, keep re-testing this often
@@ -356,9 +356,15 @@ final class CastRelay {
 		$add( 'Secret (wss handshake with a signed ticket)', $sok, $sok ? 'the relay opened our ticket and refused its test ingest, as it should'
 			: ( false !== stripos( $msg, 'not valid' ) ? 'the relay could not open our ticket — CAST_LIVE_RELAY_SECRET differs from the relay\'s' : ( '' !== $msg ? $msg : ( $probe['err'] ?: 'no answer' ) ) ) );
 		if ( $probe['ok'] ) {
-			$st = self::ws( $url, [ 't' => 'selftest', 'ticket' => CastLive::seal( [ 's' => 'selftest', 'e' => $now + 120 ], $secret ) ], 50 );
-			$m  = is_array( $st['msg'] ) ? $st['msg'] : [];
-			$tok = 'selftest' === ( $m['t'] ?? '' ) && true === ( $m['ok'] ?? null );
+			// A cold boot can make the very first encode fall behind real time while the OS/page cache
+			// settles; retry once on a selftest failure (not on a timeout or auth error) before failing.
+			$st = null; $m = []; $tok = false;
+			for ( $try = 0; $try < 2; $try++ ) {
+				$st  = self::ws( $url, [ 't' => 'selftest', 'ticket' => CastLive::seal( [ 's' => 'selftest', 'e' => self::now() + 120 ], $secret ) ], 50 );
+				$m   = is_array( $st['msg'] ) ? $st['msg'] : [];
+				$tok = 'selftest' === ( $m['t'] ?? '' ) && true === ( $m['ok'] ?? null );
+				if ( $tok || 'selftest' !== ( $m['t'] ?? '' ) ) { break; }
+			}
 			$add( 'Encode self-test (1080p30 → local RTMP)', $tok, 'selftest' === ( $m['t'] ?? '' )
 				? sprintf( '%d/%d frames · encoded %ss of video in %ss · %s', (int) ( $m['frames'] ?? 0 ), (int) ( $m['expected'] ?? 0 ), (string) ( $m['seconds'] ?? '' ), (string) ( $m['encode_s'] ?? '' ), (string) ( $m['note'] ?? '' ) )
 				: ( (string) ( $m['message'] ?? '' ) ?: ( $st['err'] ?: 'no answer' ) ) );
