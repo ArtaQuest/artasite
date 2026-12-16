@@ -191,10 +191,10 @@ namespace {
 	$hc = $health_cast();
 	t_ok( $hc && Health::OK === $hc['status'], 'Health ops.cast_host is ok on clean handle fallback' );
 
-	// Stale host_id falling back to handle raises a warning.
+	// Stale host_id falling back to handle raises a warning naming the stale id.
 	$GLOBALS['T_OPTS'][ Cast::HOST_ID_OPTION ] = 999;
 	$st = Cast::host_status();
-	t_ok( $st['user'] && 1 === (int) $st['user']->ID && 'handle' === $st['source'] && '' !== $st['warning'], 'stale aq_artacast_host_id falls back to handle and warns' );
+	t_ok( $st['user'] && 1 === (int) $st['user']->ID && 'handle' === $st['source'] && false !== strpos( $st['warning'], 'aq_artacast_host_id=999' ), 'stale aq_artacast_host_id falls back to handle and warns' );
 	$hc = $health_cast();
 	t_ok( $hc && Health::WARN === $hc['status'], 'Health ops.cast_host warns when aq_artacast_host_id is stale' );
 
