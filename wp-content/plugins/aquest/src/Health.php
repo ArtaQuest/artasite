@@ -365,6 +365,19 @@ final class Health {
 			? self::c( 'ops.password_login', 'ops', 'Password logins', self::FAIL, 'FLAG_ALLOW_PASSWORD_LOGIN is SET — password sign-in is open while the hashes are public', 'unset it in the vault' )
 			: self::c( 'ops.password_login', 'ops', 'Password logins', self::OK, 'disabled — email code and Google only', '' );
 
+		// ArtaCast primary host: warn when the configured user id / handle does not resolve and the
+		// show had to fall back to an operator, volunteer, or nobody.
+		if ( class_exists( '\\AQ\\Cast' ) ) {
+			$hs = Cast::host_status();
+			if ( ! $hs['user'] ) {
+				$out[] = self::c( 'ops.cast_host', 'ops', 'ArtaCast host', self::WARN, 'No show host resolved — applications will fail until aq_artacast_host_id is set', $hs['warning'] );
+			} elseif ( '' !== $hs['warning'] ) {
+				$out[] = self::c( 'ops.cast_host', 'ops', 'ArtaCast host', self::WARN, $hs['warning'], 'wp option update ' . Cast::HOST_ID_OPTION . ' ' . (int) $hs['user']->ID );
+			} else {
+				$out[] = self::c( 'ops.cast_host', 'ops', 'ArtaCast host', self::OK, 'Host #' . (int) $hs['user']->ID . ' (via ' . $hs['source'] . ')', '' );
+			}
+		}
+
 		return $out;
 	}
 
