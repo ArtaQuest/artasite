@@ -483,6 +483,80 @@ def test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm() -> None:
             assert (rd / fname).is_file(), f"artifact {fname} not preserved on SIGTERM"
 
 
+def test_extra_args_empty_and_nonempty_and_no_false_green_early_abort() -> None:
+    """Empty EXTRA_ARGS must not crash Bash 3.2 `set -u`, extra args must forward cleanly,
+    and an early abort before harness completion must never exit 0."""
+    runner_text = RUNNER.read_text(encoding="utf-8")
+    assert '${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}' in runner_text
+    assert '    "${EXTRA_ARGS[@]}"' not in runner_text
+    assert "HARNESS_COMPLETED=0" in runner_text and "HARNESS_COMPLETED=1" in runner_text
+
+    # Empty EXTRA_ARGS (no CLI args) and non-empty EXTRA_ARGS both execute harness cleanly.
+    for cli_args, expected_tail in (([], []), (["--custom-flag", "value with space"], ["--custom-flag", "value with space"])):
+        with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+            tmp = Path(td)
+            env = _base_env(tmp, srv.port)
+            argv_out = tmp / "harness-argv.json"
+            prov = _write_script(
+                tmp / "prov.py",
+                '#!/usr/bin/env python3\nimport json\nprint(json.dumps({"request_id":42,"broadcast_id":"vid123","room_key":"room-e2e-1"}))\n',
+            )
+            harness = _write_script(
+                tmp / "harness.py",
+                (
+                    "#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
+                    f"Path({str(argv_out)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+                ),
+            )
+            env["E2E_PROVISION_SCRIPT"] = str(prov)
+            env["E2E_HARNESS_SCRIPT"] = str(harness)
+            env["E2E_MEDIA_CHECKS_SCRIPT"] = str(_write_script(tmp / "media.py", "#!/usr/bin/env python3\nprint('{}')\n"))
+            env["E2E_SUMMARIZE_SCRIPT"] = str(_write_script(tmp / "sum.py", "#!/usr/bin/env python3\nraise SystemExit(0)\n"))
+
+            res = subprocess.run(["bash", str(RUNNER), *cli_args], env=env, capture_output=True, text=True)
+            assert res.returncode == 0, f"cli_args={cli_args}: expected rc=0, got {res.returncode}: {res.stderr}"
+            got_argv = json.loads(argv_out.read_text(encoding="utf-8"))
+            assert got_argv[4:] == expected_tail, f"expected forwarded args {expected_tail}, got {got_argv}"
+
+    # Early abort before harness completion (e.g. set -e on systemctl) must exit non-zero.
+    with tempfile.TemporaryDirectory() as td, _MockCastServer() as srv:
+        tmp = Path(td)
+        env = _base_env(tmp, srv.port)
+        fake_bin = tmp / "bin"
+        fake_bin.mkdir()
+        _write_script(fake_bin / "systemctl", "#!/usr/bin/env bash\nexit 3\n")
+        harness_ran = tmp / "harness-ran"
+        env["PATH"] = f"{fake_bin}:{env['PATH']}"
+        env["E2E_SKIP_SYSTEMCTL"] = "0"
+        env["E2E_HARNESS_SCRIPT"] = str(_write_script(
+            tmp / "harness.py",
+            f"#!/usr/bin/env python3\nfrom pathlib import Path\nPath({str(harness_ran)!r}).write_text('1')\n",
+        ))
+        res = subprocess.run(["bash", str(RUNNER)], env=env, capture_output=True, text=True)
+        assert res.returncode != 0, f"early abort must never exit 0: {res.stdout}\n{res.stderr}"
+        assert not harness_ran.exists(), "harness must not run after early abort"
+
+    # Simulate Bash 3.2 `set -u` entering cleanup() with $? == 0 while HARNESS_COMPLETED=0.
+    trap_check = subprocess.run(
+        [
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            (
+                "CLEANUP_DONE=0; HARNESS_COMPLETED=0; HARNESS_RC=1; RUN_PASSED=0; "
+                "cleanup() { local exit_code=$?; [[ \"$CLEANUP_DONE\" -eq 1 ]] && return; CLEANUP_DONE=1; "
+                "if [[ \"$exit_code\" -eq 0 && ( \"$HARNESS_COMPLETED\" -ne 1 || \"$HARNESS_RC\" -ne 0 || \"$RUN_PASSED\" -ne 1 ) ]]; then exit_code=1; fi; "
+                "exit \"$exit_code\"; }; "
+                "trap cleanup EXIT; exit 0"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert trap_check.returncode == 1, f"cleanup guard must convert false-green 0 to 1, got {trap_check.returncode}"
+
+
 def test_e2e_runner_with_real_summarize_10_checks() -> None:
     """
     Offline integration test: run_e2e_automated.sh -> real summarize_10_checks.py
@@ -606,6 +680,7 @@ def main() -> int:
     test_one_attempt_and_finalizer_on_every_exit_path()
     test_distinct_failure_exit_codes()
     test_trap_cleans_subprocesses_and_preserves_artifacts_on_sigterm()
+    test_extra_args_empty_and_nonempty_and_no_false_green_early_abort()
     test_e2e_runner_with_real_summarize_10_checks()
     print("artacast e2e harness tests ok")
     return 0

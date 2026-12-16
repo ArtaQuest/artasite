@@ -16,6 +16,8 @@ Backends:
          checksum mismatch, runtime error, or sustained aggregate RTF overrun.
   - rnnoise: optional CPU RNNoise fallback (pyrnnoise / librnnoise.so) with stub fallback.
 """
+from __future__ import annotations
+
 from collections import OrderedDict
 import ctypes
 import ctypes.util
