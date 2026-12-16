@@ -217,7 +217,7 @@ const recorder = (cw = 10) => {
   check(M.BANNER_SUBTITLES[0] === "Live Conversations & Ideas" && M.BANNER_SUBTITLES[1] === "Conversations & Big Ideas", "banner: broad primary and fallback subtitles");
   check(H.w === 240 && H.gap === 36 && H.featherL >= 60 && H.featherR >= 40, "banner host slot: real portrait 240 px wide, 36 px gap, feathered into cosmos");
   const rs = readFileSync(join(web, "scripts/artacast-brand/render.ts"), "utf8");
-  const hostFn = rs.slice(rs.indexOf("function drawBannerHost("), rs.indexOf("/** The orbit arcs"));
+  const hostFn = rs.slice(rs.indexOf("function drawBannerHost("), rs.indexOf("function orbitArcs("));
   check(hostFn.indexOf("ctx.drawImage(host") >= 0 && hostFn.indexOf('globalCompositeOperation = "screen"') > hostFn.indexOf("ctx.drawImage(host"), "drawBannerHost: Yin backlight applied via screen compositing AFTER drawImage");
   check(!/rgba\(13,13,15,0\.9[0-9]\)/.test(hostFn) && (hostFn.match(/rgba\(13,13,15,1\)/g) || []).length >= 4, "drawBannerHost: all four edges feather to full #0D0D0F opacity (no TV seam)");
   const ban = rs.slice(rs.indexOf("export function banner("), rs.indexOf("/** Square avatar"));
