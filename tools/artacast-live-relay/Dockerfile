@@ -1,7 +1,9 @@
 # ArtaCast live relay — Node + ffmpeg + optional streaming ASR worker + CPU-only DeepFilterNet3. Put it behind TLS (wss://); see README.md.
 FROM node:22-bookworm-slim
 ARG INSTALL_DF3=1
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates \
+# git is required because DeepFilterNet's init_df invokes `git` to read a commit hash
+# and raises FileNotFoundError if the binary is absent.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates git \
   && pip3 install --no-cache-dir --break-system-packages faster-whisper "numpy<2" matplotlib \
   && if [ "$INSTALL_DF3" = "1" ]; then \
        pip3 install --no-cache-dir --break-system-packages \
