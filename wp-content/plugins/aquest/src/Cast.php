@@ -222,7 +222,7 @@ final class Cast {
 					'configured_id'     => (int) $raw_h,
 					'configured_handle' => $slug,
 					'warning'           => $cfg_id > 0
-						? 'aq_artacast_host_id (' . $cfg_id . ') did not resolve; fell back to aq_artacast_host #' . (int) $u->ID
+						? 'aq_artacast_host_id=' . $cfg_id . ' did not resolve; fell back to aq_artacast_host #' . (int) $u->ID
 						: '',
 				];
 			}
@@ -236,7 +236,7 @@ final class Cast {
 				'configured_id'     => $cfg_id,
 				'configured_handle' => $slug,
 				'warning'           => $cfg_id > 0
-					? 'aq_artacast_host_id (' . $cfg_id . ') did not resolve; fell back to handle "' . $slug . '" (#' . (int) $u->ID . ')'
+					? 'aq_artacast_host_id=' . $cfg_id . ' did not resolve; fell back to handle "' . $slug . '" (#' . (int) $u->ID . ')'
 					: '',
 			];
 		}
