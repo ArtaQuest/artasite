@@ -19,7 +19,7 @@ re-derive:
 
 State below was checked live with gh on 2026-12-16 at about 17:00 (Europe/Istanbul):
 
-- origin/main HEAD: 2e80765 ("site: MCP hardening follow-ups from #175 (#181)")
+- origin/main HEAD: 987f299 ("docs: manager handoff for the Neon team"), before this docs-only fix
 - main plugin version: 1.25.87
 - live: {"plugin":"1.25.87","theme":"1.8.248"}
 
@@ -60,7 +60,7 @@ The manager is only a relay between Arash and the Neons.
 | B | /u/2 | support@artaquest.org |
 | D | /u/3 | arash.asn94@gmail.com |
 | E | /u/4 | artafather@gmail.com |
-| C | /u/5 | arash.ashra@ |
+| C | /u/5 | arash.ashra@gmail.com |
 
 /u/N follows sign-in order and can change after a fresh sign-in, so confirm the account in
 the account switcher (docs/HANDOFF-ARTACAST.md section 7.1). Google /u/0 is
@@ -166,7 +166,7 @@ together in wp-content/plugins/aquest/aquest.php.
 ## 8. Relay VM
 
 - Azure VM artacast-relay in resource group rg-artacast-relay. CLI:
-  /home/box/azcli/bin/az (commands in docs/HANDOFF-ARTACAST.md section 11).
+  /home/box/.azcli/bin/az (commands in docs/HANDOFF-ARTACAST.md section 11).
 - Always deallocate it when done (az vm deallocate; stop alone keeps billing).
 - Never stop or deallocate it during a live episode or within T-35 of a booked one. Check the
   schedule first (docs/HANDOFF-ARTACAST.md section 3).
