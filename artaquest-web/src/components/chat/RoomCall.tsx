@@ -1201,7 +1201,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const tbIdle = "hover:bg-white/10 text-ink/90";
   const tbActive = "bg-white/15 text-white";
   const tbAlert = "bg-red-500/20 text-red-300 hover:bg-red-500/30";
-  const caretBtn = `inline-flex min-h-[44px] w-8 shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white sm:min-h-[48px] sm:w-9 ${focusRing}`;
+  const caretBtn = `inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white sm:min-h-[48px] sm:min-w-0 sm:w-9 ${focusRing}`;
   const desktopPopH = focus ? "sm:max-h-[65dvh]" : "sm:max-h-[50dvh]";
   const menuShell = `fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`;
 
@@ -1224,7 +1224,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     <section
       ref={callSectionRef}
       className={focus
-        ? `fixed inset-0 z-[95] flex flex-col bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`
+        ? `fixed inset-0 z-[95] flex h-[100dvh] flex-col overflow-hidden bg-[#0d0d0f] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-ink ${DARK_SURFACE_CLASS}`
         : `flex shrink-0 flex-col border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
       aria-label="Room call">
 
@@ -1271,7 +1271,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             <button
               type="button"
               onClick={() => rawLegRef.current?.stop()}
-              className="font-semibold underline underline-offset-2"
+              className="inline-flex min-h-[44px] items-center px-1.5 font-semibold underline underline-offset-2 sm:min-h-[32px]"
             >
               Stop
             </button>
@@ -1291,7 +1291,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             onClick={() => setGaugesOpen((v) => !v)}
             aria-pressed={gaugesOpen}
             aria-label={gaugesOpen ? "Hide pace gauges" : "Show pace gauges"}
-            className={`inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors sm:px-2.5 ${
+            className={`inline-flex min-h-[44px] items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors sm:min-h-[32px] ${
               gaugesOpen ? "bg-white/15 text-white" : "bg-white/[0.06] text-ink-2 hover:bg-white/10 hover:text-white"
             } ${focusRing}`}
           >
@@ -1303,7 +1303,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             onClick={() => setPaceOpen((v) => !v)}
             aria-expanded={paceOpen}
             aria-label="Toggle speaking speedometer and auto-transcript"
-            className={`inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors sm:px-2.5 ${
+            className={`inline-flex min-h-[44px] items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums transition-colors sm:min-h-[32px] ${
               paceOpen ? "bg-yang text-on-accent" : "bg-white/[0.06] text-ink-2 hover:bg-white/10 hover:text-white"
             } ${focusRing}`}
             data-ay-skip="1"
@@ -1315,7 +1315,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       </div>
 
       {/* Edge-to-edge video / whiteboard stage */}
-      <div className={`relative flex min-h-0 w-full flex-col bg-black ${focus ? "flex-1" : view === "board" ? "overflow-y-auto" : "max-h-[54dvh] overflow-hidden [@media(max-height:500px)]:max-h-[58dvh]"}`}>
+      <div className={`relative flex min-h-0 w-full flex-col bg-black ${focus ? "flex-1 overflow-y-auto" : view === "board" ? "overflow-y-auto" : "max-h-[54dvh] overflow-hidden [@media(max-height:500px)]:max-h-[58dvh]"}`}>
         {view === "board" && focus && (
           <div className="flex min-h-0 flex-1 flex-col">{boardEl}</div>
         )}
@@ -1342,21 +1342,22 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         </div>
 
         {focus && view === "board" && (
-          <div className="grid grid-flow-row-dense shrink-0 grid-cols-3 gap-1.5 border-t border-white/10 p-1.5 sm:grid-cols-6">
-            {myTile}{tiles.map((p) => tileFor(p, false))}
+          <div className="flex shrink-0 gap-1.5 overflow-x-auto border-t border-white/10 p-1.5 sm:grid sm:grid-flow-row-dense sm:grid-cols-6 sm:overflow-visible">
+            <div className="w-24 shrink-0 sm:w-auto">{myTile}</div>
+            {tiles.map((p) => <div key={p.uid} className="w-24 shrink-0 sm:w-auto">{tileFor(p, false)}</div>)}
           </div>
         )}
       </div>
 
       {/* Transient notices, link warnings, and broadcast/recording banners */}
       {err && (
-        <p className="flex flex-wrap items-center gap-2 border-t border-white/10 bg-[#161619] px-3 py-1.5 text-[12px] text-yang">
+        <p className="flex shrink-0 flex-wrap items-center gap-2 border-t border-white/10 bg-[#161619] px-3 py-1.5 text-[12px] text-yang">
           <span>{err}</span>
           <button type="button" onClick={() => setErr(null)} className="font-semibold underline underline-offset-2">Dismiss</button>
         </p>
       )}
       {(hasLinkShortfall || failedPeers.length > 0 || (shed > 0 && shed < reports.length) || hidden > 0 || note) && (
-        <div className="flex flex-col gap-1 border-t border-white/10 bg-[#161619] px-3 py-1.5">
+        <div className="flex shrink-0 flex-col gap-1 border-t border-white/10 bg-[#161619] px-3 py-1.5">
           {hasLinkShortfall && <LinkNote link={worst} mode={mode} />}
           {failedPeers.length > 0 && (
             <p className="text-[12px] leading-relaxed text-ink-2" role="status">
@@ -1381,7 +1382,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       )}
 
       {liveOn && rawState === "awaiting-consent" && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-[12px] text-ink" role="region" aria-label={RAW_AUDIO_CONSENT_COPY.title}>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-[12px] text-ink" role="region" aria-label={RAW_AUDIO_CONSENT_COPY.title}>
           <div className="min-w-0 flex-1">
             <p className="font-semibold">{RAW_AUDIO_CONSENT_COPY.title}</p>
             <p className="text-[11.5px] opacity-90">{RAW_AUDIO_CONSENT_COPY.body}</p>
@@ -1405,7 +1406,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         </div>
       )}
       {liveOn && !isHost && (
-        <p className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
+        <p className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
           <span>{episode ? "This episode is streaming live on YouTube" : "This meeting is streaming live on YouTube"}</span>
           {liveUrl && (
@@ -1417,7 +1418,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         </p>
       )}
       {recOn && (episode ? episode.host_id !== me : meeting ? meeting.hostId !== me : false) && (
-        <p className="flex items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
+        <p className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink" role="status">
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" /> {episode ? "The host is recording this episode" : "The host is recording this meeting"}
         </p>
       )}
@@ -1462,7 +1463,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       )}
 
       {paceOpen && (
-        <div className="border-t border-white/10 bg-[#161619] p-2.5">
+        <div className={`shrink-0 border-t border-white/10 bg-[#161619] p-2.5 ${focus ? "max-h-[28dvh] overflow-y-auto" : ""}`}>
           <TranscriptPanel
             lines={transcript.lines}
             interims={transcript.interims}
@@ -1480,7 +1481,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       )}
 
       {/* Zoom-style bottom toolbar + anchored popovers (toolbar before popovers in DOM order) */}
-      <div ref={toolbarRef} className={`relative border-t border-white/10 bg-[#161619] ${focus ? "pb-[env(safe-area-inset-bottom)]" : ""}`}>
+      <div ref={toolbarRef} className={`relative shrink-0 border-t border-white/10 bg-[#161619] ${focus ? "pb-[env(safe-area-inset-bottom)]" : ""}`}>
         {/* Single Zoom-style bottom toolbar row: scrollable controls + pinned red ❌ Leave */}
         <div
           role="toolbar"

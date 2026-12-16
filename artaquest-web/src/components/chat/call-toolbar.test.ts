@@ -220,6 +220,7 @@ describe("whiteboard geometry and pointer helpers", () => {
 
 describe("call UI layout and gauge regression guards", () => {
   const roomCallSrc = readFileSync(new URL("./RoomCall.tsx", import.meta.url), "utf8");
+  const callPanelSrc = readFileSync(new URL("./CallPanel.tsx", import.meta.url), "utf8");
   const whiteboardSrc = readFileSync(new URL("./Whiteboard.tsx", import.meta.url), "utf8");
   const neonCMetersSrc = readFileSync(new URL("../../features/golive/NeonCMeters.tsx", import.meta.url), "utf8");
 
@@ -233,14 +234,35 @@ describe("call UI layout and gauge regression guards", () => {
     assert.doesNotMatch(roomCallSrc, /isAcademicSpec/);
   });
 
-  it("keeps the whiteboard canvas non-zero height with pointer capture and fresh resize redraws", () => {
+  it("keeps the whiteboard canvas non-zero height with pointer capture, multi-touch guard, and fresh resize redraws", () => {
     assert.match(whiteboardSrc, /paintRef/);
+    assert.match(whiteboardSrc, /activePointerId/);
     assert.match(whiteboardSrc, /setPointerCapture/);
     assert.match(whiteboardSrc, /onPointerCancel/);
     assert.match(whiteboardSrc, /shrink-0/);
   });
 
-  it("lays out NeonCMeters gauges side-by-side responsively on narrow mobile screens", () => {
+  it("lays out NeonCMeters gauges side-by-side and caps mobile height so focus toolbar stays pinned", () => {
     assert.match(neonCMetersSrc, /grid-cols-2/);
+    assert.match(neonCMetersSrc, /max-h-\[30dvh\]/);
+    assert.match(neonCMetersSrc, /overflow-y-auto/);
+    assert.match(roomCallSrc, /fixed inset-0 z-\[95\] flex h-\[100dvh\] flex-col overflow-hidden/);
+  });
+
+  it("applies top, left, right, and bottom safe-area insets in focus and fullscreen call modes", () => {
+    for (const src of [roomCallSrc, callPanelSrc]) {
+      assert.match(src, /pt-\[env\(safe-area-inset-top\)\]/);
+      assert.match(src, /pl-\[env\(safe-area-inset-left\)\]/);
+      assert.match(src, /pr-\[env\(safe-area-inset-right\)\]/);
+      assert.match(src, /pb-\[env\(safe-area-inset-bottom\)\]/);
+    }
+  });
+
+  it("preserves 44px mobile touch targets on call header and whiteboard toolbar buttons", () => {
+    assert.doesNotMatch(roomCallSrc, /min-h-\[28px\]/);
+    assert.match(roomCallSrc, /min-h-\[44px\] items-center gap-1 rounded-full/);
+    assert.match(roomCallSrc, /min-h-\[44px\] min-w-\[44px\]/);
+    assert.match(whiteboardSrc, /min-h-\[44px\].*sm:min-h-\[36px\]/);
+    assert.match(whiteboardSrc, /grid h-11 w-11 place-items-center/);
   });
 });
