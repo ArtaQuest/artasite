@@ -34,6 +34,7 @@ pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 run() { out="$("$S" 2>&1)"; rc=$?; }
+file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 Q="'"
 full='{"neons":{"A":{"email":"a@x","password":"pa"},"B":{"email":"b@x","password":"pb"},"C":{"email":"c@x","password":"c'$Q'q\nline2"},"D":{"email":"d@x","password":"pd"},"E":{"email":"e@x","password":"pe"}}}'
@@ -41,7 +42,7 @@ full='{"neons":{"A":{"email":"a@x","password":"pa"},"B":{"email":"b@x","password
 # 1) full reply writes all five, mode 600, nothing secret printed, token only via stdin header
 rm -rf "$T/sec"; FAKE_BODY="$full" run
 check "full reply -> exit 0" "[ $rc -eq 0 ]"
-check "full reply -> file mode 600" "[ \"\$(stat -c %a "$F")\" = 600 ]"
+check "full reply -> file mode 600" "[ \"\$(file_mode \"$F\")\" = 600 ]"
 check "full reply -> five password lines" "[ \"\$(grep -c '^NEON_[A-E]_PASSWORD=' "$F")\" = 5 ]"
 check "output never shows a password" "! printf '%s' \"\$out\" | grep -qE 'p[abde]\\b|line2'"
 check "token sent in the header" "grep -q 'Authorization: Bearer gho_faketoken_for_test' "$T/hdr""
@@ -58,7 +59,7 @@ check "partial reply -> exit 0" "[ $rc -eq 0 ]"
 check "partial reply says which were kept" "printf '%s' \"\$out\" | grep -q 'Neon B  (kept'"
 check "partial reply warns kept may be stale" "printf '%s' \"\$out\" | grep -q 'Neon B  (kept.*may be stale'"
 check "mapping block kept" "tail -1 "$F" | grep -q '/u/0 = A'"
-check "merge keeps mode 600" "[ \"\$(stat -c %a "$F")\" = 600 ]"
+check "merge keeps mode 600" "[ \"\$(file_mode \"$F\")\" = 600 ]"
 # 2b) hand-written env file: export prefix, double-quoted values with spaces, and unparseable line
 cp -p "$F" "$T/saved.env"
 cat << 'ENV' > "$F"
@@ -95,7 +96,7 @@ chmod 600 "$F"
 FAKE_BODY='{"neons":{"A":{"email":"a@x","password":"VAULT-A"}}}' run
 check "later unparseable override -> non-zero" "[ $rc -ne 0 ]"
 check "later unparseable override names letter, not value" "printf '%s' \"\$out\" | grep -q 'NEON_B_' && ! printf '%s' \"\$out\" | grep -q 'override_secret'"
-check "later unparseable override leaves file intact" "grep -q 'override_secret' \"$F\""
+check "later unparseable override leaves original file intact" "grep -q 'override_secret' \"$F\""
 cat << 'ENV' > "$F"
 NEON_B_PASSWORD="lone_secret"
 ENV
@@ -103,7 +104,7 @@ chmod 600 "$F"
 FAKE_BODY='{"neons":{"A":{"email":"a@x","password":"VAULT-A"}}}' run
 check "lone NEON_B_PASSWORD -> non-zero" "[ $rc -ne 0 ]"
 check "lone NEON_B_PASSWORD names letter, not value" "printf '%s' \"\$out\" | grep -q 'NEON_B_' && ! printf '%s' \"\$out\" | grep -q 'lone_secret'"
-check "lone NEON_B_PASSWORD leaves file intact" "grep -q 'lone_secret' \"$F\""
+check "lone NEON_B_PASSWORD leaves original file intact" "grep -q 'lone_secret' \"$F\""
 mv -f "$T/saved.env" "$F"
 
 

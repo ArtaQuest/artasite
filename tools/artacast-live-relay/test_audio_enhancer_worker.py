@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import hashlib
 import io
 import json
@@ -496,7 +498,7 @@ def _extract_apt_install_packages(dockerfile_text: str) -> set[str]:
                     j += 1
                     if opt in _APT_VALUE_OPTS and j < len(tokens):
                         j += 1
-                if j < len(tokens) and tokens[j] in ("install", "remove", "purge"):
+                if j < len(tokens) and tokens[j] in ("install", "remove", "purge", "autoremove"):
                     subcmd = tokens[j]
                     k = j + 1
                     while k < len(tokens):
@@ -519,6 +521,12 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
         self.assertEqual(PINNED_DF3_MODEL_NAME, "DeepFilterNet3")
         self.assertIn("==", PINNED_DF3_PACKAGE)
         self.assertIn("+cpu", PINNED_TORCH_PACKAGE)
+
+    def test_worker_enables_future_annotations_for_py39(self):
+        worker_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_enhancer_worker.py")
+        with open(worker_path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("from __future__ import annotations", text)
 
     def test_dockerfile_pins_numpy_and_uses_df_utils_get_cache_dir(self):
         dockerfile = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Dockerfile")
@@ -557,6 +565,10 @@ class AudioEnhancerWorkerTest(unittest.TestCase):
         self.assertNotIn(
             "git",
             _extract_apt_install_packages("RUN apt install -y git && apt remove -y git\n"),
+        )
+        self.assertNotIn(
+            "git",
+            _extract_apt_install_packages("RUN apt-get install -y git && apt-get autoremove -y git\n"),
         )
 
     def test_stub_roundtrip(self):
