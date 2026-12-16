@@ -187,7 +187,7 @@ MUST and SHOULD findings together with the new diff
 ([PROTOCOL.md](../PROTOCOL.md) rule 4 requires the same critic).
 
 Design and brand reviews remain history-free, as
-[docs/HANDOFF-ARTACAST.md](docs/HANDOFF-ARTACAST.md) section 7 requires; code review
+[docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7 requires; code review
 fix rounds use the earlier findings as described above.
 
 ## 9. Version numbering
