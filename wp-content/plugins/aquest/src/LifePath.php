@@ -34,6 +34,169 @@ final class LifePath {
 	const HIGH_START  = 6.0;
 	const HIGH_CAP    = 9.5;
 
+	/** Wire REST routes and response augmentation for Profile and ArtaCast endpoints. */
+	public static function boot() {
+		add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ], 100 );
+		add_filter( 'rest_request_before_callbacks', [ __CLASS__, 'before_cast_save' ], 10, 3 );
+		add_filter( 'rest_post_dispatch', [ __CLASS__, 'augment_rest' ], 10, 3 );
+	}
+
+	/** Register dedicated GET/POST /wp-json/aq/v1/life-path endpoints. */
+	public static function register_routes() {
+		register_rest_route( 'aq/v1', '/life-path', [
+			[
+				'methods'             => 'GET',
+				'permission_callback' => '__return_true',
+				'callback'            => [ __CLASS__, 'rest_get' ],
+			],
+			[
+				'methods'             => 'POST',
+				'permission_callback' => static function () {
+					return Rest::uid() > 0;
+				},
+				'callback'            => [ __CLASS__, 'rest_save' ],
+			],
+		] );
+	}
+
+	/** GET /aq/v1/life-path?user=<slug|id> — read a member's life path (respecting hosts_only). */
+	public static function rest_get( $req ) {
+		$viewer = Rest::uid();
+		$who    = trim( (string) Rest::p( $req, 'user', '' ) );
+		$target = null;
+		if ( '' === $who ) {
+			$target = $viewer > 0 ? get_userdata( $viewer ) : null;
+		} elseif ( ctype_digit( $who ) ) {
+			$target = get_userdata( (int) $who );
+		} else {
+			$target = get_user_by( 'slug', sanitize_title( $who ) );
+		}
+		if ( ! $target ) {
+			return Rest::err( 'not_found', 'Member not found.', 404 );
+		}
+		$tid     = (int) $target->ID;
+		$is_host = $viewer > 0 && class_exists( '\\AQ\\Cast' ) && Cast::is_host_uid( $viewer );
+		return [
+			'ok'         => true,
+			'user_id'    => $tid,
+			'birth_date' => class_exists( '\\AQ\\Verify' ) ? Verify::birthday( $tid ) : '',
+			'life_path'  => self::for_viewer( $tid, $viewer, $is_host ),
+		];
+	}
+
+	/** POST /aq/v1/life-path {points|lows|highs, visibility} — validate and save the caller's life path. */
+	public static function rest_save( $req ) {
+		if ( Rest::throttle( 'aq_life_path_save', 60, 300 ) ) {
+			return Rest::err( 'rate_limited', 'Slow down.', 429 );
+		}
+		$uid = Rest::uid();
+		if ( ! $uid ) {
+			return Rest::err( 'auth', 'Please sign in.', 401 );
+		}
+		$payload = Rest::p( $req, 'life_path', null );
+		if ( ! is_array( $payload ) ) {
+			$payload = [
+				'points'     => Rest::p( $req, 'points', null ),
+				'lows'       => Rest::p( $req, 'lows', null ),
+				'highs'      => Rest::p( $req, 'highs', null ),
+				'visibility' => Rest::p( $req, 'visibility', self::VIS_PUBLIC ),
+			];
+			if ( null === $payload['points'] ) { unset( $payload['points'] ); }
+			if ( null === $payload['lows'] )   { unset( $payload['lows'] ); }
+			if ( null === $payload['highs'] )  { unset( $payload['highs'] ); }
+		}
+		$res = self::save( $uid, $payload );
+		if ( ! $res['ok'] ) {
+			return Rest::err( $res['code'], $res['message'], 400 );
+		}
+		return [
+			'ok'        => true,
+			'life_path' => self::for_viewer( $uid, $uid, true ),
+		];
+	}
+
+	/** Persist `life_path` when carried on POST /aq/v1/artacast/save before Cast::save runs. */
+	public static function before_cast_save( $response, $handler, $request ) {
+		if ( is_wp_error( $response ) || ! is_object( $request ) || ! method_exists( $request, 'get_route' ) ) {
+			return $response;
+		}
+		if ( '/aq/v1/artacast/save' !== (string) $request->get_route() || 'POST' !== strtoupper( (string) $request->get_method() ) ) {
+			return $response;
+		}
+		$lp = Rest::p( $request, 'life_path', null );
+		if ( null === $lp ) {
+			return $response;
+		}
+		$uid = Rest::uid();
+		if ( ! $uid ) {
+			return $response;
+		}
+		$res = self::save( $uid, $lp );
+		if ( ! $res['ok'] ) {
+			return Rest::err( $res['code'], $res['message'], 400 );
+		}
+		return $response;
+	}
+
+	/** Attach viewer-scoped `life_path` (and `birth_date` on ArtaCast payloads) to existing REST reads. */
+	public static function augment_rest( $response, $server, $request ) {
+		if ( ! ( $response instanceof \WP_REST_Response ) || $response->get_status() >= 400 ) {
+			return $response;
+		}
+		$route = is_object( $request ) && method_exists( $request, 'get_route' ) ? (string) $request->get_route() : '';
+		$data  = $response->get_data();
+		if ( ! is_array( $data ) ) {
+			return $response;
+		}
+		$viewer  = Rest::uid();
+		$is_host = $viewer > 0 && class_exists( '\\AQ\\Cast' ) && Cast::is_host_uid( $viewer );
+
+		if ( '/aq/v1/profile' === $route && ! empty( $data['id'] ) ) {
+			$data['life_path'] = self::for_viewer( (int) $data['id'], $viewer, $is_host );
+			$response->set_data( $data );
+			return $response;
+		}
+
+		if ( in_array( $route, [ '/aq/v1/artacast/page', '/aq/v1/artacast/save', '/aq/v1/artacast/schedule', '/aq/v1/artacast/confirm' ], true ) ) {
+			if ( isset( $data['request'] ) && is_array( $data['request'] ) ) {
+				$data['request'] = self::augment_cast_request( $data['request'], $viewer, $is_host );
+				$response->set_data( $data );
+			}
+			return $response;
+		}
+
+		if ( '/aq/v1/artacast/inbox' === $route && isset( $data['items'] ) && is_array( $data['items'] ) ) {
+			foreach ( $data['items'] as $idx => $item ) {
+				if ( is_array( $item ) ) {
+					$data['items'][ $idx ] = self::augment_cast_request( $item, $viewer, true );
+				}
+			}
+			$response->set_data( $data );
+			return $response;
+		}
+
+		if ( '/aq/v1/artacast/episode' === $route && isset( $data['a']['uid'] ) ) {
+			$req_uid = (int) $data['a']['uid'];
+			$ep_host = ( (int) ( $data['host_id'] ?? 0 ) === $viewer ) || $is_host;
+			$data['life_path'] = self::for_viewer( $req_uid, $viewer, $ep_host );
+			$response->set_data( $data );
+			return $response;
+		}
+
+		return $response;
+	}
+
+	private static function augment_cast_request( array $req_row, $viewer, $is_host ) {
+		$req_uid = (int) ( $req_row['requester']['id'] ?? 0 );
+		if ( $req_uid <= 0 ) {
+			return $req_row;
+		}
+		$host_view = $is_host || 'host' === (string) ( $req_row['role'] ?? '' );
+		$req_row['birth_date'] = class_exists( '\\AQ\\Verify' ) ? Verify::birthday( $req_uid ) : '';
+		$req_row['life_path']  = self::for_viewer( $req_uid, $viewer, $host_view );
+		return $req_row;
+	}
+
 	/** Parse YYYY-MM-DD into a fractional calendar year (e.g. 1994-02-15 -> 1994.1233), or null. */
 	public static function parse_birth_year( $birth_date ) {
 		$s = trim( (string) $birth_date );

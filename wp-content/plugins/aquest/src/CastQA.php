@@ -100,6 +100,7 @@ final class CastQA {
 		$uid = Rest::uid();
 		$h   = Cast::host_of( $r );
 		[ $can, $why ] = self::writable( $r, $m, Data::now() );
+		$mod = Cast::can_moderate( $r, $uid );
 		return self::fresh( [
 			'ok'      => true,
 			'key'     => (string) $r['live_key'],
@@ -112,6 +113,7 @@ final class CastQA {
 				'level'      => (string) $r['g_level'],
 				'topic'      => (string) $r['g_topic'],
 				'bio'        => (string) $r['story'],
+				'life_path'  => class_exists( '\\AQ\\LifePath' ) ? LifePath::for_viewer( (int) ( $r['requester_id'] ?? 0 ), $uid, $mod ) : null,
 			],
 			'host'    => $h ? Cast::card( $h->ID ) : null,
 			'start_ts' => $m ? (int) $m['start_ts'] : 0,
@@ -121,7 +123,7 @@ final class CastQA {
 			'writable' => $can,
 			'closed_note' => $why,
 			'signed_in' => $uid > 0,
-			'moderator' => Cast::can_moderate( $r, $uid ),
+			'moderator' => $mod,
 			'now'      => Data::now(),
 		] );
 	}
