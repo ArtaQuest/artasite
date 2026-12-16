@@ -7,6 +7,7 @@
 // Arta's vendored rig) with rolldown, draws every asset on a canvas in headless Chrome over the
 // DevTools protocol (Node's built-in WebSocket — no puppeteer), and writes PNGs. Fonts: Montserrat
 // and Inter must be installed locally (the site loads the same families from Google Fonts).
+// --host defaults to Arash's real photo in src/assets/founder.webp (never a generated face).
 // Not part of the build: the PNGs it writes to public/artacast/brand/ are committed.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, mkdtempSync } from "node:fs";
@@ -18,13 +19,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 const web = resolve(here, "../..");
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const out = resolve(arg("--out", join(web, "public/artacast/brand")));
-const guest = arg("--guest", ""), host = arg("--host", "");
+const defaultHost = join(web, "src/assets/founder.webp");
+const guest = arg("--guest", ""), host = arg("--host", existsSync(defaultHost) ? defaultHost : "");
 mkdirSync(out, { recursive: true });
 
 const tmp = mkdtempSync(join(tmpdir(), "artacast-brand-"));
 execFileSync(join(web, "node_modules/.bin/rolldown"), [join(here, "render.ts"), "--format", "iife", "--name", "AC", "--file", join(tmp, "render.js")], { cwd: web, stdio: "inherit" });
 const js = readFileSync(join(tmp, "render.js"), "utf8");
-const dataUrl = (p) => p && existsSync(p) ? `data:image/${extname(p) === ".png" ? "png" : "jpeg"};base64,${readFileSync(p).toString("base64")}` : "";
+const mimeOf = (p) => { const e = extname(p).toLowerCase(); return e === ".png" ? "png" : e === ".webp" ? "webp" : "jpeg"; };
+const dataUrl = (p) => p && existsSync(p) ? `data:image/${mimeOf(p)};base64,${readFileSync(p).toString("base64")}` : "";
 writeFileSync(join(tmp, "index.html"), `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000"><script>${js}</script>`);
 
 const chrome = process.env.CHROME || ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(existsSync);
@@ -51,8 +54,8 @@ await evaluate(`window.img = (u) => new Promise((r) => { if (!u) return r(null);
 await evaluate(`(async()=>{ window.G = await img(${JSON.stringify(dataUrl(guest))}); window.H = await img(${JSON.stringify(dataUrl(host))}); })()`);
 
 const jobs = [
-  ["artacast-banner-2560x1440.png", 2560, 1440, "AC.banner(ctx)"],
-  ["artacast-banner-2560x1440-safe-area.png", 2560, 1440, "AC.banner(ctx, true)"],
+  ["artacast-banner-2560x1440.png", 2560, 1440, "AC.banner(ctx, false, window.H)"],
+  ["artacast-banner-2560x1440-safe-area.png", 2560, 1440, "AC.banner(ctx, true, window.H)"],
   ["artacast-avatar-3000.png", 3000, 3000, "AC.avatar(ctx, 3000)"],
   ["artacast-avatar-800.png", 800, 800, "AC.avatar(ctx, 800)"],
   ["artacast-avatar-3000-circle-check.png", 3000, 3000, "AC.avatar(ctx, 3000, true)"],
@@ -86,11 +89,11 @@ for (const [name, w, h, call] of jobs) {
     console.log(`    ${ok ? "✓" : "✗"} thumbnail: the duration-badge corner (x>1040, y>600) is bare ground (brightest channel ${zone} ≤ 40)`);
     if (!ok) process.exitCode = 1;
   }
-  // The banner reports its own layout: the lockup centred in the safe area, the subtitle big
-  // enough to read on a 375 px phone and flush with the wordmark, the arcs framing it.
+  // The banner reports its own layout: the lockup + real host portrait centred in the safe area,
+  // the broad subtitle big enough to read on a 375 px phone and flush with the wordmark, the arcs framing it.
   if (metrics && "markGap" in metrics) {
-    const m = metrics, ok = m.inSafe && m.arcsOk && m.arcClear >= 40 && m.markGap === 40 && Math.abs(m.subtitleFlush) <= 3 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 11.5;
-    console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px; subtitle "${m.subtitle}" at ${m.subtitleTracking.toFixed(3)} em tracking, right edge ${m.subtitleFlush.toFixed(1)} px from the wordmark's, ${m.subtitlePx.toFixed(1)} px on a 375 px phone; arcs ok: ${m.arcsOk}, ${m.arcClear.toFixed(0)} px clear of the lockup`);
+    const m = metrics, ok = m.inSafe && m.arcsOk && m.arcClear >= 40 && m.markGap === 36 && Math.abs(m.subtitleFlush) <= 3 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 11.5;
+    console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px; host=${m.hasHost}; subtitle "${m.subtitle}" at ${m.subtitleTracking.toFixed(3)} em tracking, right edge ${m.subtitleFlush.toFixed(1)} px from the wordmark's, ${m.subtitlePx.toFixed(1)} px on a 375 px phone; arcs ok: ${m.arcsOk}, ${m.arcClear.toFixed(0)} px clear of the lockup`);
     if (!ok) process.exitCode = 1;
   }
 }
