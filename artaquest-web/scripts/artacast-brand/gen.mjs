@@ -20,7 +20,8 @@ const web = resolve(here, "../..");
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const out = resolve(arg("--out", join(web, "public/artacast/brand")));
 const defaultHost = join(web, "src/assets/founder.webp");
-const guest = arg("--guest", ""), host = arg("--host", existsSync(defaultHost) ? defaultHost : "");
+const guest = arg("--guest", ""), host = arg("--host", defaultHost);
+if (!host || !existsSync(host)) { console.error(`host portrait not found: ${host || "(empty)"}`); process.exit(1); }
 mkdirSync(out, { recursive: true });
 
 const tmp = mkdtempSync(join(tmpdir(), "artacast-brand-"));
@@ -51,7 +52,8 @@ const evaluate = async (expr) => {
 };
 await evaluate(`(async()=>{ for (const f of ["800 100px Montserrat","700 100px Montserrat","600 100px Inter","500 100px Inter"]) await document.fonts.load(f); return document.fonts.check("800 100px Montserrat"); })()`);
 await evaluate(`window.img = (u) => new Promise((r) => { if (!u) return r(null); const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = u; })`);
-await evaluate(`(async()=>{ window.G = await img(${JSON.stringify(dataUrl(guest))}); window.H = await img(${JSON.stringify(dataUrl(host))}); })()`);
+const hostLoaded = await evaluate(`(async()=>{ window.G = await img(${JSON.stringify(dataUrl(guest))}); window.H = await img(${JSON.stringify(dataUrl(host))}); return Boolean(window.H && window.H.naturalWidth > 0); })()`);
+if (!hostLoaded) { console.error(`failed to load host portrait: ${host}`); ws.close(); proc.kill(); process.exit(1); }
 
 const jobs = [
   ["artacast-banner-2560x1440.png", 2560, 1440, "AC.banner(ctx, false, window.H)"],
@@ -92,7 +94,7 @@ for (const [name, w, h, call] of jobs) {
   // The banner reports its own layout: the lockup + real host portrait centred in the safe area,
   // the broad subtitle big enough to read on a 375 px phone and flush with the wordmark, the arcs framing it.
   if (metrics && "markGap" in metrics) {
-    const m = metrics, ok = m.inSafe && m.arcsOk && m.arcClear >= 40 && m.markGap === 36 && Math.abs(m.subtitleFlush) <= 3 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 11.5;
+    const m = metrics, ok = m.hasHost && m.inSafe && m.arcsOk && m.arcClear >= 40 && m.markGap === 36 && Math.abs(m.subtitleFlush) <= 3 && Math.abs(m.marginLeft - m.marginRight) <= 2 && Math.abs(m.marginTop - m.marginBottom) <= 12 && m.subtitlePx >= 11.5;
     console.log(`    ${ok ? "✓" : "✗"} banner: lockup margins L/R ${m.marginLeft.toFixed(0)} / ${m.marginRight.toFixed(0)} px, T/B ${m.marginTop.toFixed(0)} / ${m.marginBottom.toFixed(0)} px; host=${m.hasHost}; subtitle "${m.subtitle}" at ${m.subtitleTracking.toFixed(3)} em tracking, right edge ${m.subtitleFlush.toFixed(1)} px from the wordmark's, ${m.subtitlePx.toFixed(1)} px on a 375 px phone; arcs ok: ${m.arcsOk}, ${m.arcClear.toFixed(0)} px clear of the lockup`);
     if (!ok) process.exitCode = 1;
   }
