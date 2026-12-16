@@ -1,5 +1,7 @@
 # Handoff: ArtaMeet + ArtaCast (for an AI bot with zero context)
 
+> **Neon team manager:** start with [docs/HANDOFF-MANAGER.md](HANDOFF-MANAGER.md), the current handoff for the manager of the Neon team (board, assignments, pending items).
+
 Written 2026-12-07 (Europe/Istanbul) by ArtaMeet, Arta's bot, for whoever takes over next. Arta (the
 owner, signs as **Arash**, `arash@artaquest.org`, time zone Europe/Istanbul) asked me to "finish up
 and commit everything and make clear hand off documentation for another bot." Everything in here was
@@ -87,7 +89,7 @@ only runs on traffic, so it can't be the only clock). The power commands use the
 
 ### How I operate it (and how you should)
 
-- The Azure CLI is at `/home/box/azcli/bin/az` on the bot box (logged in via the service principal /
+- The Azure CLI is at `/home/box/.azcli/bin/az` on the bot box (logged in via the service principal /
   Arta's login — check `az account show`).
 - **Use `az vm run-command invoke … --command-id RunShellScript` for anything on the VM. SSH times
   out** (the NSG allows port 22 from one admin IP only). `az vm start|deallocate|get-instance-view`
@@ -207,7 +209,7 @@ YouTube**, choose the @artafather brand account.
 | Relay colour normalised to BT.709 limited | A software-rendered host's full-range VP8 crushed the brand greys (`#161619` arrived as rgb(7,7,9)). Fixed in #136. |
 | YouTube `latencyPreference: normal` | Full-quality mode; the 15–20 s delay doesn't matter because Q&A goes through the audience room. |
 | No fixed-time Azure auto-shutdown | It would end a live interview mid-sentence; the schedule never stops a live stream. |
-| **Gemini review process = a NEW, independent Gemini *Task* on the *Neon* model each round** | Arta's rule. Each round is iid: same neutral prompt (`/workspace/artacast-brand/review-prompt.txt`; **currently missing** on the box as of 2026-12-13, so recreate it with the same neutral wording before the next round) and the same six downscaled review JPEGs, **no history, no earlier critique, no designer rebuttals**. It must be **Task** mode (New chat → the Chat/Task pills under the prompt box), **not** a chat, on "Deeper analysis – 4 Neon", and Arta gets each Task's link. All five Neon Google accounts are signed in to the one main box browser — how to sign in and check them: **§7.1**. Upload via + → Upload files, select, then **click Open**; never type paths or long text by hand (a stuck key typed "hhhh") — paste the prompt with `xclip -selection clipboard -i <file>` (DISPLAY :15) and copy the result with Gemini's copy button. |
+| **Gemini review process = a NEW, independent Gemini chat on the *Neon* model each round** | Arta's rule. Each round is iid: same neutral prompt (`/workspace/artacast-brand/review-prompt.txt`; **currently missing** on the box as of 2026-12-13, so recreate it with the same neutral wording before the next round) and the same six downscaled review JPEGs, **no history, no earlier critique, no designer rebuttals**. Run in **Chat mode** on the **"Deeper analysis - Neon"** model, and give Arta each chat link. See [docs/NEON-TEAM.md](NEON-TEAM.md) for the current Neon workflow and **§7.1** for Google sign-in and account recovery. Upload via + → Upload files, select, then **click Open**; never type paths or long text by hand (a stuck key typed "hhhh") — paste the prompt with `xclip -selection clipboard -i <file>` (DISPLAY :15) and copy the result with Gemini's copy button. |
 | Reviews are advisory: apply only what is consistently flagged across rounds or objectively wrong (measured) | Gemini contradicted itself between rounds; chasing every note never converges. The final art pass followed this rule. |
 
 ### 7.1 Neon team: Google sign-in (read first)
@@ -218,11 +220,9 @@ while the browser sessions or the box file below still exist, and, if they are g
 `tools/neon-creds.sh` once GitHub is logged in. Asking Arash is only a last resort (see "Recovery order" below).
 Emails are listed here; passwords are not, and never go in the repo.
 
-**What a Neon is.** A Neon is a Gemini session on the **"Deeper analysis – 4 Neon"** model. Each runs on its own Google account, and the Neons act as
-the actors (builders) and critics under `PROTOCOL.md`. Every review, critic or actor round is a
-**NEW, independent Gemini Task** — the **Task** pill under the prompt box, not a chat — on one Neon
-account, with **no history**. All the rules in the "Gemini review process" row above still apply:
-same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link, reviews are advisory.
+**What a Neon is.** Neons run in **Chat mode** on the **"Deeper analysis - Neon"** model across five
+Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. See
+[docs/NEON-TEAM.md](NEON-TEAM.md) for the full Neon team roster, operating process, and MCP workflow.
 
 **The five accounts**
 
@@ -264,8 +264,9 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
   reply is missing some Neons, the script **merges**: a letter missing from the reply keeps the value
   already in the file, so a partial reply never drops a working login. Code:
   `Vault::rest_neon`, tests: `wp-content/plugins/aquest/tools/test-secret-neon.php`.
-  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` (for example, on 2026-12-13
-  browser `/u/0` and `/u/1` were Neon D and E).
+  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` index, which follows sign-in
+  order — only the email address in the account switcher identifies a Neon (see
+  [docs/NEON-TEAM.md](NEON-TEAM.md)).
 - **Recovery order** when a Neon is not signed in:
   1. **Existing live sessions** in the main browser: open each `https://gemini.google.com/u/N/app`
      and check the account switcher. If all five are signed in, nothing else is needed.
@@ -275,15 +276,14 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
      entries are missing; 403, the GitHub login is not allowed or lacks write access; 429, wait an hour.
   4. **Ask Arash**, only if step 3 fails.
 
-**How to sign in** (this worked on 2026-12-13)
+**How to sign in**
 
 1. Sessions persist in the browser, so **first just check**: open each `https://gemini.google.com/u/N/app`
    and confirm which email is signed in (account switcher, top right). Usually nothing else is needed.
-2. Sign all five into the **ONE main box browser** as Google multi-login: the managed Chrome with
-   user-data-dir `/home/box/chrome-profile/Fork-2` and remote-debugging port **9224**, which the
-   browser tools drive. **Do not launch separate Chrome profiles**; the browser tools cannot reach
-   them. The folders `/home/box/neon-profiles/neon-a` … `neon-e` are **abandoned** leftovers of an
-   earlier separate-profile attempt: do not launch or use them.
+2. Sign all five into the **ONE main box browser** as Google multi-login (driven by the browser
+   tools). **Do not launch separate Chrome profiles**; the browser tools cannot reach them. The
+   folders `/home/box/neon-profiles/neon-a` … `neon-e` are **abandoned** leftovers of an earlier
+   separate-profile attempt: do not launch or use them.
 3. For each missing account, open
    `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`, enter the email
    and the password from the file, and skip passkey, recovery and add-phone prompts with **"Not now"**.
@@ -295,16 +295,14 @@ same neutral prompt, no earlier critique, Task mode, Arta gets each Task's link,
    logged, or a screenshot. Typing can drop or repeat characters (a stuck key once typed "hhhh"), so
    confirm the field is filled only by its masked length or by the sign-in succeeding, never by
    reading the value back.
-4. Each account then lives at `https://gemini.google.com/u/N/app`. On 2026-12-13 it was
-   `/u/0` = D, `/u/1` = E, `/u/2` = C, `/u/3` = A, `/u/4` = B. **N follows sign-in order**, so a
-   fresh browser may number them differently: confirm each via the account switcher and record the
-   mapping in the comment block at the bottom of `/home/box/.secrets/neon-google.env` (emails only,
-   never passwords).
+4. Each account then lives at `https://gemini.google.com/u/N/app`. **`/u/N` follows sign-in order**,
+   so never assume a fixed mapping — always identify each Neon by its email address in the account
+   switcher (see [docs/NEON-TEAM.md](NEON-TEAM.md)).
 
-**Verify each Neon:** in each account, the **Task** pill exists under the prompt box, and the model
-picker lists **"Deeper analysis – 4 Neon"**.
+**Verify each Neon:** in each account, **Chat mode** is available and the model picker lists
+**"Deeper analysis - Neon"** (see [docs/NEON-TEAM.md](NEON-TEAM.md)).
 
-The independent Gemini **Task** links (Neon, one new Task per round, no history):
+Historical Orbit v2 brand review links (Neon, one new session per round, no history):
 
 - Round 4: https://gemini.google.com/app/62a96534f4c008c5
 - Round 5: https://gemini.google.com/app/e4e0f5f79b9cc9f8
@@ -339,6 +337,8 @@ The independent Gemini **Task** links (Neon, one new Task per round, no history)
 | [#168](https://github.com/ArtaQuest/artasite/pull/168) | Audio Phase 1: edge RNNoise and Channel 2 scaffolding (Neon E) | `a66d634` | 1.25.77 | 2026-12-14 16:35 |
 | [#169](https://github.com/ArtaQuest/artasite/pull/169) | Audio Phase 2a: edge denoiser default-on, Noise filter toggle, raw-leg client (Neon C) | `aa3b59d` | — | 2026-12-14 18:43 |
 | [#170](https://github.com/ArtaQuest/artasite/pull/170) | Audio Phase 2b: server DeepFilterNet3 and Channel 2 mix, relay only | `1dc4f7d` | — | 2026-12-14 19:55 |
+| [#171](https://github.com/ArtaQuest/artasite/pull/171) | ArtaCast audio Phase 2c: load-guard hysteresis, expected speakers, docs/tests (arta-guy's last PR) | `820688e` | 1.25.78 | 2026-12-15 09:37 |
+| [#172](https://github.com/ArtaQuest/artasite/pull/172) | SITE-S5: handoff/ArtaCast docs refresh, folds #151 (Neon C) | `c59025d` | — | 2026-12-15 09:45 |
 
 All 92 merged/superseded remote branches (including `#46` and the superseded Titan WIP branches) were deleted on 2026-12-10 so `main` is the sole branch on `origin`, and `delete_branch_on_merge` is enabled on GitHub.
 
@@ -367,11 +367,11 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
 
 ## 9. Open items and next steps (in priority order)
 
-**Status (2026-12-15, `main` `1dc4f7d`, #170):** Live is plugin `1.25.77`, theme `1.8.248`,
-SW `aq-sw-v74`, health pulse `14/14`. **arta-guy is retiring and ArtaSite is now the sole manager**
-of `ArtaQuest/artasite` (process: `docs/NEON-TEAM.md`). arta-guy's last PR — the audio 2c
-follow-up (load guard, CastLive expected-speaker list, test fix, plugin `1.25.78`) — may still be
-open (check `gh pr list --state open`). Everything below is now ArtaSite's to finish.
+**Status (2026-12-15, `main` `c59025d`, #172):** Live is plugin `1.25.78`, theme `1.8.248`,
+SW `aq-sw-v74`, health pulse `14/14`. Audio Phase 2c merged as #171 (`820688e`) and **arta-guy has
+retired, so ArtaSite is now the sole manager** of `ArtaQuest/artasite` (process:
+`docs/NEON-TEAM.md`). The SITE-S5 docs refresh merged as #172 (`c59025d`). Everything below is now
+ArtaSite's to finish.
 
 1. **Full Go-live end-to-end test with an *unlisted* YouTube broadcast** — not done yet. Do it with
    one computer-use/browser worker at a time:
@@ -428,16 +428,19 @@ open (check `gh pr list --state open`). Everything below is now ArtaSite's to fi
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.
    Per episode: thumbnail under the video's Details; the title is already
    `ArtaCast · <guest> — <topic>`.
-6. **Plugin 1.25.77, theme 1.8.248, SW `aq-sw-v74` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`), checked 2026-12-15. Re-check with the commands in §11.
-7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then (#168, #170) has not been deployed to the VM yet (see item 9).
+6. **Plugin 1.25.78, theme 1.8.248, SW `aq-sw-v74` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`), checked 2026-12-15. Re-check with the commands in §11.
+7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then (#168, #170, #171) has not been deployed to the VM yet — `main` before SITE-S7 (up to `c59025d`) could not build the relay image because `git` was missing (fixed by SITE-S7), so production still runs the relay deployed on 2026-12-10 (see item 9).
 8. Rotate the relay service principal's client secret before **2028-12-07**.
 9. **Audio Phase 2** (design: `docs/ARTACAST-AUDIO.md`). Merged: #168 Phase 1 (edge RNNoise and Channel 2
    scaffolding, plugin 1.25.77), #169 Phase 2a (edge denoiser now **on by default**, in-call Noise filter
-   toggle, raw-leg client), #170 Phase 2b (server DeepFilterNet3 and Channel 2 mix, relay only). Still open:
-   deploy the #168–#170 relay build to the VM and run the D4s_v4 benchmark gate (`docs/ARTACAST-AUDIO.md` §13
-   step 4); until it passes (exit code 0), the server enhancer stays off (`CAST_AUDIO_ENHANCER_ENABLED=0`,
-   backend `stub`) and raw-audio Channel 2 stays off (`CAST_RAW_AUDIO_ENABLED=0` on WordPress, no
-   `arta.rawAudioEnabled` opt-in in browsers). Also open: the clap/tone A/V skew (≤ 45 ms) and fallback
+   toggle, raw-leg client), #170 Phase 2b (server DeepFilterNet3 and Channel 2 mix, relay only), #171 Phase 2c
+   (load-guard hysteresis, expected speakers, docs/tests, plugin 1.25.78). The D4s_v4 benchmark gate
+   (`docs/ARTACAST-AUDIO.md` §13 step 4) **was run on 2026-12-15 and failed overall** (DF3 passes only at
+   1 speaker; at most 1 enhanced leg; see `docs/ARTACAST-AUDIO.md` §5), and `main` before SITE-S7 (up to
+   `c59025d`) could not build the relay image because `git` was missing (fixed by SITE-S7). Accordingly, the
+   server enhancer stays off (`CAST_AUDIO_ENHANCER_ENABLED=0`, backend `stub`) and raw-audio Channel 2 stays
+   off (`CAST_RAW_AUDIO_ENABLED=0` on WordPress, no `arta.rawAudioEnabled` opt-in in browsers). Still open:
+   deploy the relay build with the SITE-S7 fix, and run the clap/tone A/V skew (≤ 45 ms) and fallback
    (≤ 2.5 s) check (`docs/ARTACAST-AUDIO.md` §12 step 4), which needs a live run.
 
 ## 10. Gotchas
@@ -476,11 +479,11 @@ curl -s https://artaquest.com/wp-json/aq/v1/version
 # relay up?
 curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz
 # VM state
-/home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
   --query "instanceView.statuses[1].displayStatus" -o tsv
 # start / deallocate (rules in §3!)
-/home/box/azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
-/home/box/azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+/home/box/.azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
+/home/box/.azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
 # the guards
 cd artaquest-web && node scripts/check-artacast-frame.mjs
 cd tools/artacast-live-relay && npm ci && npm test

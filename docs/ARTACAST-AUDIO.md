@@ -1,7 +1,7 @@
 # ArtaCast Audio Architecture: Dual-Model, Dual-Channel Voice Pipeline
 
-Status: Phase 1, Phase 2a (edge denoiser default-on, raw-leg client), and Phase 2b (server DF3 and Channel 2 mix) merged; server enhancer and raw-audio flags stay default OFF pending the 4-vCPU VM benchmark gate (edge denoiser is on by default)
-Baseline: `ArtaQuest/artasite` `main @ 1dc4f7d`
+Status: Phase 1, Phase 2a (edge denoiser default-on, raw-leg client), Phase 2b (server DF3 and Channel 2 mix), and Phase 2c (#171) merged; the 4-vCPU VM benchmark gate ran on 2026-12-15 and failed overall (at most 1 enhanced leg), so server enhancer and raw-audio flags stay default OFF (edge denoiser is on by default)
+Baseline: `ArtaQuest/artasite` `main @ c59025d` (#172)
 Last updated: 2026-12-15
 
 ## 1. Requirement & Goals
@@ -123,8 +123,12 @@ Hard constraints:
 - **POST tier**: Raw per-speaker captures re-processed offline in `artacast-finish.py` with full DF3 + two-pass `loudnorm` (-14 LUFS / -1 dBTP), replacing `afftdn=nf=-25`, then deleted immediately.
 - **CPU budget on `Standard_D4s_v4`**:
   - Existing H.264 `veryfast` + ASR = 45–53% of 4 vCPUs (p95 51–55%), ceiling 60% `[measured: docs/ARTACAST.md]`.
-  - DF3 notebook RTF = 0.19 `[cited: arxiv 2305.08227]`; measured real-weights DF3 RTF on an idle 8-vCPU host = `0.384` (1 speaker), `0.625` aggregate (2 speakers), and `0.847` aggregate / p95 `0.8758` `NO-GO` (3 speakers) against the `0.65` RTF gate (streaming-vs-offline correlation `0.9997`). On `Standard_D4s_v4` alongside x264 + ASR, expect at most 1 enhanced leg live; the real VM benchmark gate still decides `[measured on idle 8-vCPU host; Standard_D4s_v4 + x264 + ASR still MUST be measured on VM]`.
-  - **Go/No-Go**: DF3 stays the server-tier quality model and `CAST_AUDIO_ENHANCER_ENABLED` stays default `0`. Run `node bench-audio.mjs --sweep 1,2,3 --seconds 30 --backend df3 --with-x264 --realtime` (or `--video-recording <recording.webm>`) on `artacast-relay`. The real VM benchmark gate (combined VM CPU p95 <= 60% and aggregate RTF p95 <= 0.65) decides the supported speaker count; otherwise rely on adaptive per-speaker pass-through, keep `CAST_AUDIO_ENHANCER_ENABLED=0`, or use POST-only / a 2-vCPU companion VM within the 6-vCPU student quota.
+  - DF3 notebook RTF = 0.19 `[cited: arxiv 2305.08227]`; measured real-weights DF3 RTF on an idle 8-vCPU host (#171) = `0.384` (1 speaker), `0.625` aggregate (2 speakers), and `0.847` aggregate / p95 `0.8758` `NO-GO` (3 speakers) against the `0.65` RTF gate (streaming-vs-offline correlation `0.9997`). On `Standard_D4s_v4` alongside x264 + ASR, expect at most 1 enhanced leg live (confirmed by the 2026-12-15 VM benchmark below, which excluded ASR) `[measured on idle 8-vCPU host]`.
+  - **Measured on `artacast-relay` (`Standard_D4s_v4`, 4 vCPU), 2026-12-15**: `node bench-audio.mjs --sweep 1,2,3 --seconds 30 --backend df3 --with-x264` (with and without `--realtime`), benchmarking commit `1dc4f7d` plus `git` added to the Dockerfile `apt-get install` line (bench-only image; #171 / `820688e` was **not** included). Building from `main` failed because `init_df` invokes `git` (`FileNotFoundError`), fixed by installing `git` (SITE-S7). **Overall gate: FAIL (`NO-GO`)** — supports **at most 1 enhanced leg** on the 4-vCPU VM; `CAST_AUDIO_ENHANCER_ENABLED` stays default `0` and `CAST_AUDIO_ENHANCER_BACKEND` stays default `stub`. Best-case caveat: excludes `faster-whisper-asr`, `neon-c-overlay`, `opus-decoders`, and `host-webm-tap` (`excludedProductionLoads`).
+    - **1 speaker (`GO`)**: realtime p95 RTF `0.4293` and `0.4391` (second run p50 `0.4169`); non-realtime p95 RTF `0.3968`; VM CPU p95 `49.0–54.7%` (`50.8%`, `49.0%`, `54.7%`).
+    - **2 speakers (`NO-GO`)**: realtime p95 RTF `0.8238` and `0.8342` (second run p50 `0.7911`); non-realtime p95 RTF `0.7838` (aggregate `0.8067`); VM CPU p95 `53.3–54.5%` (`53.3%`, `54.5%`, `54%`).
+    - **3 speakers (`NO-GO`)**: overruns and falls back to `stub` (`rtf-overrun:1.06` and `1.13` realtime; `1.20` non-realtime); post-fallback reported p95 RTF is ~0 (`0.0002` / `0.0001`) because `stub` is passthrough, not a DF3 figure.
+  - **Go/No-Go**: DF3 stays the server-tier quality model and `CAST_AUDIO_ENHANCER_ENABLED` stays default `0`. Run `node bench-audio.mjs --sweep 1,2,3 --seconds 30 --backend df3 --with-x264 --realtime` (or `--video-recording <recording.webm>`) on `artacast-relay`. The real VM benchmark gate (combined VM CPU p95 <= 60% and aggregate RTF p95 <= 0.65) decides the supported speaker count — the 2026-12-15 run failed overall and supports at most 1 enhanced leg; otherwise rely on adaptive per-speaker pass-through, keep `CAST_AUDIO_ENHANCER_ENABLED=0`, or use POST-only / a 2-vCPU companion VM within the 6-vCPU student quota.
 
 ## 6. Raw-Leg Echo (`rawLegMode`) & A/V Alignment
 

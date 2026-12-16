@@ -2,6 +2,7 @@
 // ffmpeg is installed) one end-to-end run: WebM chunks over the WebSocket → the relay → ffmpeg →
 // a local RTMP listener standing in for YouTube.
 import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import os from "node:os";
@@ -10,7 +11,7 @@ import net from "node:net";
 import http from "node:http";
 import WebSocket from "ws";
 import { openTicket, sealTicket, targetAllowed } from "./ticket.mjs";
-import { fetchIngestUrl, hasValidBearerAuth, redact } from "./server.mjs";
+import { attachIngestConnection, fetchIngestUrl, hasValidBearerAuth, redact } from "./server.mjs";
 import { audioFilter, ffmpegArgs, videoFilter, webmColour } from "./encode.mjs";
 import { TARGET_WPM, WpmTracker, countWords, paceZone } from "./wpm.mjs";
 import { runNeonCChecks } from "./neonCChecks.mjs";
@@ -205,8 +206,39 @@ function startIngestMock(ingest) {
   });
 }
 
-/** Bare request ids and expired tickets never fetch an ingest URL. Runs without ffmpeg. */
+/** Bare request ids, expired tickets, and CastRelay::run_checks() secret probes never fetch an ingest URL or spawn ffmpeg. Runs without ffmpeg. */
 async function wsAuthChecks() {
+  // Direct in-process spy check on attachIngestConnection: proves probe never fetches ingest or spawns ffmpeg.
+  {
+    let fetchCalls = 0;
+    let spawnCalls = 0;
+    const runProbe = async (helloPayload, relaySecret = SECRET) => {
+      const ws = new EventEmitter();
+      ws.OPEN = 1;
+      ws.readyState = 1;
+      const sent = [];
+      ws.send = (raw) => { sent.push(JSON.parse(String(raw))); };
+      ws.close = () => { ws.readyState = 3; ws.emit("close"); };
+      attachIngestConnection(ws, { headers: {}, socket: { remoteAddress: "127.0.0.1" } }, {
+        secret: relaySecret,
+        targets: ["youtube.com"],
+        sessions: new Map(),
+        fetchIngestUrl: async () => { fetchCalls++; throw new Error("unexpected fetchIngestUrl"); },
+        spawn: () => { spawnCalls++; throw new Error("unexpected spawn"); },
+      });
+      ws.emit("message", Buffer.from(JSON.stringify(helloPayload)), false);
+      await new Promise((r) => setImmediate(r));
+      return sent;
+    };
+    const nowSec = Math.floor(Date.now() / 1000);
+    const probeMsg = { t: "hello", mime: "check", ticket: sealTicket({ u: "rtmps://relay-check.invalid/live2/probe", r: 0, e: nowSec + 300 }, SECRET) };
+    const matched = await runProbe(probeMsg, SECRET);
+    ok(matched.some((m) => m.t === "error" && /does not forward/i.test(m.message)), "attachIngestConnection: valid CastRelay::run_checks() probe replies 'does not forward'");
+    const mismatched = await runProbe(probeMsg, SECRET + "x");
+    ok(mismatched.some((m) => m.t === "error" && /not valid/i.test(m.message) && !/does not forward/i.test(m.message)), "attachIngestConnection: wrong-secret probe replies 'not valid'");
+    ok(fetchCalls === 0 && spawnCalls === 0, "attachIngestConnection: pre-show probe never calls fetchIngestUrl or spawns ffmpeg");
+  }
+
   const PORT = await freePort();
   const ingest = new Map();
   const wp = await startIngestMock(ingest);
@@ -233,6 +265,55 @@ async function wsAuthChecks() {
   ok(bare.some((m) => m.t === "error") && wp.hits.length === before, "a bare request id without a ticket or bearer is rejected before any ingest fetch");
   const expired = await once({ t: "hello", ticket: sealTicket({ r: 42, e: Math.floor(Date.now() / 1000) - 60 }, SECRET) });
   ok(expired.some((m) => m.t === "error" && /expired/.test(m.message)) && wp.hits.length === before, "an expired ticket is rejected before fetchIngestUrl is called");
+
+  // CastRelay::run_checks() pre-show secret probe cross-contract checks over real WebSocket.
+  const future = Math.floor(Date.now() / 1000) + 300;
+  const probeOk = await once({
+    t: "hello",
+    mime: "check",
+    ticket: sealTicket({ u: "rtmps://relay-check.invalid/live2/probe", r: 0, e: future }, SECRET),
+  });
+  ok(probeOk.some((m) => m.t === "error" && /does not forward/i.test(m.message)) && wp.hits.length === before, "CastRelay probe with matching secret replies 'does not forward' without fetching ingest");
+  const probeBad = await once({
+    t: "hello",
+    mime: "check",
+    ticket: sealTicket({ u: "rtmps://relay-check.invalid/live2/probe", r: 0, e: future }, SECRET + "x"),
+  });
+  ok(probeBad.some((m) => m.t === "error" && /not valid/i.test(m.message) && !/does not forward/i.test(m.message)) && wp.hits.length === before, "CastRelay probe with wrong secret replies 'not valid'");
+  const probeExp = await once({
+    t: "hello",
+    mime: "check",
+    ticket: sealTicket({ u: "rtmps://relay-check.invalid/live2/probe", r: 0, e: Math.floor(Date.now() / 1000) - 60 }, SECRET),
+  });
+  ok(probeExp.some((m) => m.t === "error" && /expired/i.test(m.message) && !/does not forward/i.test(m.message)) && wp.hits.length === before, "CastRelay probe with expired ticket replies 'expired'");
+  const zeroAllowed = await once({
+    t: "hello",
+    mime: "video/webm",
+    ticket: sealTicket({ u: "rtmp://127.0.0.1:1935/live2/probe", r: 0, e: future }, SECRET),
+  });
+  ok(zeroAllowed.some((m) => m.t === "error" && /not valid/i.test(m.message)) && wp.hits.length === before, "a non-check r=0 ticket with an allowed target is still rejected as not valid");
+
+  // PHP CastLive::seal → live server.mjs WebSocket cross-contract probe.
+  const phpProbe = spawnSync("php", ["-r", `
+    define('ABSPATH', '/'); function wp_json_encode($v){return json_encode($v, JSON_UNESCAPED_SLASHES);}
+    function wp_strip_all_tags($s){return strip_tags($s);} function home_url($p=''){return 'https://artaquest.com'.$p;}
+    require '${path.join(here, "../../wp-content/plugins/aquest/src/CastLive.php")}';
+    $p = ['u'=>'rtmps://relay-check.invalid/live2/probe','r'=>0,'e'=>time()+300];
+    echo json_encode([
+      'good' => AQ\\CastLive::seal($p, '${SECRET}'),
+      'bad'  => AQ\\CastLive::seal($p, '${SECRET}x'),
+    ]);
+  `], { encoding: "utf8" });
+  if (phpProbe.status === 0 && phpProbe.stdout) {
+    const sealed = JSON.parse(phpProbe.stdout.trim());
+    const wpGood = await once({ t: "hello", mime: "check", ticket: sealed.good });
+    ok(wpGood.some((m) => m.t === "error" && /does not forward/i.test(m.message)) && wp.hits.length === before, "PHP CastLive::seal probe with matching secret passes relay secret check");
+    const wpBad = await once({ t: "hello", mime: "check", ticket: sealed.bad });
+    ok(wpBad.some((m) => m.t === "error" && /not valid/i.test(m.message)) && wp.hits.length === before, "PHP CastLive::seal probe with wrong secret fails with 'not valid'");
+  } else {
+    console.log("SKIP  PHP CastLive::seal probe cross-check (php not installed)");
+  }
+
   relay.kill("SIGTERM");
   await wp.close();
 }

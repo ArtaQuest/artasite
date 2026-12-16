@@ -40,6 +40,8 @@ EXPECT_MAX_STREAMS = 1     # CastRelay::EXPECT_MAX
 
 DEFAULT_WP_BASE = "https://artaquest.com/wp-json/aq/v1"
 DEFAULT_HEALTHZ_URL = "https://artacast-live.spaincentral.cloudapp.azure.com/healthz"
+DEFAULT_AZ_BIN = "/home/box/.azcli/bin/az"
+AZ_BIN = os.environ.get("AZ_BIN", "").strip() or DEFAULT_AZ_BIN
 RELAY_VM_NAME = "artacast-relay"
 RELAY_RG_NAME = "rg-artacast-relay"
 
@@ -291,9 +293,9 @@ def evaluate_vm_guard(
         "reasons": reasons,
         "vm": RELAY_VM_NAME,
         "resource_group": RELAY_RG_NAME,
-        "deallocate_command": f"/home/box/azcli/bin/az vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
+        "deallocate_command": f"{AZ_BIN} vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
         "verify_command": (
-            f"/home/box/azcli/bin/az vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
+            f"{AZ_BIN} vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
             '--query "instanceView.statuses[?starts_with(code, \'PowerState/\')].code" -o tsv'
         ),
     }
@@ -355,9 +357,9 @@ def build_cleanup_checklist(request_id: int, broadcast_id: str, room_key: str = 
                 "power_op('deallocate')); otherwise run az vm deallocate. Confirm PowerState/deallocated and "
                 "re-check after the next 5-minute artacast-relay-ticker run to confirm it stays deallocated."
             ),
-            "command": f"/home/box/azcli/bin/az vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
+            "command": f"{AZ_BIN} vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
             "verify": (
-                f"/home/box/azcli/bin/az vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
+                f"{AZ_BIN} vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
                 '--query "instanceView.statuses[?starts_with(code, \'PowerState/\')].code" -o tsv'
             ),
         },

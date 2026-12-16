@@ -22,7 +22,7 @@ import { openTicket, targetAllowed } from "./ticket.mjs";
 import { ffmpegArgs, webmColour, withNeonCOverlay } from "./encode.mjs";
 import { selfTest } from "./selftest.mjs";
 // This process serves the live encode, the optional pace-meter PNG overlay, and the post-show finish job.
-import { PUSH_MS, WpmTracker } from "./wpm.mjs";
+import { PUSH_MS, WpmTracker, normalizeWordTimestamps } from "./wpm.mjs";
 import {
   ensureOverlayFifo,
   openOverlayFifoWriter,
@@ -83,6 +83,33 @@ export function resolveExpectedSpeakers(input) {
   }
   const n = Math.floor(Number(input));
   return Number.isFinite(n) && n >= 1 ? n : null;
+}
+
+/** Process one JSON event from asr_worker.py, updating the pace tracker and returning the WS transcript payload. */
+export function handleAsrEvent(ev, wpm, nowMs = Date.now()) {
+  if (!ev || typeof ev.text !== "string" || !ev.text.trim()) return null;
+  const startS = Number(ev.start_s);
+  const endS = Number(ev.end_s);
+  const spanMs = Math.max(800, Math.round(((Number.isFinite(endS) ? endS : 0) - (Number.isFinite(startS) ? startS : 0)) * 1000));
+  const words = normalizeWordTimestamps(ev.words);
+  const segEndS = Number.isFinite(endS) ? endS : null;
+  const snap = wpm.ingest(ev.text, !!ev.final, nowMs, spanMs, words, segEndS);
+  const msg = {
+    t: "transcript",
+    text: ev.text,
+    final: !!ev.final,
+    start_s: ev.start_s,
+    end_s: ev.end_s,
+    wpm: snap.wpm,
+    wpm_avg: snap.wpm_avg,
+    mean: snap.mean,
+    std: snap.std,
+    meanZone: snap.meanZone,
+    stdZone: snap.stdZone,
+    bins: snap.bins,
+  };
+  if (words !== null) msg.words = words;
+  return msg;
 }
 
 /** Fetch the RTMPS ingest URL from WordPress using the relay secret (no stream key in browser tickets). */
@@ -269,8 +296,15 @@ export function attachIngestConnection(ws, req, deps = {}) {
       let meetId = 0;
       if (m.ticket) {
         const tk = openTicket(m.ticket, relaySecret);
-        if (!tk || !(Number(tk.r) > 0)) { bail("This ticket is not valid — press Go live again."); return; }
+        if (!tk) { bail("This ticket is not valid — press Go live again."); return; }
         if (!(Number(tk.e) > Date.now() / 1000)) { bail("This ticket has expired — press Go live again."); return; }
+        // Pre-show secret probe from CastRelay::run_checks(): r === 0 with a disallowed target or mime === "check".
+        // Answer "does not forward" only after authenticating and validating expiry, without fetching ingest or spawning ffmpeg.
+        if (tk.r === 0 && ((typeof tk.u === "string" && tk.u.length > 0 && !targetAllowed(tk.u, targets)) || m.mime === "check")) {
+          bail("This relay does not forward to that address.");
+          return;
+        }
+        if (!(Number(tk.r) > 0)) { bail("This ticket is not valid — press Go live again."); return; }
         reqId = Number(tk.r);
       } else if (bearerAuthed && (Number(m.request_id) > 0 || Number(m.meet_id) > 0)) {
         reqId = Number(m.request_id) || 0;
@@ -353,24 +387,8 @@ export function attachIngestConnection(ws, req, deps = {}) {
               if (!line) continue;
               try {
                 const ev = JSON.parse(line);
-                if (typeof ev.text === "string" && ev.text.trim()) {
-                  const spanMs = Math.max(800, Math.round(((Number(ev.end_s) || 0) - (Number(ev.start_s) || 0)) * 1000));
-                  const snap = wpm.ingest(ev.text, !!ev.final, Date.now(), spanMs);
-                  say({
-                    t: "transcript",
-                    text: ev.text,
-                    final: !!ev.final,
-                    start_s: ev.start_s,
-                    end_s: ev.end_s,
-                    wpm: snap.wpm,
-                    wpm_avg: snap.wpm_avg,
-                    mean: snap.mean,
-                    std: snap.std,
-                    meanZone: snap.meanZone,
-                    stdZone: snap.stdZone,
-                    bins: snap.bins,
-                  });
-                }
+                const msg = handleAsrEvent(ev, wpm, Date.now());
+                if (msg) say(msg);
               } catch { /* ignore malformed line */ }
             }
           });
