@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   DARK_SURFACE_CLASS,
@@ -10,6 +11,7 @@ import {
   handleCallEscape,
   isNoiseFilterActive,
   participantsButtonLabel,
+  shouldShowPaceMeters,
   toggleBoardView,
   toggleMenu,
   toggleStageView,
@@ -17,6 +19,7 @@ import {
   type CallMenu,
   type CallSectionNode,
 } from "./call-toolbar.ts";
+import { computeBackingSize, normalizePoint, shouldCommitOnLeave } from "./whiteboard-math.ts";
 
 describe("call toolbar menu state", () => {
   it("opens a closed menu, switches between menus, and closes on repeat click", () => {
@@ -175,5 +178,103 @@ describe("accessibility labels and dark surface tokens", () => {
     assert.match(DARK_SURFACE_CLASS, /\[--color-ink:#f4f4f5\]/);
     assert.match(DARK_SURFACE_CLASS, /\[--color-ink-2:#a6a8b0\]/);
     assert.match(DARK_SURFACE_CLASS, /\[--color-ink-3:#8b8e98\]/);
+  });
+});
+
+describe("pace meter visibility", () => {
+  it("shows live pace gauges by default for all calls and respects user toggle", () => {
+    assert.equal(shouldShowPaceMeters(), true);
+    assert.equal(shouldShowPaceMeters(true), true);
+    assert.equal(shouldShowPaceMeters(false), false);
+  });
+});
+
+describe("whiteboard geometry and pointer helpers", () => {
+  it("normalizes and clamps client pointer coordinates to [0..1]", () => {
+    const rect = { left: 100, top: 50, width: 400, height: 200 };
+    assert.deepEqual(normalizePoint(300, 150, rect), [0.5, 0.5]);
+    assert.deepEqual(normalizePoint(0, 0, rect), [0, 0]);
+    assert.deepEqual(normalizePoint(900, 900, rect), [1, 1]);
+  });
+
+  it("returns null when the canvas rect is collapsed or non-finite", () => {
+    assert.equal(normalizePoint(10, 10, { left: 0, top: 0, width: 0, height: 200 }), null);
+    assert.equal(normalizePoint(10, 10, { left: 0, top: 0, width: 300, height: 0 }), null);
+    assert.equal(normalizePoint(Number.NaN, 10, { left: 0, top: 0, width: 300, height: 200 }), null);
+  });
+
+  it("computes DPR-clamped backing-store size and skips 0px collapsed rects", () => {
+    assert.deepEqual(computeBackingSize(320, 220, 1), { width: 320, height: 220 });
+    assert.deepEqual(computeBackingSize(320, 220, 2), { width: 640, height: 440 });
+    assert.deepEqual(computeBackingSize(320, 220, 3), { width: 640, height: 440 });
+    assert.deepEqual(computeBackingSize(320, 220, Number.NaN), { width: 320, height: 220 });
+    assert.equal(computeBackingSize(0, 220, 2), null);
+    assert.equal(computeBackingSize(320, 0, 2), null);
+  });
+
+  it("only commits on pointerleave when the canvas does not hold pointer capture", () => {
+    assert.equal(shouldCommitOnLeave(true), false);
+    assert.equal(shouldCommitOnLeave(false), true);
+  });
+});
+
+describe("call UI layout and gauge regression guards", () => {
+  const roomCallSrc = readFileSync(new URL("./RoomCall.tsx", import.meta.url), "utf8");
+  const callPanelSrc = readFileSync(new URL("./CallPanel.tsx", import.meta.url), "utf8");
+  const whiteboardSrc = readFileSync(new URL("./Whiteboard.tsx", import.meta.url), "utf8");
+  const neonCMetersSrc = readFileSync(new URL("../../features/golive/NeonCMeters.tsx", import.meta.url), "utf8");
+
+  it("renders the call status header in its own non-overlapping row above the stage", () => {
+    assert.match(roomCallSrc, /aria-label="Call status"/);
+    assert.doesNotMatch(roomCallSrc, /absolute inset-x-2 top-2 z-10/);
+  });
+
+  it("shows NeonCMeters gauges for all calls without gating on isAcademicSpec", () => {
+    assert.match(roomCallSrc, /shouldShowPaceMeters/);
+    assert.doesNotMatch(roomCallSrc, /isAcademicSpec/);
+  });
+
+  it("keeps the whiteboard canvas non-zero height with pointer capture, multi-touch guard, and fresh resize redraws", () => {
+    assert.match(whiteboardSrc, /paintRef/);
+    assert.match(whiteboardSrc, /activePointerId/);
+    assert.match(whiteboardSrc, /setPointerCapture/);
+    assert.match(whiteboardSrc, /onPointerCancel/);
+    assert.match(whiteboardSrc, /shrink-0/);
+  });
+
+  it("lays out NeonCMeters gauges side-by-side and caps mobile height so focus toolbar stays pinned", () => {
+    assert.match(neonCMetersSrc, /grid-cols-2/);
+    assert.match(neonCMetersSrc, /max-h-\[30dvh\]/);
+    assert.match(neonCMetersSrc, /overflow-y-auto/);
+    assert.match(roomCallSrc, /fixed inset-0 z-\[95\] flex h-\[100dvh\] flex-col overflow-hidden/);
+  });
+
+  it("applies top, left, right, and bottom safe-area insets in focus and fullscreen call modes", () => {
+    for (const src of [roomCallSrc, callPanelSrc]) {
+      assert.match(src, /pt-\[env\(safe-area-inset-top\)\]/);
+      assert.match(src, /pl-\[env\(safe-area-inset-left\)\]/);
+      assert.match(src, /pr-\[env\(safe-area-inset-right\)\]/);
+      assert.match(src, /pb-\[env\(safe-area-inset-bottom\)\]/);
+    }
+  });
+
+  it("clears the bottom safe-area inset on mobile call popovers in focus and fullscreen modes", () => {
+    for (const src of [roomCallSrc, callPanelSrc]) {
+      assert.match(src, /bottom-\[calc\(4rem\+env\(safe-area-inset-bottom\)\)\]/);
+      assert.doesNotMatch(src, /fixed inset-x-2 bottom-16/);
+    }
+  });
+
+  it("rebinds the raw audio leg when the active microphone deviceId changes", () => {
+    assert.match(roomCallSrc, /rawLegRef\.current\?\.switchDevice\(rawMicDeviceId\)/);
+    assert.match(roomCallSrc, /\[liveOn,\s*episodeId,\s*rawMicDeviceId\]/);
+  });
+
+  it("preserves 44px mobile touch targets on call header and whiteboard toolbar buttons", () => {
+    assert.doesNotMatch(roomCallSrc, /min-h-\[28px\]/);
+    assert.match(roomCallSrc, /min-h-\[44px\] items-center gap-1 rounded-full/);
+    assert.match(roomCallSrc, /min-h-\[44px\] min-w-\[44px\]/);
+    assert.match(whiteboardSrc, /min-h-\[44px\].*sm:min-h-\[36px\]/);
+    assert.match(whiteboardSrc, /grid h-11 w-11 place-items-center/);
   });
 });

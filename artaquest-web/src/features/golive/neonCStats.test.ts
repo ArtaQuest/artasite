@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   classifySteadiness,
+  collectTranscriptTokens,
   computePostProductionMetrics,
   formatSteadinessZoneLabel,
   NEON_C_TARGETS,
@@ -183,5 +184,36 @@ describe("go-live speaker mapping", () => {
     assert.equal(paceSpeakerId(7, 7), "host");
     assert.equal(paceSpeakerId(0, 7), "host");
     assert.equal(paceSpeakerId(9, 7), "guest");
+  });
+
+  it("marks lines as seen while disabled so re-enabling gauges does not burst-flush old lines", () => {
+    const seen = new Set<string>();
+    const initial = [
+      { id: "1", uid: 7, text: "hello world" },
+      { id: "2", uid: 9, text: "   " },
+    ];
+    const emitted1 = collectTranscriptTokens(initial, seen, 7, true, 1_000);
+    assert.deepEqual(emitted1, [{ speakerId: "host", text: "hello world", timestampMs: 1_000 }]);
+
+    // Gauges toggled off while two lines arrive: marked seen, not emitted.
+    const whileHidden = [
+      ...initial,
+      { id: "3", uid: 7, text: "spoken while hidden one" },
+      { id: "4", uid: 9, text: "spoken while hidden two" },
+    ];
+    const emittedHidden = collectTranscriptTokens(whileHidden, seen, 7, false, 5_000);
+    assert.deepEqual(emittedHidden, []);
+    assert.equal(seen.has("3"), true);
+    assert.equal(seen.has("4"), true);
+
+    // Gauges toggled back on: only newly arriving lines are emitted.
+    const afterReenable = [
+      ...whileHidden,
+      { id: "5", uid: 9, text: "fresh line after re-enable" },
+    ];
+    const emittedAfter = collectTranscriptTokens(afterReenable, seen, 7, true, 9_000);
+    assert.deepEqual(emittedAfter, [
+      { speakerId: "guest", text: "fresh line after re-enable", timestampMs: 9_000 },
+    ]);
   });
 });
