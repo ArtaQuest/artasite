@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import os from "node:os";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import net from "node:net";
 import http from "node:http";
 import WebSocket from "ws";
@@ -207,20 +207,33 @@ function startIngestMock(ingest) {
   });
 }
 
-/** Default env runs bare non-compositing ffmpeg; NEON_C_OVERLAY=1 with unavailable canvas falls back cleanly. */
+/** Default env runs bare non-compositing ffmpeg; NEON_C_OVERLAY=1 falls back when canvas is unavailable and uses a per-connection FIFO when opted in. */
 async function overlayFallbackChecks() {
-  const runCase = async ({ env, preflightOverlayCanvas }) => {
+  const startCase = async ({ env, preflightOverlayCanvas, requestId = 77, sessions = new Map(), deferClose = false }) => {
     const ws = new EventEmitter();
     ws.OPEN = 1;
     ws.readyState = 1;
     ws.send = () => {};
-    ws.close = () => { ws.readyState = 3; ws.emit("close"); };
+    const closeCalls = [];
+    let closedEmitted = false;
+    const emitClose = () => {
+      if (closedEmitted) return;
+      closedEmitted = true;
+      ws.readyState = 3;
+      ws.emit("close");
+    };
+    ws.close = (code, reason) => {
+      closeCalls.push({ code, reason });
+      ws.readyState = 2;
+      if (!deferClose) emitClose();
+    };
     let spawnedArgs = null;
+    const writtenChunks = [];
     const mockSpawn = (_cmd, args) => {
       spawnedArgs = args.slice();
       const ff = new EventEmitter();
       ff.stdin = new EventEmitter();
-      ff.stdin.write = () => true;
+      ff.stdin.write = (chunk) => { writtenChunks.push(Buffer.from(chunk)); return true; };
       ff.stdin.end = () => {};
       ff.stderr = new EventEmitter();
       ff.stdio = [ff.stdin, null, ff.stderr];
@@ -232,10 +245,10 @@ async function overlayFallbackChecks() {
       env,
       preflightOverlayCanvas,
       targets: ["youtube.com"],
-      sessions: new Map(),
+      sessions,
       fetchIngestUrl: async () => ({
         rtmpsUrl: "rtmps://a.rtmps.youtube.com/live2/test-key",
-        requestId: 77,
+        requestId,
         roomId: 0,
         broadcastId: "b",
         streamId: "s",
@@ -243,39 +256,137 @@ async function overlayFallbackChecks() {
       }),
       spawn: mockSpawn,
     });
-    const tk = sealTicket({ r: 77, e: Math.floor(Date.now() / 1000) + 300 }, SECRET);
+    const tk = sealTicket({ r: requestId, e: Math.floor(Date.now() / 1000) + 300 }, SECRET);
     ws.emit("message", Buffer.from(JSON.stringify({ t: "hello", ticket: tk, mime: "video/webm" })), false);
     await new Promise((r) => setTimeout(r, 15));
     ws.emit("message", Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), true);
-    ws.close();
-    return spawnedArgs || [];
+    const args = spawnedArgs || [];
+    const imgIdx = args.indexOf("image2pipe");
+    const iIdx = imgIdx >= 0 ? args.indexOf("-i", imgIdx) : -1;
+    const fifoPath = iIdx >= 0 ? args[iIdx + 1] : "";
+    return {
+      ws,
+      args,
+      fifoPath,
+      closeCalls,
+      writtenChunks,
+      sendChunk: (buf) => ws.emit("message", buf, true),
+      emitClose,
+      close: () => ws.close(),
+    };
   };
 
   let preflightCalls = 0;
-  const bareArgs = await runCase({
+  const bare = await startCase({
     env: {},
     preflightOverlayCanvas: () => { preflightCalls++; return { ok: true }; },
   });
+  bare.close();
   ok(
-    bareArgs.length > 0 && !bareArgs.includes("image2pipe") && !bareArgs.includes("-filter_complex") && preflightCalls === 0,
+    bare.args.length > 0 && !bare.args.includes("image2pipe") && !bare.args.includes("-filter_complex") && preflightCalls === 0,
     "attachIngestConnection: unset NEON_C_OVERLAY spawns bare non-compositing ffmpeg without touching overlay canvas",
   );
 
   let fallbackPreflightCalls = 0;
-  const fallbackArgs = await runCase({
+  const fallback = await startCase({
     env: { NEON_C_OVERLAY: "1" },
     preflightOverlayCanvas: () => {
       fallbackPreflightCalls++;
       return { ok: false, reason: "simulated missing @napi-rs/canvas" };
     },
   });
+  fallback.close();
   ok(
     fallbackPreflightCalls === 1
-      && fallbackArgs.length > 0
-      && !fallbackArgs.includes("image2pipe")
-      && !fallbackArgs.includes("-filter_complex"),
+      && fallback.args.length > 0
+      && !fallback.args.includes("image2pipe")
+      && !fallback.args.includes("-filter_complex"),
     "attachIngestConnection: NEON_C_OVERLAY=1 with unavailable @napi-rs/canvas falls back cleanly to non-overlay ffmpeg",
   );
+
+  const overlayDir = mkdtempSync(path.join(os.tmpdir(), "aq-overlay-test-"));
+  try {
+    let optInPreflightCalls = 0;
+    const optIn = await startCase({
+      env: { NEON_C_OVERLAY: "1", NEON_C_OVERLAY_DIR: overlayDir },
+      preflightOverlayCanvas: () => { optInPreflightCalls++; return { ok: true }; },
+    });
+    const existedBeforeClose = Boolean(optIn.fifoPath) && existsSync(optIn.fifoPath);
+    optIn.close();
+    const goneAfterClose = Boolean(optIn.fifoPath) && !existsSync(optIn.fifoPath);
+    ok(
+      optInPreflightCalls === 1
+        && optIn.args.includes("image2pipe")
+        && optIn.args.includes("-filter_complex")
+        && optIn.fifoPath.startsWith(overlayDir)
+        && existedBeforeClose
+        && goneAfterClose,
+      "attachIngestConnection: NEON_C_OVERLAY=1 with available canvas creates FIFO, adds overlay input/filter, and unlinks FIFO on close",
+    );
+
+    const conn1 = await startCase({
+      env: { NEON_C_OVERLAY: "1", NEON_C_OVERLAY_DIR: overlayDir },
+      preflightOverlayCanvas: () => ({ ok: true }),
+      requestId: 77,
+    });
+    const conn2 = await startCase({
+      env: { NEON_C_OVERLAY: "1", NEON_C_OVERLAY_DIR: overlayDir },
+      preflightOverlayCanvas: () => ({ ok: true }),
+      requestId: 77,
+    });
+    const distinctPaths = Boolean(conn1.fifoPath) && Boolean(conn2.fifoPath) && conn1.fifoPath !== conn2.fifoPath;
+    conn1.close();
+    const conn1UnlinkedOnlyOwn = !existsSync(conn1.fifoPath) && existsSync(conn2.fifoPath);
+    conn2.close();
+    const conn2Unlinked = !existsSync(conn2.fifoPath);
+    ok(
+      distinctPaths && conn1UnlinkedOnlyOwn && conn2Unlinked,
+      "attachIngestConnection: two connections with the same rid get distinct FIFO paths and each unlinks only its own",
+    );
+
+    // Reconnect-replacement path: sharing the sessions Map replaces the first connection with
+    // close(1000, "replaced"), and its delayed close cleanup must not unlink the replacement's
+    // overlay FIFO or interrupt the replacement's streaming.
+    const sharedSessions = new Map();
+    const orig = await startCase({
+      env: { NEON_C_OVERLAY: "1", NEON_C_OVERLAY_DIR: overlayDir },
+      preflightOverlayCanvas: () => ({ ok: true }),
+      requestId: 77,
+      sessions: sharedSessions,
+      deferClose: true,
+    });
+    const repl = await startCase({
+      env: { NEON_C_OVERLAY: "1", NEON_C_OVERLAY_DIR: overlayDir },
+      preflightOverlayCanvas: () => ({ ok: true }),
+      requestId: 77,
+      sessions: sharedSessions,
+    });
+    const replacedCloseOk = orig.closeCalls.length === 1
+      && orig.closeCalls[0].code === 1000
+      && orig.closeCalls[0].reason === "replaced";
+    const replDistinctFifo = Boolean(orig.fifoPath)
+      && Boolean(repl.fifoPath)
+      && orig.fifoPath !== repl.fifoPath
+      && existsSync(orig.fifoPath)
+      && existsSync(repl.fifoPath);
+    // Run the replaced connection's close cleanup AFTER the replacement has created its FIFO.
+    orig.emitClose();
+    const replFifoSurvived = !existsSync(orig.fifoPath) && existsSync(repl.fifoPath);
+    const replOwnsSession = sharedSessions.get(77)?.ws === repl.ws;
+    const chunksBefore = repl.writtenChunks.length;
+    repl.sendChunk(Buffer.from([0x01, 0x02, 0x03, 0x04]));
+    const replKeepsStreaming = repl.ws.readyState === repl.ws.OPEN
+      && repl.writtenChunks.length === chunksBefore + 1
+      && existsSync(repl.fifoPath);
+    repl.close();
+    const replCleanedUp = !existsSync(repl.fifoPath) && !sharedSessions.has(77);
+    ok(
+      replacedCloseOk && replDistinctFifo && replFifoSurvived && replOwnsSession && replKeepsStreaming && replCleanedUp,
+      "attachIngestConnection: reconnect replacement closes prior socket (1000 'replaced'), preserves replacement FIFO across prior cleanup, and keeps streaming",
+    );
+  } finally {
+    rmSync(overlayDir, { recursive: true, force: true });
+  }
 }
 
 /** Bare request ids, expired tickets, and CastRelay::run_checks() secret probes never fetch an ingest URL or spawn ffmpeg. Runs without ffmpeg. */

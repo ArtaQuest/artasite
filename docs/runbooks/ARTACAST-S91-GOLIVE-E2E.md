@@ -11,16 +11,16 @@
 * `AQ\CastRelay` starts `artacast-relay` automatically at **T-35** (`CastRelay::LEAD_S = 2100 s`) via the 5-minute Azure Logic App ticker (`artacast-relay-ticker` → `POST /wp-json/aq/v1/artacast/relay/tick`) and runs pre-show checks from ≈ **T-33**.
 * **Go live** (`POST artacast/live/start`) opens only at **T-30** (`CastLive::EARLY_S = 1800 s`; earlier attempts return HTTP `409` `too_early`) and remains open until `end_ts + 3 h` (`CastLive::LATE_S`).
 * **Schedule plan:** Book the earliest available slot at least 60 minutes out (e.g. T-60 to T-75). Let the T-35 schedule boot the VM (or trigger **Start relay now** in `wp-admin → AQ Security → ArtaCast Live` at ≈ T-40), confirm **Relay ready ✓** before T-30, and press **Go live** at T-30.
-* **Operating rules:** Run one browser worker at a time (shared box browser across Neon accounts), but keep the **host** WordPress session signed in inside its own dedicated browser profile/context for the entire run. Run all **guest** and **second-member** steps in a separate incognito window or separate browser profile — never log out of the host session in the host cookie jar, because logging out invalidates the session token behind `AQ_HOST_COOKIE`/`AQ_HOST_NONCE` (causing HTTP `401`/`403` in `s91_check.py`) and drops the host mid-broadcast. Host needs ≥ 20 Mbit/s upload and Chrome/Edge with hardware H.264. Never change the channel-wide privacy default (`unlisted`). Never print `relay.env`, `AQ_HOST_COOKIE`, `AQ_HOST_NONCE`, `CAST_LIVE_RELAY_SECRET`, relay tickets, stream keys, or RTMPS URLs. Use `/home/box/.azcli/bin/az` and `az vm run-command invoke` (SSH times out).
+* **Operating rules:** Run one browser worker at a time (shared box browser across Neon accounts), but keep the **host** WordPress session signed in inside its own dedicated browser profile/context for the entire run. Run all **guest** and **second-member** steps in a separate incognito window or separate browser profile — never log out of the host session in the host cookie jar, because logging out invalidates the session token behind `AQ_HOST_COOKIE`/`AQ_HOST_NONCE` (causing HTTP `401`/`403` in `s91_check.py`) and drops the host mid-broadcast. Host needs ≥ 20 Mbit/s upload and Chrome/Edge with hardware H.264. Never change the channel-wide privacy default (`unlisted`). Never print `relay.env`, `AQ_HOST_COOKIE`, `AQ_HOST_NONCE`, `CAST_LIVE_RELAY_SECRET`, relay tickets, stream keys, or RTMPS URLs. Use `az` and `az vm run-command invoke` (SSH times out); the Azure CLI must be installed and logged in on the operator machine, or use **Start relay now** / **Stop relay** in wp-admin for power ops (see [docs/HANDOFF-ARTACAST.md §3](../HANDOFF-ARTACAST.md#how-i-operate-it-and-how-you-should)).
 
 ---
 
 1. **Preflight: verify live version, channel privacy default, and no conflicting bookings**
    * **Who acts:** VM operator + Browser operator (host/admin in the dedicated **host** browser profile).
    * **Action:**
-     1. VM operator confirms Azure CLI auth (`/home/box/.azcli/bin/az account show`) and checks `artacast-relay` power state:
+     1. VM operator confirms Azure CLI auth (`az account show`) and checks `artacast-relay` power state:
         ```bash
-        /home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+        az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
           --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code" -o tsv
         ```
      2. Browser operator opens `https://artaquest.com/wp-json/aq/v1/version` and `wp-admin → AQ Security → ArtaCast Live`. Verify YouTube is connected, default visibility is **Unlisted** (do not change it), and no real episode is live or within T-35.
@@ -134,13 +134,13 @@
         Proceed to stop/deallocate **only** if `safe_to_deallocate` is `true` (exit `0`). Never stop or deallocate while live or within T-35 of another booking.
      6. **Deallocate relay VM (clearing any manual hold) & verify it holds past the next ticker run (Browser operator — host/admin + VM operator — Rule §3):**
         * **If Start relay now (`CastRelay::HOLD_S = 7200 s`) was clicked in Step 4:** click **Stop relay** in `wp-admin → AQ Security → ArtaCast Live`. After confirming no stream is live (via DB and `/healthz`), `CastRelay::stop_now()` calls `power_op('deallocate')` to deallocate the VM, clears `hold_until` (plus `grace_until`/`needed_at`), and sets `suppress_until` to the end of the current episode window if inside one. (Out-of-band `az vm deallocate` alone does not clear `hold_until`, so `artacast-relay-ticker` would re-boot the VM.)
-        * **Otherwise (no manual hold):** deallocate the VM directly from the box:
+        * **Otherwise (no manual hold):** deallocate the VM directly from the operator machine:
         ```bash
-        /home/box/.azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+        az vm deallocate -g rg-artacast-relay -n artacast-relay
         ```
         * **Verify deallocation holds:**
         ```bash
-        /home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+        az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
           --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code" -o tsv
         ```
         Wait past the next 5-minute `artacast-relay-ticker` run (≥ 5 min) and re-run `az vm get-instance-view` to confirm `PowerState/deallocated` holds.
