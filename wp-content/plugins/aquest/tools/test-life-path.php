@@ -7,7 +7,7 @@
 namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 	$GLOBALS['T_META'] = [];
-	$GLOBALS['T_CAN_MANAGE'] = false;
+	$GLOBALS['T_ADMIN_UIDS'] = [];
 
 	function get_user_meta( $uid, $key = '', $single = false ) {
 		$val = $GLOBALS['T_META'][ (int) $uid ][ $key ] ?? '';
@@ -21,7 +21,9 @@ namespace {
 		unset( $GLOBALS['T_META'][ (int) $uid ][ $key ] );
 		return true;
 	}
-	function current_user_can( $cap ) { return ! empty( $GLOBALS['T_CAN_MANAGE'] ); }
+	function user_can( $uid, $cap ) {
+		return 'manage_options' === $cap && in_array( (int) $uid, $GLOBALS['T_ADMIN_UIDS'], true );
+	}
 	function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
 	function wp_json_encode( $v ) { return json_encode( $v ); }
 }
@@ -89,7 +91,10 @@ namespace {
 	}
 	t_ok( $strictly_inc && max( $high_vals ) < 10.0, '10 lows produce strictly increasing highs capped below 10' );
 
-	// 4. Edge cases: one low before today, low in birth year.
+	// 4. Edge cases: empty points, one low before today, low in birth year.
+	$empty_d = LifePath::derive( [], '1994-02-15', 2026 );
+	t_ok( 1 === count( $empty_d['knots'] ) && 'birth' === $empty_d['knots'][0]['type'] && 4.0 === $empty_d['knots'][0]['value'], 'empty points returns birth-only knot' );
+
 	$one_low = LifePath::derive( [ [ 'year' => 2010, 'type' => 'low', 'label' => 'Reset' ] ], '1994-02-15', 2026 );
 	t_ok( 4 === count( $one_low['knots'] ) && 2026.0 === $one_low['knots'][3]['year'] && 'high' === $one_low['knots'][3]['type'], 'one low before today ends on derived high at current year' );
 
@@ -115,16 +120,22 @@ namespace {
 	$v_13pts = LifePath::validate( [ 'lows' => range( 2000, 2009 ), 'highs' => [ 2015, 2016, 2017 ] ], '1994-02-15', 2026 );
 	t_ok( false === $v_13pts['ok'] && 'too_many_points' === $v_13pts['code'], 'rejects more than 12 total points' );
 
-	// 6. Privacy: public vs hosts_only.
+	// 6. Privacy: public vs hosts_only + meta key separation for Public DB Explorer redaction.
 	Verify::$birthdays[42] = '1994-02-15';
+	$GLOBALS['T_ADMIN_UIDS'] = [ 7 ];
 	$saved = LifePath::save( 42, [ 'lows' => [ 2002, 2014, 2026 ], 'visibility' => 'hosts_only' ], 2026 );
 	t_ok( true === $saved['ok'], 'save hosts_only succeeds' );
+	t_ok( '' === get_user_meta( 42, LifePath::META_KEY, true ), 'hosts_only does not write public aq_life_path meta key' );
+	t_ok( '' !== get_user_meta( 42, LifePath::META_KEY_PRIVATE, true ), 'hosts_only writes redacted aq_life_path_private meta key' );
 	t_ok( null === LifePath::for_viewer( 42, 0, false, 2026 ), 'anonymous viewer cannot read hosts_only life path' );
 	t_ok( null === LifePath::for_viewer( 42, 99, false, 2026 ), 'other member cannot read hosts_only life path' );
 	t_ok( is_array( LifePath::for_viewer( 42, 42, false, 2026 ) ), 'owner can read own hosts_only life path' );
 	t_ok( is_array( LifePath::for_viewer( 42, 99, true, 2026 ) ), 'host can read hosts_only life path' );
+	t_ok( is_array( LifePath::for_viewer( 42, 7, false, 2026 ) ), 'admin viewer (user_can) can read hosts_only life path' );
 
 	LifePath::save( 42, [ 'lows' => [ 2002, 2014, 2026 ], 'visibility' => 'public' ], 2026 );
+	t_ok( '' !== get_user_meta( 42, LifePath::META_KEY, true ), 'public writes aq_life_path meta key' );
+	t_ok( '' === get_user_meta( 42, LifePath::META_KEY_PRIVATE, true ), 'switching to public removes aq_life_path_private meta key' );
 	t_ok( is_array( LifePath::for_viewer( 42, 0, false, 2026 ) ), 'anonymous viewer can read public life path' );
 
 	echo "\n";

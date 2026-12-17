@@ -79,6 +79,12 @@ foreach(['wpcom_user_data'=>true,'community-events-location'=>true,
   $r=Extra::redact_row('wp_usermeta',['meta_key'=>$k,'meta_value'=>'X']);
   $check("usermeta.$k",$r['meta_value'],$w);
 }
+// aq_life_path: public life paths stay visible in wp_usermeta; hosts_only life paths are stored
+// under aq_life_path_private so default-deny REDACT_NAME_RE masks them automatically.
+$r=Extra::redact_row('wp_usermeta',['meta_key'=>'aq_life_path','meta_value'=>'{"points":[{"year":2002,"type":"low"}],"visibility":"public"}']);
+$check('usermeta.aq_life_path (public)',$r['meta_value'],false);
+$r=Extra::redact_row('wp_usermeta',['meta_key'=>'aq_life_path_private','meta_value'=>'{"points":[{"year":2002,"type":"low"}],"visibility":"hosts_only"}']);
+$check('usermeta.aq_life_path_private (hosts_only)',$r['meta_value'],true);
 // decoys must stay live
 foreach(Watchdog::TRAPS as $t){ $r=Extra::redact_row('wp_options',['option_name'=>$t,'option_value'=>'d']);
   $check("DECOY $t → public",$r['option_value'],false); }

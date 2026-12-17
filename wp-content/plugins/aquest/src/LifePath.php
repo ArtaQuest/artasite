@@ -16,18 +16,21 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   - Lows:  constant (2.0)
  *   - Highs: strictly increasing from 6.0, evenly spaced, capped at 9.5 (< 10)
  *
- * Stored in user meta `aq_life_path` as JSON `{ points, visibility }` where visibility is
- * `'public'` (default) or `'hosts_only'`.
+ * Stored in user meta as JSON `{ points, visibility }`:
+ *   - `public` (default): stored under `aq_life_path` (visible in Public DB Explorer)
+ *   - `hosts_only`:       stored under `aq_life_path_private` (automatically masked by
+ *                         `Extra::REDACT_NAME_RE` in Public DB Explorer / `/offline/db/wp_usermeta`)
  */
 final class LifePath {
 
-	const META_KEY   = 'aq_life_path';
-	const MIN_LOWS   = 1;
-	const MAX_LOWS   = 10;
-	const MAX_POINTS = 12;
-	const LABEL_MAX  = 40;
-	const VIS_PUBLIC = 'public';
-	const VIS_HOSTS  = 'hosts_only';
+	const META_KEY         = 'aq_life_path';
+	const META_KEY_PRIVATE = 'aq_life_path_private';
+	const MIN_LOWS         = 1;
+	const MAX_LOWS         = 10;
+	const MAX_POINTS       = 12;
+	const LABEL_MAX        = 40;
+	const VIS_PUBLIC       = 'public';
+	const VIS_HOSTS        = 'hosts_only';
 
 	const BIRTH_VALUE = 4.0;
 	const LOW_VALUE   = 2.0;
@@ -166,9 +169,10 @@ final class LifePath {
 		}
 
 		if ( '/aq/v1/artacast/inbox' === $route && isset( $data['items'] ) && is_array( $data['items'] ) ) {
+			$inbox_host = $is_host || ( $viewer > 0 && function_exists( 'user_can' ) && user_can( $viewer, 'manage_options' ) );
 			foreach ( $data['items'] as $idx => $item ) {
 				if ( is_array( $item ) ) {
-					$data['items'][ $idx ] = self::augment_cast_request( $item, $viewer, true );
+					$data['items'][ $idx ] = self::augment_cast_request( $item, $viewer, $inbox_host );
 				}
 			}
 			$response->set_data( $data );
@@ -373,7 +377,6 @@ final class LifePath {
 				'current_year' => $now_y,
 				'knots'        => [
 					[ 'year' => $birth_x, 'value' => self::BIRTH_VALUE, 'type' => 'birth', 'derived' => false, 'label' => 'Birth' ],
-					[ 'year' => (float) $now_y, 'value' => self::BIRTH_VALUE, 'type' => 'high', 'derived' => true, 'label' => '' ],
 				],
 			];
 		}
@@ -502,14 +505,28 @@ final class LifePath {
 	public static function get_raw( $uid ) {
 		$uid = (int) $uid;
 		if ( $uid <= 0 ) { return null; }
-		$raw = get_user_meta( $uid, self::META_KEY, true );
+		$raw = get_user_meta( $uid, self::META_KEY_PRIVATE, true );
+		$from_private = false;
 		if ( is_string( $raw ) && '' !== $raw ) {
 			$dec = json_decode( $raw, true );
-			$raw = is_array( $dec ) ? $dec : null;
+			if ( is_array( $dec ) ) {
+				$raw = $dec;
+				$from_private = true;
+			} else {
+				$raw = null;
+			}
+		} elseif ( is_array( $raw ) && ! empty( $raw ) ) {
+			$from_private = true;
+		} else {
+			$raw = get_user_meta( $uid, self::META_KEY, true );
+			if ( is_string( $raw ) && '' !== $raw ) {
+				$dec = json_decode( $raw, true );
+				$raw = is_array( $dec ) ? $dec : null;
+			}
 		}
 		if ( ! is_array( $raw ) ) { return null; }
 		$pts = isset( $raw['points'] ) && is_array( $raw['points'] ) ? array_values( $raw['points'] ) : [];
-		$vis = ( self::VIS_HOSTS === (string) ( $raw['visibility'] ?? '' ) ) ? self::VIS_HOSTS : self::VIS_PUBLIC;
+		$vis = ( $from_private || self::VIS_HOSTS === (string) ( $raw['visibility'] ?? '' ) ) ? self::VIS_HOSTS : self::VIS_PUBLIC;
 		return [ 'points' => $pts, 'visibility' => $vis ];
 	}
 
@@ -525,8 +542,13 @@ final class LifePath {
 		$data = $v['data'];
 		if ( empty( $data['points'] ) ) {
 			delete_user_meta( $uid, self::META_KEY );
+			delete_user_meta( $uid, self::META_KEY_PRIVATE );
+		} elseif ( self::VIS_HOSTS === $data['visibility'] ) {
+			update_user_meta( $uid, self::META_KEY_PRIVATE, wp_json_encode( $data ) );
+			delete_user_meta( $uid, self::META_KEY );
 		} else {
 			update_user_meta( $uid, self::META_KEY, wp_json_encode( $data ) );
+			delete_user_meta( $uid, self::META_KEY_PRIVATE );
 		}
 		return [ 'ok' => true, 'data' => $data ];
 	}
@@ -540,7 +562,7 @@ final class LifePath {
 		if ( self::VIS_PUBLIC === $raw['visibility'] ) { return true; }
 		if ( $viewer_uid > 0 && $viewer_uid === $target_uid ) { return true; }
 		if ( $is_host ) { return true; }
-		if ( $viewer_uid > 0 && function_exists( 'current_user_can' ) && current_user_can( 'manage_options' ) ) { return true; }
+		if ( $viewer_uid > 0 && function_exists( 'user_can' ) && user_can( $viewer_uid, 'manage_options' ) ) { return true; }
 		return false;
 	}
 
