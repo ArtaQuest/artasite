@@ -344,7 +344,7 @@ final class CastLive {
 			$host_uid = $meeting_host_uid;
 			if ( $host_uid <= 0 ) {
 				$host_user = Cast::host_of( $r );
-				$host_uid  = ( $host_user && isset( $host_user->ID ) ) ? (int) $host_user->ID : (int) ( $r['host_id'] ?? 0 );
+				$host_uid  = ( $host_user && isset( $host_user->ID ) ) ? (int) $host_user->ID : 0;
 			}
 			$guest_uid = (int) ( $r['requester_id'] ?? 0 );
 			if ( $host_uid > 0 ) {
