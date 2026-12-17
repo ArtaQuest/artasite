@@ -372,14 +372,6 @@ if [ -f wp-content/plugins/aquest/tools/test-identity-handle.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-identity-handle.php failed"; mark; fi
 else skip "test-identity-handle.php missing"; fi
 
-# Guest Life Path: validation, alternation/midpoint derivation, rising highs, and privacy.
-step "Guest Life Path — derivation, validation, privacy"
-if [ -f wp-content/plugins/aquest/tools/test-life-path.php ]; then
-  out=$("$PHP" wp-content/plugins/aquest/tools/test-life-path.php 2>&1); rc=$?
-  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
-  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-life-path.php failed"; mark; fi
-else skip "test-life-path.php missing"; fi
-
 # ArtaChat is plain text: send/read round-trip, legacy encrypted rows never shipped, the gates kept.
 step "ArtaChat — plain text, legacy rows, protections"
 if [ -f wp-content/plugins/aquest/tools/test-chat-plain.php ]; then
@@ -388,6 +380,31 @@ if [ -f wp-content/plugins/aquest/tools/test-chat-plain.php ]; then
   elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-plain.php failed"; mark; fi
 else skip "test-chat-plain.php missing"; fi
+
+# Standalone aquest PHP tests wired under #223: fail if any test fails (with output) or is missing.
+# Exit 2 = runner lacks an optional PHP extension (e.g. pdo_sqlite): reported as a skip, not a pass.
+run_aq_php_test() { # label  filename
+  local label="$1" file="$2" path="wp-content/plugins/aquest/tools/$2" msg
+  step "$label"
+  if [ -f "$path" ]; then
+    out=$("$PHP" "$path" 2>&1); rc=$?
+    if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+    elif [ $rc -eq 2 ]; then
+      msg="$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+      skip "${msg:-$file skipped (exit 2)}"
+    else printf '%s\n' "$out" | sed 's/^/    /'; fail "$file failed"; mark; fi
+  else fail "$file missing"; mark; fi
+}
+run_aq_php_test "Alumni — follow reset and restore"                   test-alumni-follow-reset.php
+run_aq_php_test "Alumni — generic platforms and follower counts"      test-alumni-generic-followers.php
+run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
+run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
+run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
+run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
+run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
+run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
@@ -411,10 +428,10 @@ if [ -f artaquest-web/src/pages/ArtaCast.hostView.test.ts ] && command -v node >
   if [ $hrc -eq 0 ]; then ok "artacast host view: $(printf '%s' "$hv" | tail -1)"
   else printf '%s\n' "$hv" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "artacast host view tests failed"; mark; fi
 fi
-if [ -f artaquest-web/src/lib/life-path.test.ts ] && command -v node >/dev/null 2>&1; then
-  lp=$(node --test artaquest-web/src/lib/life-path.test.ts 2>&1); lprc=$?
-  if [ $lprc -eq 0 ]; then ok "life path (ts): $(printf '%s' "$lp" | tail -1)"
-  else printf '%s\n' "$lp" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "life path ts tests failed"; mark; fi
+if [ -f artaquest-web/src/pages/about-hero.test.ts ] && command -v node >/dev/null 2>&1; then
+  ah=$(node --test artaquest-web/src/pages/about-hero.test.ts 2>&1); ahrc=$?
+  if [ $ahrc -eq 0 ]; then ok "about hero: $(printf '%s' "$ah" | tail -1)"
+  else printf '%s\n' "$ah" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "about hero tests failed"; mark; fi
 fi
 if [ -f artaquest-web/src/lib/edge-audio.test.ts ] && command -v node >/dev/null 2>&1; then
   ea=$(node --test artaquest-web/src/lib/edge-audio.test.ts 2>&1); earc=$?
@@ -476,6 +493,16 @@ if [ -f tools/artacast-e2e/test_summarize_10_checks.py ]; then
   if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "10-check summary test failed"; mark; fi
 else fail "test_summarize_10_checks.py missing"; mark; fi
+if [ -f tools/artacast-e2e/test_s91_check.py ]; then
+  out=$(python3 tools/artacast-e2e/test_s91_check.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "s91_check: $(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "s91_check test failed"; mark; fi
+else fail "test_s91_check.py missing"; mark; fi
+if [ -f tools/artacast-e2e/test_s91_check_guards.py ]; then
+  out=$(python3 tools/artacast-e2e/test_s91_check_guards.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "s91_check guards: $(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "s91_check guards test failed"; mark; fi
+else fail "test_s91_check_guards.py missing"; mark; fi
 if [ -f tools/artacast-live-show/test_live_show_15min_sim.py ]; then
   out=$(python3 -m unittest tools/artacast-live-show/test_live_show_15min_sim.py 2>&1); rc=$?
   if [ $rc -eq 0 ]; then ok "artacast live-show 15min simulation tests ok"
