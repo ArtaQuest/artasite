@@ -12,10 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 // Allowed unwired test files while tracked in an active fix issue.
-// src/lib/cast-live.test.ts is fixed and wired in #234.
-export const ALLOWED_UNWIRED = new Set([
-  'src/lib/cast-live.test.ts',
-]);
+export const ALLOWED_UNWIRED = new Set();
 
 export function extractPackageTestFiles(pkgJsonText) {
   const pkg = JSON.parse(pkgJsonText);
@@ -35,7 +32,7 @@ export function extractPreflightTestFiles(preflightText) {
     const code = line.replace(/\s+#.*$/, '');
     if (/^run_web_unit_test\s*\(\s*\)/.test(code)) continue;
     if (!/\b(?:node\s+--test|run_web_unit_test)\b/.test(code)) continue;
-    for (const m of code.matchAll(/(?:artaquest-web\/)?([^\s'")`]+\.test\.ts)/g)) {
+    for (const m of code.matchAll(/(?:artaquest-web\/)?([^\s'"`)]+\.test\.ts)/g)) {
       wired.add(m[1].replace(/^\.\//, ''));
     }
   }
@@ -99,17 +96,20 @@ function runSelfTest() {
   assert.equal(r3.ok, false);
   assert.deepEqual(r3.missing, ['src/commented.test.ts']);
 
-  // 4. Allowed unwired entry (cast-live.test.ts) passes while unwired, and also passes once wired.
+  // 4. Allowed unwired entry passes while unwired, and also passes once wired.
+  const customAllowed = new Set(['src/lib/allowed-example.test.ts']);
   const r4a = checkWebTestsPreflight(
-    makePkg(['src/a.test.ts', 'src/lib/cast-live.test.ts']),
+    makePkg(['src/a.test.ts', 'src/lib/allowed-example.test.ts']),
     'run_web_unit_test "a" src/a.test.ts\n',
+    customAllowed,
   );
   assert.equal(r4a.ok, true);
-  assert.deepEqual(r4a.allowedSkipped, ['src/lib/cast-live.test.ts']);
+  assert.deepEqual(r4a.allowedSkipped, ['src/lib/allowed-example.test.ts']);
 
   const r4b = checkWebTestsPreflight(
-    makePkg(['src/a.test.ts', 'src/lib/cast-live.test.ts']),
-    'run_web_unit_test "a" src/a.test.ts\nrun_web_unit_test "cast live" src/lib/cast-live.test.ts\n',
+    makePkg(['src/a.test.ts', 'src/lib/allowed-example.test.ts']),
+    'run_web_unit_test "a" src/a.test.ts\nrun_web_unit_test "allowed example" src/lib/allowed-example.test.ts\n',
+    customAllowed,
   );
   assert.equal(r4b.ok, true);
   assert.deepEqual(r4b.allowedSkipped, []);
