@@ -395,6 +395,7 @@ run_aq_php_test() { # label  filename
     else printf '%s\n' "$out" | sed 's/^/    /'; fail "$file failed"; mark; fi
   else fail "$file missing"; mark; fi
 }
+run_aq_php_test "AboutI18n — pairs, About.tsx drift, seed upsert"     test-about-i18n.php
 run_aq_php_test "Alumni — follow reset and restore"                   test-alumni-follow-reset.php
 run_aq_php_test "Alumni — generic platforms and follower counts"      test-alumni-generic-followers.php
 run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
