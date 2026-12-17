@@ -75,12 +75,14 @@ namespace {
 			'Ho Chi Minh City' => false,
 			'São Paulo'        => false,
 			'Bogotá'           => false,
-			'Zürich'           => false,
 			'Kraków'           => false,
 			'Brasília'         => false,
 			'Córdoba'          => false,
 			'Lomé'             => false,
 		];
+		// Dual-name sample: col2 stores "$folded $geonames_ascii" (e.g. Zürich -> "zurich zuerich")
+		// so LIKE '%zurich%' matches fold(col1).
+		$dual_seen = false;
 
 		$fh           = fopen( $tsv, 'r' );
 		$total        = 0;
@@ -102,6 +104,14 @@ namespace {
 			if ( array_key_exists( $name, $sample_targets ) && ! $sample_targets[ $name ] ) {
 				$sample_targets[ $name ] = true;
 				$eq( $folded, $search, "cities.tsv sample exact match: $name" );
+			}
+			if ( $name === 'Zürich' && ! $dual_seen ) {
+				$dual_seen = true;
+				$ok(
+					$folded === 'zurich' && str_starts_with( $search, $folded . ' ' ),
+					"cities.tsv dual-name sample match: Zürich ($folded in '$search')",
+					sprintf( 'folded=%s, search=%s', var_export( $folded, true ), var_export( $search, true ) )
+				);
 			}
 
 			if ( $folded === $search ) {
@@ -133,19 +143,19 @@ namespace {
 
 		$missing_samples = array_keys( array_filter( $sample_targets, static fn( $seen ) => ! $seen ) );
 		$ok(
-			$missing_samples === [],
+			$missing_samples === [] && $dual_seen,
 			'all curated sample cities found in data/cities.tsv',
-			'missing: ' . implode( ', ', $missing_samples )
+			'missing: ' . implode( ', ', array_merge( $missing_samples, $dual_seen ? [] : [ 'Zürich' ] ) )
 		);
 
 		$ok( $total > 30000, "data/cities.tsv has expected row count ($total rows)" );
 
 		// Full-gazetteer accounting: exact + dual-name matches cover >94% of all 34,078 rows;
-		// the remaining punctuation-retention (1,605) and iconv/GeoNames-ASCII diffs are
+		// the remaining punctuation-retention (1,616) and iconv/GeoNames-ASCII diffs (43) are
 		// documented on #261 so regressions cannot slip in silently.
 		$matched = $exact_match + $dual_match;
 		$ok(
-			$matched >= 32000 && $iconv_diff <= 250,
+			$matched >= 32000 && $iconv_diff <= 100,
 			sprintf(
 				'gazetteer full-scan accounting: %d exact, %d dual-name, %d punct-diff, %d iconv-diff (of %d)',
 				$exact_match,
