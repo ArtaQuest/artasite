@@ -23,8 +23,8 @@ only. The five Neons do as much of the acting (building) and the critiquing
 
 ### Neons
 
-A **Neon** is a Gemini session on the "Deeper analysis - 4 Neon" model, running
-on one of five Google accounts:
+A **Neon** is a Gemini session in **Chat mode** on the "Deeper analysis - Neon"
+model, running on one of five Google accounts:
 
 | Worker | Google account |
 |---|---|
@@ -34,8 +34,9 @@ on one of five Google accounts:
 | Neon D | `arash.asn94@gmail.com` |
 | Neon E | `artafather@gmail.com` |
 
-The browser's `/u/N` index follows sign-in order, so only the email address
-identifies a Neon. See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section
+The browser's `/u/N` index follows sign-in order and can change after a fresh
+sign-in, so identify an account only by the email address in the account
+switcher. See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section
 7.1 for sign-in and recovery steps. Never commit passwords, tokens or the
 contents of credential files anywhere in the repository.
 
@@ -112,22 +113,24 @@ both on the same assignment (see [PROTOCOL.md](../PROTOCOL.md) rule 2c).
 Pairings of in-flight PRs stay as they are. Update this table as items finish or
 change.
 
-## 5. Neon Task mechanics
+## 5. Neon chat mechanics
 
-- Each actor or critic round runs in a **new, independent Gemini Task** (use the
-  Task pill, not a chat) on the "Deeper analysis - 4 Neon" model: one Task per
-  round.
-- Attach files with `+` -> `Upload files`, then click `Open`.
-- Paste prompts from the clipboard rather than typing, and copy responses with
-  Gemini's copy button.
-- Only one worker drives the shared browser at a time.
-- Arta receives each Task's link, so every PR body lists the Task URLs.
-- Long answers can arrive in two parts. If a patch is split, ask the same Task
-  to resend whole files.
-- A single Neon account may run multiple Gemini Tasks in parallel, provided the
-  actor and critic for each item are different Neons.
+- Use **Chat mode** on the "Deeper analysis - Neon" model. Each actor assignment
+  or critic round runs in its own **new, independent Gemini chat**.
+- Attach the ArtaSite MCP to each message by typing `@` in the prompt box and
+  picking the `ArtaSite MCP` chip (the `+` menu and the old task pill do not
+  attach it).
+- MCP endpoint: `https://artaquest.com/wp-json/aq/v1/mcp/<token>` (HTTP). Do not
+  use stdio or the Cloudflare tunnel.
+- A single Neon account may run up to **two parallel chats** (each assignment in
+  its own chat), provided the actor and critic for each item are different Neons.
+- Always identify an account only by the email address in the account switcher
+  (never rely on `/u/N` alone).
+- Keep prompt files ASCII; paste prompts from the clipboard rather than typing.
+- Only one browser session drives the shared desktop at a time.
+- Record each Gemini chat link in the PR body.
 - Post status as a one-line comment on the PR, for example:
-  `Neon C critic round 1 started, <Task link>`.
+  `Neon C critic round 1 started, <chat link>`.
 - Note any quota or rate-limit message in ArtaChat.
 
 ## 6. What the manager does
@@ -140,7 +143,7 @@ The manager writes no product code. For each item, the owning manager:
    fences and trailing prose, join a split answer).
 4. Commits the patch as `<ITEM>: <title> (Neon X)`, using explicit paths and no
    trailer.
-5. Runs the critic Task on a different Neon with a neutral critic prompt.
+5. Runs the critic chat on a different Neon with a neutral critic prompt.
 6. Loops fix rounds until the critic approves and every MUST is fixed.
 
 Only mechanical repairs are allowed: stripping code fences, `--recount`, joining
@@ -172,14 +175,14 @@ in the fields as follows:
     - **Critic verdict / score:** SHIP 9/10
     - **All MUSTs fixed:** yes
 
-Also list the actor and critic Task links in the PR body. No other line in the
+Also list the actor and critic chat links in the PR body. No other line in the
 body may start with `Actor:` or `Critic:`. Record the critic's verdict exactly
 as the critic wrote it.
 
 ## 8. Fix rounds
 
 A fix round goes back to the same actor Neon. It is then re-verified by the
-**same critic Neon** in a **fresh Task** that is given that critic's own earlier
+**same critic Neon** in a **fresh chat** that is given that critic's own earlier
 MUST and SHOULD findings together with the new diff
 ([PROTOCOL.md](../PROTOCOL.md) rule 4 requires the same critic).
 
@@ -207,7 +210,7 @@ Only one manager merges at a time. Before merging, announce
 
 All of the following must hold before merging:
 
-1. The critic is a different Neon from the actor; the critic Task is a new Task;
+1. The critic is a different Neon from the actor; the critic chat is a new chat;
    its link is in the PR; the verdict is `SHIP`, `Approve` or `FIX-THEN-SHIP`;
    every MUST has a fix commit and the same critic re-verified it.
 2. `PR_BODY=... PR_AUTHOR=... python3 tools/pr-protocol-check.py` passes
