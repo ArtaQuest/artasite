@@ -329,7 +329,8 @@ final class Svg {
 			if ( ! $target ) {
 				self::bad( 'the drawing reuses a shape called "' . self::snip( $id ) . '" that it never defines' );
 			}
-			if ( $target->getElementsByTagNameNS( self::NS, 'use' )->length > 0 ) {
+			if ( ( 'use' === (string) $target->localName && self::NS === (string) $target->namespaceURI )
+				|| $target->getElementsByTagNameNS( self::NS, 'use' )->length > 0 ) {
 				self::bad( 'the drawing reuses a shape that itself reuses another one; only one level is published, '
 					. 'because chained reuse can multiply into millions of shapes from a few lines of source' );
 			}
