@@ -12,7 +12,15 @@ import {
   Segmented, Select, Textarea, cx,
 } from "../components/ui";
 import { CastFrame, CastThumb, type PreviewData } from "../components/cast/CastPreview";
+import { LifePathChart, LifePathEditor } from "../components/cast/LifePathChart";
 import { SavedTranscriptViewer } from "../components/cast/TranscriptPanel";
+import {
+  ARASH_WORKED_EXAMPLE,
+  type LifePathPayload,
+  type LifePathPoint,
+  type LifePathVisibility,
+} from "../lib/life-path";
+import { getLifePath, saveLifePath } from "../lib/life-path-api";
 import { sendForFinishing, sendIso, sendState, storedEpisodes, subscribeSend, type SendState, type Sidecar } from "../lib/episode-upload";
 import { deleteRecording } from "../lib/episode-store";
 import { CheckGlyph, ChevronGlyph, DayGrid, GlobeGlyph, GridSkeleton, WeekdayStrip } from "../components/cast/grid";
@@ -55,6 +63,11 @@ const AUTOSAVE_MS = 700;
 const PHOTO_EDGE = 1600;
 const ROWS_MAX = MILESTONES;
 const LINK_HIT = "inline-flex min-h-[40px] items-center";
+
+type CastRequestWithLifePath = CastRequest & {
+  birth_date?: string;
+  life_path?: LifePathPayload | null;
+};
 
 const EMPTY_SIDE: CastSide = { name: "", subtitle: "", born: "", place: "", photo: "", rows: [] };
 
@@ -753,6 +766,7 @@ function ApplicationDrawer({ request, legacyPreview, onClose }: {
 
   if (!request) return null;
   const academic = isAcademic(request);
+  const lp = (request as CastRequestWithLifePath).life_path;
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
@@ -770,6 +784,17 @@ function ApplicationDrawer({ request, legacyPreview, onClose }: {
           <>
             <GuestCard name={request.a.name} photo={request.a.photo} university={request.guest?.university || ""} department={request.guest?.department || ""}
               honor={request.guest?.honor || ""} level={request.guest?.level || ""} topic={request.guest?.topic || ""} />
+            {lp && lp.points.length > 0 && (
+              <LifePathChart
+                birthDate={lp.birth_date || (request as CastRequestWithLifePath).birth_date || ""}
+                points={lp.points}
+                knots={lp.knots}
+                currentYear={lp.current_year}
+                visibility={lp.visibility}
+                guestName={request.a.name}
+                compact
+              />
+            )}
             {request.story && <p className="whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2" data-ay-skip="1">{request.story}</p>}
             <LiveLine live={request.live} requestId={request.id} />
           </>
@@ -862,8 +887,13 @@ function LiveLine({ live, requestId, compact = false }: { live?: CastLive | null
 function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
   page: CastPage; request: CastRequest; setRequest: (r: CastRequest) => void; onWithdrawn: (note: string) => void;
 }) {
+  const reqLp = request as CastRequestWithLifePath;
   const uni = page.university || "Bilkent University";
   const [form, setForm] = useState<AForm>(() => aformOf(request, uni));
+  const [birthDate, setBirthDate] = useState(() => reqLp.birth_date || reqLp.life_path?.birth_date || "");
+  const [lpPoints, setLpPoints] = useState<LifePathPoint[]>(() => reqLp.life_path?.points || []);
+  const [lpVis, setLpVis] = useState<LifePathVisibility>(() => reqLp.life_path?.visibility || "public");
+  const [lpErr, setLpErr] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveErr, setSaveErr] = useState("");
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -871,10 +901,29 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
   const saveTimer = useRef(0);
+  const lpTimer = useRef(0);
+  const lpDirty = useRef(false);
   const first = useRef(true);
   const doneHead = useRef<HTMLHeadingElement | null>(null);
   const reqRef = useRef(request);
   reqRef.current = request;
+
+  useEffect(() => () => window.clearTimeout(lpTimer.current), []);
+
+  useEffect(() => {
+    if (birthDate && lpPoints.length > 0) return;
+    let live = true;
+    getLifePath().then((res) => {
+      if (!live || !res) return;
+      if (res.birth_date) setBirthDate(res.birth_date);
+      if (!lpDirty.current && res.life_path) {
+        setLpPoints(res.life_path.points);
+        setLpVis(res.life_path.visibility);
+      }
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (first.current) { first.current = false; return; }
@@ -896,6 +945,25 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
     }, AUTOSAVE_MS);
     return () => window.clearTimeout(saveTimer.current);
   }, [form, setRequest]);
+
+  function onLifePathChange(next: { points: LifePathPoint[]; visibility: LifePathVisibility }) {
+    lpDirty.current = true;
+    setLpPoints(next.points);
+    setLpVis(next.visibility);
+    setLpErr("");
+    window.clearTimeout(lpTimer.current);
+    setSaveState("saving");
+    lpTimer.current = window.setTimeout(async () => {
+      const r = await saveLifePath(next);
+      if (r.ok) {
+        setSaveState("saved");
+        setLpErr("");
+      } else {
+        setSaveState("error");
+        setLpErr(r.message || "Couldn’t save your life path.");
+      }
+    }, AUTOSAVE_MS);
+  }
 
   async function onFile(f: File) {
     setPhotoErr(""); setPhotoBusy(true);
@@ -996,6 +1064,10 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
           <Field label="Short bio" required hint="A few sentences: your path, what you are proud of, what you would tell a first-year. It appears in the YouTube description.">
             <Textarea rows={5} maxLength={600} value={form.bio} placeholder="I came to Bilkent from…" onChange={(e) => setForm({ ...form, bio: e.target.value })} />
           </Field>
+          <Field label="Life path (degrees of freedom)" optional hint="Only your low years are needed — birth comes from your account and highs rise automatically between lows.">
+            <LifePathEditor birthDate={birthDate} points={lpPoints} visibility={lpVis} onChange={onLifePathChange} />
+            {lpErr && <div className="mt-2"><ErrorNote>{lpErr}</ErrorNote></div>}
+          </Field>
           {hosts.length > 1 && !booked && (
             <Field label="Host">
               <div className="flex flex-col gap-1.5">
@@ -1018,8 +1090,11 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
 
       <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="How you will appear">
         <h2 className="text-[16px] font-bold text-ink">How you will appear</h2>
-        <div className="mt-3">
+        <div className="mt-3 flex flex-col gap-3">
           <GuestCard name={form.name} photo={request.a.photo} university={form.university} department={form.department} honor={form.honor} level={form.level} topic={form.topic} bio={form.bio} />
+          {lpPoints.length > 0 && (
+            <LifePathChart birthDate={birthDate} points={lpPoints} visibility={lpVis} guestName={form.name} compact />
+          )}
         </div>
       </section>
 
@@ -1386,11 +1461,18 @@ export default function ArtaCast() {
         {academicShow ? (
           <section className="rounded-card border border-line bg-space-2 p-4 md:p-5" aria-label="What a guest looks like">
             <h2 className="text-[16px] font-bold text-ink">What a guest looks like</h2>
-            <div className="mt-3">
+            <div className="mt-3 flex flex-col gap-3">
               <GuestCard demo name="Ayşe Yılmaz" photo="" university="Bilkent University" department="Mathematics" honor="high_honor" level="4th year"
                 topic="Why proofs made me a better student" bio="Came to Bilkent on a scholarship, found topology in the second year, and has kept a 3.9 since." />
+              <LifePathChart
+                birthDate={ARASH_WORKED_EXAMPLE.birthDate}
+                points={ARASH_WORKED_EXAMPLE.points}
+                currentYear={ARASH_WORKED_EXAMPLE.currentYear}
+                isExample
+                compact
+              />
             </div>
-            <p className="mt-2 text-[12.5px] leading-snug text-ink-3">A fictional example. Your card is shown with the live stream and in the audience room.</p>
+            <p className="mt-2 text-[12.5px] leading-snug text-ink-3">A fictional example. Your card and life path are shown with the live stream and in the audience room.</p>
           </section>
         ) : previewCard}
         {signedIn && !page.is_host && !academicShow && (

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360">
+  <defs>
+    <linearGradient id="lp-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#161619"/>
+      <stop offset="100%" stop-color="#0D0D0F"/>
+    </linearGradient>
+    <linearGradient id="lp-area" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFA642" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFA642" stop-opacity="0.02"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="360" rx="16" fill="url(#lp-bg)"/>
+  <text x="64" y="38" fill="#F4F4F5" font-family="Inter, system-ui, sans-serif" font-size="18" font-weight="700">Life path — Degrees of freedom over years</text>
+  <text x="64" y="58" fill="#A1A1AA" font-family="Inter, system-ui, sans-serif" font-size="12.5">Born 1994-02-15 · Marked lows: 2002, 2014, 2026 · PCHIP monotone cubic (no overshoot)</text>
+
+  <!-- Gridlines (y = 0..10 mapped to 300..80, 22px per unit) -->
+  <g stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1">
+    <line x1="64" y1="80" x2="764" y2="80"/>
+    <line x1="64" y1="124" x2="764" y2="124"/>
+    <line x1="64" y1="168" x2="764" y2="168"/>
+    <line x1="64" y1="212" x2="764" y2="212"/>
+    <line x1="64" y1="256" x2="764" y2="256" stroke-dasharray="4 4" stroke-opacity="0.16"/>
+    <line x1="64" y1="300" x2="764" y2="300" stroke-opacity="0.24"/>
+  </g>
+  <g fill="#A1A1AA" font-family="Inter, system-ui, sans-serif" font-size="11" text-anchor="end">
+    <text x="54" y="84">10</text>
+    <text x="54" y="128">8</text>
+    <text x="54" y="172">6</text>
+    <text x="54" y="216">4</text>
+    <text x="54" y="260">2</text>
+    <text x="54" y="304">0</text>
+  </g>
+  <text x="20" y="190" fill="#A1A1AA" font-family="Inter, system-ui, sans-serif" font-size="12" text-anchor="middle" transform="rotate(-90 20 190)">Degrees of freedom</text>
+
+  <!-- X-axis ticks (1994.1233 -> 64, 2026 -> 764, scale = 21.9596 px/yr) -->
+  <g fill="#A1A1AA" font-family="Inter, system-ui, sans-serif" font-size="11" text-anchor="middle">
+    <text x="64" y="324">1994</text>
+    <text x="150.5" y="324">1998</text>
+    <text x="237.0" y="324">2002</text>
+    <text x="368.7" y="324">2008</text>
+    <text x="500.5" y="324">2014</text>
+    <text x="632.2" y="324">2020</text>
+    <text x="764.0" y="324">2026</text>
+  </g>
+
+  <!-- Exact PCHIP cubic Bezier curve through (1994.12,4), (1998.06,6), (2002,2), (2008,7), (2014,2), (2020,8), (2026,2) -->
+  <path d="M 64.00 212.00 C 92.83 182.67, 121.65 168.00, 150.48 168.00 C 179.31 168.00, 208.13 256.00, 236.96 256.00 C 280.88 256.00, 324.80 146.00, 368.72 146.00 C 412.64 146.00, 456.56 256.00, 500.48 256.00 C 544.40 256.00, 588.32 124.00, 632.24 124.00 C 676.16 124.00, 720.08 212.00, 764.00 256.00 L 764.00 300.00 L 64.00 300.00 Z" fill="url(#lp-area)"/>
+  <path d="M 64.00 212.00 C 92.83 182.67, 121.65 168.00, 150.48 168.00 C 179.31 168.00, 208.13 256.00, 236.96 256.00 C 280.88 256.00, 324.80 146.00, 368.72 146.00 C 412.64 146.00, 456.56 256.00, 500.48 256.00 C 544.40 256.00, 588.32 124.00, 632.24 124.00 C 676.16 124.00, 720.08 212.00, 764.00 256.00" fill="none" stroke="#FFA642" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Knots -->
+  <circle cx="64.00" cy="212.00" r="6" fill="#A1A1AA" stroke="#0D0D0F" stroke-width="2"/>
+  <text x="72" y="200" fill="#E4E4E7" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="600">Birth (1994.1 · 4)</text>
+
+  <circle cx="150.48" cy="168.00" r="5.5" fill="#161619" stroke="#FFA642" stroke-width="2.5"/>
+  <text x="150.48" y="154" fill="#FFA642" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="600" text-anchor="middle">1998 · High (6)</text>
+
+  <circle cx="236.96" cy="256.00" r="6.5" fill="#42A6FF" stroke="#0D0D0F" stroke-width="2"/>
+  <text x="236.96" y="278" fill="#42A6FF" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle">2002 · Low (2)</text>
+
+  <circle cx="368.72" cy="146.00" r="5.5" fill="#161619" stroke="#FFA642" stroke-width="2.5"/>
+  <text x="368.72" y="132" fill="#FFA642" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="600" text-anchor="middle">2008 · High (7)</text>
+
+  <circle cx="500.48" cy="256.00" r="6.5" fill="#42A6FF" stroke="#0D0D0F" stroke-width="2"/>
+  <text x="500.48" y="278" fill="#42A6FF" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle">2014 · Low (2)</text>
+
+  <circle cx="632.24" cy="124.00" r="5.5" fill="#161619" stroke="#FFA642" stroke-width="2.5"/>
+  <text x="632.24" y="110" fill="#FFA642" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="600" text-anchor="middle">2020 · High (8)</text>
+
+  <circle cx="764.00" cy="256.00" r="6.5" fill="#42A6FF" stroke="#0D0D0F" stroke-width="2"/>
+  <text x="760" y="278" fill="#42A6FF" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="700" text-anchor="end">2026 · Low (2)</text>
+</svg>

@@ -23,6 +23,9 @@ import { nameClass } from "../lib/fmt";
 import { VerifyApi, fileToImage } from "../lib/verify";
 import { SocialLinks } from "../components/SocialLinks";
 import { bareUrl } from "../lib/socials";
+import { LifePathChart } from "../components/cast/LifePathChart";
+import { getLifePath } from "../lib/life-path-api";
+import type { LifePathPayload } from "../lib/life-path";
 
 /** The feed API filters by author (GET /notebooks?author=<slug>); the shared params type
  *  doesn't declare `author` yet, so widen it locally rather than touching api.ts (other
@@ -275,6 +278,7 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
 export default function Profile() {
   const { slug = "" } = useParams();
   const [p, setP] = useState<ProfileData | null>(null);
+  const [lifePath, setLifePath] = useState<LifePathPayload | null>(null);
 
   // What this member has NOT said yet — used only on their own profile, to turn a sparse header into
   // one tap. Order matches the settings form so the prompt reads like a to-do list. The website is
@@ -303,6 +307,24 @@ export default function Profile() {
     attempt(0);
     return () => { live = false; };
   }, [slug]);
+
+  useEffect(() => {
+    let live = true;
+    setLifePath(null);
+    if (!slug || !p) return () => { live = false; };
+    const augmented = p as ProfileData & { life_path?: LifePathPayload | null };
+    if ("life_path" in augmented) {
+      if (augmented.life_path && augmented.life_path.points.length > 0) {
+        setLifePath(augmented.life_path);
+      }
+      return () => { live = false; };
+    }
+    getLifePath(slug).then((res) => {
+      if (live && res?.life_path && res.life_path.points.length > 0) setLifePath(res.life_path);
+    });
+    return () => { live = false; };
+  }, [slug, p]);
+
   // Dynamic-route title (RouteTitle skips /u/:slug so this owns it).
   useEffect(() => { const n = p?.fullName?.trim() || p?.name; if (n) document.title = `${n} – ArtaQuest`; }, [p?.fullName, p?.name]);
 
@@ -646,6 +668,18 @@ export default function Profile() {
         <FollowPanel slug={p.slug} dir={listDir}
           count={listDir === "followers" ? followers : p.stats?.following ?? 0}
           onClose={() => setListDir(null)} />
+      )}
+
+      {/* ── Guest life path chart (degrees of freedom over years) ── */}
+      {p && lifePath && lifePath.points.length > 0 && (
+        <LifePathChart
+          birthDate={lifePath.birth_date || p.birthday || ""}
+          points={lifePath.points}
+          knots={lifePath.knots}
+          currentYear={lifePath.current_year}
+          visibility={lifePath.visibility}
+          guestName={p.fullName?.trim() || p.name}
+        />
       )}
 
       {/* ── Stats over their posts ── */}
