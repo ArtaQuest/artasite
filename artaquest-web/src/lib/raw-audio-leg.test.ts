@@ -465,6 +465,13 @@ describe("RawAudioLegController lifecycle, consent, reconnect, and teardown", ()
     ctrl.setMuted(false);
     assert.equal(tracks[0].enabled, true);
 
+    // Rebinding to the already-active mic is a no-op (no teardown or extra ticket)
+    await ctrl.switchDevice("mic-a");
+    assert.equal(tracks[0].stopped, false);
+    assert.equal(tracks.length, 1);
+    assert.equal(ticketNum, 1);
+    assert.equal(ctrl.getState(), "streaming");
+
     // Device switch re-captures on new mic with fresh ticket
     await ctrl.switchDevice("mic-b");
     assert.equal(tracks[0].stopped, true);
@@ -473,9 +480,20 @@ describe("RawAudioLegController lifecycle, consent, reconnect, and teardown", ()
     assert.equal(ticketNum, 2);
     assert.equal(ctrl.getState(), "streaming");
 
+    // Switching back to default ("") rebinds once, and repeating "" is a no-op
+    await ctrl.switchDevice("");
+    assert.equal(tracks[1].stopped, true);
+    assert.equal(tracks.length, 3);
+    assert.deepEqual(seenDeviceIds, [{ ideal: "mic-a" }, { ideal: "mic-b" }, undefined]);
+    assert.equal(ticketNum, 3);
+    await ctrl.switchDevice("");
+    assert.equal(tracks[2].stopped, false);
+    assert.equal(tracks.length, 3);
+    assert.equal(ticketNum, 3);
+
     // Teardown
     ctrl.stop();
-    assert.equal(tracks[1].stopped, true);
+    assert.equal(tracks[2].stopped, true);
     assert.equal(ctrl.getState(), "stopped");
   });
 

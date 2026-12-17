@@ -268,8 +268,8 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
   order — only the email address in the account switcher identifies a Neon (see
   [docs/NEON-TEAM.md](NEON-TEAM.md)).
 - **Recovery order** when a Neon is not signed in:
-  1. **Existing live sessions** in the main browser: open each `https://gemini.google.com/u/N/app`
-     and check the account switcher. If all five are signed in, nothing else is needed.
+  1. **Existing live sessions** in the main browser: open `https://gemini.google.com/app` and check
+     each signed-in account in the account switcher. If all five are signed in, nothing else is needed.
   2. **The box file** `/home/box/.secrets/neon-google.env`: sign in the missing accounts as below.
   3. **Run `tools/neon-creds.sh`** (needs only `gh auth login` as artafather or ArtaCEO, no password from Arash). It
      recreates the box file with the same variable names and `chmod 600`. If it answers 404, the vault
@@ -278,8 +278,8 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
 
 **How to sign in**
 
-1. Sessions persist in the browser, so **first just check**: open each `https://gemini.google.com/u/N/app`
-   and confirm which email is signed in (account switcher, top right). Usually nothing else is needed.
+1. Sessions persist in the browser, so **first just check**: open `https://gemini.google.com/app`
+   and confirm which emails are signed in (account switcher, top right). Usually nothing else is needed.
 2. Sign all five into the **ONE main box browser** as Google multi-login (driven by the browser
    tools). **Do not launch separate Chrome profiles**; the browser tools cannot reach them. The
    folders `/home/box/neon-profiles/neon-a` … `neon-e` are **abandoned** leftovers of an earlier
@@ -295,9 +295,10 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
    logged, or a screenshot. Typing can drop or repeat characters (a stuck key once typed "hhhh"), so
    confirm the field is filled only by its masked length or by the sign-in succeeding, never by
    reading the value back.
-4. Each account then lives at `https://gemini.google.com/u/N/app`. **`/u/N` follows sign-in order**,
-   so never assume a fixed mapping — always identify each Neon by its email address in the account
-   switcher (see [docs/NEON-TEAM.md](NEON-TEAM.md)).
+4. Each signed-in account is selectable from the account switcher at `https://gemini.google.com/app`
+   (Google assigns numeric `/u/N` browser slots in sign-in order, so never assume a fixed mapping —
+   always identify each Neon by its email address in the account switcher; see
+   [docs/NEON-TEAM.md](NEON-TEAM.md)).
 
 **Verify each Neon:** in each account, **Chat mode** is available and the model picker lists
 **"Deeper analysis - Neon"** (see [docs/NEON-TEAM.md](NEON-TEAM.md)).
