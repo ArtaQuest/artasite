@@ -27,6 +27,7 @@ import {
   ensureOverlayFifo,
   openOverlayFifoWriter,
   paceOverlayEnabled,
+  preflightOverlayCanvas,
   startOverlayPump,
 } from "./neonCOverlayGenerator.mjs";
 import { handleFinishRequest, hasActiveFinish, stopFinishJobs } from "./finish-job.mjs";
@@ -220,6 +221,8 @@ server.on("upgrade", (req, socket, head) => {
 
 export function attachIngestConnection(ws, req, deps = {}) {
   const relaySecret = deps.secret ?? SECRET;
+  const relayEnv = deps.env ?? process.env;
+  const checkOverlayCanvas = deps.preflightOverlayCanvas ?? preflightOverlayCanvas;
   const fetchIngest = deps.fetchIngestUrl ?? fetchIngestUrl;
   const audioIngest = deps.audioIngest ?? _audioIngest;
   const sessions = deps.sessions ?? _sessions;
@@ -239,6 +242,7 @@ export function attachIngestConnection(ws, req, deps = {}) {
   let statsTimer = null;
   let lastWpmWarnAt = 0;
   let overlayStop = null;
+  let overlayAbort = null;
   let overlayPath = "";
   const wpm = new WpmTracker();
   const say = (o) => { try { ws.send(JSON.stringify(o)); } catch { /* closed */ } };
@@ -248,6 +252,7 @@ export function attachIngestConnection(ws, req, deps = {}) {
   const end = () => {
     clearTimeout(hello);
     if (statsTimer) clearInterval(statsTimer);
+    if (overlayAbort) { overlayAbort.abort(); overlayAbort = null; }
     if (overlayStop) { overlayStop(); overlayStop = null; }
     else if (overlayPath) { try { fs.unlinkSync(overlayPath); } catch { /* already gone */ } overlayPath = ""; }
     if (asr) { try { asr.stdin.end(); } catch { /* gone */ } const a = asr; setTimeout(() => { try { a.kill("SIGTERM"); } catch { /* gone */ } }, 1500); asr = null; }
@@ -400,18 +405,25 @@ export function attachIngestConnection(ws, req, deps = {}) {
       }
       const useAsrPipe = !!asr;
       const useServerAudio = audioIngest.isEnabled();
-      const overlayOn = paceOverlayEnabled(process.env);
-      let ffArgs = ffmpegArgs(target, process.env, colour, { asrPipe: useAsrPipe, serverAudioPipe: useServerAudio });
+      const overlayOn = paceOverlayEnabled(relayEnv);
+      let ffArgs = ffmpegArgs(target, relayEnv, colour, { asrPipe: useAsrPipe, serverAudioPipe: useServerAudio });
       if (overlayOn) {
-        const dir = process.env.NEON_C_OVERLAY_DIR || (fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir());
-        const candidate = path.join(dir, `neon_c_overlay_${rid}.pipe`);
-        try {
-          ensureOverlayFifo(candidate);
-          ffArgs = withNeonCOverlay(ffArgs, candidate);
-          overlayPath = candidate;
-        } catch (err) {
-          log(`request ${rid}: pace overlay off (${err instanceof Error ? err.message : err})`);
+        const preflight = checkOverlayCanvas();
+        if (!preflight.ok) {
+          log(`request ${rid}: pace overlay disabled — canvas preflight failed (${preflight.reason}); falling back to non-overlay pipeline`);
           overlayPath = "";
+        } else {
+          const dir = relayEnv.NEON_C_OVERLAY_DIR || (fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir());
+          const candidate = path.join(dir, `neon_c_overlay_${rid}.pipe`);
+          try {
+            ensureOverlayFifo(candidate);
+            ffArgs = withNeonCOverlay(ffArgs, candidate);
+            overlayPath = candidate;
+          } catch (err) {
+            try { fs.unlinkSync(candidate); } catch { /* not created */ }
+            log(`request ${rid}: pace overlay off (${err instanceof Error ? err.message : err})`);
+            overlayPath = "";
+          }
         }
       }
       const ffStdio = useServerAudio
@@ -425,8 +437,11 @@ export function attachIngestConnection(ws, req, deps = {}) {
       if (overlayPath) {
         const pipe = overlayPath;
         const mineOverlay = ff;
-        openOverlayFifoWriter(pipe).then((stream) => {
-          if (ff !== mineOverlay) {
+        const abortCtrl = new AbortController();
+        overlayAbort = abortCtrl;
+        ff.once("exit", () => abortCtrl.abort());
+        openOverlayFifoWriter(pipe, { signal: abortCtrl.signal }).then((stream) => {
+          if (ff !== mineOverlay || abortCtrl.signal.aborted) {
             try { stream.end(); } catch { /* replaced */ }
             return;
           }
@@ -438,6 +453,7 @@ export function attachIngestConnection(ws, req, deps = {}) {
             if (overlayPath === pipe) overlayPath = "";
           };
         }).catch((err) => {
+          if (err && err.code === "ABORT_ERR") return;
           log(`request ${rid}: pace overlay pipe (${err instanceof Error ? err.message : err})`);
         });
       }
