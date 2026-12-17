@@ -79,9 +79,9 @@ $check(
 	'c() preserves fields and defaults evidence to empty string'
 );
 
-$row_str_ev = $call( 'c', 'ops.cron', 'ops', 'Scheduled jobs', Health::WARN, 3, 'aq_prune (4d ago)' );
+$row_str_ev = $call( 'c', 'ops.cron', 'ops', 'Scheduled jobs', Health::WARN, 3, 'prune job (4d ago)' );
 $check(
-	'3' === $row_str_ev['detail'] && 'aq_prune (4d ago)' === $row_str_ev['evidence'],
+	'3' === $row_str_ev['detail'] && 'prune job (4d ago)' === $row_str_ev['evidence'],
 	'c() casts detail to string and keeps string evidence verbatim'
 );
 
