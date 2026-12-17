@@ -368,16 +368,17 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
 
 ## 9. Open items and next steps (in priority order)
 
-**Status (2026-12-17, `main` `486c4f0`, [#201](https://github.com/ArtaQuest/artasite/pull/201)):** Live is plugin `1.25.110`, theme `1.8.248`,
+**Status (2026-12-17, `main` `f798000`, [#216](https://github.com/ArtaQuest/artasite/pull/216)):** Live is plugin `1.25.113`, theme `1.8.248`,
 SW `aq-sw-v74`, Site Health `15/15` (`fail: 0, warn: 0`). Audio Phase 2c merged as [#171](https://github.com/ArtaQuest/artasite/pull/171) (`820688e`) and **arta-guy has
 retired, so ArtaSite is now the sole manager** of `ArtaQuest/artasite` (process:
-`docs/NEON-TEAM.md`). Subsequent ArtaCast/relay/health/docs PRs merged through `486c4f0` include
+`docs/NEON-TEAM.md`). Subsequent ArtaCast/relay/health/docs PRs merged through `f798000` include
 [#173](https://github.com/ArtaQuest/artasite/pull/173), [#174](https://github.com/ArtaQuest/artasite/pull/174), [#194](https://github.com/ArtaQuest/artasite/pull/194),
 [#200](https://github.com/ArtaQuest/artasite/pull/200), [#201](https://github.com/ArtaQuest/artasite/pull/201), [#203](https://github.com/ArtaQuest/artasite/pull/203),
 [#204](https://github.com/ArtaQuest/artasite/pull/204), [#207](https://github.com/ArtaQuest/artasite/pull/207), [#208](https://github.com/ArtaQuest/artasite/pull/208),
 [#209](https://github.com/ArtaQuest/artasite/pull/209), [#210](https://github.com/ArtaQuest/artasite/pull/210), [#212](https://github.com/ArtaQuest/artasite/pull/212),
-[#213](https://github.com/ArtaQuest/artasite/pull/213), [#215](https://github.com/ArtaQuest/artasite/pull/215), [#217](https://github.com/ArtaQuest/artasite/pull/217),
-[#225](https://github.com/ArtaQuest/artasite/pull/225), [#226](https://github.com/ArtaQuest/artasite/pull/226), and [#228](https://github.com/ArtaQuest/artasite/pull/228).
+[#213](https://github.com/ArtaQuest/artasite/pull/213), [#215](https://github.com/ArtaQuest/artasite/pull/215), [#216](https://github.com/ArtaQuest/artasite/pull/216),
+[#217](https://github.com/ArtaQuest/artasite/pull/217), [#221](https://github.com/ArtaQuest/artasite/pull/221), [#225](https://github.com/ArtaQuest/artasite/pull/225),
+[#226](https://github.com/ArtaQuest/artasite/pull/226), [#228](https://github.com/ArtaQuest/artasite/pull/228), and [#229](https://github.com/ArtaQuest/artasite/pull/229).
 Everything below is ArtaSite's to finish.
 
 1. **Full Go-live end-to-end test with an *unlisted* YouTube broadcast** — not done yet. Do it with
@@ -402,8 +403,10 @@ Everything below is ArtaSite's to finish.
    runbook header cleaned up in [#228](https://github.com/ArtaQuest/artasite/pull/228),
    and go-live prerequisites fixed in [#200](https://github.com/ArtaQuest/artasite/pull/200) (host ID lookup),
    [#201](https://github.com/ArtaQuest/artasite/pull/201) (protect active ArtaCast rooms in `Meetings::tick()` and align T-30m green-room entry),
+   [#229](https://github.com/ArtaQuest/artasite/pull/229) (30-minute room-open copy),
    [#207](https://github.com/ArtaQuest/artasite/pull/207) (relay reconnect, FIFO WebM chunks, frame-clock & audio mix),
-   [#213](https://github.com/ArtaQuest/artasite/pull/213) (academic host/guest role resolution), and
+   [#213](https://github.com/ArtaQuest/artasite/pull/213) (academic host/guest role resolution),
+   [#221](https://github.com/ArtaQuest/artasite/pull/221) (`CastLive::resolve_participants()` no longer falls back to raw `host_id`), and
    [#215](https://github.com/ArtaQuest/artasite/pull/215) (`NEON_C_OVERLAY` default off). **Still not run.** Needs the relay VM, YouTube and two
    member accounts; the booking must be at least 60 minutes ahead (item 4).
 2. **Verify the alert email path** (`CastRelay::alert` → `Mailer::send('cast_relay_alert', …)`; goes
@@ -446,7 +449,7 @@ Everything below is ArtaSite's to finish.
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.
    Per episode: thumbnail under the video's Details; the title is already
    `ArtaCast · <guest> — <topic>`.
-6. **Plugin `1.25.110`, theme `1.8.248`, SW `aq-sw-v74` is live** on `https://artaquest.com`, with Site Health reporting `15/15` (`fail: 0, warn: 0`; `ops.cast_host` added in [#200](https://github.com/ArtaQuest/artasite/pull/200) and `Mcp::rest_post` exempted / `site_health` fixed in [#208](https://github.com/ArtaQuest/artasite/pull/208)), checked 2026-12-17. Re-check with the commands in §11.
+6. **Plugin `1.25.113`, theme `1.8.248`, SW `aq-sw-v74` is live** on `https://artaquest.com`, with Site Health reporting `15/15` (`fail: 0, warn: 0`; `ops.cast_host` added in [#200](https://github.com/ArtaQuest/artasite/pull/200) and `Mcp::rest_post` exempted / `site_health` fixed in [#208](https://github.com/ArtaQuest/artasite/pull/208)), checked 2026-12-17. Re-check with the commands in §11.
 7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then ([#168](https://github.com/ArtaQuest/artasite/pull/168), [#170](https://github.com/ArtaQuest/artasite/pull/170), [#171](https://github.com/ArtaQuest/artasite/pull/171), [#174](https://github.com/ArtaQuest/artasite/pull/174) adding `git` to the Dockerfile, [#203](https://github.com/ArtaQuest/artasite/pull/203) pre-show secret probe handling, [#209](https://github.com/ArtaQuest/artasite/pull/209) Python 3.9 worker & `bench-audio.mjs` fixes, [#210](https://github.com/ArtaQuest/artasite/pull/210) word-level ASR timestamps for WPM, and [#215](https://github.com/ArtaQuest/artasite/pull/215) `NEON_C_OVERLAY` default off / canvas preflight / FIFO ENXIO fix) has not been deployed to the VM yet, so production still runs the relay deployed on 2026-12-10 (VM currently deallocated; see item 9).
 8. Rotate the relay service principal's client secret before **2028-12-07**.
 9. **Audio Phase 2** (design: `docs/ARTACAST-AUDIO.md`). Merged: [#168](https://github.com/ArtaQuest/artasite/pull/168) Phase 1 (edge RNNoise and Channel 2
