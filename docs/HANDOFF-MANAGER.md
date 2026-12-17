@@ -20,7 +20,7 @@ re-derive:
 State below was checked live on 2026-12-17 21:30 (Europe/Istanbul) by the outgoing manager
 while finalizing the handoff:
 
-- origin/main HEAD: `3f687ed`
+- origin/main HEAD: `a226950`
 - main plugin version: `1.25.121`, theme `1.8.249`
 - live: `{"plugin":"1.25.121","theme":"1.8.249"}`
 - next free versions: plugin `1.25.124` (`1.25.122` = PR #292, `1.25.123` = PR #269), theme `1.8.250`
@@ -210,7 +210,6 @@ The `neon:<letter>` label on an issue names its Actor.
 | [#288](https://github.com/ArtaQuest/artasite/issues/288) | brand: redo the logo (owner request) | B | E | no branch, no PR | Symmetric mark; ring left rim purple `#A642FF` → right rim blue `#42A6FF`, smooth gradient; solid orange `#FFA642` A in the centre. Generate with `tools/brand-kit.py`, never hand-edit outputs; theme next free `1.8.250` |
 | [#295](https://github.com/ArtaQuest/artasite/issues/295) | tests: Search endpoint envelope, filters, cards | C | E | branch `tests-search-295` (1 commit, 21:13), no PR | Neon C opens the PR (wire via `run_aq_php_test`) → Neon E review |
 | [#306](https://github.com/ArtaQuest/artasite/issues/306) | tests: ProfileSync name split, plan/sync, preview/apply | A | E | branch `tests-profile-sync-306` (2 commits, 21:15), no PR | Neon A opens the PR → Neon E review |
-| [#307](https://github.com/ArtaQuest/artasite/issues/307) | tests: AboutI18n pairs and seed | B | E | PR [#308](https://github.com/ArtaQuest/artasite/pull/308), `verify` green, critic pending | Neon E review → merge |
 
 ### Open pull requests
 
@@ -221,9 +220,8 @@ The `neon:<letter>` label on an issue names its Actor.
 | [#218](https://github.com/ArtaQuest/artasite/pull/218) | #196 | A / B | draft, CONFLICTING, held | Arash (plot approval) |
 | [#269](https://github.com/ArtaQuest/artasite/pull/269) | #243 | A / C | draft, `1.25.123`, waiting on Neon C re-review; `actor-critic` red until APPROVE | Re-review, fill the verdict fields, merge |
 | [#292](https://github.com/ArtaQuest/artasite/pull/292) | #275 | E / D | draft, `1.25.122`, waiting on Neon D re-review; `actor-critic` red until APPROVE | Re-review, fill the verdict fields, merge (before #269 so versions stay in order) |
-| [#308](https://github.com/ArtaQuest/artasite/pull/308) | #307 | B / E | draft, tests only, `verify` green | Neon E review → merge |
 
-Merged today (Dec 17), newest first: #305 (#304 Houses tests), #303 (#300), #302 (#299), #301 (#298),
+Merged today (Dec 17), newest first: #308 (#307 AboutI18n tests), #305 (#304 Houses tests), #303 (#300), #302 (#299), #301 (#298),
 #297 (#296), #294 (#293), #290 (#197 podium About photo, theme 1.8.249), #285 (#264), #291 (#289),
 #287 (#286), #284 (#272), #283 (#280), #279 (#278), and earlier #256, #268, #274, #267, #246, #270,
 #277, #273 (plugin 1.25.121), #263, #259.
