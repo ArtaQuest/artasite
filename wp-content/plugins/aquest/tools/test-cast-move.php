@@ -10,6 +10,8 @@
  *   · Cast::moved wakes the relay when a moved episode is inside T-35 + 5;
  *   · Meetings::tick() does NOT end or dispose an active ArtaCast room (yt_state IN ('starting','live'))
  *     at end_ts + 45m, and cleans it up once yt_state = 'complete' (or past LATE_S with no active stream);
+ *   · Meetings::lobby() and list_mine() never fire synchronous CastRelay::has_active_stream() calls,
+ *     and status='ended' always short-circuits phase() to 'ended' even if yt_state='live';
  *   · Host and guest can enter an ArtaCast meeting room at start_ts - 25m (refused at start_ts - 35m).
  *
  *   php wp-content/plugins/aquest/tools/test-cast-move.php     (exit 0 pass, 1 fail, 2 skip)
@@ -290,10 +292,35 @@ namespace {
 	$mo1 = $meet_row( $over_id );
 	t_ok( 'live' === $mo1['status'] && (int) $mo1['room_id'] === $over_rid && $room_exists( $over_rid ) && 1 === CastRelay::$active_calls, 'past LATE_S, room stays alive while CastRelay::has_active_stream() is true' );
 
+	// Lobby poll past LATE_S must NEVER fire synchronous CastRelay::has_active_stream() HTTP calls.
+	Rest::$uid = $HOST; CastRelay::$active_calls = 0;
+	$lb_over = Meetings::lobby( $req( [ 'id' => $over_id ] ) );
+	t_ok( is_array( $lb_over ) && 'live' === ( $lb_over['phase'] ?? '' ) && 'live' === ( $lb_over['meet']['phase'] ?? '' ) && 0 === CastRelay::$active_calls, 'lobby() past LATE_S stays live with 0 CastRelay::has_active_stream() calls' );
+
 	CastRelay::$active_stream = false; $GLOBALS['T_TRANS'] = [];
 	Meetings::tick();
 	$mo2 = $meet_row( $over_id );
 	t_ok( 'ended' === $mo2['status'] && 0 === (int) $mo2['room_id'] && ! $room_exists( $over_rid ), 'past LATE_S with no active relay stream, tick() ends and disposes the room' );
+
+	// Once status='ended', phase() must short-circuit to 'ended' even if yt_state is still 'live',
+	// both past LATE_S and inside LATE_S, and open() must refuse to re-open it.
+	Rest::$uid = $HOST; CastRelay::$active_calls = 0;
+	$lb_ended = Meetings::lobby( $req( [ 'id' => $over_id ] ) );
+	t_ok( is_array( $lb_ended ) && 'ended' === ( $lb_ended['phase'] ?? '' ) && 'ended' === ( $lb_ended['meet']['phase'] ?? '' ) && false === ( $lb_ended['can_open'] ?? true ) && 0 === CastRelay::$active_calls, 'status=ended yields phase=ended in lobby() even when yt_state=live (0 relay calls)' );
+	$op_ended = Meetings::open( $req( [ 'id' => $over_id ] ) );
+	t_ok( 'too_late' === t_err( $op_ended ), 'ended meeting with stale yt_state=live cannot be re-opened (' . t_err( $op_ended ) . ')' );
+
+	[ $ended_in_late_id ] = $mk_ep( $now - 7800, $now - 4200, false, 'live' );
+	$pdo->exec( "UPDATE wp_aq_meets SET status = 'ended', room_id = 0 WHERE id = $ended_in_late_id" );
+	$lb_ended2 = Meetings::lobby( $req( [ 'id' => $ended_in_late_id ] ) );
+	t_ok( is_array( $lb_ended2 ) && 'ended' === ( $lb_ended2['phase'] ?? '' ) && false === ( $lb_ended2['can_open'] ?? true ), 'status=ended inside LATE_S yields phase=ended even when yt_state=live' );
+
+	[ $past_active_id ] = $mk_ep( $now - 7800, $now - 4200, true, 'live' );
+	$GLOBALS['T_TRANS']['aq_meet_tick'] = 1; CastRelay::$active_calls = 0;
+	$lm = Meetings::list_mine( $req( [ 'scope' => 'past', 'limit' => 50 ] ) );
+	$lm_by_id = [];
+	foreach ( (array) ( $lm['items'] ?? [] ) as $it ) { $lm_by_id[ (int) $it['id'] ] = $it['phase'] ?? ''; }
+	t_ok( 'ended' === ( $lm_by_id[ $over_id ] ?? '' ) && 'ended' === ( $lm_by_id[ $ended_in_late_id ] ?? '' ) && 'live' === ( $lm_by_id[ $past_active_id ] ?? '' ) && 0 === CastRelay::$active_calls, 'list_mine(past) batches active_cast_meet_ids(): ended stays ended, active cast stays live, 0 relay calls' );
 
 	// T-30m green-room entry: host and guest can enter at start_ts - 25m; blocked at start_ts - 35m.
 	[ $early_id ] = $mk_ep( $now + 2100, $now + 5700, false, 'ready' ); // start_ts - 35m
