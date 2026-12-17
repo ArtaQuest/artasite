@@ -122,8 +122,8 @@ change.
   attach it).
 - MCP endpoint: `https://artaquest.com/wp-json/aq/v1/mcp/<token>` (HTTP). Do not
   use stdio or the Cloudflare tunnel.
-- A single Neon account may run up to **two parallel chats**, each in its own
-  chat, provided the actor and critic for each item are different Neons.
+- A single Neon account may run up to **two parallel chats** (each assignment in
+  its own chat), provided the actor and critic for each item are different Neons.
 - Always identify an account only by the email address in the account switcher
   (never rely on `/u/N` alone).
 - Keep prompt files ASCII; paste prompts from the clipboard rather than typing.
@@ -143,7 +143,7 @@ The manager writes no product code. For each item, the owning manager:
    fences and trailing prose, join a split answer).
 4. Commits the patch as `<ITEM>: <title> (Neon X)`, using explicit paths and no
    trailer.
-5. Runs the critic Task on a different Neon with a neutral critic prompt.
+5. Runs the critic chat on a different Neon with a neutral critic prompt.
 6. Loops fix rounds until the critic approves and every MUST is fixed.
 
 Only mechanical repairs are allowed: stripping code fences, `--recount`, joining
@@ -175,14 +175,14 @@ in the fields as follows:
     - **Critic verdict / score:** SHIP 9/10
     - **All MUSTs fixed:** yes
 
-Also list the actor and critic Task links in the PR body. No other line in the
+Also list the actor and critic chat links in the PR body. No other line in the
 body may start with `Actor:` or `Critic:`. Record the critic's verdict exactly
 as the critic wrote it.
 
 ## 8. Fix rounds
 
 A fix round goes back to the same actor Neon. It is then re-verified by the
-**same critic Neon** in a **fresh Task** that is given that critic's own earlier
+**same critic Neon** in a **fresh chat** that is given that critic's own earlier
 MUST and SHOULD findings together with the new diff
 ([PROTOCOL.md](../PROTOCOL.md) rule 4 requires the same critic).
 
@@ -210,7 +210,7 @@ Only one manager merges at a time. Before merging, announce
 
 All of the following must hold before merging:
 
-1. The critic is a different Neon from the actor; the critic Task is a new Task;
+1. The critic is a different Neon from the actor; the critic chat is a new chat;
    its link is in the PR; the verdict is `SHIP`, `Approve` or `FIX-THEN-SHIP`;
    every MUST has a fix commit and the same critic re-verified it.
 2. `PR_BODY=... PR_AUTHOR=... python3 tools/pr-protocol-check.py` passes
