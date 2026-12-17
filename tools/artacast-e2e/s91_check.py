@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import sys
 import time
 import urllib.error
@@ -41,8 +42,8 @@ EXPECT_MAX_STREAMS = 1     # CastRelay::EXPECT_MAX
 
 DEFAULT_WP_BASE = "https://artaquest.com/wp-json/aq/v1"
 DEFAULT_HEALTHZ_URL = "https://artacast-live.spaincentral.cloudapp.azure.com/healthz"
-DEFAULT_AZ_BIN = "/home/box/.azcli/bin/az"
-AZ_BIN = os.environ.get("AZ_BIN", "").strip() or DEFAULT_AZ_BIN
+DEFAULT_AZ_BIN = "az"
+AZ_BIN = os.environ.get("AZ_BIN", "").strip() or shutil.which("az") or DEFAULT_AZ_BIN
 RELAY_VM_NAME = "artacast-relay"
 RELAY_RG_NAME = "rg-artacast-relay"
 

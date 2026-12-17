@@ -172,8 +172,9 @@ open PRs before bumping). Bump `Version:` and `AQ_VERSION` together in
 
 ## 8. Relay VM
 
-- Azure VM artacast-relay in resource group rg-artacast-relay. CLI:
-  /home/box/.azcli/bin/az (commands in docs/HANDOFF-ARTACAST.md section 11).
+- Azure VM artacast-relay in resource group rg-artacast-relay. CLI: `az` (must be installed
+  and logged in on the operator machine; commands in docs/HANDOFF-ARTACAST.md section 11, or
+  use the wp-admin **Start relay now** / **Stop relay** buttons — see section 3).
 - Always deallocate it when done (az vm deallocate; stop alone keeps billing).
 - Never stop or deallocate it during a live episode or within T-35 of a booked one. Check the
   schedule first (docs/HANDOFF-ARTACAST.md section 3).

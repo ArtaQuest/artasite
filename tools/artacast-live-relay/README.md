@@ -25,7 +25,7 @@ measured encoder speed and the start/stop commands are in `docs/ARTACAST.md` ("W
 
 `{"t":"selftest","ticket":…}` on the WebSocket (ticket payload `{s:"selftest",e}`, sealed with the
 same secret) runs `selftest.mjs`: 8 seconds of synthetic 1080p30 through the production encode to
-an RTMP listener on 127.0.0.1, answered as `{"t":"selftest",ok,"frames","expected","encode_s"}`.
+an RTMP listener on 127.0.0.1, answered as `{"t":"selftest","ok","frames","expected","encode_s"}`.
 WordPress runs it before every episode (`AQ\CastRelay`). Refused while a real stream is on.
 
 ## Run
