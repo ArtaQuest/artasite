@@ -166,8 +166,11 @@ $check(
 );
 
 $GLOBALS['aq_test_brand_css'] = '';
-function aq_brand_css_vars() {
-	return $GLOBALS['aq_test_brand_css'];
+// Declare conditionally so PHP does not hoist aq_brand_css_vars() before test 1 above.
+if ( ! function_exists( 'aq_brand_css_vars' ) ) {
+	function aq_brand_css_vars() {
+		return $GLOBALS['aq_test_brand_css'];
+	}
 }
 
 // 2) Lowercase/mixed canonical tokens normalise to uppercase #FFA642 · #42A6FF · #A642FF.

@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$'" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -622,13 +622,25 @@ if [ -f wp-content/plugins/aquest/tools/test-mcp.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-mcp.php failed"; mark; fi
 else skip "test-mcp.php missing"; fi
 
-# The Health pulse helpers (Health.php): summarise(), c(), hex_of(), check_brand() colour
-# normalisation, ago() and kb() edge cases — standalone with stubbed WP helpers.
-step "Health pulse helpers — summarise, brand colours, ago, kb"
-if [ -f wp-content/plugins/aquest/tools/test-health.php ]; then
-  if out=$("$PHP" wp-content/plugins/aquest/tools/test-health.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
-  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-health.php failed"; mark; fi
-else fail "test-health.php missing"; mark; fi
+# WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
+# not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
+# shellcheck disable=SC2034
+AQ_WP_ONLY_PHP_TESTS=(
+  test-model.php         # requires live WP (ABSPATH/$wpdb/wp_create_user); built on course model purged 2026-07-13
+  test-sync-lessons.php  # requires live WP (ABSPATH/$wpdb/delete_option) for ID-preserving lesson sync harness
+)
+
+# Guard against unwired wp-content/plugins/aquest/tools/test-*.php harnesses (#241):
+# every test-*.php on disk must be either executed in this script or listed in AQ_WP_ONLY_PHP_TESTS.
+step "Aquest PHP test drift guard"
+if [ -f tools/php-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
+  pt=$(node tools/php-tests-preflight-gate.mjs --self-test 2>&1); ptrc=$?
+  if [ $ptrc -eq 0 ]; then ok "$(printf '%s' "$pt" | tail -1)"
+  else printf '%s\n' "$pt" | sed 's/^/    /'; fail "php test drift guard self-test failed"; mark; fi
+  pt=$(node tools/php-tests-preflight-gate.mjs 2>&1); ptrc=$?
+  if [ $ptrc -eq 0 ]; then ok "$(printf '%s' "$pt" | tail -1)"
+  else printf '%s\n' "$pt" | sed 's/^/    /'; fail "aquest PHP test drift guard failed"; mark; fi
+else fail "tools/php-tests-preflight-gate.mjs or node missing"; mark; fi
 
 # tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
 # status messages. Temp files and made-up values only.
