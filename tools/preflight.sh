@@ -403,6 +403,7 @@ run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-ara
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
 run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-credits.php
+run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
