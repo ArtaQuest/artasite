@@ -19,9 +19,9 @@ re-derive:
 
 State below was checked live on 2026-12-17 (Europe/Istanbul):
 
-- origin/main HEAD: `a8cf5f0`
-- main plugin version: `1.25.113`
-- live: `{"plugin":"1.25.113","theme":"1.8.248"}`
+- origin/main HEAD: `9cdf537`
+- main plugin version: `1.25.115`
+- live: `{"plugin":"1.25.115","theme":"1.8.248"}`
 
 Re-check before acting:
 
@@ -144,18 +144,22 @@ Only one merge at a time (docs/NEON-TEAM.md section 10).
 
 ### Plugin version reservations
 
-`main` is at `1.25.113`. Reserved versions for open plugin/web PRs and branches:
+`main` is at `1.25.115`. Reserved versions for open plugin/web PRs and branches:
 
 | Version | PR / branch |
 |---|---|
-| 1.25.114 | [#218](https://github.com/ArtaQuest/artasite/pull/218) (issue [#196](https://github.com/ArtaQuest/artasite/issues/196)) |
-| 1.25.115 | [#258](https://github.com/ArtaQuest/artasite/pull/258) (issue [#231](https://github.com/ArtaQuest/artasite/issues/231), `neon-a/rawleg-followup-231`) |
 | 1.25.116 | [#246](https://github.com/ArtaQuest/artasite/pull/246) (issue [#234](https://github.com/ArtaQuest/artasite/issues/234), `web-castlive-cleanup-234`) |
-| 1.25.119 | issue [#243](https://github.com/ArtaQuest/artasite/issues/243) (Azure Run Command MCP tools) |
+| 1.25.119 | [#269](https://github.com/ArtaQuest/artasite/pull/269) (issue [#243](https://github.com/ArtaQuest/artasite/issues/243), `mcp-relay-ops-243`, Azure Run Command MCP tools) |
+| 1.25.121 | [#273](https://github.com/ArtaQuest/artasite/pull/273) (issue [#271](https://github.com/ArtaQuest/artasite/issues/271), `svg-use-chain-271`, `Svg::uses_bounded()` fix) |
 
-Later plugin/web PRs take the next free version (`1.25.117`, `1.25.118`, or `1.25.120+`;
-re-check `main` and open PRs before bumping). Bump `Version:` and `AQ_VERSION` together in
-`wp-content/plugins/aquest/aquest.php`. Docs-only and test-only PRs do not bump the version.
+Note: [#218](https://github.com/ArtaQuest/artasite/pull/218) (issue
+[#196](https://github.com/ArtaQuest/artasite/issues/196)) currently carries `1.25.114`
+(below `main` `1.25.115`) and will need the next free version when synced;
+[#275](https://github.com/ArtaQuest/artasite/issues/275) (live founder byline) will also
+take the next free version when its PR opens. Later plugin/web PRs take the next free version
+(`1.25.117`, `1.25.118`, `1.25.120`, or `1.25.122+`; re-check `main` and open PRs before
+bumping). Bump `Version:` and `AQ_VERSION` together in `wp-content/plugins/aquest/aquest.php`.
+Docs-only and test-only PRs do not bump the version.
 
 ## 7. Hard rules
 
@@ -184,17 +188,20 @@ re-check `main` and open PRs before bumping). Bump `Version:` and `AQ_VERSION` t
 | Issue | Title | Actor | Critic | Status |
 |---|---|---|---|---|
 | [#195](https://github.com/ArtaQuest/artasite/issues/195) | ArtaCast YouTube channel art redesign | C | D | PR [#206](https://github.com/ArtaQuest/artasite/pull/206) open (draft, `verify` green, REQUEST CHANGES 8/10; local PNG render, `main` sync & Arash visual approval pending) |
-| [#196](https://github.com/ArtaQuest/artasite/issues/196) | Guest life path chart (degrees of freedom over years) | A (fixes D/E) | B | PR [#218](https://github.com/ArtaQuest/artasite/pull/218) open (draft, plugin `1.25.114`, `verify` & `actor-critic` green, Critic B APPROVE 9/10; awaiting Arash plot sign-off) |
+| [#196](https://github.com/ArtaQuest/artasite/issues/196) | Guest life path chart (degrees of freedom over years) | A (fixes D/E) | B | PR [#218](https://github.com/ArtaQuest/artasite/pull/218) open (draft, plugin `1.25.114` — needs next free version on `main` sync, `verify` & `actor-critic` green, Critic B APPROVE 9/10; awaiting Arash plot sign-off) |
 | [#197](https://github.com/ArtaQuest/artasite/issues/197) | Redo the About page with the new photo | A | B | Hero layout merged in PR [#205](https://github.com/ArtaQuest/artasite/pull/205); issue open pending Arash's photo asset |
-| [#231](https://github.com/ArtaQuest/artasite/issues/231) | web: normalize empty `deviceId` in `RawAudioLegController` & clear stale mic pref | A (orig E) | C | PR [#258](https://github.com/ArtaQuest/artasite/pull/258) open (draft, plugin `1.25.115`, `verify` green; awaiting Critic C review) |
-| [#234](https://github.com/ArtaQuest/artasite/issues/234) | web/cast-live: release live audio mix on End live, keep `stop(quiet)` silent, fix & wire FIFO test | B | D (orig A) | PR [#246](https://github.com/ArtaQuest/artasite/pull/246) open (draft, plugin `1.25.116`, `verify` green, REQUEST CHANGES 9/10) |
-| [#240](https://github.com/ArtaQuest/artasite/issues/240) | docs: HANDOFF-MANAGER follow-ups after #233 and #237 (board, backlog, mailbox note) | B | E | PR [#259](https://github.com/ArtaQuest/artasite/pull/259) open (draft, docs only; awaiting Critic E review) |
-| [#242](https://github.com/ArtaQuest/artasite/issues/242) | tests: unit-test Health pulse helpers (`summarise`, `check_brand`, `ago`, `kb`) | E | A | PR [#253](https://github.com/ArtaQuest/artasite/pull/253) open (draft, `verify` green; awaiting Critic A review) |
-| [#243](https://github.com/ArtaQuest/artasite/issues/243) | mcp: relay logs, allowlisted exec and deploy through Azure Run Command | A | C | Queued (no PR yet; planned plugin `1.25.119`) |
-| [#254](https://github.com/ArtaQuest/artasite/issues/254) | relay: test reconnect-replacement path preserves new overlay FIFO | E | C | PR [#257](https://github.com/ArtaQuest/artasite/pull/257) open (draft, `verify` green; awaiting Critic C review) |
-| [#255](https://github.com/ArtaQuest/artasite/issues/255) | tests: unit-test `Svg` sanitiser (allow-list refusals, fixed point, `is_clean`) | C | D | PR [#256](https://github.com/ArtaQuest/artasite/pull/256) open (draft, `verify` green; awaiting Critic D review) |
-| [#260](https://github.com/ArtaQuest/artasite/issues/260) | tests: unit-test Fearometer verdict normaliser (clamp, threshold override, test seam) | E | C | Queued (no PR yet) |
-| [#261](https://github.com/ArtaQuest/artasite/issues/261) | tests: unit-test `Cities::fold` against gazetteer's folded search column | B | E | Queued (no PR yet) |
+| [#234](https://github.com/ArtaQuest/artasite/issues/234) | web/cast-live: release live audio mix on End live, keep `stop(quiet)` silent, fix & wire FIFO test | B | D (orig A) | PR [#246](https://github.com/ArtaQuest/artasite/pull/246) open (draft, plugin `1.25.116`, `verify` green, REQUEST CHANGES 9.5/10) |
+| [#240](https://github.com/ArtaQuest/artasite/issues/240) | docs: HANDOFF-MANAGER follow-ups after #233 and #237 (board, backlog, mailbox note) | B (fix round C) | E | PR [#259](https://github.com/ArtaQuest/artasite/pull/259) open (draft, docs only; fix round synced to `main` `9cdf537` / `1.25.115`, awaiting Critic E re-review) |
+| [#243](https://github.com/ArtaQuest/artasite/issues/243) | mcp: relay logs, allowlisted exec and deploy through Azure Run Command | A | C | PR [#269](https://github.com/ArtaQuest/artasite/pull/269) open (draft, planned plugin `1.25.119`, `verify` green, REQUEST CHANGES 4/10) |
+| [#261](https://github.com/ArtaQuest/artasite/issues/261) | tests: unit-test `Cities::fold` against gazetteer's folded search column | B | E | PR [#263](https://github.com/ArtaQuest/artasite/pull/263) open (draft, `verify` green; awaiting Critic E review) |
+| [#262](https://github.com/ArtaQuest/artasite/issues/262) | docs: name MCP relay tools as no-CLI path in `HANDOFF-ARTACAST` section 3 | B | E | PR [#267](https://github.com/ArtaQuest/artasite/pull/267) open (draft, docs only, `verify` green; awaiting Critic E review) |
+| [#264](https://github.com/ArtaQuest/artasite/issues/264) | tests: unit-test DOI short links (`/d/p`, `/d/a`, `/d/n` builders and redirect) | A | D | Queued (branch `tests-doi-264` created; no PR yet) |
+| [#265](https://github.com/ArtaQuest/artasite/issues/265) | tests: `Health::check_brand()` follow-ups from #253 review (missing `--yang`, exact drift strings) | C | D | PR [#274](https://github.com/ArtaQuest/artasite/pull/274) open (draft, `verify` green; awaiting Critic D review) |
+| [#266](https://github.com/ArtaQuest/artasite/issues/266) | relay tests: wait for `ready` message instead of fixed 15 ms sleep in `startCase()` | C | E | PR [#270](https://github.com/ArtaQuest/artasite/pull/270) open (draft, `verify` green; awaiting Critic E review) |
+| [#271](https://github.com/ArtaQuest/artasite/issues/271) | svg: refuse `<use>` targeting a `<use>` (chained or self reuse) in `Svg::uses_bounded()` | A | D | PR [#273](https://github.com/ArtaQuest/artasite/pull/273) open (draft, plugin `1.25.121`, `verify` failing; fix in progress) |
+| [#272](https://github.com/ArtaQuest/artasite/issues/272) | tests: unit-test `Usage` pricing helpers (`tier`, `azure_usd`, `usd_to_coins`, `meter`) | D | A | Queued (branch `tests-usage-272` created; no PR yet) |
+| [#275](https://github.com/ArtaQuest/artasite/issues/275) | about: founder byline pulls avatar, name and link live from the `artaceo` account | E | D | Queued (no PR yet) |
+| [#276](https://github.com/ArtaQuest/artasite/issues/276) | tests: unit-test `Season` calendar (new-moon resets at 10:00 New York, full moon, labels) | C | E | Queued (branch `tests-season-276` created; no PR yet) |
 
 Recently merged assignments: [#190](https://github.com/ArtaQuest/artasite/issues/190) /
 [#201](https://github.com/ArtaQuest/artasite/pull/201) (Neon C),
@@ -219,9 +226,19 @@ Recently merged assignments: [#190](https://github.com/ArtaQuest/artasite/issues
 [#248](https://github.com/ArtaQuest/artasite/issues/248) /
 [#252](https://github.com/ArtaQuest/artasite/pull/252) (Neon D),
 [#249](https://github.com/ArtaQuest/artasite/issues/249) /
-[#251](https://github.com/ArtaQuest/artasite/pull/251) (Neon D), and
+[#251](https://github.com/ArtaQuest/artasite/pull/251) (Neon D),
 [#238](https://github.com/ArtaQuest/artasite/issues/238) /
-[#250](https://github.com/ArtaQuest/artasite/pull/250) (Neon E).
+[#250](https://github.com/ArtaQuest/artasite/pull/250) (Neon E),
+[#242](https://github.com/ArtaQuest/artasite/issues/242) /
+[#253](https://github.com/ArtaQuest/artasite/pull/253) (Neon E),
+[#254](https://github.com/ArtaQuest/artasite/issues/254) /
+[#257](https://github.com/ArtaQuest/artasite/pull/257) (Neon E),
+[#231](https://github.com/ArtaQuest/artasite/issues/231) /
+[#258](https://github.com/ArtaQuest/artasite/pull/258) (Neon A),
+[#255](https://github.com/ArtaQuest/artasite/issues/255) /
+[#256](https://github.com/ArtaQuest/artasite/pull/256) (Neon C), and
+[#260](https://github.com/ArtaQuest/artasite/issues/260) /
+[#268](https://github.com/ArtaQuest/artasite/pull/268) (Neon E).
 
 The `neon:<letter>` label on an issue names its Actor (or the Critic, for Critic issues).
 
@@ -231,13 +248,15 @@ The `neon:<letter>` label on an issue names its Actor (or the Critic, for Critic
 |---|---|---|---|---|
 | [#178](https://github.com/ArtaQuest/artasite/pull/178) | web: ArtaCast pace meter recalibrated to TEDx (30 s needle, interims, one clock) | E / A | draft, `verify` green, critic APPROVE 9/10; conflicts with `main` (`aquest.php`); merge needs Arash's own OK | `3515b848` |
 | [#206](https://github.com/ArtaQuest/artasite/pull/206) | artacast: broad channel banner wording + real host portrait (#195) | C / D | draft, `verify` green, `actor-critic` red (REQUEST CHANGES 8/10; local PNG render, `main` sync & Arash sign-off pending) | `6401e40c` |
-| [#218](https://github.com/ArtaQuest/artasite/pull/218) | Guest life path chart (degrees of freedom over years) (#196) | A (fixes D/E) / B | draft, `verify` & `actor-critic` green, Critic B APPROVE 9/10, plugin `1.25.114`; awaiting Arash plot sign-off | `844a9181` |
-| [#246](https://github.com/ArtaQuest/artasite/pull/246) | web/cast-live: release live audio mix on End live, keep `stop(quiet)` silent, fix & wire FIFO test (#234) | B / D (orig A) | draft, `verify` green, plugin `1.25.116`, REQUEST CHANGES 9/10 | `6a663479` |
-| [#253](https://github.com/ArtaQuest/artasite/pull/253) | tests: unit-test Health pulse helpers (`summarise`, `check_brand`, `ago`, `kb`) (#242) | E / A | draft, `verify` green; awaiting Critic A review | `8916b794` |
-| [#256](https://github.com/ArtaQuest/artasite/pull/256) | tests: unit-test `Svg` sanitiser and wire into preflight (#255) | C / D | draft, `verify` green; awaiting Critic D review | `cb92597b` |
-| [#257](https://github.com/ArtaQuest/artasite/pull/257) | relay: test reconnect-replacement path preserves new overlay FIFO (#254) | E / C | draft, `verify` green; awaiting Critic C review | `4f9da6d1` |
-| [#258](https://github.com/ArtaQuest/artasite/pull/258) | web: normalize empty `deviceId` in `RawAudioLegController` and clear stale mic pref on edge-mode fallback (#231) | A (orig E) / C | draft, `verify` green, plugin `1.25.115`; awaiting Critic C review | `fe69a7e9` |
-| [#259](https://github.com/ArtaQuest/artasite/pull/259) | docs: refresh HANDOFF-MANAGER board, backlog, and mailbox note (#240) | B / E | draft, docs only, synced to `main` (`a8cf5f0` / `1.25.113`); awaiting Critic E review | (this PR) |
+| [#218](https://github.com/ArtaQuest/artasite/pull/218) | Guest life path chart (degrees of freedom over years) (#196) | A (fixes D/E) / B | draft, `verify` & `actor-critic` green, Critic B APPROVE 9/10, plugin `1.25.114` (needs next free version on `main` sync); awaiting Arash plot sign-off | `844a9181` |
+| [#246](https://github.com/ArtaQuest/artasite/pull/246) | web/cast-live: release live audio mix on End live, keep `stop(quiet)` silent, fix & wire FIFO test (#234) | B / D (orig A) | draft, `verify` green, plugin `1.25.116`, REQUEST CHANGES 9.5/10 | `4b5a107a` |
+| [#259](https://github.com/ArtaQuest/artasite/pull/259) | docs: refresh HANDOFF-MANAGER board, backlog, and mailbox note (#240) | B (fix round C) / E | draft, docs only, synced to `main` (`9cdf537` / `1.25.115`); fix round awaiting Critic E re-review | (this PR) |
+| [#263](https://github.com/ArtaQuest/artasite/pull/263) | tests: unit-test `Cities::fold` against `data/cities.tsv` and wire into preflight (#261) | B / E | draft, `verify` green; awaiting Critic E review | `a9e37c8e` |
+| [#267](https://github.com/ArtaQuest/artasite/pull/267) | docs: name MCP relay tools as no-CLI path in `HANDOFF-ARTACAST` section 3 (#262) | B / E | draft, docs only, `verify` green; awaiting Critic E review | `ada649b4` |
+| [#269](https://github.com/ArtaQuest/artasite/pull/269) | mcp: relay logs, allowlisted exec, deploy and rollback via Azure Run Command (#243) | A / C | draft, `verify` green, planned plugin `1.25.119`, REQUEST CHANGES 4/10 | `ee86a5cf` |
+| [#270](https://github.com/ArtaQuest/artasite/pull/270) | relay tests: wait for `ready` message instead of fixed 15 ms sleep in `startCase()` (#266) | C / E | draft, `verify` green; awaiting Critic E review | `8585508b` |
+| [#273](https://github.com/ArtaQuest/artasite/pull/273) | svg: refuse direct and self-referencing `<use>` chains in `Svg::uses_bounded()` (#271) | A / D | draft, `verify` failing, plugin `1.25.121`; fix in progress | `9b699080` |
+| [#274](https://github.com/ArtaQuest/artasite/pull/274) | tests: cover missing `--yang` and exact drift strings in `test-health.php` (#265) | C / D | draft, `verify` green; awaiting Critic D review | `8281bf49` |
 
 ### Gemini chat links
 
