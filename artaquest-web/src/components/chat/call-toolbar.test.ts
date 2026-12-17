@@ -258,6 +258,18 @@ describe("call UI layout and gauge regression guards", () => {
     }
   });
 
+  it("clears the bottom safe-area inset on mobile call popovers in focus and fullscreen modes", () => {
+    for (const src of [roomCallSrc, callPanelSrc]) {
+      assert.match(src, /bottom-\[calc\(4rem\+env\(safe-area-inset-bottom\)\)\]/);
+      assert.doesNotMatch(src, /fixed inset-x-2 bottom-16/);
+    }
+  });
+
+  it("rebinds the raw audio leg when the active microphone deviceId changes", () => {
+    assert.match(roomCallSrc, /rawLegRef\.current\?\.switchDevice\(rawMicDeviceId\)/);
+    assert.match(roomCallSrc, /\[liveOn,\s*episodeId,\s*rawMicDeviceId\]/);
+  });
+
   it("preserves 44px mobile touch targets on call header and whiteboard toolbar buttons", () => {
     assert.doesNotMatch(roomCallSrc, /min-h-\[28px\]/);
     assert.match(roomCallSrc, /min-h-\[44px\] items-center gap-1 rounded-full/);
