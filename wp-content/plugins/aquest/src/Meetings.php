@@ -6,7 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 /**
  * ArtaMeet — scheduled meetings.
  *
- * A meeting is a PROMISE about a future time. The ArtaRooms room that carries it is bound at T-15m
+ * A meeting is a PROMISE about a future time. The ArtaRooms room that carries it is bound at T-30m
  * by whoever arrives first and thrown away afterwards, so the room is never older than the
  * meeting. That separation is the whole design. It is what lets a guest be invited before they
  * have ever opened ArtaChat, and it is what gives a calendar client a SUMMARY and a stable UID
@@ -36,8 +36,8 @@ final class Meetings {
 	 *  MySQL rejects the whole row on overflow — 60 emoji is 240 bytes. */
 	const TITLE_MAX  = 60;
 	const AGENDA_MAX = 500;
-	/** The room may be bound 15 minutes early… */
-	const OPEN_LEAD_S = 900;
+	/** The room may be bound 30 minutes early (aligned with CastLive::EARLY_S and the T-30m reminder)… */
+	const OPEN_LEAD_S = 1800;
 	/** …and up to 30 minutes after the meeting should have ended. */
 	const GRACE_S     = 1800;
 	/** Lobby presence beacon, same lifetime as a room's. */
@@ -55,7 +55,7 @@ final class Meetings {
 	 * These are exactly the two VALARMs vevent() writes into the .ics, deliberately: a member who
 	 * subscribed to their calendar and a member who never did should be nudged at the same two
 	 * moments, not at four different ones. A day ahead is the one that can still change your day; half
-	 * an hour ahead is the one that gets you to the room, which opens at T-15m.
+	 * an hour ahead is the one that gets you to the room, which opens at T-30m.
 	 */
 	const REMIND     = [ 'd1' => 86400, 'm30' => 1800 ];
 	/** Meetings examined for reminders per tick. Five seats apiece, so ≤300 guests and ~600 indexed
@@ -113,7 +113,7 @@ final class Meetings {
 
 	/** Column names, deliberately: the SPA's Meet type mirrors the row, so a reader can hold one set
 	 *  of names for the table, the API and the page. */
-	private static function meet_payload( $m ) {
+	private static function meet_payload( $m, $active_cast = null, $phase = null ) {
 		return [
 			'id'        => (int) $m['id'],
 			'host_id'   => (int) $m['host_id'],
@@ -124,7 +124,7 @@ final class Meetings {
 			'tz'        => (string) $m['tz'],
 			'seats'     => (int) $m['seats'],
 			'status'    => (string) $m['status'],
-			'phase'     => self::phase( $m ),
+			'phase'     => null !== $phase ? (string) $phase : self::phase( $m, $active_cast ),
 			'room_id'   => (int) $m['room_id'],
 			'opened_ts' => (int) $m['opened_ts'],
 			'seq'       => (int) $m['seq'],
@@ -175,16 +175,52 @@ final class Meetings {
 		] );
 	}
 
-	/** Derived from TIMESTAMPS, never from the status column: cron can stall, wall-clock cannot. The
-	 *  one exception is a cancellation, which is a decision rather than a moment. */
-	private static function phase( $m ) {
+	/** Derived from TIMESTAMPS, with explicit terminal status short-circuits ('cancelled' and 'ended'):
+	 *  stalled cron leaves status as 'scheduled'/'live', so wall-clock fallback is preserved. Active
+	 *  ArtaCast broadcasts stay live past end_ts + GRACE_S without synchronous relay HTTP calls on
+	 *  read paths (tick() owns CastRelay::has_active_stream() and disposes the room when it stops). */
+	private static function phase( $m, $active_cast = null ) {
 		if ( 'cancelled' === (string) $m['status'] ) { return 'cancelled'; }
+		if ( 'ended' === (string) $m['status'] )     { return 'ended'; }
 		$now   = Data::now();
 		$start = (int) $m['start_ts'];
 		$end   = (int) $m['end_ts'];
-		if ( $now > $end + self::GRACE_S )        { return 'ended'; }
+		if ( $now > $end + self::GRACE_S && ! self::cast_broadcast_active( $m, $now, $active_cast ) ) { return 'ended'; }
 		if ( $now < $start - self::OPEN_LEAD_S )  { return 'waiting'; }
 		return (int) $m['room_id'] > 0 ? 'live' : 'open';
+	}
+
+	/** Meet IDs among $meet_ids that have a non-cancelled ArtaCast broadcast in 'starting' or 'live'. */
+	private static function active_cast_meet_ids( array $meet_ids ) {
+		$clean = array_values( array_unique( array_filter(
+			array_map( 'intval', $meet_ids ),
+			static function ( $id ) { return $id > 0; }
+		) ) );
+		if ( ! $clean ) { return []; }
+		$in   = implode( ',', $clean );
+		$rows = Data::all(
+			'SELECT DISTINCT meet_id FROM ' . Data::t( 'aq_cast_requests' )
+			. " WHERE meet_id IN ($in) AND status <> 'cancelled' AND yt_state IN ('starting','live')"
+		);
+		$out = [];
+		foreach ( $rows as $r ) { $out[ (int) $r['meet_id'] ] = true; }
+		return $out;
+	}
+
+	/** Whether a meeting is carrying an active ArtaCast broadcast on the read path (no HTTP calls).
+	 *  Inside end_ts + LATE_S an active cast row keeps the meeting open/live; past LATE_S it stays
+	 *  live only while a room is still bound (tick() disposes the room and sets status='ended',
+	 *  room_id=0 once CastRelay::has_active_stream() turns false). */
+	private static function cast_broadcast_active( $m, $now, $active_cast = null ) {
+		$mid = (int) ( $m['id'] ?? 0 );
+		if ( $mid <= 0 ) { return false; }
+		$is_active = is_array( $active_cast )
+			? ! empty( $active_cast[ $mid ] )
+			: ! empty( self::active_cast_meet_ids( [ $mid ] )[ $mid ] );
+		if ( ! $is_active ) { return false; }
+		$late_s = class_exists( '\\AQ\\CastLive' ) ? CastLive::LATE_S : 10800;
+		if ( $now <= (int) $m['end_ts'] + $late_s ) { return true; }
+		return (int) ( $m['room_id'] ?? 0 ) > 0;
 	}
 
 	// ── The room substrate (writes through Rooms, reads as projections) ──────
@@ -361,7 +397,7 @@ final class Meetings {
 	 * retimed to NOW in the same breath. No SEQUENCE bump and no "rescheduled" bell go with that move:
 	 * the row is seconds old, no calendar has ever fetched it, and there is nothing to correct.
 	 *
-	 * start_ts = now, not now + a nudge: the join window opens at T-15m, so "now" sits comfortably
+	 * start_ts = now, not now + a nudge: the join window opens at T-30m, so "now" sits comfortably
 	 * inside it, which is what makes the open() below a bind rather than a 'too_early' refusal. end_ts
 	 * is start + the requested minutes (60 by default), because end_ts is what the sweep in tick()
 	 * reads to decide the room may be thrown away — an instant meeting with no end never gets cleaned
@@ -513,7 +549,7 @@ final class Meetings {
 		$m   = $mid ? self::row( $mid ) : null;
 		if ( ! $m || ! self::guest_row( $mid, $uid ) ) { return Rest::err( 'not_found', 'No such meeting.', 404 ); }
 		if ( (int) $m['host_id'] !== $uid ) { return Rest::err( 'not_host', 'Only the host can invite people to this meeting.', 403 ); }
-		// LIVE COUNTS. The room binds at T-15m and flips the status to 'live', and 'Meet now' is live
+		// LIVE COUNTS. The room binds at T-30m and flips the status to 'live', and 'Meet now' is live
 		// from its first instant — so gating invitations on 'scheduled' meant the fastest path in the
 		// product landed a host alone in a room nobody could be added to. Only a meeting that is over
 		// or called off stops taking guests.
@@ -975,7 +1011,8 @@ final class Meetings {
 		$past   = 'past' === (string) Rest::p( $req, 'scope', 'upcoming' );
 		$limit  = max( 1, min( 50, Rest::pint( $req, 'limit', 20 ) ) );
 		$cursor = Rest::pint( $req, 'cursor', 0 );
-		$edge   = Data::now() - 3600; // an hour of grace, so a meeting does not vanish while it runs
+		$now    = Data::now();
+		$edge   = $now - 3600; // an hour of grace, so a meeting does not vanish while it runs
 
 		$sql  = 'SELECT m.*, g.rsvp AS my_rsvp FROM ' . Data::t( 'aq_meets' ) . ' m JOIN ' . Data::t( 'aq_meet_guests' ) . ' g'
 			. ' ON g.meet_id = m.id AND g.user_id = %d WHERE m.end_ts ' . ( $past ? '<' : '>=' ) . ' %d';
@@ -990,9 +1027,20 @@ final class Meetings {
 			$next = (int) $rows[ $limit - 1 ]['sort_key'];
 			$rows = array_slice( $rows, 0, $limit );
 		}
+		// Batch-check active ArtaCast broadcasts once for non-ended/non-cancelled rows past end_ts + GRACE_S
+		// so meet_payload() -> phase() never fires N+1 queries against aq_cast_requests.
+		$past_ids = [];
+		foreach ( $rows as $r ) {
+			$st = (string) ( $r['status'] ?? '' );
+			if ( 'cancelled' === $st || 'ended' === $st ) { continue; }
+			if ( $now > (int) $r['end_ts'] + self::GRACE_S ) {
+				$past_ids[] = (int) $r['id'];
+			}
+		}
+		$active_cast = $past_ids ? self::active_cast_meet_ids( $past_ids ) : [];
 		$items = [];
 		foreach ( $rows as $r ) {
-			$items[] = self::meet_payload( $r ) + [ 'my_rsvp' => (string) ( $r['my_rsvp'] ?? 'none' ) ];
+			$items[] = self::meet_payload( $r, $active_cast ) + [ 'my_rsvp' => (string) ( $r['my_rsvp'] ?? 'none' ) ];
 		}
 		return [
 			'items'     => $items,
@@ -1082,7 +1130,7 @@ final class Meetings {
 		}
 
 		return [
-			'meet'      => self::meet_payload( $m ),
+			'meet'      => self::meet_payload( $m, null, $phase ),
 			'me'        => $uid,
 			'phase'     => $phase,
 			'here'      => $here,
@@ -1119,7 +1167,7 @@ final class Meetings {
 
 		$phase = self::phase( $m );
 		if ( 'cancelled' === $phase ) { return Rest::err( 'cancelled', 'This meeting was cancelled.', 409 ); }
-		if ( 'waiting' === $phase )   { return Rest::err( 'too_early', 'The room opens 15 minutes before the meeting starts.', 409 ); }
+		if ( 'waiting' === $phase )   { return Rest::err( 'too_early', 'The room opens 30 minutes before the meeting starts.', 409 ); }
 		if ( 'ended' === $phase )     { return Rest::err( 'too_late', 'This meeting is over.', 409 ); }
 
 		// Two people pressing Join in the same second is the normal case, not the exotic one.
@@ -1645,7 +1693,7 @@ final class Meetings {
 
 		// THE ROOM IS ACTUALLY THROWN AWAY, because the page says it is. The sweep used to null
 		// `room_id` and stop, which unbound the room without disposing of it — so a meeting told its
-		// members "the room is made fifteen minutes before and thrown away after" while the room and
+		// members "the room is made thirty minutes before and thrown away after" while the room and
 		// every message in it stayed in ArtaChat indefinitely. A promise about what happens to
 		// people's words is not a thing to be approximately right about. Emptying it is the disposal:
 		// Rooms deletes a room when its last member leaves, so removing each member in turn is what
@@ -1655,13 +1703,31 @@ final class Meetings {
 		// its members and every message in it, with nothing left pointing at it
 		// from any code path. Both now run off the same id list, oldest first, so a backlog is worked
 		// through a hundred at a time instead of being silently abandoned.
+		// NEVER CUT AN ACTIVE ARTACAST BROADCAST. Episodes may run up to CastLive::LATE_S (3 hours)
+		// past end_ts (or longer while CastRelay::has_active_stream() reports an active stream), so
+		// skip disposal and 'ended' until yt_state leaves ('starting','live') or exceeds LATE_S with
+		// no active relay stream.
 		$due = Data::all(
-			"SELECT id, room_id FROM $t WHERE status IN ('scheduled','live') AND end_ts > 0 AND end_ts < %d ORDER BY end_ts ASC LIMIT 100",
+			"SELECT id, room_id, end_ts FROM $t WHERE status IN ('scheduled','live') AND end_ts > 0 AND end_ts < %d ORDER BY end_ts ASC LIMIT 100",
 			[ $now - self::GRACE_S ]
 		);
+		$due_ids      = array_map( static function ( $r ) { return (int) $r['id']; }, $due );
+		$active_cast  = self::active_cast_meet_ids( $due_ids );
+		$late_s       = class_exists( '\\AQ\\CastLive' ) ? CastLive::LATE_S : 10800;
+		$relay_active = null;
 		$ids = [];
 		foreach ( $due as $r ) {
-			$ids[] = (int) $r['id'];
+			$mid = (int) $r['id'];
+			if ( isset( $active_cast[ $mid ] ) ) {
+				if ( $now <= (int) $r['end_ts'] + $late_s ) { continue; }
+				if ( null === $relay_active ) {
+					$relay_active = class_exists( '\\AQ\\CastRelay' ) && method_exists( '\\AQ\\CastRelay', 'has_active_stream' )
+						? (bool) CastRelay::has_active_stream()
+						: false;
+				}
+				if ( $relay_active ) { continue; }
+			}
+			$ids[] = $mid;
 			$rid   = (int) $r['room_id'];
 			if ( ! $rid ) { continue; }
 			foreach ( self::room_member_ids( $rid ) as $uid ) {
@@ -1797,10 +1863,10 @@ final class Meetings {
 		$abs = wp_date( 'D j M, H:i', (int) $m['start_ts'], new \DateTimeZone( $tz ) );
 		if ( ! $abs ) { $abs = gmdate( 'D j M, H:i', (int) $m['start_ts'] ); $tz = 'UTC'; }
 		// The room sentence is true of a meeting that is going to happen, and false of one that is
-		// not: "It was going to be Thursday 14:00. The room opens 15 minutes before it starts" is
+		// not: "It was going to be Thursday 14:00. The room opens 30 minutes before it starts" is
 		// telling somebody to turn up to a meeting just cancelled. Callers announcing an ending say
 		// no to it.
 		return $abs . ' ' . $tz . ' (the meeting’s own timezone).'
-			. ( $room_note ? ' The room opens 15 minutes before it starts.' : '' );
+			. ( $room_note ? ' The room opens 30 minutes before it starts.' : '' );
 	}
 }

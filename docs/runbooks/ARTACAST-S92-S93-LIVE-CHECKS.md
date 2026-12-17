@@ -1,9 +1,6 @@
-<!-- Actor: Neon A. Task: https://gemini.google.com/u/1/app/7778c21fb4410612 -->
-
 # ArtaCast §9.2 and §9.3: alert email path and host badge/admin buttons live checks
 
-> Actor: Neon A · Task: https://gemini.google.com/u/1/app/7778c21fb4410612
-> Based on main 7bc22b5 (plugin 1.25.72 or newer).
+> Origin: PR #164 (based on `main` `7bc22b5`, plugin `1.25.72` or newer).
 
 ## Runbook
 
