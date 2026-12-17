@@ -8,13 +8,19 @@
 // finished 1920×1080 picture and does exactly three things to it — normalise its colour to BT.709
 // limited range (below), hold 30 fps constant, and encode H.264 for YouTube. No scaling, no overlay
 // pass. NEON_C_OVERLAY=1 is the exception: withNeonCOverlay adds the pace-meter PNG as a second
-// input and centers that 1280×148 strip on the existing 1080p frame. The default args stay bare.
+// input and centers that 1280×148 strip above YouTube's bottom 120 px player-controls safe zone.
+// The default args stay bare.
 export const VIDEO_KBPS = Number(process.env.VIDEO_KBPS || 10000);
 export const AUDIO_KBPS = Number(process.env.AUDIO_KBPS || 320);
 export const FPS = Number(process.env.FPS || 30);
 // x264 preset: as slow (= as good per bit) as the CPU can sustain in real time. "faster" holds
 // 1080p30 on 4 dedicated vCPUs with headroom; "medium" wants ~6–8. Watch for "speed=" < 1.0x.
 export const PRESET = /^(ultrafast|superfast|veryfast|faster|fast|medium|slow)$/.test(process.env.X264_PRESET || "") ? process.env.X264_PRESET : "faster";
+
+// Opt-in 1280×148 pace-meter strip placement on 1920×1080: horizontally centered (x=320) and
+// sitting at y=800..948, leaving a 12 px margin above YouTube's bottom 120 px controls zone (y=960..1080).
+export const OVERLAY_X = 320;
+export const OVERLAY_Y = 800;
 
 /**
  * Compute the 0-based ffmpeg input index for a given `-i <source>` argument in `args`.
@@ -160,9 +166,10 @@ export function ffmpegArgs(target, env = process.env, colour = {}, opts = {}) {
  * Opt-in pace-meter PNG on the existing 1920×1080 encode.
  *
  * The reviewed audio-card graph scaled the show to 1280×720 and set shortest=1. This keeps the
- * shipping 1080p colour chain, centers the 1280×148 strip (x=320, y=932), and does not use
- * shortest=1 — a stalled meter pipe must not end the YouTube output. eof_action=repeat holds the
- * last frame ffmpeg has already decoded.
+ * shipping 1080p colour chain, centers the 1280×148 strip above YouTube's bottom 120 px player
+ * controls (x=320, y=800 → y=800..948, safely above y=960), and does not use shortest=1 — a
+ * stalled meter pipe must not end the YouTube output. eof_action=repeat holds the last frame
+ * ffmpeg has already decoded.
  */
 export function withNeonCOverlay(args, pipePath) {
   const out = args.slice();
@@ -182,7 +189,7 @@ export function withNeonCOverlay(args, pipePath) {
   const vfAt = out.indexOf("-vf");
   if (vfAt < 0) throw new Error("pace overlay expects a -vf chain");
   const chain = out[vfAt + 1];
-  const graph = `[0:v]${chain}[base];[${overlayIdx}:v]format=rgba[hud];[base][hud]overlay=x=320:y=932:eof_action=repeat[outv]`;
+  const graph = `[0:v]${chain}[base];[${overlayIdx}:v]format=rgba[hud];[base][hud]overlay=x=${OVERLAY_X}:y=${OVERLAY_Y}:eof_action=repeat[outv]`;
   out.splice(vfAt, 2, "-filter_complex", graph, "-map", "[outv]");
   for (let i = 0; i < out.length - 1; i++) {
     if (out[i] === "-map" && out[i + 1] === "0:v:0") {

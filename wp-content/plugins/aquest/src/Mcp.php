@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * storage; they are minted on the manager's machine (tools/mcp-tokens.sh). Unset = closed.
  *
  * Every call is audited through Watchdog::note (Neon letter, tool, ok/error — never arguments,
- * never a secret). Rate limits: 600 calls/hour per caller IP, 20 failed logins/hour per IP.
+ * never a secret). Rate limits: 600 calls/hour per Neon, 20 failed logins/hour per IP.
  *
  * The tools act with the server's own credentials: GITHUB_MCP_TOKEN for ArtaQuest/artasite,
  * the CAST_RELAY_AZ_* service principal for the relay VM, MAIL_TITAN_PASSWORD for the Titan
@@ -97,7 +97,7 @@ final class Mcp {
 			self::audit( '-', 'auth', '' === $token ? 'no-token' : 'bad-token', $ip );
 			return self::reply( self::rpc_error( null, -32001, '' === $token ? 'Missing access token.' : 'Invalid access token.' ), 401, [ 'WWW-Authenticate' => 'Bearer realm="artasite-mcp"' ] );
 		}
-		if ( Rest::throttle( 'mcp_calls', 600, 3600 ) ) {
+		if ( Rest::throttle( 'mcp_calls_' . $letter, 600, 3600 ) ) {
 			self::audit( $letter, 'rate', 'limited', $ip );
 			return self::reply( self::rpc_error( null, -32029, 'Rate limited (600 calls/hour).' ), 429, [ 'Retry-After' => '3600' ] );
 		}
@@ -571,10 +571,15 @@ final class Mcp {
 		$rows = Health::run();
 		$bad  = [];
 		$n    = [ 'pass' => 0, 'warn' => 0, 'fail' => 0 ];
+		$ok   = defined( '\\AQ\\Health::OK' ) ? (string) Health::OK : 'ok';
 		foreach ( (array) $rows as $r ) {
 			$st = (string) ( $r['status'] ?? '' );
+			if ( $ok === $st || 'pass' === $st ) {
+				$n['pass']++;
+				continue;
+			}
 			if ( isset( $n[ $st ] ) ) { $n[ $st ]++; }
-			if ( 'pass' !== $st ) { $bad[] = [ 'id' => $r['id'] ?? '', 'group' => $r['group'] ?? '', 'label' => $r['label'] ?? '', 'status' => $st, 'detail' => mb_substr( (string) ( $r['detail'] ?? '' ), 0, 300 ) ]; }
+			$bad[] = [ 'id' => $r['id'] ?? '', 'group' => $r['group'] ?? '', 'label' => $r['label'] ?? '', 'status' => $st, 'detail' => mb_substr( (string) ( $r['detail'] ?? '' ), 0, 300 ) ];
 		}
 		return [ 'counts' => $n, 'not_passing' => $bad ];
 	}
