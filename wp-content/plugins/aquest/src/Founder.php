@@ -17,6 +17,7 @@ final class Founder {
 	const SLUG_OPTION  = 'aq_founder_slug';
 	const CACHE_KEY    = 'aq_founder_byline_v1';
 	const CACHE_TTL    = 3600;
+	const MISS_TTL     = 60;
 	const AVATAR_SIZE  = 96; // 2x the 48 px byline avatar
 
 	/** User-meta keys that affect the displayed avatar or name. */
@@ -37,6 +38,7 @@ final class Founder {
 		add_action( 'updated_user_meta', [ __CLASS__, 'on_meta' ], 10, 3 );
 		add_action( 'deleted_user_meta', [ __CLASS__, 'on_meta' ], 10, 3 );
 		add_action( 'deleted_user', [ __CLASS__, 'on_user_deleted' ], 10, 1 );
+		add_action( 'user_register', [ __CLASS__, 'on_user_registered' ], 10, 1 );
 		add_action( 'update_option_' . self::SLUG_OPTION, [ __CLASS__, 'invalidate' ], 10, 0 );
 		add_action( 'add_option_' . self::SLUG_OPTION, [ __CLASS__, 'invalidate' ], 10, 0 );
 		add_action( 'delete_option_' . self::SLUG_OPTION, [ __CLASS__, 'invalidate' ], 10, 0 );
@@ -111,7 +113,8 @@ final class Founder {
 		}
 		$data = self::build_payload();
 		if ( function_exists( 'set_transient' ) ) {
-			set_transient( self::CACHE_KEY, $data, self::CACHE_TTL );
+			// A missing founder is cached briefly so a newly created account shows up fast.
+			set_transient( self::CACHE_KEY, $data, empty( $data['found'] ) ? self::MISS_TTL : self::CACHE_TTL );
 		}
 		return $data;
 	}
@@ -165,6 +168,13 @@ final class Founder {
 
 	public static function on_meta( $meta_id, $uid, $key ) {
 		if ( in_array( (string) $key, self::META_KEYS, true ) && self::is_founder_uid( (int) $uid ) ) {
+			self::invalidate();
+		}
+	}
+
+	/** A new account may be the founder (e.g. artaceo recreated): drop the cached payload. */
+	public static function on_user_registered( $uid ) {
+		if ( self::is_founder_uid( (int) $uid ) ) {
 			self::invalidate();
 		}
 	}
