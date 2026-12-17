@@ -424,6 +424,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       for (const c of calls.current.values()) c.replaceAudio(track);
       committedMicRef.current = usedMic;
       setMicChoice(usedMic);
+      if (usedMic !== prefMic) rememberDevices({ mic: "" });
       setLocal(new MediaStream(s.getTracks()));
     } catch (e) {
       setErr(mediaErrorMessage(e));

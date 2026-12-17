@@ -270,6 +270,13 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(roomCallSrc, /\[liveOn,\s*episodeId,\s*rawMicDeviceId\]/);
   });
 
+  it("clears the stale mic preference when changeEdgeMode falls back to the default mic", () => {
+    const fnMatch = roomCallSrc.match(/async function changeEdgeMode[\s\S]*?\n {2}\}/);
+    assert.ok(fnMatch, "changeEdgeMode must exist in RoomCall.tsx");
+    assert.match(fnMatch[0], /usedMic\s*=\s*""/);
+    assert.match(fnMatch[0], /if\s*\(\s*usedMic\s*!==\s*prefMic\s*\)\s*rememberDevices\(\{\s*mic:\s*""\s*\}\)/);
+  });
+
   it("preserves 44px mobile touch targets on call header and whiteboard toolbar buttons", () => {
     assert.doesNotMatch(roomCallSrc, /min-h-\[28px\]/);
     assert.match(roomCallSrc, /min-h-\[44px\] items-center gap-1 rounded-full/);
