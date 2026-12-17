@@ -137,6 +137,9 @@ PROVISION_OUT=""
 ARTIFACTS_FLUSHED=0
 SCHEDULER_WAS_ACTIVE=0
 CLEANUP_DONE=0
+HARNESS_COMPLETED=0
+HARNESS_RC=1
+RUN_PASSED=0
 
 # Prints "<http code> <route-missing flag>" for one GET. The body goes to a temp file, never to
 # stdout/stderr. An unknown room key is an application 404 ({"error":"not_found"}) and proves the
@@ -328,6 +331,12 @@ cleanup() {
   fi
   CLEANUP_DONE=1
 
+  # On Bash 3.2 (macOS /bin/bash), a `set -u` unbound-variable abort enters the
+  # EXIT trap with $? == 0. Never turn an early abort into a false-green exit 0.
+  if [[ "$exit_code" -eq 0 && ( "$HARNESS_COMPLETED" -ne 1 || "$HARNESS_RC" -ne 0 || "$RUN_PASSED" -ne 1 ) ]]; then
+    exit_code=1
+  fi
+
   terminate_spawned_processes
 
   if [[ -n "$CURRENT_RUN_DIR" && "$ARTIFACTS_FLUSHED" -eq 0 ]]; then
@@ -419,14 +428,16 @@ while true; do
   fi
 
   # 3. Run E2E harness in background so INT/TERM traps fire immediately
+  HARNESS_COMPLETED=0
   HARNESS_RC=0
   run_scoped "$HARNESS_ENV" python3 "$HARNESS_SCRIPT" \
     --max-attempts 1 \
     --show-timeout "$SHOW_TIMEOUT" \
-    "${EXTRA_ARGS[@]}" &
+    ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} &
   HARNESS_PID=$!
   SPAWNED_PIDS+=("$HARNESS_PID")
   wait "$HARNESS_PID" || HARNESS_RC=$?
+  HARNESS_COMPLETED=1
 
   # Stop any remaining auxiliary subprocesses and flush artifacts before post-run checks
   terminate_spawned_processes
@@ -454,6 +465,7 @@ while true; do
   fi
 
   if [[ "$HARNESS_RC" -eq 0 && "$MEDIA_RC" -eq 0 && "$SUMMARY_RC" -eq 0 ]]; then
+    RUN_PASSED=1
     exit 0
   fi
 

@@ -592,6 +592,25 @@ if (spawnSync("ffmpeg", ["-version"]).status === 0) {
   assert.ok(Array.isArray(report.excludedProductionLoads) && report.excludedProductionLoads.includes("faster-whisper-asr"));
 }
 
+// 8g. bench-audio.mjs returns structured NO-GO JSON instead of crashing with uncaught EPIPE on early worker exit
+{
+  const run = spawnSync(process.execPath, [
+    path.join(HERE, "bench-audio.mjs"),
+    "--speakers", "3",
+    "--seconds", "5",
+    "--backend", "stub",
+  ], {
+    encoding: "utf8",
+    // Passing Node as PYTHON makes audio_enhancer_worker.py fail immediately at startup.
+    env: { ...process.env, PYTHON: process.execPath },
+  });
+  assert.equal(run.status, 1, `expected exit 1 NO-GO on early worker exit, got ${run.status}: ${run.stderr}`);
+  assert.doesNotMatch(run.stderr, /Error: write EPIPE|Unhandled 'error' event/, `unexpected uncaught EPIPE: ${run.stderr}`);
+  const report = JSON.parse(run.stdout.trim());
+  assert.equal(report.verdict, "NO-GO");
+  assert.ok(report.reasons.some((r) => r.startsWith("worker-exit-")), `expected worker-exit reason, got ${JSON.stringify(report.reasons)}`);
+}
+
 // 9. encode.mjs: dynamic pipe:4 input index (SHOULD 3) + byte-identical default
 {
   assert.match(audioFilter(), /afftdn/);

@@ -2,6 +2,7 @@
 """Unit tests for tools/artacast-e2e/s91_check.py (offline, no network or secrets)."""
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s91_check  # noqa: E402
@@ -231,6 +233,53 @@ class TestCliAndChecklist(unittest.TestCase):
                 os.environ["AQ_HOST_COOKIE"] = old_cookie
             if old_nonce is not None:
                 os.environ["AQ_HOST_NONCE"] = old_nonce
+
+
+class TestAzBinConstant(unittest.TestCase):
+    def test_default_and_env_override(self) -> None:
+        try:
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("AZ_BIN", None)
+                importlib.reload(s91_check)
+                self.assertEqual(s91_check.AZ_BIN, "/home/box/.azcli/bin/az")
+
+            with mock.patch.dict(os.environ, {"AZ_BIN": "   "}, clear=False):
+                importlib.reload(s91_check)
+                self.assertEqual(s91_check.AZ_BIN, "/home/box/.azcli/bin/az")
+
+            with mock.patch.dict(os.environ, {"AZ_BIN": "/opt/custom/bin/az"}, clear=False):
+                importlib.reload(s91_check)
+                self.assertEqual(s91_check.AZ_BIN, "/opt/custom/bin/az")
+        finally:
+            importlib.reload(s91_check)
+
+    def test_printed_commands_use_az_bin_constant(self) -> None:
+        for az_path in (s91_check.DEFAULT_AZ_BIN, "/opt/custom/bin/az"):
+            with mock.patch.object(s91_check, "AZ_BIN", az_path):
+                guard = s91_check.evaluate_vm_guard(
+                    healthz={"streams": 0, "max": 1},
+                    now=1_800_010_000,
+                )
+                self.assertTrue(guard["deallocate_command"].startswith(f"{az_path} vm deallocate "))
+                self.assertTrue(guard["verify_command"].startswith(f"{az_path} vm get-instance-view "))
+
+                cl = s91_check.build_cleanup_checklist(42, "ytVid123456")
+                step5 = cl["steps"][4]
+                self.assertTrue(step5["command"].startswith(f"{az_path} vm deallocate "))
+                self.assertTrue(step5["verify"].startswith(f"{az_path} vm get-instance-view "))
+
+                buf_txt = io.StringIO()
+                with redirect_stdout(buf_txt):
+                    rc = s91_check.main([
+                        "cleanup-checklist",
+                        "--request-id", "42",
+                        "--broadcast-id", "ytVid123456",
+                        "--format", "text",
+                    ])
+                self.assertEqual(rc, 0)
+                rendered = buf_txt.getvalue()
+                self.assertIn(f"Run:    {az_path} vm deallocate ", rendered)
+                self.assertIn(f"Verify: {az_path} vm get-instance-view ", rendered)
 
 
 if __name__ == "__main__":

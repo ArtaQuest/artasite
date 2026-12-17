@@ -97,6 +97,10 @@ function startVideoLoad(durationSec) {
 function runSingleCase(speakers) {
   return new Promise((resolve) => {
     let workerDone = false;
+    let settled = false;
+    let stdinError = null;
+    let workerSpawnError = null;
+    let pumpTimer = null;
     let videoFailedReason = null;
     const videoProc = startVideoLoad(seconds + 10);
     if (videoProc) {
@@ -115,6 +119,10 @@ function runSingleCase(speakers) {
     const worker = spawn(process.env.PYTHON || "python3", [path.join(dir, "audio_enhancer_worker.py")], {
       env: { ...process.env, CAST_AUDIO_ENHANCER_BACKEND: backend, CAST_AUDIO_MAX_SPEAKERS: String(Math.max(3, speakers)) },
       stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    worker.stdin.on("error", (err) => {
+      if (!stdinError) stdinError = err?.code || err?.message || "stdin-error";
     });
 
     const cpuSamples = [];
@@ -161,9 +169,12 @@ function runSingleCase(speakers) {
       }
     });
 
-    worker.on("close", (code) => {
+    function finish(code) {
+      if (settled) return;
+      settled = true;
       workerDone = true;
       clearInterval(cpuTimer);
+      if (pumpTimer) { clearTimeout(pumpTimer); pumpTimer = null; }
       if (videoProc) { try { videoProc.kill("SIGTERM"); } catch { /* gone */ } }
       const elapsedSec = (performance.now() - t0) / 1000;
       // Aggregate wall-clock RTF of the single-threaded worker across all active speakers.
@@ -176,7 +187,9 @@ function runSingleCase(speakers) {
       const cpuP95Pct = pct(cpuSamples, 0.95);
 
       const reasons = [];
+      if (workerSpawnError) reasons.push(`worker-spawn-error:${workerSpawnError}`);
       if (code !== 0) reasons.push(`worker-exit-${code}`);
+      if (stdinError) reasons.push(`stdin-error:${stdinError}`);
       if (received !== expectedBytes) reasons.push(`byte-mismatch:${received}/${expectedBytes}`);
       if (!allowFallback && (fellBack || activeBackend !== backend)) reasons.push(`backend-fallback:${activeBackend}`);
       if (videoFailedReason) reasons.push(videoFailedReason);
@@ -207,26 +220,47 @@ function runSingleCase(speakers) {
         expectedBytes,
         received,
       });
+    }
+
+    worker.on("error", (err) => {
+      if (!workerSpawnError) workerSpawnError = err?.code || err?.message || "spawn-error";
+      finish(-1);
     });
+    worker.on("close", (code) => finish(code));
 
     let f = 0;
+    function canWriteStdin() {
+      return !workerDone && worker.exitCode === null && !worker.stdin.destroyed && !worker.stdin.writableEnded;
+    }
     function pump() {
+      pumpTimer = null;
+      if (!canWriteStdin()) return;
       while (f < TOTAL_FRAMES) {
+        if (!canWriteStdin()) return;
         let ok = true;
         for (let s = 1; s <= speakers; s++) {
+          if (!canWriteStdin()) return;
           const hdr = Buffer.alloc(12);
           hdr.writeUInt32LE(s, 0);
           hdr.writeUInt32LE(f, 4);
           hdr.writeUInt32LE(FRAME_BYTES, 8);
-          ok = worker.stdin.write(Buffer.concat([hdr, pcm]));
+          try {
+            ok = worker.stdin.write(Buffer.concat([hdr, pcm]));
+          } catch (err) {
+            if (!stdinError) stdinError = err?.code || err?.message || "write-error";
+            return;
+          }
         }
         f++;
         if (realtime && f < TOTAL_FRAMES) {
           const waitMs = Math.max(0, t0 + f * 20 - performance.now());
           if (!ok) {
-            worker.stdin.once("drain", () => setTimeout(pump, Math.max(0, t0 + f * 20 - performance.now())));
+            worker.stdin.once("drain", () => {
+              if (!canWriteStdin()) return;
+              pumpTimer = setTimeout(pump, Math.max(0, t0 + f * 20 - performance.now()));
+            });
           } else {
-            setTimeout(pump, waitMs);
+            pumpTimer = setTimeout(pump, waitMs);
           }
           return;
         }
@@ -235,7 +269,9 @@ function runSingleCase(speakers) {
           return;
         }
       }
-      worker.stdin.end();
+      if (canWriteStdin()) {
+        worker.stdin.end();
+      }
     }
     pump();
   });
