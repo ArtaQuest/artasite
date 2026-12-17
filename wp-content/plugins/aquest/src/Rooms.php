@@ -312,7 +312,7 @@ final class Rooms {
 			$title = $personal ? ( ( $u ? $u->display_name : 'My' ) . '’s room' ) : 'New room';
 		}
 		$now = Data::now();
-		// MANAGED rooms belong to something else — ArtaMeet binds one to a meeting at T-15m — and
+		// MANAGED rooms belong to something else — ArtaMeet binds one to a meeting at T-30m — and
 		// their membership is that thing's business, not their members'. Ordinary rooms are
 		// unaffected (managed defaults to 0), which is the point: the rules below only tighten for
 		// a room whose guest list somebody else is answerable for.

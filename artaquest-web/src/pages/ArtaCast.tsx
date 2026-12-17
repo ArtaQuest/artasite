@@ -1014,7 +1014,7 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
           <h2 ref={doneHead} tabIndex={-1} className="text-[16px] font-bold text-ink outline-none">Your interview is booked</h2>
           <p className="mt-1 text-[15px] font-semibold text-ink" data-ay-skip="1">{longInstant(booked.start_ts, VIEWER_TZ)}</p>
           <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
-            An ArtaMeet video call with <span data-ay-skip="1">{hostName}</span>. The room opens fifteen minutes before; join from the meeting page.
+            An ArtaMeet video call with <span data-ay-skip="1">{hostName}</span>. The room opens 30 minutes before; join from the meeting page.
             The interview streams live on the ArtaFather YouTube channel when the host presses Go live, and viewers send their questions in the audience room — the most-voted ones reach the host.
           </p>
           <LiveLine live={request.live} requestId={request.id} />
@@ -1358,7 +1358,7 @@ export default function ArtaCast() {
           {host.slug && <a className="text-[12.5px] text-ink-2 underline" href={localePath(`/u/${encodeURIComponent(host.slug)}/`)} data-ay-skip="1">@{host.slug}</a>}
         </div>
       </div>
-      <p className="mt-3 text-[12.5px] leading-relaxed text-ink-2">The recording is an ArtaMeet video call — the room opens fifteen minutes before it starts, from the meeting page.</p>
+      <p className="mt-3 text-[12.5px] leading-relaxed text-ink-2">The recording is an ArtaMeet video call — the room opens 30 minutes before it starts, from the meeting page.</p>
     </section>
   );
 
@@ -1558,7 +1558,7 @@ export default function ArtaCast() {
           <p className="mt-2 text-[15px] font-semibold text-ink" data-ay-skip="1">{longInstant(booked.start_ts, VIEWER_TZ)}</p>
           {booked.tz && booked.tz !== VIEWER_TZ && <p className="mt-1 text-[13px] text-ink-2"><span data-ay-skip="1">{clockOnly(booked.start_ts, booked.tz)}</span> for <span data-ay-skip="1">{hostName}</span> in <span data-ay-skip="1">{booked.tz}</span></p>}
           <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
-            In all three calendars. The room opens fifteen minutes before. On the day: a laptop, a good camera, light on your face.
+            In all three calendars. The room opens 30 minutes before. On the day: a laptop, a good camera, light on your face.
           </p>
           {request.stage && (
             <p className="mt-2 text-[13px] font-semibold text-ink" role="status">

@@ -28,7 +28,7 @@ import {
  * ArtaMeet — meetings you can actually put in a calendar, with a call and a room attached.
  *
  * A meeting is a PROMISE about a future time (aq_meets). The ArtaRooms room that carries it is
- * bound fifteen minutes before it starts and thrown away afterwards, which is why an invitation
+ * bound 30 minutes before it starts and thrown away afterwards, which is why an invitation
  * issued a week ago still works on a laptop bought yesterday: the room is never older than the
  * meeting. The call itself is peer-to-peer WebRTC (encrypted in transit by the browser); the room's
  * messages are plain text like all of ArtaChat, and the server can read them. There are no device
@@ -45,6 +45,7 @@ import {
  *  between "we're all here" and everyone reloading the page. */
 const CALM_POLL_MS = 30000;
 const LIVE_POLL_MS = 5000;
+const OPEN_LEAD_S = 1800; // matches Meetings::OPEN_LEAD_S (30 minutes before start)
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480];
 
 const VIEWER_TZ = (() => {
@@ -630,7 +631,7 @@ function MeetList({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => { setItems(null); load(); }, [load]);
 
   /** THE LIST KEEPS UP. `phase` is computed by the server at fetch time, so a page left open through
-   *  T-15m used to keep saying "Scheduled" about the meeting the member was about to join, with no
+   *  T-30m used to keep saying "Scheduled" about the meeting the member was about to join, with no
    *  Join on the row until a reload. Re-read once a minute while the tab is visible, and on return. */
   useEffect(() => {
     const again = () => { if (!document.hidden && scope === "upcoming") load(); };
@@ -1047,9 +1048,9 @@ function JoinPanel({ lobby, busy, now, opening, onOpen, guests }: {
   if (phase === "waiting") {
     return (
       <div className="rounded-card border border-line bg-space-2 p-5">
-        <p className="text-[15px] font-semibold text-ink">Opens <span data-ay-skip="1">{fmtRelative(Number(meet.start_ts) - 900, now)}</span></p>
+        <p className="text-[15px] font-semibold text-ink">Opens <span data-ay-skip="1">{fmtRelative(Number(meet.start_ts) - OPEN_LEAD_S, now)}</span></p>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">
-          The room is made fifteen minutes before and thrown away after, so an old invitation still
+          The room is made 30 minutes before and thrown away after, so an old invitation still
           works on a new laptop
         </p>
         <JoinAs />
@@ -1188,7 +1189,7 @@ function MeetingPage({ id }: { id: number }) {
         // The window opens on a clock, not on a response — so the last couple of minutes before it
         // poll at the live cadence too, or a member sits on "Opens in a moment" for half a minute
         // after it already has.
-        const toOpen = Number(L.meet.start_ts) - 900 - Math.round(Date.now() / 1000);
+        const toOpen = Number(L.meet.start_ts) - OPEN_LEAD_S - Math.round(Date.now() / 1000);
         wait = L.phase === "open" || L.phase === "live" || (L.phase === "waiting" && toOpen < 120)
           ? LIVE_POLL_MS : CALM_POLL_MS;
 
@@ -1565,7 +1566,7 @@ function MeetingPage({ id }: { id: number }) {
           )}
 
           {/* LIVE COUNTS. A "Meet now" meeting is live from the moment it exists, and a scheduled
-              one goes live at T-15 — and this gate was `status === "scheduled"`, so the host of a
+              one goes live at T-30 — and this gate was `status === "scheduled"`, so the host of a
               meeting that had actually started lost every control: no way to invite the person
               they were waiting for, no way to call it off. The server accepts both (Meetings::invite,
               ::cancel); only the page said no. */}
