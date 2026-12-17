@@ -325,7 +325,7 @@ export function CallPanel({
           <div
             ref={qualityPopoverRef}
             tabIndex={-1}
-            className={`fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 sm:w-[340px] [@media(max-height:500px)]:max-h-[75dvh]`}
+            className={`fixed inset-x-2 ${full ? "bottom-[calc(4rem+env(safe-area-inset-bottom))]" : "bottom-16"} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 sm:w-[340px] [@media(max-height:500px)]:max-h-[75dvh]`}
             role="dialog"
             aria-label="Call quality"
           >
