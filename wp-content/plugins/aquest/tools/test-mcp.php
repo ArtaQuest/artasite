@@ -21,6 +21,9 @@
  * refusing inside a window, redaction, code extraction, and that no token or secret ever reaches
  * the audit log.
  *
+ * Also covers: allowlisted public key, Neon-to-Neon mailbox (neon_send, neon_inbox, neon_reply,
+ * neon_sent), issue read tools (gh_issue_get, gh_issue_comments, gh_list_issues), and 403 hint.
+ *
  * Run: php wp-content/plugins/aquest/tools/test-mcp.php   (PASS/FAIL per assertion; non-zero exit on failure)
  */
 namespace {
@@ -156,7 +159,25 @@ namespace {
 	$r = Mcp::serve( $tok['A'], $rpc( 'tools/list' ) );
 	$tools = $r->data['result']['tools'];
 	$names = array_column( $tools, 'name' );
-	check( count( $tools ) >= 30 && in_array( 'gh_merge_pr', $names, true ) && in_array( 'review_submit', $names, true ) && in_array( 'gh_pr_comments', $names, true ) && in_array( 'task_next', $names, true ) && in_array( 'task_claim', $names, true ) && in_array( 'task_report', $names, true ) && in_array( 'relay_guard', $names, true ) && in_array( 'mail_codes', $names, true ), 'tools/list has the tool set (' . count( $tools ) . ')' );
+	check(
+		count( $tools ) >= 37
+		&& in_array( 'neon_send', $names, true )
+		&& in_array( 'neon_inbox', $names, true )
+		&& in_array( 'neon_reply', $names, true )
+		&& in_array( 'neon_sent', $names, true )
+		&& in_array( 'gh_issue_get', $names, true )
+		&& in_array( 'gh_issue_comments', $names, true )
+		&& in_array( 'gh_list_issues', $names, true )
+		&& in_array( 'gh_merge_pr', $names, true )
+		&& in_array( 'review_submit', $names, true )
+		&& in_array( 'gh_pr_comments', $names, true )
+		&& in_array( 'task_next', $names, true )
+		&& in_array( 'task_claim', $names, true )
+		&& in_array( 'task_report', $names, true )
+		&& in_array( 'relay_guard', $names, true )
+		&& in_array( 'mail_codes', $names, true ),
+		'tools/list has the full tool set including mailbox and issue read tools (' . count( $tools ) . ')'
+	);
 	$schemas_ok = true;
 	$terse_ok   = true;
 	foreach ( $tools as $t ) {
@@ -482,6 +503,11 @@ namespace {
 	$mtok = 'https://artaquest.com/wp-json/aq/v1/mcp/' . str_repeat( 'Q', 43 );
 	check( '' !== Mcp::looks_secret( "see $mtok" ) && 'an MCP path-token URL' === Mcp::looks_secret( "see $mtok" ), 'looks_secret flags an MCP path-token URL' );
 	check( '' === Mcp::looks_secret( 'https://artaquest.com/wp-json/aq/v1/mcp' ), 'looks_secret: the bare endpoint is fine' );
+	$yt_pub_key = 'AIza' . 'SyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w';
+	$other_gkey = 'AIza' . str_repeat( 'X', 35 );
+	check( '' === Mcp::looks_secret( "innertube key=$yt_pub_key" ), 'looks_secret allows YouTube public InnerTube key' );
+	check( 'a Google API key' === Mcp::looks_secret( "secret key=$other_gkey" ), 'looks_secret still refuses other Google API keys' );
+	check( 'a Google API key' === Mcp::looks_secret( "$yt_pub_key $other_gkey" ), 'looks_secret refuses mixed allowlisted and non-allowlisted Google API keys' );
 	$r = $call( 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => "x $mtok", 'files' => [ [ 'path' => 'README.md', 'content' => 'x' ] ] ] );
 	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'path-token' ), 'a path-token URL in a commit message is refused' );
 	check( false === strpos( Mcp::redact( "url $mtok end" ), str_repeat( 'Q', 43 ) ) && false !== strpos( Mcp::redact( "url $mtok end" ), '[redacted]' ), 'redact strips a path-token from tool output' );
@@ -548,24 +574,25 @@ namespace {
 	check( -32603 === $d['error']['code'], 'prompts/get missing GitHub template → -32603' );
 	$GLOBALS['gh_r2'] = null;
 
-	// ── review_submit & PR body updating ──
-	$tmpl_body = "## Summary\nLean MCP.\n\n## Actor-Critic Protocol\n- **Actor:** Neon B (Gemini)\n- **Critic:**\n- **Critic verdict / score:** <!-- pending -->\n- **All MUSTs fixed:** <!-- yes -->\n";
-	$upd = Mcp::update_pr_review_body( $tmpl_body, 'Neon C', 'Approve, 9/10', 'yes' );
+	// ── review_submit: actor/critic separation, comment format, PR body update, refusal guards ──
+	$tmpl_body = "## Summary\n\nChanges.\n\n## Actor-Critic Protocol\n\n- **Manager:** ArtaSite\n- **Actor:** Neon B\n- **Critic:** pending\n- **Critic verdict / score:** pending\n- **All MUSTs fixed:** no\n";
+	$upd = Mcp::update_pr_review_body( $tmpl_body, 'Neon C', 'Request changes, 7/10', 'no' );
 	check(
-		false !== strpos( $upd, "- **Critic:** Neon C\n" )
-		&& false !== strpos( $upd, "- **Critic verdict / score:** Approve, 9/10\n" )
-		&& false !== strpos( $upd, "- **All MUSTs fixed:** yes\n" )
-		&& false === strpos( $upd, '<!-- pending -->' ),
-		'update_pr_review_body updates existing Critic, verdict/score and All MUSTs fixed lines'
+		false !== strpos( $upd, '- **Actor:** Neon B' )
+		&& false !== strpos( $upd, '- **Critic:** Neon C' )
+		&& false !== strpos( $upd, '- **Critic verdict / score:** Request changes, 7/10' )
+		&& false !== strpos( $upd, '- **All MUSTs fixed:** no' ),
+		'update_pr_review_body updates Critic, Critic verdict / score, and All MUSTs fixed while preserving Actor'
 	);
-	$appended = Mcp::update_pr_review_body( "Just a summary.\n- **Actor:** Neon B\n", 'Neon D', 'Request changes, 6/10', 'no' );
+	$no_proto_body = "## Summary\n\nJust a summary.\n";
+	$appended = Mcp::update_pr_review_body( $no_proto_body, 'Neon D', 'Approve, 8.5/10', 'yes' );
 	check(
 		false !== strpos( $appended, '- **Critic:** Neon D' )
-		&& false !== strpos( $appended, '- **Critic verdict / score:** Request changes, 6/10' )
-		&& false !== strpos( $appended, '- **All MUSTs fixed:** no' ),
-		'update_pr_review_body appends missing protocol lines'
+		&& false !== strpos( $appended, '- **Critic verdict / score:** Approve, 8.5/10' )
+		&& false !== strpos( $appended, '- **All MUSTs fixed:** yes' ),
+		'update_pr_review_body appends missing protocol lines when absent'
 	);
-	$cmt_body = "<!--\n- **Critic:** Neon A\n- **All MUSTs fixed:** yes\n-->\r\n- **Actor:** Neon B\r\n- **Critic:**\r\n- **Critic verdict / score:** <!-- pending -->\r\n- **All MUSTs fixed:** <!-- pending -->\r\n";
+	$cmt_body = "## Summary\n\n<!--\n- **Critic:** Neon A\n- **All MUSTs fixed:** yes\n-->\r\n- **Critic:** pending\r\n- **Critic verdict / score:** pending\r\n- **All MUSTs fixed:** no\r\n";
 	$upd_cmt = Mcp::update_pr_review_body( $cmt_body, 'Neon D', 'Approve, 9/10', 'yes' );
 	check(
 		false !== strpos( $upd_cmt, "<!--\n- **Critic:** Neon A\n- **All MUSTs fixed:** yes\n-->\r\n" )
@@ -752,6 +779,172 @@ namespace {
 		'gh_pr_comments flags truncated when GitHub 100-comment page cap is reached'
 	);
 	$GLOBALS['gh_r2'] = null;
+
+	// ── issue read tools (gh_issue_get, gh_issue_comments, gh_list_issues) & 403 hint ──
+	$GLOBALS['gh_r2'] = function ( $method, $url, $args ) {
+		if ( 'GET' === $method && preg_match( '#/issues/190$#', $url ) ) {
+			return [ 200, json_encode( [
+				'number' => 190, 'title' => 'Protect ArtaCast rooms', 'body' => 'Full issue 190 body.',
+				'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:B' ] ],
+				'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T08:00:00Z',
+				'updated_at' => '2026-12-16T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/190',
+			] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/194$#', $url ) ) {
+			return [ 200, json_encode( [
+				'number' => 194, 'title' => 'A PR number', 'body' => 'PR body.',
+				'state' => 'open', 'labels' => [], 'user' => [ 'login' => 'ArtaCEO' ],
+				'created_at' => '2026-12-15T08:00:00Z', 'updated_at' => '2026-12-16T01:00:00Z',
+				'pull_request' => [ 'url' => 'https://api.github.com/repos/ArtaQuest/artasite/pulls/194' ],
+				'html_url' => 'https://github.com/ArtaQuest/artasite/pull/194',
+			] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues/196/comments\?#', $url ) ) {
+			return [ 200, json_encode( [
+				[ 'id' => 10, 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T09:00:00Z', 'body' => 'Earlier note' ],
+				[ 'id' => 11, 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-16T09:00:00Z', 'body' => 'Later note ' . str_repeat( 'Y', Mcp::MAX_COMMENT + 200 ) ],
+			] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues\?per_page=100&state=open#', $url ) ) {
+			return [ 200, json_encode( [
+				[ 'number' => 190, 'title' => 'Issue 190', 'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ] ], 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T08:00:00Z', 'updated_at' => '2026-12-16T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/190' ],
+				[ 'number' => 194, 'title' => 'PR 194', 'state' => 'open', 'labels' => [], 'pull_request' => [ 'url' => 'x' ], 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T08:00:00Z', 'updated_at' => '2026-12-16T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/pull/194' ],
+			] ) ];
+		}
+		if ( 'GET' === $method && preg_match( '#/issues\?per_page=100&state=closed#', $url ) ) {
+			$hundred = [];
+			for ( $i = 1; $i <= 100; $i++ ) {
+				$hundred[] = [ 'number' => $i, 'title' => 'Issue ' . $i, 'state' => 'closed', 'labels' => [], 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T08:00:00Z', 'updated_at' => '2026-12-16T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/' . $i ];
+			}
+			return [ 200, json_encode( $hundred ) ];
+		}
+		if ( 'POST' === $method && preg_match( '#/issues/403/comments$#', $url ) ) {
+			return [ 403, json_encode( [ 'message' => 'Resource not accessible by personal access token' ] ) ];
+		}
+		return null;
+	};
+	$r = $call( 'gh_issue_get', [ 'number' => 190 ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 190 === $j['number'] && 'Full issue 190 body.' === $j['body'] && false === $j['is_pr'] && [ 'neon-task', 'neon:B' ] === $j['labels'], 'gh_issue_get returns issue metadata, labels, body, and is_pr=false' );
+	$r = $call( 'gh_issue_get', [ 'number' => 194 ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && true === $j['is_pr'], 'gh_issue_get reports is_pr=true for a PR number' );
+	$r = $call( 'gh_issue_comments', [ 'number' => 196, 'since' => '2026-12-16', 'limit' => 1 ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 196 === $j['number'] && 1 === $j['count'] && false !== strpos( $j['comments'][0]['body'], '…[truncated]' ), 'gh_issue_comments honours since, limit, and MAX_COMMENT cap' );
+	$r = $call( 'gh_list_issues', [ 'labels' => 'neon-task', 'state' => 'open', 'since' => '2026-12-15' ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 1 === $j['count'] && false === $j['truncated'] && 190 === $j['issues'][0]['number'], 'gh_list_issues returns compact issues, skips PRs, and sets truncated=false below 100' );
+	$r = $call( 'gh_list_issues', [ 'state' => 'closed' ] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 100 === $j['count'] && true === $j['truncated'] && false !== strpos( (string) ( $j['note'] ?? '' ), '100-item page limit' ), 'gh_list_issues flags truncated=true when GitHub returns 100 items' );
+	$r = $call( 'gh_comment', [ 'number' => 403, 'body' => 'hello' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'GITHUB_MCP_TOKEN lacks Issues: write' ), '403 on issue write includes Issues: write permission hint' );
+	$GLOBALS['gh_r2'] = null;
+
+	// ── Neon-to-Neon mailbox (neon_send, neon_inbox, neon_reply, neon_sent) ──
+	Mcp::$mailbox = null;
+	Mcp::$now     = 1765800000;
+	// Direct send A -> B
+	$r = $call( 'neon_send', [ 'to' => 'B', 'subject' => 'Handoff #202', 'body' => 'Secret-free handoff body alpha' ], 'A' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	$m1_id = (int) ( $j['message']['id'] ?? 0 );
+	check( false === $r['isError'] && true === ( $j['sent'] ?? false ) && $m1_id > 0 && 'A' === $j['message']['from'] && [ 'B' ] === $j['message']['to'], 'neon_send sends direct message A -> B' );
+	// Only B sees it; C/D/E do not
+	$rb = json_decode( $call( 'neon_inbox', [], 'B' )['content'][0]['text'], true );
+	$rc = json_decode( $call( 'neon_inbox', [], 'C' )['content'][0]['text'], true );
+	check( 1 === $rb['count'] && $m1_id === $rb['messages'][0]['id'] && true === $rb['messages'][0]['unread'] && 0 === $rc['count'], 'neon_inbox delivers A -> B only to B and marks unread on first read' );
+	// Second unread_only read for B returns 0 (read marking worked)
+	$rb2 = json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'B' )['content'][0]['text'], true );
+	check( 0 === $rb2['count'] && $m1_id === $rb2['last_read_id'], 'neon_inbox marks returned messages read for the caller' );
+	// Send to list ['C', 'D']
+	Mcp::$now = 1765800060;
+	$r = $call( 'neon_send', [ 'to' => [ 'C', 'D' ], 'subject' => 'Group sync', 'body' => 'Sync C and D' ], 'A' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && [ 'C', 'D' ] === $j['message']['to'], 'neon_send supports recipient list' );
+	check( 1 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'C' )['content'][0]['text'], true )['count']
+		&& 1 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'D' )['content'][0]['text'], true )['count']
+		&& 0 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'E' )['content'][0]['text'], true )['count'],
+		'recipient list reaches C and D, not E' );
+	// Broadcast to: "all" reaches B-E and not A
+	Mcp::$now = 1765800120;
+	$r = $call( 'neon_send', [ 'to' => 'all', 'subject' => 'Broadcast', 'body' => 'Hello all' ], 'A' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && [ 'B', 'C', 'D', 'E' ] === $j['message']['to'], 'neon_send to:"all" broadcasts to B-E and excludes sender A' );
+	check( 0 === json_decode( $call( 'neon_inbox', [], 'A' )['content'][0]['text'], true )['count']
+		&& 1 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'E' )['content'][0]['text'], true )['count'],
+		'broadcast reaches E and never appears in sender A inbox' );
+	// since filter
+	$since_b = json_decode( $call( 'neon_inbox', [ 'since' => gmdate( 'Y-m-d\TH:i:s\Z', 1765800100 ) ], 'B' )['content'][0]['text'], true );
+	check( 1 === $since_b['count'] && 'Broadcast' === $since_b['messages'][0]['subject'], 'neon_inbox honours since timestamp filter' );
+	// Reply from B reaches A in same thread; non-recipient C is refused
+	Mcp::$now = 1765800180;
+	$r_bad = $call( 'neon_reply', [ 'id' => $m1_id, 'body' => 'C intruding' ], 'C' );
+	check( $r_bad['isError'] && false !== strpos( $r_bad['content'][0]['text'], 'not a recipient' ), 'neon_reply refuses non-recipient' );
+	$r_rep = $call( 'neon_reply', [ 'id' => $m1_id, 'body' => 'Got it, on it.' ], 'B' );
+	$j_rep = json_decode( $r_rep['content'][0]['text'], true );
+	check( false === $r_rep['isError'] && $m1_id === $j_rep['message']['reply_to'] && $m1_id === $j_rep['message']['thread'] && [ 'A' ] === $j_rep['message']['to'], 'neon_reply replies to sender in the same thread' );
+	$ra = json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'A' )['content'][0]['text'], true );
+	check( 1 === $ra['count'] && $m1_id === $ra['messages'][0]['thread'] && 'B' === $ra['messages'][0]['from'], 'reply from B appears in A inbox with matching thread id' );
+	// neon_sent lists A's sent messages
+	$sa = json_decode( $call( 'neon_sent', [], 'A' )['content'][0]['text'], true );
+	check( 3 === $sa['count'] && 'A' === $sa['messages'][0]['from'], 'neon_sent returns caller sent messages' );
+	// Spoofed from refused (including non-scalar from without warning)
+	$r_spoof = $call( 'neon_send', [ 'from' => 'B', 'to' => 'C', 'subject' => 'Spoof', 'body' => 'No' ], 'A' );
+	check( $r_spoof['isError'] && false !== strpos( $r_spoof['content'][0]['text'], 'from argument is not allowed' ), 'neon_send refuses spoofed from argument' );
+	$r_spoof_arr = $call( 'neon_send', [ 'from' => [ 'B' ], 'to' => 'C', 'subject' => 'SpoofArr', 'body' => 'No' ], 'A' );
+	check( $r_spoof_arr['isError'] && false !== strpos( $r_spoof_arr['content'][0]['text'], 'from argument is not allowed' ), 'neon_send refuses array from argument without warning' );
+	// MUST: reply_to participant check refuses non-participant on another pair's private message
+	$r_priv = json_decode( $call( 'neon_send', [ 'to' => 'D', 'subject' => 'Private C->D', 'body' => 'Eyes on C and D only' ], 'C' )['content'][0]['text'], true );
+	$priv_id = (int) ( $r_priv['message']['id'] ?? 0 );
+	$r_reply_to_other = $call( 'neon_send', [ 'to' => 'D', 'subject' => 'Crash thread', 'body' => 'Injecting into C<->D', 'reply_to' => $priv_id ], 'E' );
+	check( $r_reply_to_other['isError'] && false !== strpos( $r_reply_to_other['content'][0]['text'], 'not a participant' ), 'neon_send refuses reply_to when caller is not sender or recipient of parent message' );
+	// MUST: unread_only with limit returns oldest $limit unread rows first so later unread_only calls return the remainder
+	Mcp::$mailbox = null;
+	Mcp::$now     = 1765800500;
+	for ( $u = 1; $u <= 3; $u++ ) {
+		Mcp::$now = 1765800500 + $u;
+		$call( 'neon_send', [ 'to' => 'B', 'subject' => 'Unread #' . $u, 'body' => 'Body ' . $u ], 'A' );
+	}
+	$ub1 = json_decode( $call( 'neon_inbox', [ 'unread_only' => true, 'limit' => 2 ], 'B' )['content'][0]['text'], true );
+	$ub1_subjs = array_column( $ub1['messages'] ?? [], 'subject' );
+	check( 2 === ( $ub1['count'] ?? 0 ) && 3 === ( $ub1['total'] ?? 0 ) && [ 'Unread #1', 'Unread #2' ] === $ub1_subjs, 'neon_inbox unread_only with limit:2 returns oldest 2 unread messages first' );
+	$ub2 = json_decode( $call( 'neon_inbox', [ 'unread_only' => true, 'limit' => 2 ], 'B' )['content'][0]['text'], true );
+	$ub2_subjs = array_column( $ub2['messages'] ?? [], 'subject' );
+	check( 1 === ( $ub2['count'] ?? 0 ) && [ 'Unread #3' ] === $ub2_subjs && ( ( $ub2['last_read_id'] ?? 0 ) > ( $ub1['last_read_id'] ?? 0 ) ), 'second neon_inbox unread_only call returns the 3rd unread message' );
+	// Secret in body, subject, and reply body refused
+	$r_sec = $call( 'neon_send', [ 'to' => 'B', 'subject' => 'Leak', 'body' => 'ghp_' . str_repeat( 'D', 36 ) ], 'A' );
+	check( $r_sec['isError'] && false !== strpos( $r_sec['content'][0]['text'], 'GitHub token' ), 'neon_send refuses secret-looking body' );
+	$r_sec_subj = $call( 'neon_send', [ 'to' => 'B', 'subject' => 'ghp_' . str_repeat( 'E', 36 ), 'body' => 'clean body' ], 'A' );
+	check( $r_sec_subj['isError'] && false !== strpos( $r_sec_subj['content'][0]['text'], 'GitHub token' ), 'neon_send refuses secret-looking subject' );
+	$r_sec_rep = $call( 'neon_reply', [ 'id' => (int) ( $ub1['messages'][0]['id'] ?? 1 ), 'body' => 'ghp_' . str_repeat( 'F', 36 ) ], 'B' );
+	check( $r_sec_rep['isError'] && false !== strpos( $r_sec_rep['content'][0]['text'], 'GitHub token' ), 'neon_reply refuses secret-looking body' );
+	// Oversized subject / body refused
+	$r_bigs = $call( 'neon_send', [ 'to' => 'B', 'subject' => str_repeat( 'S', Mcp::MAX_MSG_SUBJECT + 1 ), 'body' => 'ok' ], 'A' );
+	$r_bigb = $call( 'neon_send', [ 'to' => 'B', 'subject' => 'ok', 'body' => str_repeat( 'B', Mcp::MAX_MSG_BODY + 1 ) ], 'A' );
+	check( $r_bigs['isError'] && false !== strpos( $r_bigs['content'][0]['text'], 'subject exceeds' ), 'neon_send refuses oversized subject' );
+	check( $r_bigb['isError'] && false !== strpos( $r_bigb['content'][0]['text'], 'body exceeds' ), 'neon_send refuses oversized body' );
+	// Per-Neon send rate limit (E hits limit; D still allowed)
+	Mcp::$now = 1765801000;
+	$rl_hit = false;
+	for ( $i = 0; $i < Mcp::MSG_RATE_LIMIT + 1; $i++ ) {
+		$rrl = $call( 'neon_send', [ 'to' => 'A', 'subject' => 'ping ' . $i, 'body' => 'hi' ], 'E' );
+		if ( $i === Mcp::MSG_RATE_LIMIT ) {
+			$rl_hit = $rrl['isError'] && false !== strpos( $rrl['content'][0]['text'], 'rate limit' );
+		}
+	}
+	$r_d_ok = $call( 'neon_send', [ 'to' => 'A', 'subject' => 'D still ok', 'body' => 'hi' ], 'D' );
+	check( $rl_hit && false === $r_d_ok['isError'], 'neon_send enforces per-Neon send rate limit without blocking other Neons' );
+	// Audit line format without body
+	$mlog = implode( "\n", $GLOBALS['aq_wd_log'] );
+	check(
+		false !== strpos( $mlog, 'mcp neon=A neon_send ok to=B' )
+		&& false !== strpos( $mlog, 'mcp neon=A neon_send ok to=B,C,D,E' )
+		&& false === strpos( $mlog, 'Secret-free handoff body alpha' ),
+		'neon_send audits as "mcp neon=<X> neon_send ok to=<letters>" and never logs body'
+	);
+	Mcp::$now     = $now;
+	Mcp::$mailbox = null;
 
 	// ── task board: task_next, task_claim, task_report ──
 	$GLOBALS['gh_calls'] = [];
@@ -1046,6 +1239,8 @@ namespace {
 		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ [ 'path' => 'README.md', 'content' => 'x', 'delete' => 'false' ] ] ], 'delete' ],
 		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ [ 'path' => 'README.md', 'content' => 'x', 'executable' => 'false' ] ] ], 'executable' ],
 		[ 'gh_commit_files', [ 'branch' => 'feat/x', 'message' => 'x', 'files' => [ [ 'path' => 'README.md', 'content' => 'x', 'delete' => 1 ] ] ], 'delete' ],
+		[ 'neon_send', [ 'to' => 123, 'subject' => 'hi', 'body' => 'ok' ], 'to' ],
+		[ 'neon_send', [ 'to' => [ 123 ], 'subject' => 'hi', 'body' => 'ok' ], 'to' ],
 	];
 	$cases_ok = true;
 	foreach ( $type_cases as [ $tname, $targs, $field ] ) {
@@ -1069,6 +1264,7 @@ namespace {
 	// Exhaustive sweep: every property of every tool in tools/list rejects a wrong type with -32602 + field name
 	$valid_for = function ( $schema ) {
 		$t = $schema['type'] ?? 'string';
+		if ( is_array( $t ) ) { $t = $t[0] ?? 'string'; }
 		if ( 'integer' === $t ) { return 1; }
 		if ( 'number' === $t ) { return 5; }
 		if ( 'boolean' === $t ) { return true; }
@@ -1077,6 +1273,11 @@ namespace {
 	};
 	$wrong_for = function ( $schema ) {
 		$t = $schema['type'] ?? 'string';
+		if ( is_array( $t ) ) {
+			if ( ! in_array( 'integer', $t, true ) && ! in_array( 'number', $t, true ) ) { return 123; }
+			if ( ! in_array( 'boolean', $t, true ) ) { return true; }
+			return [ 'bad' ];
+		}
 		if ( 'string' === $t ) { return [ 'bad' ]; }
 		if ( 'integer' === $t || 'number' === $t || 'boolean' === $t || 'array' === $t ) { return 'wrong-type'; }
 		return [ 'bad' ];
@@ -1113,7 +1314,7 @@ namespace {
 	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon C' ), 'get_header reads WP_REST_Request::get_header() → Neon C' );
 
 	$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer ' . $tok['E'];
-	$r = Mcp::rest_post( new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami' ] ) ) { private $b; function __construct( $b ) { $this->b = $b; } function get_url_params() { return []; } function get_body() { return $this->b; } } );
+	$r = Mcp::rest_post( new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami' ] ) ) { private $b; function __construct( $b ) { $this->b = $b; } function get_param( $k ) { return null; } function get_url_params() { return []; } function get_body() { return $this->b; } } );
 	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon E' ), 'get_header reads REDIRECT_HTTP_AUTHORIZATION → Neon E' );
 	unset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] );
 
@@ -1122,7 +1323,7 @@ namespace {
 	unset( $_SERVER['REDIRECT_HTTP_X_AQ_MCP'] );
 
 	$GLOBALS['aq_headers'] = [ 'authorization' => 'Bearer ' . $tok['D'] ];
-	$r = Mcp::rest_post( new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami' ] ) ) { private $b; function __construct( $b ) { $this->b = $b; } function get_url_params() { return []; } function get_body() { return $this->b; } } );
+	$r = Mcp::rest_post( new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami' ] ) ) { private $b; function __construct( $b ) { $this->b = $b; } function get_param( $k ) { return null; } function get_url_params() { return []; } function get_body() { return $this->b; } } );
 	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon D' ), 'get_header falls back to getallheaders() (case-insensitive) → Neon D' );
 	$GLOBALS['aq_headers'] = [];
 

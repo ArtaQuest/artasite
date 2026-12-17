@@ -629,9 +629,9 @@ Tokens WE mint (openssl rand -hex 32). Each unlocks one set of routes for one ou
 
 ### `GITHUB_MCP_TOKEN`
 
-- **Purpose:** GitHub token the MCP server acts with on ArtaQuest/artasite: read code, create branches, commit, open/update/merge pull requests, read and re-run CI. One bot (the MCP server), one repository — but merging main deploys production, so scope it to ArtaQuest/artasite only.
-- **Used by:** Mcp.php · POST /aq/v1/mcp (gh_* tools)
-- **Get / rotate:** github.com/settings/personal-access-tokens → Fine-grained token → Resource owner ArtaQuest → Only ArtaQuest/artasite → Contents: read and write, Pull requests: read and write, Actions: read and write, Checks: read, Metadata: read. Set an expiry and rotate with the T2 reminder.
+- **Purpose:** GitHub token the MCP server acts with on ArtaQuest/artasite: read code, create branches, commit, open/update/merge pull requests, read/write issues, read and re-run CI. One bot (the MCP server), one repository — but merging main deploys production, so scope it to ArtaQuest/artasite only.
+- **Used by:** Mcp.php · POST /aq/v1/mcp (gh_* and task_* tools)
+- **Get / rotate:** github.com/settings/personal-access-tokens → Fine-grained token → Resource owner ArtaQuest → Only ArtaQuest/artasite → Contents: read and write, Issues: read and write, Pull requests: read and write, Actions: read and write, Checks: read, Metadata: read. Set an expiry and rotate with the T2 reminder.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
 - **If missing:** The gh_* MCP tools answer "GITHUB_MCP_TOKEN is not set".
