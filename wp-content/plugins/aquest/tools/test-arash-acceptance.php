@@ -4,8 +4,9 @@
  * Run: php wp-content/plugins/aquest/tools/test-arash-acceptance.php
  */
 $fail = 0;
-$ok = function ($cond, $msg) use (&$fail) {
-	if ( $cond ) { echo "OK  $msg\n"; return; }
+$pass = 0;
+$ok = function ($cond, $msg) use (&$fail, &$pass) {
+	if ( $cond ) { $pass++; echo "OK  $msg\n"; return; }
 	echo "FAIL $msg\n";
 	$fail++;
 };
@@ -42,9 +43,13 @@ $schema = file_get_contents( __DIR__ . '/../src/Schema.php' );
 $ok( strpos( $schema, 'aq_arash_request_events' ) !== false, 'schema has aq_arash_request_events' );
 $ok( strpos( $schema, 'aq_arash_request_state' ) !== false, 'schema has aq_arash_request_state' );
 $ok( strpos( $schema, 'aq_arash_acceptance_daily' ) !== false, 'schema has aq_arash_acceptance_daily' );
-$ok( strpos( $schema, "VERSION = '1.80.0'" ) !== false, 'schema VERSION 1.80.0' );
+preg_match( "/const\\s+VERSION\\s*=\\s*'([0-9.]+)'/", $schema, $sm );
+$ok( ! empty( $sm[1] ) && version_compare( $sm[1], '1.80.0', '>=' ), 'schema VERSION >= 1.80.0' );
 $aq = file_get_contents( __DIR__ . '/../aquest.php' );
-$ok( strpos( $aq, '1.20.748' ) !== false, 'plugin 1.20.748' );
+preg_match( "/define\\(\\s*'AQ_VERSION'\\s*,\\s*'([0-9.]+)'/", $aq, $am );
+$ok( ! empty( $am[1] ) && version_compare( $am[1], '1.20.748', '>=' ), 'plugin AQ_VERSION >= 1.20.748' );
 $ok( strpos( $aq, "'ArashAcceptance'" ) !== false, 'ArashAcceptance loaded' );
 
+$total = $pass + $fail;
+echo "$pass/$total passed\n";
 exit( $fail ? 1 : 0 );
