@@ -406,6 +406,7 @@ run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-cre
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
+run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
 run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
