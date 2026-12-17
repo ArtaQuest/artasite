@@ -10,7 +10,7 @@
 
 * **Browser-only vs. VM-operator split:** Step 2 (`Send me a test`) and Steps 3–6 (§9.3 buttons and `off` / `checking` / `ready` badges), followed by Step 11 (`Stop relay`) and Step 12 (cleanup), can be executed by a browser operator alone. **Inducing a real failing pre-show check (§9.2, Steps 7–10) cannot be done safely by a browser operator alone** because modifying `CAST_LIVE_RELAY_SECRET` in the WordPress Vault mutates shared site configuration and risks exposing secrets. If no VM operator with Azure CLI access is available, **after Step 6 skip Steps 7–10, run Step 11 (`Stop relay`) to deallocate the VM, then run Step 12 (cleanup)** — rely on Step 2 (`Send me a test`) for live mail delivery plus `wp-content/plugins/aquest/tools/test-cast-relay-alert.php` for the full failure→restart→alert state machine.
 * **Capture hygiene:** Saved `wp-admin` HTML (`admin-*.html`) contains live `_wpnonce`, REST, and heartbeat nonces. Save all `admin-*.html` and `host-*.json` captures **only** in a private temporary directory outside the git working tree (`CAP_DIR=$(mktemp -d) && chmod 700 "$CAP_DIR"`), never inside the repository, and delete `"$CAP_DIR"` in Step 12.
-* **Hard rules:** Never print `relay.env`, `CAST_LIVE_RELAY_SECRET`, `CAST_RELAY_AZ_*`, cookies, nonces, relay tickets, stream keys, or RTMPS URLs. Never make any test broadcast **public** (always **unlisted**; never change channel-wide privacy defaults). Never stop or deallocate the relay VM while any episode is live or within T-35 of a real booked episode. Use `az vm run-command invoke` (SSH times out).
+* **Hard rules:** Never print `relay.env`, `CAST_LIVE_RELAY_SECRET`, `CAST_RELAY_AZ_*`, cookies, nonces, relay tickets, stream keys, or RTMPS URLs. Never make any test broadcast **public** (always **unlisted**; never change channel-wide privacy defaults). Never stop or deallocate the relay VM while any episode is live or within T-35 of a real booked episode. Use `az` and `az vm run-command invoke` (SSH times out); the Azure CLI must be installed and logged in on the operator machine, or use **Start relay now** / **Stop relay** in wp-admin for power ops (see [docs/HANDOFF-ARTACAST.md §3](../HANDOFF-ARTACAST.md#how-i-operate-it-and-how-you-should)).
 
 ---
 
@@ -25,7 +25,7 @@
 
 
 * **Action (VM operator):**
-Run `/home/box/.azcli/bin/az account show` and `/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv`.
+Run `az account show` and `az vm get-instance-view -g rg-artacast-relay -n artacast-relay --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv`.
 * **Expected state:**
 * Version API returns plugin `1.25.72` or newer.
 * Admin page shows VM `rg-artacast-relay / artacast-relay — deallocated`, `On windows (next 48 h): none booked`, badge `#475467` `Relay off — it starts by itself 35 minutes before the booked time`, and all 4 buttons (`Start relay now`, `Run checks now`, `Stop relay`, `Evaluate schedule`).
@@ -139,7 +139,7 @@ Confirm the broadcast privacy is **unlisted** (never public; do not touch the ch
 * **Rollback / abort rule:** Once `docker update --restart=no` has run, **never deallocate the VM until Step 10 has restored `restart=always` and verified `status=running`** — otherwise the next real episode will boot with `relay` stopped. If you abort during Step 8 or Step 9, jump straight to Step 10 before Step 11/12.
 * **Action (VM operator):** Via Azure CLI (`az vm run-command invoke`, never SSH):
 ```bash
-/home/box/.azcli/bin/az vm run-command invoke \
+az vm run-command invoke \
   -g rg-artacast-relay -n artacast-relay \
   --command-id RunShellScript \
   --scripts '
@@ -195,14 +195,14 @@ Confirm the broadcast privacy is **unlisted** (never public; do not touch the ch
 10. **Revert the induced failure and verify recovery to `ready` — VM operator & Browser operator**
 * **Action (VM operator):** First verify the VM is `VM running` (if it was deallocated, start it before restoring compose so `restart=always` is persisted before any later deallocation), then recreate the `relay` service:
 ```bash
-STATE=$(/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+STATE=$(az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
   --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv)
 echo "VM power state: $STATE"
 if [ "$STATE" != "VM running" ]; then
-  /home/box/.azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
+  az vm start -g rg-artacast-relay -n artacast-relay
 fi
 
-/home/box/.azcli/bin/az vm run-command invoke \
+az vm run-command invoke \
   -g rg-artacast-relay -n artacast-relay \
   --command-id RunShellScript \
   --scripts '
@@ -244,10 +244,10 @@ Then verify `curl -fsS https://artacast-live.spaincentral.cloudapp.azure.com/hea
 12. **Cleanup (mandatory) — VM operator & Browser operator**
 * **Action (VM operator):** Confirm the VM is deallocated; deallocate immediately if not (only after Step 10 verified `restart=always` if Step 8 was run, and never while a real episode is live or within T-35):
 ```bash
-/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
   --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv
 # If not "VM deallocated" and no real episode is live/within T-35:
-/home/box/.azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+az vm deallocate -g rg-artacast-relay -n artacast-relay
 
 ```
 
