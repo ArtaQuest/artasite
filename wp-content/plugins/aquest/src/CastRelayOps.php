@@ -250,7 +250,10 @@ final class CastRelayOps {
 	// ── Allowlisted script builders ─────────────────────────────────────────
 
 	public static function logs_script( $service, $lines ) {
-		$lines = (int) $lines;
+		if ( ! is_string( $service ) || ! in_array( $service, self::SERVICES, true ) ) {
+			return '';
+		}
+		$lines = max( 1, min( 500, (int) $lines ) );
 		return implode( "\n", [
 			'set -euo pipefail',
 			'cd /opt/artacast-relay',
@@ -285,7 +288,9 @@ final class CastRelayOps {
 	}
 
 	public static function deploy_script( $sha ) {
-		// $sha is strictly validated as 40 lowercase hex chars before reaching here.
+		if ( ! is_string( $sha ) || 1 !== preg_match( '/^[0-9a-f]{40}$/', $sha ) ) {
+			return '';
+		}
 		return implode( "\n", [
 			'set -euo pipefail',
 			'SHA=' . $sha,
@@ -327,6 +332,9 @@ final class CastRelayOps {
 	public static function start_job( $tag, $script, $timeout_s = 120, $deploy_lock_ref = null ) {
 		if ( ! self::configured() ) {
 			return self::not_configured_error();
+		}
+		if ( ! is_string( $script ) || '' === trim( $script ) ) {
+			return [ 'error' => 'refused: empty or invalid relay ops script' ];
 		}
 		if ( null !== $deploy_lock_ref ) {
 			$existing = self::read_deploy_lock();
