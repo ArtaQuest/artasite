@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$'" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -408,7 +408,7 @@ run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-tas
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
-# stream key never logged. Its one dependency (ws) is installed on first run.
+# stream key never logged. Its dependencies (ws and @napi-rs/canvas) are installed on first run.
 step "ArtaCast live relay — ticket, allow-list, end to end"
 RELAY=tools/artacast-live-relay
 if [ -f "$RELAY/test.mjs" ] && command -v node >/dev/null 2>&1; then

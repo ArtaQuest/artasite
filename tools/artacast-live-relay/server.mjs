@@ -414,7 +414,7 @@ export function attachIngestConnection(ws, req, deps = {}) {
           overlayPath = "";
         } else {
           const dir = relayEnv.NEON_C_OVERLAY_DIR || (fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir());
-          const candidate = path.join(dir, `neon_c_overlay_${rid}.pipe`);
+          const candidate = path.join(dir, `neon_c_overlay_${rid}_${crypto.randomBytes(4).toString("hex")}.pipe`);
           try {
             ensureOverlayFifo(candidate);
             ffArgs = withNeonCOverlay(ffArgs, candidate);

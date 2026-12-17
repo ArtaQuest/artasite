@@ -169,7 +169,7 @@ function runSingleCase(speakers) {
       }
     });
 
-    function finish(code) {
+    function finish(code, signal = null) {
       if (settled) return;
       settled = true;
       workerDone = true;
@@ -188,7 +188,8 @@ function runSingleCase(speakers) {
 
       const reasons = [];
       if (workerSpawnError) reasons.push(`worker-spawn-error:${workerSpawnError}`);
-      if (code !== 0) reasons.push(`worker-exit-${code}`);
+      if (signal) reasons.push(`worker-exit-${signal}`);
+      else if (code !== 0) reasons.push(`worker-exit-${code}`);
       if (stdinError) reasons.push(`stdin-error:${stdinError}`);
       if (received !== expectedBytes) reasons.push(`byte-mismatch:${received}/${expectedBytes}`);
       if (!allowFallback && (fellBack || activeBackend !== backend)) reasons.push(`backend-fallback:${activeBackend}`);
@@ -224,13 +225,13 @@ function runSingleCase(speakers) {
 
     worker.on("error", (err) => {
       if (!workerSpawnError) workerSpawnError = err?.code || err?.message || "spawn-error";
-      finish(-1);
+      finish(-1, null);
     });
-    worker.on("close", (code) => finish(code));
+    worker.on("close", (code, signal) => finish(code, signal));
 
     let f = 0;
     function canWriteStdin() {
-      return !workerDone && worker.exitCode === null && !worker.stdin.destroyed && !worker.stdin.writableEnded;
+      return !workerDone && worker.exitCode === null && worker.signalCode === null && !worker.stdin.destroyed && !worker.stdin.writableEnded;
     }
     function pump() {
       pumpTimer = null;
