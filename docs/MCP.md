@@ -29,7 +29,7 @@ and leaves the OAuth fields empty.
 - Mint on the bot box with `tools/mcp-tokens.sh`: tokens go to `/home/box/.secrets/artasite-mcp.env`
   (`ARTASITE_MCP_TOKEN_A` … `_E`, mode 600); the script prints only the hashes line to paste into
   wp-admin → AQ Security. `--rotate` mints all five again (each Neon then reconnects).
-- HTTPS only, `Cache-Control: no-store`, 600 calls/hour per IP, 20 failed logins/hour per IP.
+- HTTPS only, `Cache-Control: no-store`, 600 calls/hour per Neon (per IP), 20 failed logins/hour per IP.
 - A URL with a token in it is a password: never paste it in a PR, an issue, a chat log or a commit.
 - **Path tokens appear in access logs.** The token in `/wp-json/aq/v1/mcp/<token>` is part of the request
   URL, so the web server, CDN and any proxy in front of it will record it in their access logs unless
