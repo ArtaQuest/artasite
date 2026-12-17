@@ -1,17 +1,26 @@
 #!/usr/bin/env node
-// Guard against drift between artaquest-web/package.json scripts.test and tools/preflight.sh.
-// Fails if any *.test.ts listed in scripts.test is not executed by tools/preflight.sh
-// (except entries explicitly listed in ALLOWED_UNWIRED).
+// Guard against drift between artaquest-web/src/**/*.test.{ts,tsx,mjs},
+// artaquest-web/package.json scripts.test, and tools/preflight.sh.
+// Fails if:
+//  1. Any *.test.{ts,tsx,mjs} listed in scripts.test is not executed by tools/preflight.sh
+//     (except entries explicitly listed in ALLOWED_UNWIRED).
+//  2. Any *.test.{ts,tsx,mjs} file on disk under artaquest-web/src (excluding node_modules)
+//     is in neither scripts.test nor tools/preflight.sh (except ALLOWED_UNWIRED).
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-// Allowed unwired test files while tracked in an active fix issue.
+const TEST_FILE_BASENAME_RE = /\.test\.(?:tsx|ts|mjs)$/;
+
+// Allowed unwired or unlisted test files while tracked in an active fix issue.
 // src/lib/cast-live.test.ts is fixed and wired in #234.
 export const ALLOWED_UNWIRED = new Set([
   'src/lib/cast-live.test.ts',
@@ -23,7 +32,7 @@ export function extractPackageTestFiles(pkgJsonText) {
   if (typeof testScript !== 'string' || !testScript.trim()) {
     throw new Error('artaquest-web/package.json has no scripts.test');
   }
-  const matches = testScript.match(/(?:\.\/)?[^\s'"]+\.test\.ts/g) || [];
+  const matches = testScript.match(/(?:\.\/)?[^\s'"]+\.test\.(?:tsx|ts|mjs)\b/g) || [];
   return [...new Set(matches.map((m) => m.replace(/^\.\//, '')))];
 }
 
@@ -35,14 +44,38 @@ export function extractPreflightTestFiles(preflightText) {
     const code = line.replace(/\s+#.*$/, '');
     if (/^run_web_unit_test\s*\(\s*\)/.test(code)) continue;
     if (!/\b(?:node\s+--test|run_web_unit_test)\b/.test(code)) continue;
-    for (const m of code.matchAll(/(?:artaquest-web\/)?([^\s'")`]+\.test\.ts)/g)) {
+    for (const m of code.matchAll(/(?:artaquest-web\/)?([^\s'"`)]+\.test\.(?:tsx|ts|mjs))\b/g)) {
       wired.add(m[1].replace(/^\.\//, ''));
     }
   }
   return wired;
 }
 
-export function checkWebTestsPreflight(pkgJsonText, preflightText, allowed = ALLOWED_UNWIRED) {
+export function findDiskTestFiles(srcDir, prefix = 'src') {
+  const found = [];
+  function walk(dir, relPrefix) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules') continue;
+      const fullPath = path.join(dir, entry.name);
+      const relPath = path.posix.join(relPrefix, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath, relPath);
+      } else if (entry.isFile() && TEST_FILE_BASENAME_RE.test(entry.name)) {
+        found.push(relPath);
+      }
+    }
+  }
+  walk(srcDir, prefix);
+  found.sort();
+  return found;
+}
+
+export function checkWebTestsPreflight(
+  pkgJsonText,
+  preflightText,
+  allowed = ALLOWED_UNWIRED,
+  diskTests = null,
+) {
   const pkgTests = extractPackageTestFiles(pkgJsonText);
   if (pkgTests.length === 0) {
     return {
@@ -50,34 +83,61 @@ export function checkWebTestsPreflight(pkgJsonText, preflightText, allowed = ALL
       pkgTests,
       wired: new Set(),
       missing: [],
+      unlisted: [],
       allowedSkipped: [],
-      error: 'no *.test.ts files found in artaquest-web/package.json scripts.test',
+      error: 'no *.test.{ts,tsx,mjs} files found in artaquest-web/package.json scripts.test',
     };
   }
+  const pkgSet = new Set(pkgTests);
   const wired = extractPreflightTestFiles(preflightText);
   const missing = [];
-  const allowedSkipped = [];
+  const unlisted = [];
+  const allowedSkippedSet = new Set();
+
   for (const t of pkgTests) {
     if (wired.has(t)) continue;
-    if (allowed.has(t)) allowedSkipped.push(t);
+    if (allowed.has(t)) allowedSkippedSet.add(t);
     else missing.push(t);
   }
-  return { ok: missing.length === 0, pkgTests, wired, missing, allowedSkipped, error: null };
+
+  if (Array.isArray(diskTests)) {
+    for (const rawFile of diskTests) {
+      const f = rawFile.replace(/^\.\//, '');
+      if (pkgSet.has(f) || wired.has(f)) continue;
+      if (allowed.has(f)) allowedSkippedSet.add(f);
+      else unlisted.push(f);
+    }
+  }
+
+  const allowedSkipped = [...allowedSkippedSet];
+  return {
+    ok: missing.length === 0 && unlisted.length === 0,
+    pkgTests,
+    wired,
+    missing,
+    unlisted,
+    allowedSkipped,
+    error: null,
+  };
 }
 
 function runSelfTest() {
   const makePkg = (tests) => JSON.stringify({ scripts: { test: `node --test ${tests.join(' ')}` } });
 
-  // 1. Direct node --test and run_web_unit_test both count as wired.
+  // 1. Direct node --test and run_web_unit_test both count as wired (ts, tsx, mjs).
   const r1 = checkWebTestsPreflight(
-    makePkg(['src/a.test.ts', 'src/b.test.ts']),
+    makePkg(['src/a.test.ts', 'src/b.test.tsx', 'src/c.test.mjs']),
     [
       'out=$(node --test artaquest-web/src/a.test.ts 2>&1)',
-      'run_web_unit_test "b" src/b.test.ts',
+      'run_web_unit_test "b" src/b.test.tsx',
+      'run_web_unit_test "c" src/c.test.mjs',
     ].join('\n'),
+    ALLOWED_UNWIRED,
+    ['src/a.test.ts', 'src/b.test.tsx', 'src/c.test.mjs'],
   );
   assert.equal(r1.ok, true);
   assert.deepEqual(r1.missing, []);
+  assert.deepEqual(r1.unlisted, []);
 
   // 2. Adding a test to package.json without wiring it in preflight fails.
   const r2 = checkWebTestsPreflight(
@@ -122,7 +182,53 @@ function runSelfTest() {
   assert.equal(r5.ok, false);
   assert.ok(r5.error);
 
-  console.log('web-tests-preflight-gate self-test: 6/6 passed');
+  // 6. On-disk test file listed in neither scripts.test nor preflight fails with that file's name.
+  const r6 = checkWebTestsPreflight(
+    makePkg(['src/a.test.ts']),
+    'run_web_unit_test "a" src/a.test.ts\n',
+    ALLOWED_UNWIRED,
+    ['src/a.test.ts', 'src/lib/unlisted.test.ts', 'src/lib/cast-live.test.ts'],
+  );
+  assert.equal(r6.ok, false);
+  assert.deepEqual(r6.unlisted, ['src/lib/unlisted.test.ts']);
+  assert.deepEqual(r6.allowedSkipped, ['src/lib/cast-live.test.ts']);
+
+  // 7. findDiskTestFiles walks nested dirs for *.test.{ts,tsx,mjs} and skips node_modules.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-tests-gate-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'node_modules', 'pkg'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'a.test.ts'), '');
+    fs.writeFileSync(path.join(tmpDir, 'lib', 'b.test.tsx'), '');
+    fs.writeFileSync(path.join(tmpDir, 'lib', 'c.test.mjs'), '');
+    fs.writeFileSync(path.join(tmpDir, 'lib', 'helper.ts'), '');
+    fs.writeFileSync(path.join(tmpDir, 'node_modules', 'pkg', 'ignored.test.ts'), '');
+
+    const disk = findDiskTestFiles(tmpDir);
+    assert.deepEqual(disk, ['src/a.test.ts', 'src/lib/b.test.tsx', 'src/lib/c.test.mjs']);
+
+    const r7 = checkWebTestsPreflight(
+      makePkg(['src/a.test.ts']),
+      'run_web_unit_test "a" src/a.test.ts\n',
+      new Set(),
+      disk,
+    );
+    assert.equal(r7.ok, false);
+    assert.deepEqual(r7.unlisted, ['src/lib/b.test.tsx', 'src/lib/c.test.mjs']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 8. Importing the module does not execute main().
+  const modUrl = pathToFileURL(__filename).href;
+  const importOut = execFileSync(
+    process.execPath,
+    ['--input-type=module', '-e', `import * as m from ${JSON.stringify(modUrl)}; if (typeof m.findDiskTestFiles !== 'function') process.exit(2);`],
+    { encoding: 'utf8' },
+  );
+  assert.equal(importOut.trim(), '');
+
+  console.log('web-tests-preflight-gate self-test: 9/9 passed');
 }
 
 function main() {
@@ -132,19 +238,31 @@ function main() {
   }
   const pkgPath = path.join(ROOT, 'artaquest-web', 'package.json');
   const preflightPath = path.join(ROOT, 'tools', 'preflight.sh');
+  const srcDir = path.join(ROOT, 'artaquest-web', 'src');
   const pkgText = fs.readFileSync(pkgPath, 'utf8');
   const preflightText = fs.readFileSync(preflightPath, 'utf8');
-  const res = checkWebTestsPreflight(pkgText, preflightText);
+  const diskTests = findDiskTestFiles(srcDir);
+  const res = checkWebTestsPreflight(pkgText, preflightText, ALLOWED_UNWIRED, diskTests);
 
   if (res.error) {
     console.error(`FAIL ${res.error}`);
     process.exit(1);
   }
   if (!res.ok) {
-    console.error(
-      `FAIL unwired artaquest-web test(s) in package.json scripts.test: ${res.missing.join(', ')}`,
-    );
-    console.error('Wire each file into tools/preflight.sh (via run_web_unit_test) so CI runs it.');
+    if (res.missing.length > 0) {
+      console.error(
+        `FAIL unwired artaquest-web test(s) in package.json scripts.test: ${res.missing.join(', ')}`,
+      );
+      console.error('Wire each file into tools/preflight.sh (via run_web_unit_test) so CI runs it.');
+    }
+    if (res.unlisted.length > 0) {
+      console.error(
+        `FAIL unlisted artaquest-web test file(s) on disk (in neither package.json scripts.test nor tools/preflight.sh): ${res.unlisted.join(', ')}`,
+      );
+      console.error(
+        'Add each file to artaquest-web/package.json scripts.test and wire it into tools/preflight.sh (via run_web_unit_test).',
+      );
+    }
     process.exit(1);
   }
   const wiredCount = res.pkgTests.length - res.allowedSkipped.length;
@@ -152,8 +270,10 @@ function main() {
     ? ` (${res.allowedSkipped.length} allowed: ${res.allowedSkipped.join(', ')})`
     : '';
   console.log(
-    `web test drift guard: ${wiredCount}/${res.pkgTests.length} package.json tests wired in preflight${suffix}`,
+    `web test drift guard: ${wiredCount}/${res.pkgTests.length} package.json tests wired in preflight, ${diskTests.length} on-disk test files checked${suffix}`,
   );
 }
 
-main();
+if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
+  main();
+}
