@@ -126,7 +126,7 @@ function GrantDetail({ g, loggedIn, onChanged }: { g: OutreachGrant; loggedIn: b
                   {mt.meet_url ? (
                     <>
                       <Link to={localePath(mt.meet_url)} className="rounded-md bg-yin/15 px-2 py-0.5 text-[12px] font-medium text-yin-ink no-underline hover:bg-yin/25">Open the session</Link>
-                      <span className="text-[12px] text-ink-3">opens 15 minutes before</span>
+                      <span className="text-[12px] text-ink-3">opens 30 minutes before</span>
                     </>
                   ) : (
                     <span className="text-[12px] text-ink-3">Registrants get a join link</span>
