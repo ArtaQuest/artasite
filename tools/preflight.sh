@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$'" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -452,6 +452,11 @@ if [ -f artaquest-web/src/lib/raw-audio-leg.test.ts ] && command -v node >/dev/n
   rl=$(node --test artaquest-web/src/lib/raw-audio-leg.test.ts 2>&1); rlrc=$?
   if [ $rlrc -eq 0 ]; then ok "raw audio leg: $(printf '%s' "$rl" | tail -1)"
   else printf '%s\n' "$rl" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "raw audio leg tests failed"; mark; fi
+fi
+if [ -f artaquest-web/src/lib/cast-live.test.ts ] && command -v node >/dev/null 2>&1; then
+  cl=$(node --test artaquest-web/src/lib/cast-live.test.ts 2>&1); clrc=$?
+  if [ $clrc -eq 0 ]; then ok "cast live: $(printf '%s' "$cl" | tail -1)"
+  else printf '%s\n' "$cl" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "cast live tests failed"; mark; fi
 fi
 if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command -v "$PHP" >/dev/null 2>&1; then
   at=$("$PHP" wp-content/plugins/aquest/tools/test-cast-audio-ticket.php 2>&1); atrc=$?
