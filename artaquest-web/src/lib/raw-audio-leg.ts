@@ -760,8 +760,10 @@ export class RawAudioLegController {
   }
 
   /** Re-capture the separate raw mic track on a newly selected device without disturbing P2P. */
-  async switchDevice(deviceId: string): Promise<void> {
-    this.deviceId = deviceId || undefined;
+  async switchDevice(deviceId?: string): Promise<void> {
+    const nextId = deviceId || undefined;
+    if (nextId === this.deviceId) return;
+    this.deviceId = nextId;
     if (!this.consented) return;
     if (this.state !== "streaming" && this.state !== "connecting" && this.state !== "reconnecting") {
       return;
