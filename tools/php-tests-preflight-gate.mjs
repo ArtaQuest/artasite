@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // Guard against drift between wp-content/plugins/aquest/tools/test-*.php and tools/preflight.sh.
 // Fails if any test-*.php on disk is neither executed by tools/preflight.sh nor explicitly
-// listed in AQ_WP_ONLY_PHP_TESTS in tools/preflight.sh.
+// listed in AQ_WP_ONLY_PHP_TESTS in tools/preflight.sh, or if AQ_WP_ONLY_PHP_TESTS contains
+// stale entries (not on disk or already wired in preflight).
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const AQ_TOOLS_DIR = path.join(ROOT, 'wp-content', 'plugins', 'aquest', 'tools');
 
@@ -27,7 +30,7 @@ export function extractWiredPhpTests(preflightText) {
     if (!line || line.startsWith('#')) continue;
     const code = line.replace(/\s+#.*$/, '');
     if (/^run_aq_php_test\s*\(\s*\)/.test(code)) continue;
-    if (/\brun_aq_php_test\b/.test(code)) {
+    if (/^\s*run_aq_php_test\b/.test(code)) {
       for (const m of code.matchAll(/\b(test-[^\s'")`]+\.php)\b/g)) {
         wired.add(m[1]);
       }
@@ -81,13 +84,16 @@ export function checkPhpTestsPreflight(diskTests, preflightText) {
       wiredCount: 0,
       wpOnlyMatched: [],
       missing: [],
+      staleWpOnly: [],
       error: 'no test-*.php files found in wp-content/plugins/aquest/tools',
     };
   }
   const wired = extractWiredPhpTests(preflightText);
   const wpOnly = extractWpOnlyPhpTests(preflightText);
+  const diskSet = new Set(diskTests);
   const missing = [];
   const wpOnlyMatched = [];
+  const staleWpOnly = [];
   let wiredCount = 0;
 
   for (const t of diskTests) {
@@ -99,14 +105,25 @@ export function checkPhpTestsPreflight(diskTests, preflightText) {
       missing.push(t);
     }
   }
+
+  for (const t of wpOnly) {
+    if (!diskSet.has(t)) {
+      staleWpOnly.push(`${t} (not on disk)`);
+    } else if (wired.has(t)) {
+      staleWpOnly.push(`${t} (already wired in preflight)`);
+    }
+  }
+  staleWpOnly.sort();
+
   return {
-    ok: missing.length === 0,
+    ok: missing.length === 0 && staleWpOnly.length === 0,
     diskTests,
     wired,
     wpOnly,
     wiredCount,
     wpOnlyMatched,
     missing,
+    staleWpOnly,
     error: null,
   };
 }
@@ -127,6 +144,7 @@ function runSelfTest() {
   assert.equal(r1.wiredCount, 2);
   assert.deepEqual(r1.wpOnlyMatched, ['test-wp.php']);
   assert.deepEqual(r1.missing, []);
+  assert.deepEqual(r1.staleWpOnly, []);
 
   // 2. Adding an unlisted test-foo.php fails loudly and names it.
   const r2 = checkPhpTestsPreflight(
@@ -136,18 +154,19 @@ function runSelfTest() {
   assert.equal(r2.ok, false);
   assert.deepEqual(r2.missing, ['test-foo.php']);
 
-  // 3. Commented-out invocations and non-executing mentions do not count as wired.
+  // 3. Commented-out invocations, non-anchored run_aq_php_test mentions, and non-executing mentions do not count as wired.
   const r3 = checkPhpTestsPreflight(
-    ['test-a.php', 'test-commented.php', 'test-check-only.php'],
+    ['test-a.php', 'test-commented.php', 'test-echoed.php', 'test-check-only.php'],
     [
       'run_aq_php_test "A" test-a.php',
       '# run_aq_php_test "Commented" test-commented.php',
       '# out=$("$PHP" wp-content/plugins/aquest/tools/test-commented.php 2>&1)',
+      'echo "run_aq_php_test Echoed test-echoed.php"',
       'if [ -f wp-content/plugins/aquest/tools/test-check-only.php ]; then echo hi; fi',
     ].join('\n'),
   );
   assert.equal(r3.ok, false);
-  assert.deepEqual(r3.missing, ['test-commented.php', 'test-check-only.php']);
+  assert.deepEqual(r3.missing, ['test-commented.php', 'test-echoed.php', 'test-check-only.php']);
 
   // 4. Commented-out entries inside AQ_WP_ONLY_PHP_TESTS do not count as excluded.
   const r4 = checkPhpTestsPreflight(
@@ -167,7 +186,40 @@ function runSelfTest() {
   assert.equal(r5.ok, false);
   assert.ok(r5.error);
 
-  console.log('php-tests-preflight-gate self-test: 5/5 passed');
+  // 6. Stale AQ_WP_ONLY_PHP_TESTS entries (retired/missing on disk or already wired) fail loudly.
+  const r6 = checkPhpTestsPreflight(
+    ['test-a.php', 'test-wp.php'],
+    [
+      'run_aq_php_test "A" test-a.php',
+      'AQ_WP_ONLY_PHP_TESTS=(',
+      '  test-wp.php       # valid WP-only exclusion',
+      '  test-retired.php  # removed from disk',
+      '  test-a.php        # also wired above',
+      ')',
+    ].join('\n'),
+  );
+  assert.equal(r6.ok, false);
+  assert.deepEqual(r6.missing, []);
+  assert.deepEqual(r6.staleWpOnly, [
+    'test-a.php (already wired in preflight)',
+    'test-retired.php (not on disk)',
+  ]);
+
+  // 7. Importing the module does not run main().
+  const imp = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      'await import(process.argv[1]); console.log("IMPORTED_OK");',
+      pathToFileURL(__filename).href,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(imp.status, 0, imp.stderr);
+  assert.equal(imp.stdout.trim(), 'IMPORTED_OK');
+
+  console.log('php-tests-preflight-gate self-test: 7/7 passed');
 }
 
 function main() {
@@ -185,12 +237,22 @@ function main() {
     process.exit(1);
   }
   if (!res.ok) {
-    console.error(
-      `FAIL unwired wp-content/plugins/aquest/tools/test-*.php file(s): ${res.missing.join(', ')}`,
-    );
-    console.error(
-      'Wire each harness into tools/preflight.sh (via run_aq_php_test) or list it in AQ_WP_ONLY_PHP_TESTS with a reason.',
-    );
+    if (res.missing.length > 0) {
+      console.error(
+        `FAIL unwired wp-content/plugins/aquest/tools/test-*.php file(s): ${res.missing.join(', ')}`,
+      );
+      console.error(
+        'Wire each harness into tools/preflight.sh (via run_aq_php_test) or list it in AQ_WP_ONLY_PHP_TESTS with a reason.',
+      );
+    }
+    if (res.staleWpOnly.length > 0) {
+      console.error(
+        `FAIL stale AQ_WP_ONLY_PHP_TESTS entry(s): ${res.staleWpOnly.join(', ')}`,
+      );
+      console.error(
+        'Remove retired or already-wired harnesses from AQ_WP_ONLY_PHP_TESTS in tools/preflight.sh.',
+      );
+    }
     process.exit(1);
   }
   const suffix = res.wpOnlyMatched.length
@@ -201,4 +263,6 @@ function main() {
   );
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main();
+}
