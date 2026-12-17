@@ -254,7 +254,7 @@ if [ -f tools/redaction-gate.php ]; then
   else printf '%s\n' "$out" | grep -E '^(FAIL|redaction-gate)' | sed 's/^/    /'; fail "redaction changed — a member datum is published, or the product was unpublished"; mark; fi
 else skip "tools/redaction-gate.php missing"; fi
 
-# ── 5d. The founder's note still matches its hand-written fa/ar ────────────────────────────────
+# ── 5d. The founder's note still matches its fa/ar ────────────────────────────────────────────
 # AboutI18n keys Persian and Arabic on md5 of the ENGLISH source, so editing one character of a
 # paragraph in About.tsx orphans its translation — silently, in English, with nothing failing. The
 # page would fall back to machine output in exactly the two languages the note was written for.
@@ -404,6 +404,7 @@ run_aq_php_test "ArtaCast — primary host resolution"                  test-cas
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
