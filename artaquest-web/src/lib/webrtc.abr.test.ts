@@ -11,15 +11,31 @@ import {
   ABR_PEER_STALE_MS,
   ABR_UP_SAMPLES,
   ABR_VIDEO_FLOOR_KBPS,
+  BACKGROUND_TILE_CAP_KBPS,
+  BACKGROUND_TILE_FPS,
+  CELLULAR_START_VIDEO_KBPS,
+  CELLULAR_UPLINK_CAP_KBPS,
+  MOBILE_START_VIDEO_KBPS,
+  MOBILE_UPLINK_CAP_KBPS,
   computeHarmonicAbr,
   createAbrState,
   decodeBwPacket,
+  decodeTileRolePacket,
+  decodeVideoPausePacket,
+  effectiveVideoBudgetKbps,
   encodeBwPacket,
+  encodeTileRolePacket,
+  encodeVideoPausePacket,
+  initialAbrVideoKbps,
+  isCellularConnection,
+  isMobileOrCellular,
   isPeerBwFresh,
   isRttStable,
   measureDownKbps,
+  mobileCaptureConstraints,
   perPeerMaxVideoKbps,
   stepAbrState,
+  tileVideoCap,
 } from "./webrtc-abr.ts";
 
 describe("ART-V2 exported constants", () => {
@@ -337,5 +353,94 @@ describe("ART-V2 hysteresis deadband, asymmetric ramp, and mesh share", () => {
     assert.equal(reset.changed, true);
     assert.equal(reset.state.appliedVideoKbps, null);
     assert.equal(reset.state.shedActive, false);
+  });
+});
+
+describe("mobile capture constraints, ABR caps, tile layers, and control packets (#282)", () => {
+  it("detects cellular and mobile environments via connection API, pointer:coarse, and UA/touch hints", () => {
+    assert.equal(isCellularConnection({ connectionType: "cellular" }), true);
+    assert.equal(isCellularConnection({ effectiveType: "3g" }), true);
+    assert.equal(isCellularConnection({ saveData: true }), true);
+    assert.equal(isCellularConnection({ downlinkMbps: 1.0 }), true);
+    assert.equal(isCellularConnection({ connectionType: "wifi", effectiveType: "4g", downlinkMbps: 10 }), false);
+
+    assert.equal(isMobileOrCellular({ coarsePointer: true, screenShortSidePx: 390 }), true);
+    assert.equal(isMobileOrCellular({ maxTouchPoints: 5, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)" }), true);
+    assert.equal(isMobileOrCellular({ coarsePointer: true, userAgent: "Mozilla/5.0 (Linux; Android 15; Mobile)" }), true);
+    assert.equal(isMobileOrCellular({ coarsePointer: false, screenShortSidePx: 1080, maxTouchPoints: 0, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" }), false);
+  });
+
+  it("builds ideal-only capture constraints capped at 640x360@24 on mobile with user/environment facingMode", () => {
+    const mobileFront = mobileCaptureConstraints("full", { mobile: true });
+    assert.deepEqual(mobileFront, {
+      width: { ideal: 640 },
+      height: { ideal: 360 },
+      frameRate: { ideal: 24, max: 24 },
+      facingMode: { ideal: "user" },
+    });
+
+    const mobileRear = mobileCaptureConstraints("full", { mobile: true, facingMode: "environment" });
+    assert.deepEqual(mobileRear.facingMode, { ideal: "environment" });
+    assert.equal("exact" in (mobileRear.facingMode as Record<string, unknown>), false);
+
+    const desktopFull = mobileCaptureConstraints("full", { mobile: false, deviceId: "cam-1" });
+    assert.deepEqual(desktopFull, {
+      width: { ideal: 640 },
+      height: { ideal: 360 },
+      frameRate: { ideal: 24, max: 30 },
+      facingMode: { ideal: "user" },
+      deviceId: { ideal: "cam-1" },
+    });
+
+    const mobileLow = mobileCaptureConstraints("low", { mobile: true, facingMode: "environment" });
+    assert.deepEqual(mobileLow, {
+      width: { ideal: 320 },
+      height: { ideal: 180 },
+      frameRate: { ideal: 12, max: 15 },
+      facingMode: { ideal: "environment" },
+    });
+  });
+
+  it("caps uplink budget and starts ABR lower on mobile/cellular while preserving desktop and studio", () => {
+    const desktopHint = { coarsePointer: false, screenShortSidePx: 1440, connectionType: "wifi", effectiveType: "4g", downlinkMbps: 25 };
+    const mobileWifiHint = { coarsePointer: true, screenShortSidePx: 390, connectionType: "wifi", effectiveType: "4g", downlinkMbps: 20 };
+    const cellularHint = { coarsePointer: true, screenShortSidePx: 390, connectionType: "cellular", effectiveType: "4g" };
+
+    // Desktop & studio unchanged
+    assert.equal(effectiveVideoBudgetKbps("full", 900, desktopHint), 900);
+    assert.equal(effectiveVideoBudgetKbps("full", 6000, cellularHint, true), 6000);
+    assert.equal(initialAbrVideoKbps(900, desktopHint), null);
+    assert.equal(initialAbrVideoKbps(6000, cellularHint, true), null);
+
+    // Mobile Wi-Fi: 50% uplink cap (450 vs 900), lower starting ABR (250 kbps)
+    assert.equal(effectiveVideoBudgetKbps("full", 900, mobileWifiHint), MOBILE_UPLINK_CAP_KBPS);
+    assert.equal(initialAbrVideoKbps(MOBILE_UPLINK_CAP_KBPS, mobileWifiHint), MOBILE_START_VIDEO_KBPS);
+
+    // Cellular: 67% uplink cap (300 vs 900), lower starting ABR (180 kbps)
+    assert.equal(effectiveVideoBudgetKbps("full", 900, cellularHint), CELLULAR_UPLINK_CAP_KBPS);
+    assert.equal(initialAbrVideoKbps(CELLULAR_UPLINK_CAP_KBPS, cellularHint), CELLULAR_START_VIDEO_KBPS);
+  });
+
+  it("computes tile video caps for active, background (low layer), and hidden (paused) tiles", () => {
+    assert.deepEqual(tileVideoCap("active", 450, 24, "full"), { bps: 450_000, fps: 24, scale: 1, active: true });
+    assert.deepEqual(tileVideoCap("background", 450, 24, "full"), {
+      bps: BACKGROUND_TILE_CAP_KBPS * 1000,
+      fps: BACKGROUND_TILE_FPS,
+      scale: 2,
+      active: true,
+    });
+    assert.deepEqual(tileVideoCap("hidden", 450, 24, "full"), { bps: 0, fps: 0, scale: 4, active: false });
+  });
+
+  it("encodes and decodes vp (remote video pause) and tile (layer role) data-channel packets", () => {
+    assert.deepEqual(decodeVideoPausePacket(encodeVideoPausePacket(false)), { t: "vp", on: false });
+    assert.deepEqual(decodeVideoPausePacket(encodeVideoPausePacket(true)), { t: "vp", on: true });
+    assert.equal(decodeVideoPausePacket('{"t":"vp","on":"no"}'), null);
+    assert.equal(decodeVideoPausePacket('{"t":"bw"}'), null);
+
+    assert.deepEqual(decodeTileRolePacket(encodeTileRolePacket("active")), { t: "tile", role: "active" });
+    assert.deepEqual(decodeTileRolePacket(encodeTileRolePacket("background")), { t: "tile", role: "background" });
+    assert.deepEqual(decodeTileRolePacket(encodeTileRolePacket("hidden")), { t: "tile", role: "hidden" });
+    assert.equal(decodeTileRolePacket('{"t":"tile","role":"bogus"}'), null);
   });
 });
