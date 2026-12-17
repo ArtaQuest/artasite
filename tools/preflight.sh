@@ -401,14 +401,16 @@ run_aq_php_test "Alumni — per-platform follows and refollow"          test-alu
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
-# stream key never logged. Its one dependency (ws) is installed on first run.
+# stream key never logged. Its dependencies (ws and @napi-rs/canvas) are installed on first run.
 step "ArtaCast live relay — ticket, allow-list, end to end"
 RELAY=tools/artacast-live-relay
 if [ -f "$RELAY/test.mjs" ] && command -v node >/dev/null 2>&1; then
