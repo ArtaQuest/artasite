@@ -384,12 +384,14 @@ else skip "test-chat-plain.php missing"; fi
 # Standalone aquest PHP tests wired under #223: fail if any test fails (with output) or is missing.
 # Exit 2 = runner lacks an optional PHP extension (e.g. pdo_sqlite): reported as a skip, not a pass.
 run_aq_php_test() { # label  filename
-  local label="$1" file="$2" path="wp-content/plugins/aquest/tools/$2"
+  local label="$1" file="$2" path="wp-content/plugins/aquest/tools/$2" msg
   step "$label"
   if [ -f "$path" ]; then
     out=$("$PHP" "$path" 2>&1); rc=$?
     if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
-    elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+    elif [ $rc -eq 2 ]; then
+      msg="$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+      skip "${msg:-$file skipped (exit 2)}"
     else printf '%s\n' "$out" | sed 's/^/    /'; fail "$file failed"; mark; fi
   else fail "$file missing"; mark; fi
 }
@@ -585,7 +587,7 @@ step "Neon credentials script — merge, token failure, bad replies"
 if [ -f tools/test-neon-creds.sh ]; then
   if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
-else skip "tools/test-neon-creds.sh missing"; fi
+else skip "test-neon-creds.sh missing"; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"
