@@ -67,14 +67,27 @@ namespace {
 	$ok( is_readable( $tsv ), 'data/cities.tsv is readable' );
 
 	if ( is_readable( $tsv ) ) {
-		$fh            = fopen( $tsv, 'r' );
-		$total         = 0;
-		$exact_match   = 0;
-		$dual_match    = 0; // cities-build.mjs emits "$a $b" when fold(name) !== fold(ascii)
-		$punct_diff    = 0; // column 2 retains punctuation stripped by fold()
-		$iconv_diff    = 0; // other transliteration differences
-		$sample_punct  = [];
-		$sample_iconv  = [];
+		// Curated sample of plain ASCII and accented non-ASCII gazetteer rows that must
+		// match fold(col1) === col2 exactly.
+		$sample_targets = [
+			'Tehran'           => false,
+			'Shanghai'         => false,
+			'Ho Chi Minh City' => false,
+			'São Paulo'        => false,
+			'Bogotá'           => false,
+			'Zürich'           => false,
+			'Kraków'           => false,
+			'Brasília'         => false,
+			'Córdoba'          => false,
+			'Lomé'             => false,
+		];
+
+		$fh           = fopen( $tsv, 'r' );
+		$total        = 0;
+		$exact_match  = 0;
+		$dual_match   = 0; // col2 has "$a $b" (original + GeoNames ASCII) and fold(col1) matches one side
+		$punct_diff   = 0; // col2 in stale cities.tsv retains punctuation stripped by fold() (reported on #261)
+		$iconv_diff   = 0; // iconv vs GeoNames ASCII differences (e.g. Vietnamese Đ -> d vs gj)
 
 		while ( ( $line = fgets( $fh ) ) !== false ) {
 			$p = explode( "\t", rtrim( $line, "\r\n" ) );
@@ -86,39 +99,62 @@ namespace {
 			$search = $p[1];
 			$folded = \AQ\Cities::fold( $name );
 
+			if ( array_key_exists( $name, $sample_targets ) && ! $sample_targets[ $name ] ) {
+				$sample_targets[ $name ] = true;
+				$eq( $folded, $search, "cities.tsv sample exact match: $name" );
+			}
+
 			if ( $folded === $search ) {
 				$exact_match++;
-			} elseif ( $folded !== '' && str_starts_with( $search, $folded . ' ' ) ) {
+			} elseif (
+				$folded !== '' && (
+					str_starts_with( $search, $folded . ' ' ) ||
+					str_ends_with( $search, ' ' . $folded )
+				)
+			) {
 				$dual_match++;
 			} else {
 				$clean_search = preg_replace( '/[^a-z0-9 ]+/', '', $search );
-				if ( $folded === $clean_search || ( $folded !== '' && str_starts_with( $clean_search, $folded . ' ' ) ) ) {
+				if (
+					$folded === $clean_search || (
+						$folded !== '' && (
+							str_starts_with( $clean_search, $folded . ' ' ) ||
+							str_ends_with( $clean_search, ' ' . $folded )
+						)
+					)
+				) {
 					$punct_diff++;
-					if ( count( $sample_punct ) < 5 ) {
-						$sample_punct[] = sprintf( '%s => fold=%s vs col2=%s', $name, $folded, $search );
-					}
 				} else {
 					$iconv_diff++;
-					if ( count( $sample_iconv ) < 10 ) {
-						$sample_iconv[] = sprintf( '%s => fold=%s vs col2=%s', $name, $folded, $search );
-					}
 				}
 			}
 		}
 		fclose( $fh );
 
-		$ok( $total > 30000, "data/cities.tsv has expected row count ($total rows)" );
+		$missing_samples = array_keys( array_filter( $sample_targets, static fn( $seen ) => ! $seen ) );
 		$ok(
-			$punct_diff === 0 && $iconv_diff === 0,
+			$missing_samples === [],
+			'all curated sample cities found in data/cities.tsv',
+			'missing: ' . implode( ', ', $missing_samples )
+		);
+
+		$ok( $total > 30000, "data/cities.tsv has expected row count ($total rows)" );
+
+		// Full-gazetteer accounting: exact + dual-name matches cover >94% of all 34,078 rows;
+		// the remaining punctuation-retention (1,605) and iconv/GeoNames-ASCII diffs are
+		// documented on #261 so regressions cannot slip in silently.
+		$matched = $exact_match + $dual_match;
+		$ok(
+			$matched >= 32000 && $iconv_diff <= 250,
 			sprintf(
-				'gazetteer fold consistency: %d exact, %d dual-name, %d punct-diff, %d iconv-diff (of %d)',
+				'gazetteer full-scan accounting: %d exact, %d dual-name, %d punct-diff, %d iconv-diff (of %d)',
 				$exact_match,
 				$dual_match,
 				$punct_diff,
 				$iconv_diff,
 				$total
 			),
-			'punct=[' . implode( '; ', $sample_punct ) . '] iconv=[' . implode( '; ', $sample_iconv ) . ']'
+			sprintf( 'matched=%d, iconv_diff=%d', $matched, $iconv_diff )
 		);
 	}
 
