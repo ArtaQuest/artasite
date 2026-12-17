@@ -401,6 +401,7 @@ run_aq_php_test "Alumni — per-platform follows and refollow"          test-alu
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "Guest Life Path — derivation, validation, privacy"   test-life-path.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
@@ -432,6 +433,11 @@ if [ -f artaquest-web/src/pages/about-hero.test.ts ] && command -v node >/dev/nu
   ah=$(node --test artaquest-web/src/pages/about-hero.test.ts 2>&1); ahrc=$?
   if [ $ahrc -eq 0 ]; then ok "about hero: $(printf '%s' "$ah" | tail -1)"
   else printf '%s\n' "$ah" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "about hero tests failed"; mark; fi
+fi
+if [ -f artaquest-web/src/lib/life-path.test.ts ] && command -v node >/dev/null 2>&1; then
+  lp=$(node --test artaquest-web/src/lib/life-path.test.ts 2>&1); lprc=$?
+  if [ $lprc -eq 0 ]; then ok "life path (ts): $(printf '%s' "$lp" | tail -1)"
+  else printf '%s\n' "$lp" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "life path ts tests failed"; mark; fi
 fi
 if [ -f artaquest-web/src/lib/edge-audio.test.ts ] && command -v node >/dev/null 2>&1; then
   ea=$(node --test artaquest-web/src/lib/edge-audio.test.ts 2>&1); earc=$?
