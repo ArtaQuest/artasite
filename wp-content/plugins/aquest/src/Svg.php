@@ -569,7 +569,7 @@ final class Svg {
 		if ( $state['css'] > self::MAX_CSS_BYTES ) {
 			self::bad( 'the drawing\'s <style> rules total more than ' . size_format( self::MAX_CSS_BYTES ) );
 		}
-		$scan = preg_replace( '#/\\*.*?\\*/#s', ' ', $css );
+		$scan = preg_replace( '#/\*.*?\*/#s', ' ', $css );
 		if ( null === $scan ) { self::bad( 'the drawing\'s <style> rules could not be read' ); }
 		if ( false !== strpos( $scan, '/*' ) ) {
 			self::bad( 'the drawing\'s <style> rules contain an unterminated comment' );
