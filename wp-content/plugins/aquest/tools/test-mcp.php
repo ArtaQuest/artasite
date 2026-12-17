@@ -6,13 +6,12 @@
  * AQ\CastRelay and AQ\Health are stubbed and GitHub is a scripted fake behind Mcp::$http.
  *
  * Covers: auth (missing / bad / Bearer / X-AQ-MCP / path token / get_header variations, per-Neon
- * letter, hashes only), HTTPS, failed-login & authenticated 600/h rate limits (429 + Retry-After),
- * JSON-RPC (initialize version negotiation, ping, tools/list schema, prompts/list, prompts/get,
- * notifications → 202, batches & MAX_BATCH cap, empty [] → 400, unknown method), strict argument
- * type checking for every tool (-32602 naming the field), tool errors as isError results, the
- * commit guards (no main, no Co-authored-by, no secrets + allowlisted public key), Neon-to-Neon
- * mailbox (neon_send, neon_inbox, neon_reply, neon_sent), issue read tools (gh_issue_get,
- * gh_issue_comments, gh_list_issues) & 403 permission hint, review_submit (self-review guard,
+ * letter, hashes only), HTTPS, failed-login & authenticated 600/h per-Neon rate limits (429 +
+ * Retry-After), JSON-RPC (initialize version negotiation, ping, tools/list schema, prompts/list,
+ * prompts/get, notifications → 202, batches & MAX_BATCH cap, empty [] → 400, unknown method),
+ * strict argument type checking for every tool (-32602 naming the field), tool errors as isError
+ * results, site_health Health::OK handling, Health::check_api() against real Rest::ROUTES, the
+ * commit guards (no main, no Co-authored-by, no secrets), review_submit (self-review guard,
  * comment marker, PR body updating), gh_pr_comments (issue + review comments, since, limit,
  * capping), task board (task_next, task_claim, task_report, token-derived identity and auth
  * refusals), lean responses (gh_pr_files pagination/filtering, gh_ci_log failing-step extraction
@@ -21,6 +20,9 @@
  * clean body + bare URL handling), the relay guard (live, silent relay, T-35 … end+30), relay_stop
  * refusing inside a window, redaction, code extraction, and that no token or secret ever reaches
  * the audit log.
+ *
+ * Also covers: allowlisted public key, Neon-to-Neon mailbox (neon_send, neon_inbox, neon_reply,
+ * neon_sent), issue read tools (gh_issue_get, gh_issue_comments, gh_list_issues), and 403 hint.
  *
  * Run: php wp-content/plugins/aquest/tools/test-mcp.php   (PASS/FAIL per assertion; non-zero exit on failure)
  */
@@ -805,7 +807,7 @@ namespace {
 		if ( 'GET' === $method && preg_match( '#/issues\?per_page=100&state=open#', $url ) ) {
 			return [ 200, json_encode( [
 				[ 'number' => 190, 'title' => 'Issue 190', 'state' => 'open', 'labels' => [ [ 'name' => 'neon-task' ] ], 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T08:00:00Z', 'updated_at' => '2026-12-16T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/190' ],
-				[ 'number' => 194, 'title' => 'PR 194', 'state' => 'open', 'labels' => [], 'pull_request' => [ 'url' => 'x' ], 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T09:00:00Z', 'updated_at' => '2026-12-16T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/pull/194' ],
+				[ 'number' => 194, 'title' => 'PR 194', 'state' => 'open', 'labels' => [], 'pull_request' => [ 'url' => 'x' ], 'user' => [ 'login' => 'ArtaCEO' ], 'created_at' => '2026-12-15T08:00:00Z', 'updated_at' => '2026-12-16T01:00:00Z', 'html_url' => 'https://github.com/ArtaQuest/artasite/pull/194' ],
 			] ) ];
 		}
 		if ( 'POST' === $method && preg_match( '#/issues/403/comments$#', $url ) ) {
