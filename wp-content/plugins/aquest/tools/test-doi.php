@@ -12,9 +12,13 @@ namespace AQ {
 		/** @var array<string, array|null> Map of "table:id" => row or null */
 		public static $rows = [];
 
+		/** @var array<int, string> Captured AQ\header() calls */
+		public static $headers = [];
+
 		public static function reset() {
 			self::$queries = [];
 			self::$rows    = [];
+			self::$headers = [];
 		}
 
 		public static function t( $name ) {
@@ -32,6 +36,10 @@ namespace AQ {
 			}
 			return null;
 		}
+	}
+
+	function header( $hdr, $replace = true, $response_code = 0 ) {
+		Data::$headers[] = (string) $hdr;
 	}
 }
 
@@ -135,7 +143,7 @@ namespace {
 	foreach ( $non_matching as $desc => $uri ) {
 		$res = $run_redirect( $uri, [ 'aq_submissions:1' => [ 'doi' => '10.5281/zenodo.1' ] ] );
 		$ok(
-			$res === null && count( \AQ\Data::$queries ) === 0,
+			$res === null && count( \AQ\Data::$queries ) === 0 && \AQ\Data::$headers === [],
 			"maybe_redirect() ignores non-matching path ($desc)"
 		);
 	}
@@ -147,10 +155,11 @@ namespace {
 		&& $res_p->kind === 'wp_redirect'
 		&& $res_p->status === 301
 		&& $res_p->location === 'https://doi.org/10.5281/zenodo.123'
+		&& \AQ\Data::$headers === [ 'Cache-Control: public, max-age=86400' ]
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_submissions WHERE id = %d AND doi <>' ) !== false
 		&& \AQ\Data::$queries[0]['params'] === [ 24 ],
-		'p code queries aq_submissions and 301s to https://doi.org/10.5281/zenodo.123'
+		'p code queries aq_submissions, sends Cache-Control, and 301s to https://doi.org/10.5281/zenodo.123'
 	);
 
 	$res_a = $run_redirect( '/d/a7', [ 'aq_demo_subs:7' => [ 'doi' => '10.5281/zenodo.456' ] ] );
@@ -159,10 +168,11 @@ namespace {
 		&& $res_a->kind === 'wp_redirect'
 		&& $res_a->status === 301
 		&& $res_a->location === 'https://doi.org/10.5281/zenodo.456'
+		&& \AQ\Data::$headers === [ 'Cache-Control: public, max-age=86400' ]
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_demo_subs WHERE id = %d AND doi <>' ) !== false
 		&& \AQ\Data::$queries[0]['params'] === [ 7 ],
-		'a code queries aq_demo_subs and 301s to https://doi.org/10.5281/zenodo.456'
+		'a code queries aq_demo_subs, sends Cache-Control, and 301s to https://doi.org/10.5281/zenodo.456'
 	);
 
 	$res_n = $run_redirect( '/d/n99', [ 'aq_notebooks:99' => [ 'doi' => '10.5281/zenodo.789' ] ] );
@@ -171,10 +181,11 @@ namespace {
 		&& $res_n->kind === 'wp_redirect'
 		&& $res_n->status === 301
 		&& $res_n->location === 'https://doi.org/10.5281/zenodo.789'
+		&& \AQ\Data::$headers === [ 'Cache-Control: public, max-age=86400' ]
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_notebooks WHERE id = %d AND doi <>' ) !== false
 		&& \AQ\Data::$queries[0]['params'] === [ 99 ],
-		'n code queries aq_notebooks and 301s to https://doi.org/10.5281/zenodo.789'
+		'n code queries aq_notebooks, sends Cache-Control, and 301s to https://doi.org/10.5281/zenodo.789'
 	);
 
 	// Trailing slash and query string still resolve cleanly.
@@ -228,9 +239,10 @@ namespace {
 		&& $res_miss_p->kind === 'wp_safe_redirect'
 		&& $res_miss_p->status === 302
 		&& $res_miss_p->location === 'https://artaquest.test/research/'
+		&& \AQ\Data::$headers === []
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_submissions ' ) !== false,
-		'missing paper row falls back with 302 via wp_safe_redirect to /research/'
+		'missing paper row falls back with 302 via wp_safe_redirect to /research/ without Cache-Control'
 	);
 
 	$res_empty_a = $run_redirect( '/d/a8', [ 'aq_demo_subs:8' => [ 'doi' => '' ] ] );
@@ -239,9 +251,10 @@ namespace {
 		&& $res_empty_a->kind === 'wp_safe_redirect'
 		&& $res_empty_a->status === 302
 		&& $res_empty_a->location === 'https://artaquest.test/research/'
+		&& \AQ\Data::$headers === []
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_demo_subs ' ) !== false,
-		'empty demo DOI falls back with 302 via wp_safe_redirect to /research/'
+		'empty demo DOI falls back with 302 via wp_safe_redirect to /research/ without Cache-Control'
 	);
 
 	$res_miss_n = $run_redirect( '/d/n404', [] );
@@ -250,9 +263,10 @@ namespace {
 		&& $res_miss_n->kind === 'wp_safe_redirect'
 		&& $res_miss_n->status === 302
 		&& $res_miss_n->location === 'https://artaquest.test/research/'
+		&& \AQ\Data::$headers === []
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_notebooks ' ) !== false,
-		'missing notebook row falls back with 302 via wp_safe_redirect to /research/'
+		'missing notebook row falls back with 302 via wp_safe_redirect to /research/ without Cache-Control'
 	);
 
 	echo "\n" . ( $fails ? "FAIL ($fails)" : 'ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
