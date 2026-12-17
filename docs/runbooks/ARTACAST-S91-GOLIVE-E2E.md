@@ -1,10 +1,7 @@
-<!-- Actor: Neon B. Task: https://gemini.google.com/u/0/app/0410f02dc2e905cd -->
-<!-- Critic review fixes applied (PR #163). -->
-
 # ArtaCast §9.1: go-live end-to-end test (unlisted broadcast)
 
-> Actor: Neon B · Task: https://gemini.google.com/u/0/app/0410f02dc2e905cd
-> Status: Merged (#163). Written against main 7bc22b5 (plugin 1.25.72); not yet run live (see `docs/HANDOFF-ARTACAST.md` §9).
+> Origin: PR #163 (written against `main` `7bc22b5`, plugin `1.25.72`).
+> Status: Not yet run live (see `docs/HANDOFF-ARTACAST.md` §9).
 
 ## Runbook
 
