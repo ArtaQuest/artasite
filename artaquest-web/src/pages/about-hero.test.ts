@@ -9,16 +9,32 @@ import {
 const BUNDLED_FALLBACK = "/assets/founder-mock.webp";
 
 describe("About hero asset helpers", () => {
-  it("builds 1600w and 3200w srcset entries", () => {
+  it("builds 680w and 1400w srcset entries", () => {
     const srcset = buildAboutHeroSrcSet(ABOUT_HERO_ASSETS);
     assert.equal(
       srcset,
-      "/wp-content/themes/artaquest-theme/assets/about/founder-hero-1600.webp 1600w, /wp-content/themes/artaquest-theme/assets/about/founder-hero-3200.webp 3200w",
+      "/wp-content/themes/artaquest-theme/assets/about/founder-hero-680.webp 680w, /wp-content/themes/artaquest-theme/assets/about/founder-hero-1400.webp 1400w",
     );
   });
 
-  it("renders bundled fallback directly with portrait dimensions while placeholder is active", () => {
+  it("renders responsive picture with live 680w/1400w WebP srcset and 1400x2306 portrait framing by default", () => {
+    assert.equal(ABOUT_HERO_ASSETS.isPlaceholder, false);
     const hero = resolveAboutHero(ABOUT_HERO_ASSETS, BUNDLED_FALLBACK, false);
+    assert.equal(hero.mode, "picture");
+    if (hero.mode !== "picture") throw new Error("expected picture mode");
+    assert.equal(hero.src, ABOUT_HERO_ASSETS.src1400Jpg);
+    assert.equal(hero.srcSet, buildAboutHeroSrcSet(ABOUT_HERO_ASSETS));
+    assert.equal(hero.sizes, ABOUT_HERO_ASSETS.sizes);
+    assert.equal(hero.width, 1400);
+    assert.equal(hero.height, 2306);
+    assert.equal(hero.aspectClass, "h-auto aspect-[1400/2306] object-center");
+    assert.match(hero.alt, /podium/i);
+    assert.doesNotMatch(hero.caption, /\b(19|20)\d{2}\b/);
+  });
+
+  it("renders bundled fallback directly with portrait dimensions when placeholder mode is forced", () => {
+    const placeholderConfig = { ...ABOUT_HERO_ASSETS, isPlaceholder: true };
+    const hero = resolveAboutHero(placeholderConfig, BUNDLED_FALLBACK, false);
     assert.equal(hero.mode, "fallback");
     assert.equal(hero.src, BUNDLED_FALLBACK);
     assert.equal(hero.width, 540);
@@ -27,22 +43,8 @@ describe("About hero asset helpers", () => {
     assert.equal("srcSet" in hero, false);
   });
 
-  it("renders responsive picture with WebP srcset when real assets are enabled", () => {
-    const liveConfig = { ...ABOUT_HERO_ASSETS, isPlaceholder: false };
-    const hero = resolveAboutHero(liveConfig, BUNDLED_FALLBACK, false);
-    assert.equal(hero.mode, "picture");
-    if (hero.mode !== "picture") throw new Error("expected picture mode");
-    assert.equal(hero.src, ABOUT_HERO_ASSETS.src1600Jpg);
-    assert.equal(hero.srcSet, buildAboutHeroSrcSet(liveConfig));
-    assert.equal(hero.sizes, ABOUT_HERO_ASSETS.sizes);
-    assert.equal(hero.width, 1600);
-    assert.equal(hero.height, 1067);
-    assert.match(hero.aspectClass, /aspect-\[3\/2\]/);
-  });
-
   it("falls back cleanly to bundled portrait when live hero fails to load", () => {
-    const liveConfig = { ...ABOUT_HERO_ASSETS, isPlaceholder: false };
-    const hero = resolveAboutHero(liveConfig, BUNDLED_FALLBACK, true);
+    const hero = resolveAboutHero(ABOUT_HERO_ASSETS, BUNDLED_FALLBACK, true);
     assert.equal(hero.mode, "fallback");
     assert.equal(hero.src, BUNDLED_FALLBACK);
     assert.equal(hero.width, 540);
