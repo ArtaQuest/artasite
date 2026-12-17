@@ -155,6 +155,12 @@ function FollowPanel({ slug, dir, count, onClose }: {
       {state === "ready" && rows.length === 0 && (
         <StatusNote className="py-6">{dir === "followers" ? "No followers yet." : "Not following anyone yet."}</StatusNote>
       )}
+      {/* auto-fit, not `sm:grid-cols-2`: `sm:` is a 640px VIEWPORT query and this panel sits in the
+          shell's content column, ~410px at 1100 and ~366px at 1024. Two fixed tracks made each row
+          181px wide, of which a 40px avatar and the row's own padding take 68px — 113px for a member
+          NAME, which is never truncated and so simply wrapped down the page (operator 2026-08-21).
+          Each row asks for 14rem: two 319px rows at 1440, two 261px ones at 1280, one column at
+          1100 and below. */}
       <ul className="mt-1 grid list-none grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-x-4">
         {rows.map((r, i) => {
           const body = (
@@ -171,6 +177,7 @@ function FollowPanel({ slug, dir, count, onClose }: {
               {r.slug ? (
                 <a href={localePath(`/u/${r.slug}/`)} className="flex items-center gap-3 rounded-card px-2 py-2 transition-colors hover:bg-veil/5">{body}</a>
               ) : (
+                /* Deleted account — the follow row persists but there is no profile to open. */
                 <span className="flex items-center gap-3 px-2 py-2 opacity-70">{body}</span>
               )}
             </li>
@@ -184,6 +191,18 @@ function FollowPanel({ slug, dir, count, onClose }: {
 
 // ── the page ──────────────────────────────────────────────────────────────────
 
+/**
+ * Send coins to this member.
+ *
+ * Deliberately a disclosure on the profile rather than a page of its own: you send coins to a
+ * PERSON, and this is where you are looking at one — their name, their work, their handle. A
+ * separate transfer screen would ask you to type a handle you just navigated away from, which is
+ * both more work and the step where money goes to the wrong stranger.
+ *
+ * The nonce is minted per ATTEMPT and kept until that attempt resolves, so the retry after a
+ * dropped response carries the same one and the server returns the original transfer instead of
+ * sending twice. It is regenerated only once a send has succeeded.
+ */
 function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string; onSent: (balance: number) => void; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState("");
@@ -198,18 +217,21 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
 
   async function send() {
     if (!valid || busy) return;
+    // One nonce per attempt: minted on the first try and REUSED by any retry of the same attempt.
     if (!nonce.current) nonce.current = (crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(36).slice(2));
     setBusy(true);
     setMsg("");
     try {
       const r = await sendCoins(slug, n, nonce.current, note.trim() || undefined);
-      nonce.current = "";
+      nonce.current = ""; // this attempt is settled; a further send is a new one
       setDone(true);
       setMsg(r.code === "already" ? `Already sent to ${name}` : `Sent ₳${r.amount} to ${name}`);
       onSent(r.balance);
       setAmount("");
       setNote("");
     } catch (e) {
+      // The server's own words — "Not enough coins for that", "The most you can send at once is
+      // ₳5000" — are the useful ones. The nonce is KEPT so a retry is the same attempt.
       setMsg(e instanceof Error && e.message ? e.message : "Could not send — try again");
     } finally {
       setBusy(false);
@@ -258,14 +280,21 @@ export default function Profile() {
   const [p, setP] = useState<ProfileData | null>(null);
   const [lifePath, setLifePath] = useState<LifePathPayload | null>(null);
 
+  // What this member has NOT said yet — used only on their own profile, to turn a sparse header into
+  // one tap. Order matches the settings form so the prompt reads like a to-do list. The website is
+  // stored with the handles but shown in the meta row, so it is split out here.
   const website = p?.socials?.find((x) => x.key === "website" && x.url);
   const networks = (p?.socials ?? []).filter((x) => x.key !== "website");
   const missingFacts = !p ? [] : [
     p.bio?.trim() ? "" : "Bio",
+    // "What you do" and the website are optional extras, never nudged for: a member who cleared
+    // them on purpose (the founder did, 2026-10-08) must not be asked to put them back.
     p.location?.trim() ? "" : "Where you live",
     networks.length ? "" : "Social profiles",
   ].filter(Boolean);
   const [missing, setMissing] = useState(false);
+  // The profile call FAILED (network, throttle, 5xx), as opposed to the member not existing: the page
+  // then keeps the server-rendered copy of the profile rather than claiming the member is gone.
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
@@ -282,20 +311,29 @@ export default function Profile() {
   useEffect(() => {
     let live = true;
     setLifePath(null);
-    if (!slug) return () => { live = false; };
+    if (!slug || !p) return () => { live = false; };
+    const augmented = p as ProfileData & { life_path?: LifePathPayload | null };
+    if ("life_path" in augmented) {
+      if (augmented.life_path && augmented.life_path.points.length > 0) {
+        setLifePath(augmented.life_path);
+      }
+      return () => { live = false; };
+    }
     getLifePath(slug).then((res) => {
       if (live && res?.life_path && res.life_path.points.length > 0) setLifePath(res.life_path);
     });
     return () => { live = false; };
-  }, [slug]);
+  }, [slug, p]);
 
+  // Dynamic-route title (RouteTitle skips /u/:slug so this owns it).
   useEffect(() => { const n = p?.fullName?.trim() || p?.name; if (n) document.title = `${n} – ArtaQuest`; }, [p?.fullName, p?.name]);
 
+  // The member's published posts — newest first, keyset "Load more".
   const [items, setItems] = useState<NotebookCard[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [postsState, setPostsState] = useState<"loading" | "ready" | "error">("loading");
   const [more, setMore] = useState(false);
-  const seq = useRef(0);
+  const seq = useRef(0); // ignore stale responses after a slug change
   const load = useCallback((cursor?: number) => {
     const mine = ++seq.current;
     if (!cursor) { setPostsState("loading"); setItems([]); setNext(null); } else setMore(true);
@@ -311,19 +349,24 @@ export default function Profile() {
   }, [slug]);
   useEffect(() => { if (slug) load(); }, [slug, load]);
 
+  // Follow state — optimistic toggle, settled by the profile payload.
   const [following, setFollowing] = useState(false);
   const [followers, setFollowers] = useState(0);
   const [followBusy, setFollowBusy] = useState(false);
   useEffect(() => { if (p) { setFollowing(!!p.isFollowing); setFollowers(p.stats?.followers ?? 0); } }, [p]);
   const [listDir, setListDir] = useState<"followers" | "following" | null>(null);
-  useEffect(() => setListDir(null), [slug]);
+  useEffect(() => setListDir(null), [slug]); // navigating to a member from the list closes it
 
+  // THE BANNER (operator 2026-08-18: "make banner pic updatable"). Own profile only: a file picker
+  // behind an "Add/Change cover" pill on the cover itself, the picture downscaled in the browser
+  // (≤1600px on the long edge, JPEG) and sent to /profile/banner; the page swaps it in without a
+  // reload. Remove paints the gold→blue band again. Free, public, nothing to do with the blue check.
   const bannerInput = useRef<HTMLInputElement | null>(null);
   const [bannerBusy, setBannerBusy] = useState(false);
   const [bannerMsg, setBannerMsg] = useState("");
   const onBannerPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
-    e.target.value = "";
+    e.target.value = ""; // the same file may be picked again after a failure
     if (!f || bannerBusy) return;
     setBannerBusy(true); setBannerMsg("");
     try {
@@ -355,6 +398,7 @@ export default function Profile() {
     const ssr = typeof window !== "undefined" ? (window as unknown as { AQ_SSR_HTML?: string }).AQ_SSR_HTML || "" : "";
     return (
       <main className="mx-auto w-full max-w-5xl py-10">
+        {/* Our own server-escaped markup (aq_app_seo_html), captured before React mounted. */}
         {ssr ? <div className="aq-ssr-fallback space-y-3 text-ink-2" dangerouslySetInnerHTML={{ __html: ssr }} /> : null}
         <StatusNote className="py-6">This profile couldn't be loaded just now — please refresh.</StatusNote>
       </main>
@@ -374,20 +418,37 @@ export default function Profile() {
     if (!p || followBusy) return;
     setFollowBusy(true);
     const on = !following;
-    setFollowing(on); setFollowers((n) => Math.max(0, n + (on ? 1 : -1)));
+    setFollowing(on); setFollowers((n) => Math.max(0, n + (on ? 1 : -1))); // optimistic
     try { await followUser(p.id, on); }
-    catch { setFollowing(!on); setFollowers((n) => Math.max(0, n + (on ? -1 : 1))); }
+    catch { setFollowing(!on); setFollowers((n) => Math.max(0, n + (on ? -1 : 1))); } // revert
     finally { setFollowBusy(false); }
   };
   const loginHref = typeof window !== "undefined"
     ? `${localePath("/login/")}?redirect_to=${encodeURIComponent(window.location.pathname)}`
     : localePath("/login/");
 
+  // ARTA — the public assistant gets its own variant: no wallet, diary or inbox (the server refuses
+  // all three), its status, a how-to, and its recent public answers instead of a notebook grid.
   if (p && (p.bot || p.slug === ARTA_HANDLE)) {
     return <ArtaBotProfile p={p} following={following} followers={followers} followBusy={followBusy} onToggleFollow={toggleFollow} loginHref={loginHref} />;
   }
 
+  /** Shown to a signed-in visitor beside Message, to a signed-out one beside Follow, and — since
+   *  2026-08-16 — to the MEMBER THEMSELVES beside Edit profile. The same element in all three
+   *  branches, so they cannot drift. Never gated on a session: the booking page it points at is
+   *  public on purpose.
+   *
+   *  The owner's copy is what was missing, and it is the copy that matters most: /book/<handle> is
+   *  the link a member hands to somebody else, and their own profile is where they would go to find
+   *  it. Every other route to it — the Meet page, the share card on the booking page itself —
+   *  assumes you already know the URL exists. The label changes because the act does: a visitor
+   *  takes a time, an owner copies the link they are about to send. */
+  // On a PHONE it is a round calendar button beside Follow — the X header's icon-button pattern —
+  // because the actions share the avatar's row and two worded buttons do not fit beside a 96px
+  // portrait at 360px. The words return from `sm`; the accessible name is always the full label.
   const bookLabel = isOwn ? "Book me" : "Book a time";
+  // Solid bg-space-2 on the outline Book control so it never washes out against the cover
+  // gradient (operator 2026-10-08 defect on live mobile after PR #71).
   const bookButton = p ? (
     <Button href={localePath(`/book/${encodeURIComponent(p.slug)}`)} variant="outline" aria-label={bookLabel}
       className="h-9 w-9 bg-space-2 px-0 text-[13.5px] sm:h-10 sm:w-auto sm:px-5 sm:text-[14px]" title={isOwn ? "Your public booking page — the link you share" : "See when they are free and take a time"}>
@@ -398,6 +459,8 @@ export default function Profile() {
     </Button>
   ) : null;
 
+  // Stats over the loaded pages. When more pages remain the hearts figure is a floor,
+  // so it's labelled as covering recent posts only.
   const partial = next != null;
   const heartsTotal = items.reduce((n, nb) => n + nb.hearts, 0);
   const kindCounts = items.reduce<Partial<Record<NbKind, number>>>((m, nb) => {
@@ -407,8 +470,27 @@ export default function Profile() {
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 py-6">
+      {/* ── Identity header ── */}
       {!p ? <HeaderSkeleton /> : (
         <header className="overflow-hidden rounded-card border border-line bg-space-2 shadow-[0_1px_0_rgba(255,255,255,0.03)_inset]">
+          {/* THE COVER. Gold on one side, blue on the other, meeting in the middle — the platform's
+              own thesis rendered as a band, because gold and blue here are exact additive
+              complements. No third hue, no photograph to moderate, and it costs nothing to load.
+
+              TWO STOPS, NOT THREE. It used to fade through `via-yang/20`, which was checked on the
+              light canvas where 20% gold over near-white is a pale cream and reads as a graceful
+              fade. Composited over the DARK card it is rgb(64,55,27) — luminance 55, against 151 at
+              the gold end and 61 at the blue — so the middle of the band was a dark olive DIP,
+              darker than either end, and the whole cover read as a smeared, muddy photograph.
+              Straight gold to blue passes through a near-neutral grey instead, which is not a
+              compromise but the point: these two are complements, and muted they meet at the true
+              neutral midpoint. Verified in both themes. */}
+          {/* WITH A BANNER (member-set, 2026-08-18) the cover is the picture at 3:1 — the shape every
+              other social banner is cut to, so a picture made for X or LinkedIn lands here whole —
+              capped at 15rem tall; without one it stays the 80/128px band above. object-cover
+              centre-crops anything that is not 3:1 rather than letterboxing it. The container is no
+              longer aria-hidden as a whole: the picture is decorative (alt="") and the two gradient
+              layers are hidden, but the owner's controls on it must reach assistive tech. */}
           <div className={p.banner ? "relative aspect-[3/1] max-h-60 w-full" : "relative h-16 w-full sm:h-28"}>
             {p.banner ? (
               <img src={p.banner} alt="" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
@@ -420,6 +502,8 @@ export default function Profile() {
             )}
             <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
             {isOwn && (
+              /* The owner's controls, top-end, clear of the avatar (which straddles the bottom-left
+                 edge). Frosted so they read on any picture; end-anchored so RTL mirrors them. */
               <div className="absolute end-3 top-3 flex items-center gap-1.5">
                 <button type="button" onClick={() => bannerInput.current?.click()} disabled={bannerBusy}
                   title="Change the picture behind your profile — a wide (3:1) picture fits best"
@@ -441,10 +525,28 @@ export default function Profile() {
           </div>
 
           <div className="px-3 pb-3.5 sm:px-6 sm:pb-4">
+            {/* X-LIKE HEADER (operator 2026-10-08, after PR #70: "look at how ugly it is").
+                Clear rows, left-aligned content, nothing floating in the top-right:
+                  1. Avatar straddling the cover. Action group (Book FIRST, then Follow) sits fully
+                     on the card below the cover on phones; from `sm` it shares the avatar baseline.
+                     Counts under the buttons on phones, beside them from `sm`.
+                  2. Name + badge (no tier/coins — operator 2026-10-08)
+                  3. @handle
+                  4. Four social marks + "+N", left-aligned
+                  5. Bio (compact type so two lines fit)
+                  6. Meta (location · born · joined · Active)
+                `relative z-10` on the avatar row is load-bearing (cover is positioned; without it the
+                radial overlay paints over the portrait). */}
+            {/* Avatar overlaps the cover; on phones the action cluster is pushed CLEAR of the
+                gradient (mt ≈ overhang) so Book/Follow never straddle the cover edge (operator
+                2026-10-08 defect on live mobile). From `sm` they sit on the avatar baseline again. */}
             <div className="relative z-10 -mt-8 flex items-start justify-between gap-3 sm:-mt-11 sm:gap-4">
               <Avatar priority src={p.avatar} name={p.name} palm={p.palm || undefined}
                 className="h-16 w-16 shrink-0 bg-space-2 text-[22px] ring-[3px] ring-space-2 sm:h-[6.5rem] sm:w-[6.5rem] sm:text-[1.75rem] sm:ring-[3px]" />
+              {/* ACTIONS + COUNTS — Book first. mt clears the cover overhang on EVERY breakpoint so a
+                  wrapping action row can never climb back into the gradient (1024 defect). */}
               <div className="mt-10 flex min-w-0 flex-col items-end gap-1 sm:mt-[3.25rem] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-x-3 sm:gap-y-1.5">
+                {/* COUNTS — always one horizontal line. Under the buttons on phones; beside them from sm. */}
                 <div className="order-2 flex flex-wrap items-center justify-end gap-x-1 text-[13px] leading-none text-ink-3 sm:order-1 sm:text-[14px]">
                   <button type="button" onClick={() => setListDir((d) => (d === "following" ? null : "following"))}
                     aria-expanded={listDir === "following"} title="Show the following list"
@@ -475,6 +577,8 @@ export default function Profile() {
                         className="h-9 bg-space-2 px-4 text-[13.5px] font-semibold transition-opacity disabled:opacity-60 sm:h-10 sm:px-5 sm:text-[14px]">
                         {following ? "Following" : "Follow"}
                       </Button>
+                      {/* Message + Send coins join this row from `sm` (room beside Follow). On phones
+                          they sit on the secondary row below so the avatar baseline stays clean. */}
                       <span className="hidden sm:contents">
                         <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
                           className="h-10 bg-space-2 px-4 text-[14px]" title="Send a message">Message</Button>
@@ -491,6 +595,8 @@ export default function Profile() {
               </div>
             </div>
 
+            {/* SECONDARY ACTIONS — phones only, for a signed-in visitor. Keeps Message + Send coins
+                off the avatar baseline so they never orphan beside the portrait. */}
             {!isOwn && isLoggedIn() ? (
               <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 sm:hidden">
                 <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
@@ -499,6 +605,7 @@ export default function Profile() {
               </div>
             ) : null}
 
+            {/* NAME + badge — tier/coins dropped (operator 2026-10-08: "drop the Quester and coins"). */}
             <div className="mt-2.5 min-w-0 sm:mt-3">
               <h1 className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[20px] font-extrabold leading-[1.15] tracking-tight sm:text-[24px]">
                 <span className="min-w-0 wrap-anywhere">{p.fullName?.trim() || p.name}</span>
@@ -512,6 +619,7 @@ export default function Profile() {
               </p>
             </div>
 
+            {/* SOCIALS — left-aligned under the handle, always four + "+N". */}
             {networks.length > 0 && (
               <SocialLinks socials={networks} name={p.fullName?.trim() || p.name} className="mt-2" />
             )}
@@ -553,12 +661,16 @@ export default function Profile() {
         </header>
       )}
 
+      {/* ── Follower / following list (inline, opened from the counts above) ──
+          No separate "About" card any more (operator 2026-10-08, "make it more like X"): Born and the
+          city moved into the header's meta row, and relationship status was removed. */}
       {p && listDir && (
         <FollowPanel slug={p.slug} dir={listDir}
           count={listDir === "followers" ? followers : p.stats?.following ?? 0}
           onClose={() => setListDir(null)} />
       )}
 
+      {/* ── Guest life path chart (degrees of freedom over years) ── */}
       {p && lifePath && lifePath.points.length > 0 && (
         <LifePathChart
           birthDate={lifePath.birth_date || p.birthday || ""}
@@ -570,9 +682,14 @@ export default function Profile() {
         />
       )}
 
+      {/* ── Stats over their posts ── */}
+      {/* ── The posts ── */}
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[19px] font-bold tracking-tight">Posts</h2>
+          {/* The two counts, ON the heading they describe. They used to be a full-width bordered band
+              holding two numbers — on a 1440px page that is a thousand pixels of empty card to say
+              "3" and "0". Beside the word Posts they read as what they are: a caption. */}
           {postsState !== "loading" && (
             <span className="inline-flex items-center gap-2.5 text-[13px] text-ink-3">
               <span><b className="tabular-nums text-ink-2">{partial ? `${items.length.toLocaleString()}+` : items.length.toLocaleString()}</b> {items.length === 1 && !partial ? "post" : "posts"}</span>
@@ -582,12 +699,21 @@ export default function Profile() {
               </span>
             </span>
           )}
+          {/* What they make, at a glance — one chip per kind across the loaded posts. */}
           {kinds.map((k) => (
             <Pill key={k} className={cx("px-2.5 py-0.5 text-[12px]", "text-ink-2")}>
               {(kindCounts[k] === 1 ? NB_KIND_META[normalizeNbKind(k)]?.label || k : NB_KIND_META[normalizeNbKind(k)]?.plural || k)} · {kindCounts[k]}
             </Pill>
           ))}
         </div>
+        {/* auto-fit, not `lg:grid-cols-3 xl:grid-cols-4`: both are VIEWPORT queries, and 1024 — where
+            `lg:` asks for a third track — is the exact width at which the shell's 330px right column
+            appears, so the page was cut to ~366px at the same moment it was told to hold three cards.
+            Measured: 151px NbCards at 1440 and 115px at 1100, for a card carrying a 16/10 teaser, a
+            two-line title and an author's name (operator 2026-08-21). Each card asks for 10rem, which
+            is the width the phone's two-up already gives it, so the row is three 218px cards at 1440,
+            three 179px at 1280, two 197px at 1100 and two on a phone exactly as before. The skeleton
+            below uses the same track definition so nothing reflows when the posts arrive. */}
         {postsState === "loading" ? (
           <ul className="grid list-none grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3 sm:gap-4" aria-hidden>
             {Array.from({ length: 8 }, (_, i) => <CardSkeleton key={i} />)}

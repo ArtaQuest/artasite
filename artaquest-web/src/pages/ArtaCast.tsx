@@ -29,6 +29,36 @@ import {
 } from "../lib/booking-time";
 import { confirmDialogCopy, hostLayout, hostRowActions, isLegacyRow } from "./artacast-host";
 
+/**
+ * ArtaCast — "come on the show".
+ *
+ * SINCE 2026-12 THE SHOW IS ACADEMIC: the host interviews successful people in academia — first,
+ * Bilkent University's Honor and High Honor students. A student applies (photo, name, university,
+ * department, honour standing, topic, short bio), the host confirms, the student books a time, and
+ * the booking schedules a live stream on the ArtaFather YouTube channel with an audience room
+ * (/artacast/live/<key>) where viewers ask and vote on questions. That path is AcademicApplication
+ * below. The couples format that follows is kept for the rows created before the change.
+ *
+ * The host talks with couples about how they stayed together. This page is the whole of a couple's
+ * side of that: ONE of them asks, enters the few facts the episode frame airs for BOTH of them,
+ * invites the other with a single-use link, watches the thumbnail and the frame take shape as they
+ * type, and takes a recording slot out of the host's published hours. The slot is an ordinary
+ * ArtaMeet with the host and both of them on it.
+ *
+ * FOUR READERS, ONE FILE:
+ *   · a stranger — the show, a demo frame, and "sign in to ask"
+ *   · the one who asked (role 'a') — both forms, the invitation, the preview, the calendar
+ *   · their partner (role 'b') — their own form, the preview, the booked time
+ *   · the host — recording hours and the inbox of requests, each with its frame
+ *
+ * ⚠️ AUTOSAVE, NEVER A SAVE BUTTON. Every field is written 700ms after the last keystroke, and the
+ * server merges only the keys sent — so the two of them can fill the form from two devices at once
+ * without one blanking the other. The preview reads the LOCAL form, so it moves on every keystroke,
+ * not on every save.
+ *
+ * ⚠️ `data-ay-skip="1"` on every member-authored word and every formatted date or clock.
+ */
+
 const AUTOSAVE_MS = 700;
 const PHOTO_EDGE = 1600;
 const ROWS_MAX = MILESTONES;
@@ -41,6 +71,7 @@ type CastRequestWithLifePath = CastRequest & {
 
 const EMPTY_SIDE: CastSide = { name: "", subtitle: "", born: "", place: "", photo: "", rows: [] };
 
+/** The demo couple a stranger sees — fictional, the kit's own sample names. */
 const DEMO: PreviewData = {
   a: { name: "Mohammadreza Hosseinzadeh", subtitle: "Master baker", born: "1951-05-09", place: "Tabriz", photo: "", rows: [{ y: 1975, l: "Opened the bakery" }, { y: 1998, l: "First grandchild" }] },
   b: { name: "Ana Costa", subtitle: "Head nurse", born: "1953-02-14", place: "Porto", photo: "", rows: [{ y: 1984, l: "Head nurse, São João" }] },
@@ -55,6 +86,9 @@ function signInTo(path: string) {
   window.location.assign(`${localePath("/login/")}?redirect_to=${encodeURIComponent(path)}`);
 }
 
+/** A picked file → a JPEG data URL no longer than PHOTO_EDGE on its long side. A phone photograph
+ *  is 12 MB and 4000px; the frame needs 912. Shrinking here keeps the upload under the server's
+ *  cap and makes the preview appear at once. */
 async function fileToDataUrl(file: File): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
@@ -77,6 +111,7 @@ async function fileToDataUrl(file: File): Promise<string> {
   }
 }
 
+/** The side fields the server merges — never the photo, which has its own call. */
 function sideFields(s: CastSide) {
   return { name: s.name, subtitle: s.subtitle, born: s.born, place: s.place, rows: s.rows };
 }
@@ -102,6 +137,8 @@ function PhotoField({ side, value, busy, onFile }: { side: "a" | "b"; value: str
   );
 }
 
+/** EXACTLY three milestones, always shown: the two rails must run in step, so nobody adds or
+ *  removes a row — they fill the three. A blank row is simply not finished yet. */
 function RowsEditor({ rows, onChange }: { rows: CastRow[]; onChange: (r: CastRow[]) => void }) {
   const fixed = Array.from({ length: ROWS_MAX }, (_, i) => rows[i] || { y: 0, l: "" });
   const set = (i: number, patch: Partial<CastRow>) => onChange(fixed.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -154,6 +191,8 @@ function SideForm({ who, side, photoBusy, onChange, onFile, sideKey }: {
 
 /* ───────────────────────── the calendar ───────────────────────── */
 
+/** ArtaCast episodes are booked at least 60 min ahead (Booking::SHOW_MIN_LEAD_S): the relay VM
+ *  starts 35 min before, and a cold VM can need ~2× longer. */
 const ARTACAST_MIN_LEAD_S = 3600;
 
 function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
@@ -163,6 +202,8 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   const [failed, setFailed] = useState(false);
   const [answered, setAnswered] = useState(0);
   const [now, setNow] = useState(() => Math.round(Date.now() / 1000));
+  // Server clock minus browser clock, from the `now` every book/slots answer carries, so the live
+  // 60-minute filter below follows the clock the server will judge the booking by.
   const [skew, setSkew] = useState(0);
   const [month, setMonth] = useState(() => monthOf(dayKey(Math.round(Date.now() / 1000), VIEWER_TZ)));
   const [day, setDay] = useState("");
@@ -178,6 +219,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
     return () => window.clearInterval(t);
   }, []);
 
+  /** Follow `next` to the end of the window: one answer is 400 OFFERED instants, not the horizon. */
   const load = useCallback((quiet = false) => {
     const mine = ++seq.current;
     const from = Math.round(Date.now() / 1000);
@@ -199,6 +241,9 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
 
   useEffect(() => { load(); }, [load]);
 
+  // THE 60-MINUTE FLOOR, kept live. The server (Booking::bounds) already leaves out ArtaCast starts
+  // less than an hour ahead, but a page left open ages: a start that was fine when it loaded can
+  // slide inside the floor. Drop those here as the minute clock ticks, so none is ever offered.
   const leadFloor = now + skew + ARTACAST_MIN_LEAD_S;
   const groups = useMemo(() => {
     const out: { key: string; starts: number[] }[] = [];
@@ -228,6 +273,7 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
   const nextBlocked = `${nextMonth}-01` > horizonKey;
   const empty = starts !== null && !failed && groups.length === 0;
 
+  // A time picked earlier can slide inside the floor while the page sits open; it is no longer on offer.
   const pickedLive = picked > 0 && picked >= leadFloor ? picked : 0;
   useEffect(() => { if (picked > 0 && picked < leadFloor) setPicked(0); }, [picked, leadFloor]);
 
@@ -237,6 +283,8 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
     try {
       await onBook(pickedLive);
     } catch (e) {
+      // too_soon carries the server's own reason — for ArtaCast, the 60-minute floor — so show it
+      // rather than the generic "may have just gone", which would send the guest looking for a clash.
       setErr(e instanceof ApiError && e.code === "too_soon" && e.message
         ? e.message
         : errText(e, "That time couldn’t be booked — it may have just gone. Here is what is still free."));
@@ -344,6 +392,8 @@ function TimePicker({ hostSlug, hostName, rule, onBook, guests = "both" }: {
 
 /* ───────────────────────── the host ───────────────────────── */
 
+/** What the finishing run is doing for one request, and the downloads when it is done. Links are
+ *  minted on click (Kaggle's are signed and short-lived), never stored. */
 function PipelineLine({ r }: { r: CastRequest }) {
   const p = r.pipeline;
   const [links, setLinks] = useState<{ name: string; url: string }[] | null>(null);
@@ -464,6 +514,7 @@ function PipelineLine({ r }: { r: CastRequest }) {
   );
 }
 
+/** Episodes still in this browser's store — the way back when a send was interrupted. */
 function StoredEpisodes({ iso = false }: { iso?: boolean }) {
   const [items, setItems] = useState<{ name: string; bytes: number; modified: number; side: Sidecar | null }[]>([]);
   const [, bump] = useState(0);
@@ -500,7 +551,9 @@ function StoredEpisodes({ iso = false }: { iso?: boolean }) {
   );
 }
 
+/** Minutes from midnight → the clock face the reader's locale writes, on a fixed UTC day. */
 function minuteClock(min: number): string {
+  // 1440 is a rule's "until midnight" — wrap it to 12:00 AM rather than clamping to 11:59 PM.
   const m = Math.max(0, Math.round(min)) % 1440;
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 1, 0, m)));
 }
@@ -524,6 +577,11 @@ function HostPanel({ page, onPreview, previewing, onRemoved }: { page: CastPage;
     castInbox().then(async (r) => {
       if (stop) return;
       setItems(r.items); setRule(r.rule);
+      // NO STEP FOR THE HOST. The first time the host looks at their show, the hours open themselves
+      // with the show's defaults in the host's own zone; the sentence below says what they are and
+      // where to change them. A show whose hours a couple cannot book is a show nobody is on.
+      // ONLY FOR A HOST: an operator sees the requests but has no calendar here to open, and asking
+      // the server to open one was answered "Only a host has recording hours" on every visit.
       if (!r.rule && page.hosting) {
         try { const o = await castHostOpen(VIEWER_TZ); if (!stop) { setRule(o.rule); setOpened(true); } }
         catch (e) { if (!stop) setErr(errText(e, "Couldn’t open the hours.")); }
@@ -623,6 +681,8 @@ function HostPanel({ page, onPreview, previewing, onRemoved }: { page: CastPage;
                     <PipelineLine r={r} />
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {/* THE HOST'S WORD. A request is confirmed before the couple can take an hour
+                        of the host's calendar; declining closes it with a letter to both. */}
                     {actions.showArchive && (
                       <Button size="sm" variant="outline" onClick={() => setConfirmAct({ r, silent: true })} disabled={busyId === r.id}>{busyId === r.id ? "…" : "Archive"}</Button>
                     )}
@@ -667,6 +727,7 @@ function HostPanel({ page, onPreview, previewing, onRemoved }: { page: CastPage;
   );
 }
 
+/** In-viewport drawer for inspecting a host-inbox application or legacy frame. */
 const DRAWER_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function ApplicationDrawer({ request, legacyPreview, onClose }: {
@@ -768,6 +829,7 @@ const aformOf = (r: CastRequest, uni: string): AForm => ({
 const HONOR_HINT: Record<string, string> = { honor: "GPA 3.00–3.49", high_honor: "GPA 3.50 and above" };
 const isAcademic = (r: CastRequest | null | undefined) => !!r && r.format === "academic";
 
+/** The card the audience and the host read about a guest — the academic show's "frame" preview. */
 function GuestCard({ name, photo, university, department, honor, level, topic, bio, demo = false }: {
   name: string; photo: string; university: string; department: string; honor: string; level: string; topic: string; bio?: string; demo?: boolean;
 }) {
@@ -795,6 +857,7 @@ function GuestCard({ name, photo, university, department, honor, level, topic, b
   );
 }
 
+/** Where the episode's YouTube broadcast stands, in words — for the guest and the host. */
 function LiveLine({ live, requestId, compact = false }: { live?: CastLive | null; requestId?: number; compact?: boolean }) {
   if (!live) return null;
   const st = live.state;
@@ -839,10 +902,13 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
   const [withdrawing, setWithdrawing] = useState(false);
   const saveTimer = useRef(0);
   const lpTimer = useRef(0);
+  const lpDirty = useRef(false);
   const first = useRef(true);
   const doneHead = useRef<HTMLHeadingElement | null>(null);
   const reqRef = useRef(request);
   reqRef.current = request;
+
+  useEffect(() => () => window.clearTimeout(lpTimer.current), []);
 
   useEffect(() => {
     if (birthDate && lpPoints.length > 0) return;
@@ -850,12 +916,13 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
     getLifePath().then((res) => {
       if (!live || !res) return;
       if (res.birth_date) setBirthDate(res.birth_date);
-      if (res.life_path) {
+      if (!lpDirty.current && res.life_path) {
         setLpPoints(res.life_path.points);
         setLpVis(res.life_path.visibility);
       }
     });
     return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -880,6 +947,7 @@ function AcademicApplication({ page, request, setRequest, onWithdrawn }: {
   }, [form, setRequest]);
 
   function onLifePathChange(next: { points: LifePathPoint[]; visibility: LifePathVisibility }) {
+    lpDirty.current = true;
     setLpPoints(next.points);
     setLpVis(next.visibility);
     setLpErr("");
@@ -1073,6 +1141,10 @@ export default function ArtaCast() {
   const [entry] = useState(() => {
     const sp = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
     let invite = (sp.get("invite") || "").toLowerCase();
+    // A partner who is NEW here meets the identity step (name, date of birth) before any POST is
+    // allowed, and that step ends in a full navigation to the front page — the link in the address
+    // bar would be gone. So the secret is stashed the moment it is seen and picked up again on the
+    // next visit to this page, whether that visit comes from the bell, the email or the nav.
     try {
       if (invite) window.localStorage.setItem("aq_cast_invite", invite);
       else invite = (window.localStorage.getItem("aq_cast_invite") || "").toLowerCase();
@@ -1103,11 +1175,15 @@ export default function ArtaCast() {
   const [hostPreview, setHostPreview] = useState<CastRequest | null>(null);
   const saveTimer = useRef(0);
   const formLoaded = useRef(false);
+  // The secret is SPENT by the first accept, and React's dev StrictMode runs a mount effect twice —
+  // the second run would report the link as used to the very person who just used it.
   const acceptedKey = useRef("");
   const acceptNote = useRef("");
   const doneHead = useRef<HTMLHeadingElement | null>(null);
   const signedIn = isLoggedIn();
 
+  // Load: an invitation in the address bar is accepted FIRST (signed in), so the page that follows
+  // already shows the joined request. The parameter is then dropped from the URL — it is spent.
   useEffect(() => {
     let stop = false;
     (async () => {
@@ -1118,6 +1194,8 @@ export default function ArtaCast() {
           acceptNote.current = r.already ? "" : `You have joined ${r.request.requester?.name || "your partner"}’s request.`;
           try { window.localStorage.removeItem("aq_cast_invite"); } catch { /* fine */ }
         } catch (e) {
+          // A DEFINITIVE refusal (used, expired, wrong person) retires the stash; anything else — the
+          // identity gate, a dropped connection — keeps it, so the next visit tries again.
           const code = e instanceof ApiError ? String(e.code || "") : "";
           if (["bad_invite", "expired", "own_invite", "own_show", "busy"].includes(code)) {
             try { window.localStorage.removeItem("aq_cast_invite"); } catch { /* fine */ }
@@ -1133,6 +1211,8 @@ export default function ArtaCast() {
         if (p.request) { setRequest(p.request); setForm(formOf(p.request)); }
         if (acceptNote.current) setJoinedNote(acceptNote.current);
       } catch (e) {
+        // A rate limit is a moment, not a closed show: say so, and offer the retry the button below
+        // provides. Everything else keeps the server's own sentence.
         if (!stop) setPageErr(e instanceof ApiError && e.status === 429 ? "Busy for a moment — try again in a few seconds." : errText(e, "ArtaCast couldn’t be loaded."));
       }
     })();
@@ -1141,6 +1221,7 @@ export default function ArtaCast() {
 
   const role = request?.role || "";
 
+  // Autosave, debounced, only the keys this reader may write.
   useEffect(() => {
     if (!form || !request) return;
     if (!formLoaded.current) { formLoaded.current = true; return; }
@@ -1188,6 +1269,7 @@ export default function ArtaCast() {
   }
 
   async function sendInvite() {
+    // Flush a pending email edit first: the server sends to what it HOLDS.
     if (form && form.b_email !== request?.b_email) {
       window.clearTimeout(saveTimer.current);
       try { const r = await castSave({ b_email: form.b_email, b: sideFields(form.b) }); setRequest(r.request); setSaveState("saved"); }
@@ -1228,6 +1310,8 @@ export default function ArtaCast() {
   const host = request?.host || page?.host || null;
   const hostName = host?.name || "the host";
   const hosts = page?.hosts || [];
+  // The host's window shows a PHOTOGRAPH or the bust — never the season sigil the platform draws
+  // for a member with no picture, which would air as a logo on the interview frame.
   const hostAvatar = host?.avatar || "";
   const hostPhoto = hostAvatar && !/\/seasons\//.test(hostAvatar) ? hostAvatar : "";
   const preview: PreviewData = useMemo(() => {
@@ -1293,6 +1377,9 @@ export default function ArtaCast() {
     return frame(hero, <section role="status" className="rounded-card border border-line bg-space-2 p-5 text-[13px] text-ink-2">Loading…</section>, null);
   }
 
+  // ── the host (or an operator): their panel sits ABOVE whatever else they are here for. A host
+  //    may also ask to appear — on another host's episode — so the request form follows below,
+  //    exactly as for any member. ──
   const hostHero = page.is_host ? (
     <PageHero eyebrow="ArtaCast" title={page.hosting ? "Your show" : "The show"}
         lede={page.hosting ? "Guests book any free slot in your calendar once you confirm them. Here is who has applied, and where each interview — and its YouTube live stream — stands." : "Here is who has applied, and where each interview stands."} />
@@ -1334,6 +1421,7 @@ export default function ArtaCast() {
     );
   }
 
+  // ── a stranger, or a member who has not asked yet ──
   if (!request || !form) {
     const back = `/artacast/${entry.invite ? `?invite=${encodeURIComponent(entry.invite)}` : ""}`;
     return frame(
@@ -1399,6 +1487,7 @@ export default function ArtaCast() {
     );
   }
 
+  // ── the academic guest ──
   if (isAcademic(request)) {
     const confirmedA = (request.confirmed || 0) > 0;
     const bookedA = !!(request.meet && request.meet.status !== "cancelled");
@@ -1424,6 +1513,7 @@ export default function ArtaCast() {
     );
   }
 
+  // ── the couple ──
   const isA = role === "a";
   const confirmed = (request.confirmed || 0) > 0;
   const canBook = isA && confirmed && request.complete.a && request.complete.b && page.open && !!host && !!page.rule;
