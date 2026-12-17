@@ -176,6 +176,7 @@ add_action( 'plugins_loaded', function () {
 	AQ\Notebook::ensure_tables(); // self-installs aq_notebooks + aq_nb_runs + aq_nb_reviews — THE feed substrate (2026-07-13)
 	AQ\Api::ensure_table(); // self-installs aq_api_tokens — the developer API layer (2026-07-23)
 	AQ\Passkey::ensure_table(); // self-installs aq_passkeys — publication co-signing keys (2026-07-24)
+	AQ\Mcp::ensure_mailbox_tables(); // self-installs aq_mcp_msgs + aq_mcp_reads — Neon-to-Neon mailbox
 	// Self-installs the four aq_books_* tables, and — ONCE, gated on the presence of the
 	// aq_books_genesis option rather than on any version — resets every ledger to zero and opens the
 	// Foundation's double-entry books with the costs it has actually incurred (2026-08-11, operator
