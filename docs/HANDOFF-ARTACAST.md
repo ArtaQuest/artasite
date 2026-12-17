@@ -91,8 +91,16 @@ only runs on traffic, so it can't be the only clock). The power commands use the
 
 - **Azure CLI (`az`) & no-CLI path:** Commands below use plain `az`; the Azure CLI must be installed
   and logged in on the operator machine (`az account show`), as the bot box may not have `az`
-  installed. For power operations without the CLI, use the **Start relay now** and **Stop relay**
-  buttons in `wp-admin → AQ Security → ArtaCast Live` (`CastRelay::power_op`).
+  installed. For power and status operations without the CLI, Neons and operators have two paths:
+  - **ArtaSite MCP relay tools** (`wp-content/plugins/aquest/src/Mcp.php`, primary path for Neons;
+    additional relay tools can be appended here as they land):
+    - `relay_status` — relay VM power, `/healthz`, live flag, 48h episode windows, and scheduler log.
+    - `relay_guard` — check if relay shutdown is safe (blocks if live, silent, or in T-35..end+30; optional `margin_min`).
+    - `relay_start` — start the relay VM now (held up 2h, checked as usual).
+    - `relay_checks` — run relay pre-show checks now (refused while live).
+    - `relay_stop` — deallocate the relay VM if `relay_guard` allows it.
+  - **wp-admin buttons:** **Start relay now** and **Stop relay** in
+    `wp-admin → AQ Security → ArtaCast Live` (`CastRelay::power_op`).
 - **Use `az vm run-command invoke … --command-id RunShellScript` for anything on the VM. SSH times
   out** (the NSG allows port 22 from one admin IP only). `az vm start|deallocate|get-instance-view`
   for power. Commands are in `docs/ARTACAST.md` → "Start and stop by hand" and "Updating the relay".

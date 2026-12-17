@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { setImmediate } from "node:timers";
 import {
   LiveSender,
   clearAudioMix,
@@ -162,14 +163,13 @@ describe("LiveSender FIFO WebM chunk serialization & stop flush", () => {
     // Resolve chunk 2 and chunk 3 before chunk 1 (simulating slow keyframe Blob read).
     c2.resolve(new Uint8Array([2, 2, 2]).buffer);
     c3.resolve(new Uint8Array([3, 3, 3]).buffer);
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise<void>((r) => setImmediate(r));
 
     // Only the initial hello should have been sent so far — chunk 2 must wait for chunk 1.
     assert.equal(ws.sent.length, 1);
 
     c1.resolve(new Uint8Array([1, 1, 1]).buffer);
-    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    await new Promise<void>((r) => setImmediate(r));
 
     assert.equal(ws.sent.length, 4);
     assert.deepEqual(bytesOf(ws.sent[1]), [1, 1, 1]);
@@ -209,7 +209,7 @@ describe("LiveSender FIFO WebM chunk serialization & stop flush", () => {
     // Socket closes while arrayBuffer() is in flight.
     ws.readyState = 3;
     c1.resolve(new Uint8Array([9, 9]).buffer);
-    for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    await new Promise<void>((r) => setImmediate(r));
 
     assert.equal(ws.sent.length, 1); // only hello
   });
@@ -262,6 +262,100 @@ describe("LiveSender FIFO WebM chunk serialization & stop flush", () => {
     assert.deepEqual(bytesOf(ws.sent[2]), [6, 7]);
     assert.deepEqual(ws.closedWith, [{ code: 1000, reason: "end" }]);
     assert.equal(sender.phase, "idle");
+  });
+
+  it("keeps stop(true) silent without invoking onStatus", async () => {
+    const sockets: MockSocket[] = [];
+    const recorders: MockRecorder[] = [];
+    const timers = makeFakeTimers();
+    const statuses: LiveStatus[] = [];
+
+    const sender = new LiveSender((s) => statuses.push(s), undefined, {
+      createSocket: (url) => {
+        const ws = makeMockSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      createRecorder: () => {
+        const mr = makeMockRecorder();
+        recorders.push(mr);
+        return mr;
+      },
+      pickMime: () => "video/webm;codecs=vp8,opus",
+      ...timers,
+    });
+
+    const p = sender.start({} as MediaStream, "wss://relay.invalid/live", "ticket-1");
+    sockets[0].onopen?.();
+    sockets[0].onmessage?.({ data: JSON.stringify({ t: "ready" }) });
+    await p;
+
+    statuses.length = 0;
+    const stopPromise = sender.stop(true);
+    assert.equal(sender.phase, "stopping");
+    assert.equal(statuses.length, 0);
+
+    recorders[0].finishStop();
+    await stopPromise;
+    assert.equal(statuses.length, 0);
+
+    // Calling stop(true) again when already idle/stopped stays silent too.
+    await sender.stop(true);
+    assert.equal(statuses.length, 0);
+  });
+
+  it("detaches ondataavailable, onerror, and onstop from MediaRecorder in teardownTransport()", async () => {
+    const sockets: MockSocket[] = [];
+    const recorders: MockRecorder[] = [];
+    const timers = makeFakeTimers();
+
+    const sender = new LiveSender(() => undefined, undefined, {
+      createSocket: (url) => {
+        const ws = makeMockSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      createRecorder: () => {
+        const mr = makeMockRecorder();
+        recorders.push(mr);
+        return mr;
+      },
+      pickMime: () => "video/webm;codecs=vp8,opus",
+      ...timers,
+    });
+
+    const p1 = sender.start({} as MediaStream, "wss://relay.invalid/live", "ticket-1", { autoReconnect: false });
+    sockets[0].onopen?.();
+    sockets[0].onmessage?.({ data: JSON.stringify({ t: "ready" }) });
+    await p1;
+
+    const mr1 = recorders[0];
+    mr1.onstop = () => undefined;
+    assert.notEqual(mr1.ondataavailable, null);
+    assert.notEqual(mr1.onerror, null);
+    assert.notEqual(mr1.onstop, null);
+
+    // Unexpected close triggers teardownTransport() while recorder is still recording.
+    sockets[0].onclose?.({ code: 1000, reason: "replaced" });
+    assert.equal(mr1.ondataavailable, null);
+    assert.equal(mr1.onerror, null);
+    assert.equal(mr1.onstop, null);
+    assert.equal(mr1.stopCalls, 1);
+
+    // Also detach all three handlers when recorder is already inactive on error.
+    const p2 = sender.start({} as MediaStream, "wss://relay.invalid/live", "ticket-2", { autoReconnect: false });
+    sockets[1].onopen?.();
+    sockets[1].onmessage?.({ data: JSON.stringify({ t: "ready" }) });
+    await p2;
+
+    const mr2 = recorders[1];
+    mr2.onstop = () => undefined;
+    mr2.state = "inactive";
+    mr2.onerror?.();
+    assert.equal(mr2.ondataavailable, null);
+    assert.equal(mr2.onerror, null);
+    assert.equal(mr2.onstop, null);
+    assert.equal(mr2.stopCalls, 0);
   });
 });
 
@@ -324,8 +418,7 @@ describe("LiveSender auto-reconnect & speaker updates", () => {
     const firstRetry = Array.from(timers.timeouts.values())[0];
     assert.equal(firstRetry.ms, 500);
     firstRetry.fn();
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise<void>((r) => setImmediate(r));
 
     assert.equal(refreshCalls, 0);
     assert.equal(sockets.length, 2);
@@ -341,7 +434,7 @@ describe("LiveSender auto-reconnect & speaker updates", () => {
     const secondRetry = Array.from(timers.timeouts.values()).find((t) => t.ms === 1000);
     assert.ok(secondRetry, "expected 1000 ms exponential backoff retry");
     secondRetry.fn();
-    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    await new Promise<void>((r) => setImmediate(r));
 
     assert.equal(refreshCalls, 1);
     assert.equal(sockets.length, 3);

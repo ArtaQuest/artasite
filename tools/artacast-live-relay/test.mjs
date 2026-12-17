@@ -209,11 +209,18 @@ function startIngestMock(ingest) {
 
 /** Default env runs bare non-compositing ffmpeg; NEON_C_OVERLAY=1 falls back when canvas is unavailable and uses a per-connection FIFO when opted in. */
 async function overlayFallbackChecks() {
-  const startCase = async ({ env, preflightOverlayCanvas, requestId = 77, sessions = new Map(), deferClose = false }) => {
+  const startCase = async ({
+    env,
+    preflightOverlayCanvas,
+    requestId = 77,
+    sessions = new Map(),
+    deferClose = false,
+    readyTimeoutMs = 5000,
+    fetchIngestUrl: fetchIngestImpl,
+  }) => {
     const ws = new EventEmitter();
     ws.OPEN = 1;
     ws.readyState = 1;
-    ws.send = () => {};
     const closeCalls = [];
     let closedEmitted = false;
     const emitClose = () => {
@@ -222,10 +229,37 @@ async function overlayFallbackChecks() {
       ws.readyState = 3;
       ws.emit("close");
     };
+    let readyTimer = null;
+    let readySettled = false;
+    let settleReady;
+    let rejectReady;
+    const readyPromise = new Promise((resolve, reject) => {
+      settleReady = (msg) => {
+        if (readySettled) return;
+        readySettled = true;
+        if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
+        resolve(msg);
+      };
+      rejectReady = (err) => {
+        if (readySettled) return;
+        readySettled = true;
+        if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
+        reject(err);
+      };
+    });
+    ws.send = (raw) => {
+      let msg = null;
+      try { msg = JSON.parse(String(raw)); } catch { /* ignore non-JSON */ }
+      if (msg?.t === "ready") settleReady(msg);
+      else if (msg?.t === "error") {
+        rejectReady(new Error(`startCase(requestId=${requestId}): relay replied error before ready: ${msg.message || String(raw)}`));
+      }
+    };
     ws.close = (code, reason) => {
       closeCalls.push({ code, reason });
       ws.readyState = 2;
       if (!deferClose) emitClose();
+      rejectReady(new Error(`startCase(requestId=${requestId}): socket closed before ready (code=${code ?? ""}, reason=${reason ?? ""})`));
     };
     let spawnedArgs = null;
     const writtenChunks = [];
@@ -240,25 +274,31 @@ async function overlayFallbackChecks() {
       ff.kill = () => {};
       return ff;
     };
+    const defaultFetchIngestUrl = async () => ({
+      rtmpsUrl: "rtmps://a.rtmps.youtube.com/live2/test-key",
+      requestId,
+      roomId: 0,
+      broadcastId: "b",
+      streamId: "s",
+      expectedSpeakers: null,
+    });
     attachIngestConnection(ws, { headers: {}, socket: { remoteAddress: "127.0.0.1" } }, {
       secret: SECRET,
       env,
       preflightOverlayCanvas,
       targets: ["youtube.com"],
       sessions,
-      fetchIngestUrl: async () => ({
-        rtmpsUrl: "rtmps://a.rtmps.youtube.com/live2/test-key",
-        requestId,
-        roomId: 0,
-        broadcastId: "b",
-        streamId: "s",
-        expectedSpeakers: null,
-      }),
+      fetchIngestUrl: fetchIngestImpl || defaultFetchIngestUrl,
       spawn: mockSpawn,
     });
+    readyTimer = setTimeout(() => {
+      emitClose();
+      rejectReady(new Error(`startCase(requestId=${requestId}): timed out after ${readyTimeoutMs}ms waiting for {"t":"ready"}`));
+    }, readyTimeoutMs);
+    readyTimer.unref?.();
     const tk = sealTicket({ r: requestId, e: Math.floor(Date.now() / 1000) + 300 }, SECRET);
     ws.emit("message", Buffer.from(JSON.stringify({ t: "hello", ticket: tk, mime: "video/webm" })), false);
-    await new Promise((r) => setTimeout(r, 15));
+    await readyPromise;
     ws.emit("message", Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), true);
     const args = spawnedArgs || [];
     const imgIdx = args.indexOf("image2pipe");
@@ -387,6 +427,45 @@ async function overlayFallbackChecks() {
   } finally {
     rmSync(overlayDir, { recursive: true, force: true });
   }
+
+  // Event-driven handshake checks: startCase() waits for {"t":"ready"} even when fetchIngestUrl
+  // takes longer than the old 15 ms sleep, and fails clearly when ready never arrives.
+  const slow = await startCase({
+    env: {},
+    preflightOverlayCanvas: () => ({ ok: true }),
+    fetchIngestUrl: async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      return {
+        rtmpsUrl: "rtmps://a.rtmps.youtube.com/live2/test-key",
+        requestId: 77,
+        roomId: 0,
+        broadcastId: "b",
+        streamId: "s",
+        expectedSpeakers: null,
+      };
+    },
+  });
+  slow.close();
+  ok(
+    slow.args.length > 0 && !slow.args.includes("image2pipe"),
+    "startCase: waits for {'t':'ready'} even when ingest handshake takes >15 ms",
+  );
+
+  let timeoutErr = null;
+  try {
+    await startCase({
+      env: {},
+      preflightOverlayCanvas: () => ({ ok: true }),
+      readyTimeoutMs: 25,
+      fetchIngestUrl: () => new Promise(() => {}),
+    });
+  } catch (err) {
+    timeoutErr = err;
+  }
+  ok(
+    timeoutErr instanceof Error && /timed out after 25ms waiting for \{"t":"ready"\}/.test(timeoutErr.message),
+    "startCase: rejects with a clear timeout error if {'t':'ready'} never arrives",
+  );
 }
 
 /** Bare request ids, expired tickets, and CastRelay::run_checks() secret probes never fetch an ingest URL or spawn ffmpeg. Runs without ffmpeg. */
