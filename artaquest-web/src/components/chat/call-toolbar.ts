@@ -88,6 +88,15 @@ export function toggleBoardView(current: CallView): CallView {
   return current === "board" ? "grid" : "board";
 }
 
+/**
+ * Whether the live pace speedometer & steadiness gauges should be shown in a call.
+ * Shown by default for every call (ArtaChat rooms, meetings, and ArtaCast episodes),
+ * never restricted to academic episodes alone.
+ */
+export function shouldShowPaceMeters(gaugesOpen = true): boolean {
+  return gaugesOpen;
+}
+
 /** Check whether a noise-filter pill is active (dfn3 maps to the "On" option). */
 export function isNoiseFilterActive(
   edgeMode: NoiseFilterMode,

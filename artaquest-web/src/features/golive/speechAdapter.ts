@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { TranscriptLine } from "../../lib/live-transcript";
-import { paceSpeakerId, type SpeechStreamAdapter, type WordToken } from "./neonCStats";
+import { collectTranscriptTokens, type SpeechStreamAdapter, type WordToken } from "./neonCStats";
 
 /**
  * Final transcript lines → word tokens on `performance.now()`.
@@ -33,17 +33,8 @@ export function useTranscriptSpeechAdapter({
   }
 
   useEffect(() => {
-    if (!enabled) return;
-    for (const line of lines) {
-      if (seenRef.current.has(line.id)) continue;
-      const text = line.text.trim();
-      if (!text) continue;
-      seenRef.current.add(line.id);
-      const token: WordToken = {
-        speakerId: paceSpeakerId(line.uid, hostUid),
-        text,
-        timestampMs: performance.now(),
-      };
+    const tokens = collectTranscriptTokens(lines, seenRef.current, hostUid, enabled, performance.now());
+    for (const token of tokens) {
       for (const fn of listenersRef.current) fn(token);
     }
   }, [enabled, lines, hostUid]);

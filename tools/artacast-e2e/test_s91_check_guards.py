@@ -198,7 +198,7 @@ class TestCleanupChecklistOrder(unittest.TestCase):
         withdraw_idx = next(i for i, s in enumerate(steps) if "withdraw" in s["action"].lower())
         admin_idx = next(i for i, s in enumerate(steps) if "host/admin" in s["owner"].lower())
         guard_idx = next(i for i, s in enumerate(steps) if "vm-guard" in s.get("verify", ""))
-        dealloc_idx = next(i for i, s in enumerate(steps) if "az vm deallocate" in s.get("command", ""))
+        dealloc_idx = next(i for i, s in enumerate(steps) if "vm deallocate" in s.get("command", ""))
 
         self.assertLess(withdraw_idx, guard_idx)
         self.assertLess(admin_idx, guard_idx)
