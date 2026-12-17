@@ -403,6 +403,11 @@ if [ -f artaquest-web/src/pages/ArtaCast.hostView.test.ts ] && command -v node >
   if [ $hrc -eq 0 ]; then ok "artacast host view: $(printf '%s' "$hv" | tail -1)"
   else printf '%s\n' "$hv" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "artacast host view tests failed"; mark; fi
 fi
+if [ -f artaquest-web/src/pages/about-hero.test.ts ] && command -v node >/dev/null 2>&1; then
+  ah=$(node --test artaquest-web/src/pages/about-hero.test.ts 2>&1); ahrc=$?
+  if [ $ahrc -eq 0 ]; then ok "about hero: $(printf '%s' "$ah" | tail -1)"
+  else printf '%s\n' "$ah" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "about hero tests failed"; mark; fi
+fi
 if [ -f artaquest-web/src/lib/edge-audio.test.ts ] && command -v node >/dev/null 2>&1; then
   ea=$(node --test artaquest-web/src/lib/edge-audio.test.ts 2>&1); earc=$?
   if [ $earc -eq 0 ]; then ok "edge audio: $(printf '%s' "$ea" | tail -1)"
