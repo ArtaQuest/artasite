@@ -725,7 +725,7 @@ if [ -n "$BASE" ]; then
 fi
 if [ "$FAST" = "1" ]; then skip "build skipped (--fast)"
 else
-  ( cd artaquest-web && npm run build >/dev/null 2>&1 ) && ok "bundle built" || { fail "vite build failed"; mark; fi
+  ( cd artaquest-web && npm run build >/dev/null 2>&1 ) && ok "bundle built" || { fail "vite build failed"; mark; }
   # A zero exit from the bundler is not proof the output is usable, and the deploy REPLACES the live
   # bundle, so a hollow build would take the site down.
   app=wp-content/themes/artaquest-theme/app
