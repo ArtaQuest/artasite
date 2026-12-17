@@ -36,7 +36,7 @@ model, running on one of five Google accounts:
 
 The browser's `/u/N` index follows sign-in order and can change after a fresh
 sign-in, so identify an account only by the email address in the account
-switcher. See [docs/HANDOFF-ARTACAST.md](docs/HANDOFF-ARTACAST.md) section
+switcher. See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section
 7.1 for sign-in and recovery steps. Never commit passwords, tokens or the
 contents of credential files anywhere in the repository.
 
