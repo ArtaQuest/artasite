@@ -89,8 +89,10 @@ only runs on traffic, so it can't be the only clock). The power commands use the
 
 ### How I operate it (and how you should)
 
-- The Azure CLI is at `/home/box/.azcli/bin/az` on the bot box (logged in via the service principal /
-  Arta's login — check `az account show`).
+- **Azure CLI (`az`) & no-CLI path:** Commands below use plain `az`; the Azure CLI must be installed
+  and logged in on the operator machine (`az account show`), as the bot box may not have `az`
+  installed. For power operations without the CLI, use the **Start relay now** and **Stop relay**
+  buttons in `wp-admin → AQ Security → ArtaCast Live` (`CastRelay::power_op`).
 - **Use `az vm run-command invoke … --command-id RunShellScript` for anything on the VM. SSH times
   out** (the NSG allows port 22 from one admin IP only). `az vm start|deallocate|get-instance-view`
   for power. Commands are in `docs/ARTACAST.md` → "Start and stop by hand" and "Updating the relay".
@@ -247,7 +249,6 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
   reveal**, so do not try to read it from the browser. Instead, **any machine logged in to GitHub as
   `artafather` or `ArtaCEO` (or another login in `NEON_GITHUB_LOGINS`) with write access to `ArtaQuest/artasite`
   can rebuild the box file with one command:**
-
   ```bash
   gh auth login            # once per fresh machine, as artafather or ArtaCEO
   tools/neon-creds.sh      # writes /home/box/.secrets/neon-google.env (mode 600)
@@ -480,11 +481,11 @@ curl -s https://artaquest.com/wp-json/aq/v1/version
 # relay up?
 curl -s https://artacast-live.spaincentral.cloudapp.azure.com/healthz
 # VM state
-/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
   --query "instanceView.statuses[1].displayStatus" -o tsv
 # start / deallocate (rules in §3!)
-/home/box/.azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
-/home/box/.azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+az vm start -g rg-artacast-relay -n artacast-relay
+az vm deallocate -g rg-artacast-relay -n artacast-relay
 # the guards
 cd artaquest-web && node scripts/check-artacast-frame.mjs
 cd tools/artacast-live-relay && npm ci && npm test
