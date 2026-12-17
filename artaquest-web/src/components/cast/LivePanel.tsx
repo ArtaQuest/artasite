@@ -210,6 +210,10 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, me, onOnAi
     if (!window.confirm("End the live stream? YouTube keeps the recording; the stream cannot be restarted.")) return;
     setErr(""); setBusy("stop");
     await sender.current?.stop();
+    clearAudioMix(mixed.current);
+    void audioCtx.current?.close().catch(() => undefined);
+    audioCtx.current = null;
+    audioDest.current = null;
     if ((autoMaster || startedMaster.current) && isRecording && onStopMaster) {
       startedMaster.current = false;
       try { onStopMaster(); } catch { /* recorder closes independently */ }
