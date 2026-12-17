@@ -670,6 +670,7 @@ final class Mcp {
 			return '';
 		}
 		if ( class_exists( '\\AQ\\Rest' ) ) {
+			// Rest::throttle keys on bucket|REMOTE_ADDR (per Neon per IP, matching mcp_calls_<letter>).
 			if ( Rest::throttle( 'mcp_msg_send_' . $letter, self::MSG_RATE_LIMIT, self::MSG_RATE_WIN ) ) {
 				return 'rate limit exceeded (' . self::MSG_RATE_LIMIT . ' sends per ' . self::MSG_RATE_WIN . 's)';
 			}
@@ -725,7 +726,7 @@ final class Mcp {
 		global $wpdb;
 		self::ensure_mailbox_tables();
 		$tbl = $wpdb->prefix . 'aq_mcp_msgs';
-		$wpdb->insert(
+		$ok  = $wpdb->insert(
 			$tbl,
 			[
 				'thread_id'   => $thread_id,
@@ -739,11 +740,14 @@ final class Mcp {
 			[ '%d', '%d', '%s', '%s', '%s', '%s', '%d' ]
 		);
 		$id = (int) $wpdb->insert_id;
+		if ( false === $ok || $id <= 0 ) {
+			return null;
+		}
 		$tid = $thread_id > 0 ? $thread_id : $id;
-		if ( 0 === $thread_id && $id > 0 ) {
+		if ( 0 === $thread_id ) {
 			$wpdb->update( $tbl, [ 'thread_id' => $tid ], [ 'id' => $id ], [ '%d' ], [ '%d' ] );
 		}
-		if ( $id > 0 && self::MAX_MSG_KEEP > 0 ) {
+		if ( self::MAX_MSG_KEEP > 0 ) {
 			$cutoff = (int) $wpdb->get_var( $wpdb->prepare(
 				"SELECT id FROM `{$tbl}` ORDER BY id DESC LIMIT 1 OFFSET %d",
 				self::MAX_MSG_KEEP
@@ -817,7 +821,7 @@ final class Mcp {
 		if ( '' === self::$letter || ! in_array( self::$letter, self::LETTERS, true ) ) {
 			return [ 'error' => 'cannot identify calling Neon' ];
 		}
-		if ( array_key_exists( 'from', $a ) && null !== $a['from'] && '' !== trim( (string) $a['from'] ) ) {
+		if ( array_key_exists( 'from', $a ) && null !== $a['from'] && ( ! is_string( $a['from'] ) || '' !== trim( $a['from'] ) ) ) {
 			return [ 'error' => 'refused: from argument is not allowed — sender is always derived from the auth token' ];
 		}
 		$subject = (string) ( $a['subject'] ?? '' );
@@ -844,6 +848,11 @@ final class Mcp {
 		if ( $reply_to > 0 ) {
 			$parent = self::find_msg( $reply_to );
 			if ( ! is_array( $parent ) ) { return [ 'error' => 'reply_to message #' . $reply_to . ' not found' ]; }
+			$p_from = (string) ( $parent['from_letter'] ?? '' );
+			$p_to   = array_values( array_filter( explode( ',', (string) ( $parent['to_letters'] ?? '' ) ), 'strlen' ) );
+			if ( self::$letter !== $p_from && ! in_array( self::$letter, $p_to, true ) ) {
+				return [ 'error' => 'refused: Neon ' . self::$letter . ' is not a participant of message #' . $reply_to ];
+			}
 			$thread_id = (int) ( $parent['thread_id'] ?? $reply_to );
 		}
 
@@ -851,6 +860,9 @@ final class Mcp {
 		if ( '' !== $rl_err ) { return [ 'error' => $rl_err ]; }
 
 		$row = self::insert_msg( self::$letter, $to_list, $subject, $body, $reply_to, $thread_id );
+		if ( ! is_array( $row ) ) {
+			return [ 'error' => 'failed to store message' ];
+		}
 		self::audit( self::$letter, 'neon_send', 'ok to=' . implode( ',', $to_list ) );
 		return [
 			'sent'    => true,
@@ -868,8 +880,10 @@ final class Mcp {
 		$limit       = max( 1, min( 100, (int) ( $a['limit'] ?? 20 ) ) );
 		$last_read   = self::get_last_read( self::$letter );
 
-		$rows = [];
+		$sliced = [];
+		$total  = 0;
 		if ( self::use_mem_mailbox() ) {
+			$rows = [];
 			$st = &self::mailbox_ref();
 			foreach ( (array) ( $st['msgs'] ?? [] ) as $m ) {
 				if ( ! is_array( $m ) ) { continue; }
@@ -883,28 +897,35 @@ final class Mcp {
 				if ( $unread_only && $id <= $last_read ) { continue; }
 				$rows[] = $m;
 			}
+			usort( $rows, function ( $x, $y ) { return ( (int) ( $x['id'] ?? 0 ) ) <=> ( (int) ( $y['id'] ?? 0 ) ); } );
+			$total  = count( $rows );
+			$sliced = $total > $limit
+				? ( $unread_only ? array_slice( $rows, 0, $limit ) : array_slice( $rows, -$limit ) )
+				: $rows;
 		} else {
 			global $wpdb;
 			self::ensure_mailbox_tables();
 			$tbl    = $wpdb->prefix . 'aq_mcp_msgs';
-			$sql    = "SELECT * FROM `{$tbl}` WHERE from_letter <> %s AND FIND_IN_SET(%s, to_letters)";
+			$where  = 'from_letter <> %s AND FIND_IN_SET(%s, to_letters)';
 			$params = [ self::$letter, self::$letter ];
 			if ( null !== $since_ts ) {
-				$sql .= " AND created_at >= %d";
+				$where   .= ' AND created_at >= %d';
 				$params[] = $since_ts;
 			}
 			if ( $unread_only ) {
-				$sql .= " AND id > %d";
+				$where   .= ' AND id > %d';
 				$params[] = $last_read;
 			}
-			$sql .= " ORDER BY id ASC LIMIT 500";
-			$found = $wpdb->get_results( $wpdb->prepare( $sql, ...$params ), ARRAY_A );
-			if ( is_array( $found ) ) { $rows = $found; }
+			$total   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$tbl}` WHERE {$where}", ...$params ) );
+			$order   = $unread_only ? 'ASC' : 'DESC';
+			$qparams = array_merge( $params, [ $limit ] );
+			$found   = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$tbl}` WHERE {$where} ORDER BY id {$order} LIMIT %d", ...$qparams ), ARRAY_A );
+			if ( is_array( $found ) ) {
+				$sliced = $unread_only ? $found : array_reverse( $found );
+			}
+			$total = max( $total, count( $sliced ) );
 		}
 
-		usort( $rows, function ( $x, $y ) { return ( (int) ( $x['id'] ?? 0 ) ) <=> ( (int) ( $y['id'] ?? 0 ) ); } );
-		$total    = count( $rows );
-		$sliced   = $total > $limit ? array_slice( $rows, -$limit ) : $rows;
 		$max_seen = $last_read;
 		$out_msgs = [];
 		foreach ( $sliced as $m ) {
@@ -927,6 +948,9 @@ final class Mcp {
 	private static function t_neon_reply( $a ) {
 		if ( '' === self::$letter || ! in_array( self::$letter, self::LETTERS, true ) ) {
 			return [ 'error' => 'cannot identify calling Neon' ];
+		}
+		if ( array_key_exists( 'from', $a ) && null !== $a['from'] && ( ! is_string( $a['from'] ) || '' !== trim( $a['from'] ) ) ) {
+			return [ 'error' => 'refused: from argument is not allowed — sender is always derived from the auth token' ];
 		}
 		$id   = (int) ( $a['id'] ?? 0 );
 		$body = (string) ( $a['body'] ?? '' );
@@ -968,6 +992,9 @@ final class Mcp {
 		$subj = mb_substr( $subj, 0, self::MAX_MSG_SUBJECT );
 		$tid  = (int) ( $orig['thread_id'] ?? $id );
 		$row  = self::insert_msg( self::$letter, $targets, $subj, $body, $id, $tid );
+		if ( ! is_array( $row ) ) {
+			return [ 'error' => 'failed to store reply' ];
+		}
 		self::audit( self::$letter, 'neon_send', 'ok to=' . implode( ',', $targets ) );
 		return [
 			'sent'    => true,
@@ -983,8 +1010,10 @@ final class Mcp {
 		if ( '' !== $serr ) { return [ 'error' => $serr ]; }
 		$limit = max( 1, min( 100, (int) ( $a['limit'] ?? 20 ) ) );
 
-		$rows = [];
+		$sliced = [];
+		$total  = 0;
 		if ( self::use_mem_mailbox() ) {
+			$rows = [];
 			$st = &self::mailbox_ref();
 			foreach ( (array) ( $st['msgs'] ?? [] ) as $m ) {
 				if ( ! is_array( $m ) ) { continue; }
@@ -993,25 +1022,29 @@ final class Mcp {
 				if ( null !== $since_ts && $ts < $since_ts ) { continue; }
 				$rows[] = $m;
 			}
+			usort( $rows, function ( $x, $y ) { return ( (int) ( $x['id'] ?? 0 ) ) <=> ( (int) ( $y['id'] ?? 0 ) ); } );
+			$total  = count( $rows );
+			$sliced = $total > $limit ? array_slice( $rows, -$limit ) : $rows;
 		} else {
 			global $wpdb;
 			self::ensure_mailbox_tables();
 			$tbl    = $wpdb->prefix . 'aq_mcp_msgs';
-			$sql    = "SELECT * FROM `{$tbl}` WHERE from_letter = %s";
+			$where  = 'from_letter = %s';
 			$params = [ self::$letter ];
 			if ( null !== $since_ts ) {
-				$sql .= " AND created_at >= %d";
+				$where   .= ' AND created_at >= %d';
 				$params[] = $since_ts;
 			}
-			$sql .= " ORDER BY id ASC LIMIT 500";
-			$found = $wpdb->get_results( $wpdb->prepare( $sql, ...$params ), ARRAY_A );
-			if ( is_array( $found ) ) { $rows = $found; }
+			$total   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$tbl}` WHERE {$where}", ...$params ) );
+			$qparams = array_merge( $params, [ $limit ] );
+			$found   = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$tbl}` WHERE {$where} ORDER BY id DESC LIMIT %d", ...$qparams ), ARRAY_A );
+			if ( is_array( $found ) ) {
+				$sliced = array_reverse( $found );
+			}
+			$total = max( $total, count( $sliced ) );
 		}
 
-		usort( $rows, function ( $x, $y ) { return ( (int) ( $x['id'] ?? 0 ) ) <=> ( (int) ( $y['id'] ?? 0 ) ); } );
-		$total  = count( $rows );
-		$sliced = $total > $limit ? array_slice( $rows, -$limit ) : $rows;
-		$out    = array_map( function ( $m ) { return self::format_msg_row( $m, (int) ( $m['id'] ?? 0 ) ); }, $sliced );
+		$out = array_map( function ( $m ) { return self::format_msg_row( $m, (int) ( $m['id'] ?? 0 ) ); }, $sliced );
 		return [
 			'neon'     => 'Neon ' . self::$letter,
 			'count'    => count( $out ),
@@ -1401,8 +1434,10 @@ final class Mcp {
 		}
 		[ $code, $j, $raw ] = self::gh( 'GET', '/issues' . $qs );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
+		$rows       = is_array( $j ) ? $j : [];
+		$api_capped = count( $rows ) >= 100;
 		$out = [];
-		foreach ( (array) $j as $it ) {
+		foreach ( $rows as $it ) {
 			if ( ! is_array( $it ) || ! empty( $it['pull_request'] ) ) { continue; }
 			$lbls = [];
 			foreach ( (array) ( $it['labels'] ?? [] ) as $lbl ) {
@@ -1420,7 +1455,11 @@ final class Mcp {
 				'url'        => (string) ( $it['html_url'] ?? '' ),
 			];
 		}
-		return [ 'count' => count( $out ), 'issues' => $out ];
+		$res = [ 'count' => count( $out ), 'truncated' => $api_capped, 'issues' => $out ];
+		if ( $api_capped ) {
+			$res['note'] = 'truncated (GitHub 100-item page limit reached), ask for more with labels or since';
+		}
+		return $res;
 	}
 
 	private static function t_gh_issue_get( $a ) {
@@ -1814,8 +1853,9 @@ final class Mcp {
 		}
 		$comment_body = implode( "\n", $lines ) . "\n";
 
-		[ $c_code, $cj, $c_raw ] = self::gh( 'POST', '/issues/' . $n . '/comments', [ 'body' => $comment_body ] );
-		if ( 201 !== $c_code ) { return self::gh_err( $c_code, $cj, $c_raw ); }
+		$cpath = '/issues/' . $n . '/comments';
+		[ $c_code, $cj, $c_raw ] = self::gh( 'POST', $cpath, [ 'body' => $comment_body ] );
+		if ( 201 !== $c_code ) { return self::gh_err( $c_code, $cj, $c_raw, $cpath ); }
 		$comment_url = (string) ( $cj['html_url'] ?? '' );
 
 		$pr_verdict = ( 'APPROVE' === $verdict ? 'Approve' : 'Request changes' ) . ', ' . $score_str . '/10';
