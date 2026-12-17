@@ -151,6 +151,11 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
   a GitHub-verified 40-char commit SHA, enforce a deploy lock, scrub secrets/tickets/RTMP(S) URLs from
   output, and delete completed Managed Run Command resources on `relay_job`. The audio enhancer is not
   touched here and stays OFF.
+  Without `CAST_RELAY_OPS_AZ_*` all five ops tools answer "relay ops identity not configured" before any
+  Azure or GitHub call. If `CAST_RELAY_AZ_*` is unset, relay_guard cannot run, so restart, deploy and
+  rollback refuse (fail closed). `relay_deploy` refuses a ref GitHub does not resolve to a 40-char
+  lowercase SHA, and a SHA-looking ref that resolves to a different commit. `ps`, `disk`,
+  `relay_version` and `relay_logs` are read-only and run even during a show.
 
 ## Not in the MCP (yet)
 
