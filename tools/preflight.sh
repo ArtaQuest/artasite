@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$'" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -410,6 +410,7 @@ run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
+run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
 run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
