@@ -291,6 +291,28 @@ namespace {
 	$GLOBALS['__test_uid'] = 999;
 	$resCouplesStranger = AQ\CastLive::audio_ticket( new WP_REST_Request( [ 'id' => 52 ] ) );
 	expect_true( $resCouplesStranger instanceof WP_Error && $resCouplesStranger->get_error_code() === 'cast_forbidden' && ( $resCouplesStranger->get_error_data()['status'] ?? 0 ) === 403, 'stranger on couples episode with linked meeting must receive 403 cast_forbidden' );
+	$resolvedCouples = AQ\CastLive::resolve_participants( AQ\Cast::$rows[52] );
+	expect_true( $resolvedCouples['expected_uids'] === [ 70, 71, 72 ], 'couples episode with linked meeting must list [meeting_host, requester, partner] in expected_uids' );
+
+	// 10. Barred host: Cast::host_of($r) returns null -> raw host_id must NOT be admitted
+	AQ\Cast::$rows[53] = [
+		'id'           => 53,
+		'format'       => 'academic',
+		'requester_id' => 81,
+		'partner_id'   => 0,
+		'host_id'      => 80,
+		'meet_id'      => 0,
+		'yt_state'     => 'live',
+	];
+	AQ\Cast::$hosts[53] = null;
+	$GLOBALS['__test_uid'] = 80;
+	$resBarredHost = AQ\CastLive::audio_ticket( new WP_REST_Request( [ 'id' => 53 ] ) );
+	expect_true( $resBarredHost instanceof WP_Error && $resBarredHost->get_error_code() === 'cast_forbidden' && ( $resBarredHost->get_error_data()['status'] ?? 0 ) === 403, 'raw host_id must receive 403 cast_forbidden when Cast::host_of() returns null' );
+	$resolvedBarred = AQ\CastLive::resolve_participants( AQ\Cast::$rows[53] );
+	expect_true( $resolvedBarred['roles'] === [ 81 => 'guest' ] && $resolvedBarred['expected_uids'] === [ 81 ], 'resolve_participants() must omit raw host_id when Cast::host_of() returns null' );
+	$GLOBALS['__test_uid'] = 81;
+	$resBarredGuest = AQ\CastLive::audio_ticket( new WP_REST_Request( [ 'id' => 53 ] ) );
+	expect_true( is_array( $resBarredGuest ) && $resBarredGuest['role'] === 'guest', 'academic guest must still resolve to guest when Cast::host_of() returns null' );
 
 	echo "PASS: CastLive::audio_ticket() and relay_ingest() auth, academic roles, flag parsing, 503 guard, and seal/open contract\n";
 }
