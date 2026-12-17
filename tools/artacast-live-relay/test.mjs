@@ -88,7 +88,7 @@ if (php.status === 0 && php.stdout) {
 
 // ── where the relay forwards ───────────────────────────────────────────────────────────────
 ok(targetAllowed("rtmps://a.rtmps.youtube.com/live2/x", ["youtube.com"]), "YouTube RTMPS is allowed");
-ok(targetAllowed("rtmp://a.rtmps.youtube.com/live2/x", ["youtube.com"]), "YouTube RTMP is allowed");
+ok(targetAllowed("rtmp://a.rtmp.youtube.com/live2/x", ["youtube.com"]), "YouTube RTMP is allowed");
 ok(!targetAllowed("rtmps://evil.example/live2/x", ["youtube.com"]), "another host is refused");
 ok(!targetAllowed("rtmps://youtube.com.evil.example/live2/x", ["youtube.com"]), "a look-alike host is refused");
 ok(!targetAllowed("https://a.youtube.com/x", ["youtube.com"]), "a non-RTMP scheme is refused");
