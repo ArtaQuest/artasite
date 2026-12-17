@@ -497,6 +497,72 @@ describe("RawAudioLegController lifecycle, consent, reconnect, and teardown", ()
     assert.equal(ctrl.getState(), "stopped");
   });
 
+  it("normalizes empty constructor deviceId so switchDevice('') and switchDevice(undefined) are no-ops", async () => {
+    const tracks: Array<TrackControlLike & { stopped: boolean }> = [];
+    const seenDeviceIds: Array<unknown> = [];
+    let ticketNum = 0;
+
+    const ctrl = new RawAudioLegController({
+      episodeId: 13,
+      deviceId: "",
+      muted: false,
+      deps: {
+        isEnabled: () => true,
+        getRawLegMode: () => "aec",
+        fetchTicket: async () => ({
+          ok: true,
+          ticket: { url: "wss://relay.invalid/audio", ticket: `tk-${++ticketNum}` },
+        }),
+        getUserMedia: async (c) => {
+          seenDeviceIds.push((c.audio as MediaTrackConstraints).deviceId);
+          const t = makeTrack(`raw-empty-${tracks.length + 1}`);
+          tracks.push(t);
+          return { getAudioTracks: () => [t] };
+        },
+        selectEncoder: async (): Promise<RawAudioEncoder> => ({
+          codec: "opus",
+          async start() {},
+          async stop() {},
+        }),
+        createSocket: () => {
+          const ws = makeMockWs();
+          queueMicrotask(() => {
+            ws.onopen?.();
+            ws.onmessage?.({ data: JSON.stringify({ t: "ready", backend: "df3", role: "guest" }) });
+          });
+          return ws;
+        },
+      },
+    });
+
+    await ctrl.probe();
+    await ctrl.accept();
+    assert.equal(ctrl.getState(), "streaming");
+    assert.equal(tracks.length, 1);
+    assert.equal(ticketNum, 1);
+    assert.deepEqual(seenDeviceIds, [undefined]);
+
+    // Both "" and undefined must be no-ops (no teardown, no extra ticket)
+    await ctrl.switchDevice("");
+    await ctrl.switchDevice(undefined);
+    assert.equal(tracks[0].stopped, false);
+    assert.equal(tracks.length, 1);
+    assert.equal(ticketNum, 1);
+    assert.equal(ctrl.getState(), "streaming");
+
+    // Switching to an explicit device still rebinds once
+    await ctrl.switchDevice("mic-b");
+    assert.equal(tracks[0].stopped, true);
+    assert.equal(tracks.length, 2);
+    assert.equal(ticketNum, 2);
+    assert.deepEqual(seenDeviceIds, [undefined, { ideal: "mic-b" }]);
+    assert.equal(ctrl.getState(), "streaming");
+
+    ctrl.stop();
+    assert.equal(tracks[1].stopped, true);
+    assert.equal(ctrl.getState(), "stopped");
+  });
+
   it("reconnects with bounded exponential backoff and a fresh ticket each time", async () => {
     assert.equal(computeReconnectDelayMs(1, 1000, 16000), 1000);
     assert.equal(computeReconnectDelayMs(2, 1000, 16000), 2000);
