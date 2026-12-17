@@ -148,8 +148,8 @@ function MeterGauge({ kind, snapshot }: { kind: "pace" | "steadiness"; snapshot:
     : formatSteadinessZoneLabel(snapshot.steadinessZoneState);
 
   return (
-    <div className="flex flex-col items-center select-none">
-      <div className="mb-1 flex items-center gap-1.5 font-sans text-[11px] font-medium tracking-[0.14em] text-zinc-400 uppercase">
+    <div className="flex min-w-0 flex-col items-center select-none">
+      <div className="mb-0.5 flex flex-wrap items-center justify-center gap-1 font-sans text-[10px] font-medium tracking-[0.12em] text-zinc-400 uppercase sm:mb-1 sm:gap-1.5 sm:text-[11px]">
         <span>{isPace ? "PACE" : "STEADINESS"}</span>
         <span
           className="rounded px-1.5 py-0.5 text-[9px] font-semibold tracking-wider"
@@ -162,7 +162,7 @@ function MeterGauge({ kind, snapshot }: { kind: "pace" | "steadiness"; snapshot:
         </span>
       </div>
 
-      <svg viewBox="0 0 200 132" className="w-44 overflow-visible">
+      <svg viewBox="0 0 200 132" className="w-full max-w-[144px] overflow-visible sm:w-40 sm:max-w-none">
         <path d={fullTrack} fill="none" stroke="#1E2028" strokeWidth="10" strokeLinecap="round" />
 
         {isPace ? (
@@ -261,7 +261,7 @@ function MeterGauge({ kind, snapshot }: { kind: "pace" | "steadiness"; snapshot:
         </text>
       </svg>
 
-      <div className="mt-0.5 flex items-center gap-3 font-sans text-[11px] text-zinc-400">
+      <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 font-sans text-[10px] text-zinc-400 sm:gap-x-3 sm:text-[11px]">
         <span>
           Talk{" "}
           <strong className="font-display font-semibold text-zinc-200">
@@ -297,7 +297,7 @@ function SpeakerCluster({
 
   return (
     <div
-      className="relative flex flex-col items-center rounded-2xl border border-zinc-800/80 bg-[#0D0E14]/90 px-5 py-3.5 transition-shadow duration-500"
+      className="relative flex w-full max-w-[380px] flex-col items-center rounded-xl border border-zinc-800/80 bg-[#0D0E14]/90 px-2.5 py-2 transition-shadow duration-500 sm:w-auto sm:max-w-none sm:rounded-2xl sm:px-4 sm:py-3"
       style={{
         boxShadow: snapshot.bothInZone
           ? `0 0 24px -4px ${RARE_PURPLE}55, inset 0 0 12px ${RARE_PURPLE}18`
@@ -305,7 +305,7 @@ function SpeakerCluster({
         borderColor: snapshot.bothInZone ? `${RARE_PURPLE}66` : undefined,
       }}
     >
-      <div className="mb-2 flex items-center gap-2 font-sans text-xs font-semibold tracking-[0.18em] text-zinc-300 uppercase">
+      <div className="mb-1.5 flex items-center gap-2 font-sans text-[11px] font-semibold tracking-[0.18em] text-zinc-300 uppercase sm:mb-2 sm:text-xs">
         <span>{label}</span>
         {snapshot.bothInZone && (
           <span
@@ -315,7 +315,7 @@ function SpeakerCluster({
         )}
       </div>
 
-      <div className="flex items-center gap-6">{mirrored ? <>{steadiness}{pace}</> : <>{pace}{steadiness}</>}</div>
+      <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:gap-5">{mirrored ? <>{steadiness}{pace}</> : <>{pace}{steadiness}</>}</div>
     </div>
   );
 }
@@ -365,10 +365,10 @@ export function NeonCMeters({ adapter }: { adapter: SpeechStreamAdapter }) {
     <section
       aria-label="Speaking pace and steadiness telemetry"
       data-ay-skip="1"
-      className="flex w-full flex-wrap items-center justify-center gap-x-8 gap-y-4 bg-[#07080C] px-4 py-4 text-zinc-100"
+      className="flex max-h-[30dvh] w-full shrink-0 flex-wrap items-center justify-center gap-2 overflow-y-auto border-t border-white/10 bg-[#07080C] px-2 py-2 text-zinc-100 sm:max-h-none sm:gap-x-6 sm:gap-y-3 sm:px-4 sm:py-3 [@media(max-height:500px)]:max-h-[26dvh] [@media(max-height:500px)]:overflow-y-auto [@media(max-height:500px)]:py-1.5"
     >
       <SpeakerCluster label="HOST" snapshot={snapshots.host} />
-      <div className="hidden h-28 w-px bg-gradient-to-b from-transparent via-zinc-800 to-transparent sm:block" />
+      <div className="hidden h-24 w-px bg-gradient-to-b from-transparent via-zinc-800 to-transparent sm:block" />
       <SpeakerCluster label="GUEST" snapshot={snapshots.guest} mirrored />
     </section>
   );
