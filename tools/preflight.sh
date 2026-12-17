@@ -408,6 +408,7 @@ run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-sec
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
+run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
