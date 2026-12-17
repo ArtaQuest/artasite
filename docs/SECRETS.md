@@ -63,6 +63,8 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `CAST_RELAY_AZ_SUBSCRIPTION` | Calls | none | — | optional | — |
 | `CAST_RELAY_AZ_RG` | Calls | none | — | optional | — |
 | `CAST_RELAY_AZ_VM` | Calls | none | — | optional | — |
+| `CAST_RELAY_OPS_AZ_CLIENT_ID` | Calls | none | — | optional | — |
+| `CAST_RELAY_OPS_AZ_CLIENT_SECRET` | Calls | standard | annual | optional | — |
 | `GOOGLE_SIGNIN_CLIENT_ID` | Google | none | — | required | `GOOGLE_OAUTH_CLIENT_ID` |
 | `YOUTUBE_SERVICE_ACCOUNT_JSON` | Google | standard | annual | or `YOUTUBE_API_KEY` | `YOUTUBE_SA_JSON` |
 | `YOUTUBE_LIVE_CLIENT_ID` | Google | none | — | optional | — |
@@ -425,6 +427,24 @@ Relay for room video calls when a direct connection fails. A Cloudflare TURN key
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** The default is used.
+
+### `CAST_RELAY_OPS_AZ_CLIENT_ID`
+
+- **Purpose:** Application (client) ID of the separate relay ops service principal (Azure Managed Run Command for MCP relay logs, exec, deploy, rollback).
+- **Used by:** CastRelay.php, Mcp.php · MCP relay_logs / relay_exec / relay_deploy / relay_rollback / relay_job
+- **Get / rotate:** App registrations → artacast-relay-ops → Application (client) ID.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** MCP relay ops tools return "relay ops identity not configured" and make no Azure call; power schedule is unaffected.
+
+### `CAST_RELAY_OPS_AZ_CLIENT_SECRET`
+
+- **Purpose:** Client secret of the separate relay ops service principal. Its only role is the custom "ArtaCast Relay Ops" (read, instanceView/read, runCommands/read+write+delete) on resource group rg-artacast-relay.
+- **Used by:** CastRelay.php, Mcp.php · MCP relay_logs / relay_exec / relay_deploy / relay_rollback / relay_job
+- **Get / rotate:** App registrations → artacast-relay-ops → Certificates & secrets → New client secret (az ad app credential reset --id <client id> --years 2). Expires; rotate before it does.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** As CAST_RELAY_OPS_AZ_CLIENT_ID.
 
 ## Google
 
