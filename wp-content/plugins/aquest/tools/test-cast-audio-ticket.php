@@ -261,5 +261,36 @@ namespace {
 	expect_true( $ingest instanceof WP_REST_Response && $ingest->status === 200, 'academic relay_ingest must return 200 WP_REST_Response' );
 	expect_true( ( $ingest->data['expected_speaker_uids'] ?? null ) === [ 50, 60 ], 'academic relay_ingest must return [host_uid, guest_uid] in expected_speaker_uids' );
 
+	// 9. Legacy couples episode with linked meeting row (host_id -> host, requester & partner -> guest, stranger -> 403)
+	AQ\Data::$meets[501] = [
+		'id'       => 501,
+		'host_id'  => 70,
+		'room_id'  => 13,
+		'start_ts' => $now - 60,
+		'end_ts'   => $now + 3600,
+		'status'   => 'scheduled',
+	];
+	AQ\Cast::$rows[52] = [
+		'id'           => 52,
+		'format'       => '',
+		'status'       => 'scheduled',
+		'requester_id' => 71,
+		'partner_id'   => 72,
+		'meet_id'      => 501,
+		'yt_state'     => 'live',
+	];
+	$GLOBALS['__test_uid'] = 70;
+	$resCouplesHost = AQ\CastLive::audio_ticket( new WP_REST_Request( [ 'id' => 52 ] ) );
+	expect_true( is_array( $resCouplesHost ) && $resCouplesHost['role'] === 'host', 'couples meeting host_id must resolve to host' );
+	$GLOBALS['__test_uid'] = 71;
+	$resCouplesReq = AQ\CastLive::audio_ticket( new WP_REST_Request( [ 'id' => 52 ] ) );
+	expect_true( is_array( $resCouplesReq ) && $resCouplesReq['role'] === 'guest', 'couples requester_id with linked meeting must resolve to guest' );
+	$GLOBALS['__test_uid'] = 72;
+	$resCouplesPartner = AQ\CastLive::audio_ticket( new WP_REST_Request( [ 'id' => 52 ] ) );
+	expect_true( is_array( $resCouplesPartner ) && $resCouplesPartner['role'] === 'guest', 'couples partner_id with linked meeting must resolve to guest' );
+	$GLOBALS['__test_uid'] = 999;
+	$resCouplesStranger = AQ\CastLive::audio_ticket( new WP_REST_Request( [ 'id' => 52 ] ) );
+	expect_true( $resCouplesStranger instanceof WP_Error && $resCouplesStranger->get_error_code() === 'cast_forbidden' && ( $resCouplesStranger->get_error_data()['status'] ?? 0 ) === 403, 'stranger on couples episode with linked meeting must receive 403 cast_forbidden' );
+
 	echo "PASS: CastLive::audio_ticket() and relay_ingest() auth, academic roles, flag parsing, 503 guard, and seal/open contract\n";
 }
