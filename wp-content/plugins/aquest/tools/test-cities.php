@@ -5,6 +5,8 @@
  *   php wp-content/plugins/aquest/tools/test-cities.php   (exit 0 pass, 1 fail)
  */
 namespace {
+	if ( PHP_SAPI !== 'cli' ) { http_response_code( 403 ); exit( 1 ); }
+
 	define( 'ABSPATH', __DIR__ . '/' );
 	define( 'AQ_DIR', dirname( __DIR__ ) );
 
