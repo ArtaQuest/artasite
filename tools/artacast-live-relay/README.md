@@ -25,7 +25,7 @@ measured encoder speed and the start/stop commands are in `docs/ARTACAST.md` ("W
 
 `{"t":"selftest","ticket":…}` on the WebSocket (ticket payload `{s:"selftest",e}`, sealed with the
 same secret) runs `selftest.mjs`: 8 seconds of synthetic 1080p30 through the production encode to
-an RTMP listener on 127.0.0.1, answered as `{"t":"selftest","ok","frames","expected","encode_s"}`.
+an RTMP listener on 127.0.0.1, answered as `{"t":"selftest",ok,"frames","expected","encode_s"}`.
 WordPress runs it before every episode (`AQ\CastRelay`). Refused while a real stream is on.
 
 ## Run
@@ -74,7 +74,7 @@ live.artaquest.com {
 | `DF3_MODEL_DIR` | `/app/models/DeepFilterNet3` | Pre-baked local DeepFilterNet3 directory (verified against `model.sha256`; no runtime downloads) |
 | `ASR_ENABLED` | `1` | Stream live 16 kHz PCM into `asr_worker.py` (`faster-whisper`) when installed, returning `{"t":"transcript",…,"wpm",…}` |
 | `ASR_MODEL` | `base` | Whisper model size for live relay transcription (`tiny`, `base`, `small`) |
-| `NEON_C_OVERLAY` | on | Burns the per-speaker pace strip into the picture. Set `0` to leave the browser canvas untouched |
+| `NEON_C_OVERLAY` | off | Opt-in (`1`/`true`/`on`/`yes`) pace strip burned onto the 1080p frame above YouTube's bottom 120 px controls zone. Default off leaves the browser canvas untouched |
 | `GEMINI_API_KEY` | — | Google AI Studio key for post-show transcription and editorial. Relay env only; never committed |
 | `YOUTUBE_CHANNEL_URL` | `https://www.youtube.com/@artafather` | Public channel link written into descriptions when the episode context omits `channel_url` |
 | `GEMINI_MODEL` / `GEMINI_ASR_MODEL` / `GEMINI_EDITORIAL_MODEL` | `gemini-3.5-flash-lite` (from `finish-config.json`) | Override the Gemini model. CLI and context JSON win over these |
@@ -98,13 +98,12 @@ the first chunk, since a VP8 bitstream cannot say it), holds 30 fps constant, fi
 audio timestamps (`aresample=async=1`) and encodes. One filter chain, one scale (a pass-through for
 a limited-range input), no overlay or resize.
 
-Pace meters are on unless `NEON_C_OVERLAY` is `0`. The relay draws a 1280×148 PNG (host and guest pace
-+ steadiness, rolling 30 s) about once a second and ffmpeg centers it on the 1080p frame (`x=320`, `y=932`) from
-a per-stream fifo. The pipe honours `write()` backpressure: while ffmpeg is behind, only the newest
-frame is kept and written on `drain`. The mixed live transcript feeds the host meter; the guest
-meter on this PNG rests on target because the relay transcript is not diarized. The audio-only show
-compositor (`tools/artacast-live-show`) feeds per-speaker word timestamps into its own meters.
-Set `NEON_C_OVERLAY=0` to leave the browser canvas as the only picture.
+Pace meters are **opt-in** (`NEON_C_OVERLAY=1`). When opted in (and `@napi-rs/canvas` passes a 1×1
+PNG preflight check), the relay draws a 1280×148 PNG about once a second and ffmpeg centers it on
+the 1080p frame (`x=320`, `y=800`, safely above YouTube's bottom 120 px player-controls zone at
+`y=960..1080`) from a per-stream fifo. The pipe honours `write()` backpressure: while ffmpeg is
+behind, only the newest frame is kept and written on `drain`. If `@napi-rs/canvas` is unavailable,
+the relay logs a warning and falls back cleanly to the bare non-overlay pipeline.
 
 ## Measure it (on the VM)
 

@@ -28,7 +28,7 @@
 
 
 * **Action (VM operator):**
-Run `/home/box/azcli/bin/az account show` and `/home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv`.
+Run `/home/box/.azcli/bin/az account show` and `/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv`.
 * **Expected state:**
 * Version API returns plugin `1.25.72` or newer.
 * Admin page shows VM `rg-artacast-relay / artacast-relay — deallocated`, `On windows (next 48 h): none booked`, badge `#475467` `Relay off — it starts by itself 35 minutes before the booked time`, and all 4 buttons (`Start relay now`, `Run checks now`, `Stop relay`, `Evaluate schedule`).
@@ -142,7 +142,7 @@ Confirm the broadcast privacy is **unlisted** (never public; do not touch the ch
 * **Rollback / abort rule:** Once `docker update --restart=no` has run, **never deallocate the VM until Step 10 has restored `restart=always` and verified `status=running`** — otherwise the next real episode will boot with `relay` stopped. If you abort during Step 8 or Step 9, jump straight to Step 10 before Step 11/12.
 * **Action (VM operator):** Via Azure CLI (`az vm run-command invoke`, never SSH):
 ```bash
-/home/box/azcli/bin/az vm run-command invoke \
+/home/box/.azcli/bin/az vm run-command invoke \
   -g rg-artacast-relay -n artacast-relay \
   --command-id RunShellScript \
   --scripts '
@@ -198,14 +198,14 @@ Confirm the broadcast privacy is **unlisted** (never public; do not touch the ch
 10. **Revert the induced failure and verify recovery to `ready` — VM operator & Browser operator**
 * **Action (VM operator):** First verify the VM is `VM running` (if it was deallocated, start it before restoring compose so `restart=always` is persisted before any later deallocation), then recreate the `relay` service:
 ```bash
-STATE=$(/home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+STATE=$(/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
   --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv)
 echo "VM power state: $STATE"
 if [ "$STATE" != "VM running" ]; then
-  /home/box/azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
+  /home/box/.azcli/bin/az vm start -g rg-artacast-relay -n artacast-relay
 fi
 
-/home/box/azcli/bin/az vm run-command invoke \
+/home/box/.azcli/bin/az vm run-command invoke \
   -g rg-artacast-relay -n artacast-relay \
   --command-id RunShellScript \
   --scripts '
@@ -247,10 +247,10 @@ Then verify `curl -fsS https://artacast-live.spaincentral.cloudapp.azure.com/hea
 12. **Cleanup (mandatory) — VM operator & Browser operator**
 * **Action (VM operator):** Confirm the VM is deallocated; deallocate immediately if not (only after Step 10 verified `restart=always` if Step 8 was run, and never while a real episode is live or within T-35):
 ```bash
-/home/box/azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
+/home/box/.azcli/bin/az vm get-instance-view -g rg-artacast-relay -n artacast-relay \
   --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus" -o tsv
 # If not "VM deallocated" and no real episode is live/within T-35:
-/home/box/azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
+/home/box/.azcli/bin/az vm deallocate -g rg-artacast-relay -n artacast-relay
 
 ```
 

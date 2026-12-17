@@ -362,9 +362,10 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       setRawState("idle");
       return;
     }
+    const liveMicId = physicalMicId(media.current?.getAudioTracks()[0], getEdgeHandle);
     const ctrl = new RawAudioLegController({
       episodeId,
-      deviceId: devicePrefs().mic || undefined,
+      deviceId: liveMicId || committedMicRef.current || devicePrefs().mic || undefined,
       muted: !micOnRef.current,
       onStateChange: setRawState,
     });
