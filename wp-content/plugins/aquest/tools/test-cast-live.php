@@ -255,21 +255,19 @@ namespace {
 	t_ok( str_contains( (string) ( $ingest->headers['Cache-Control'] ?? '' ), 'no-store' ) && str_contains( (string) ( $ingest->headers['Cache-Control'] ?? '' ), 'private' ) && ( $ingest->headers['Pragma'] ?? '' ) === 'no-cache', 'relay ingest is not cached' );
 	t_ok( is_string( $ingest->data['rtmps_url'] ?? null ) && str_starts_with( $ingest->data['rtmps_url'], 'rtmps://' ), 'relay ingest URL is RTMPS' );
 	$r1 = $row();
-	$req_uid = (int) ( $r1['requester_id'] ?? 0 );
 	$cols = $pdo->query( 'PRAGMA table_info(wp_aq_cast_requests)' )->fetchAll( \PDO::FETCH_COLUMN, 1 );
 	if ( ! in_array( 'partner_id', $cols, true ) ) {
 		$pdo->exec( 'ALTER TABLE wp_aq_cast_requests ADD COLUMN partner_id INTEGER NOT NULL DEFAULT 0' );
 	}
 	$orig_partner = (int) ( $r1['partner_id'] ?? 0 );
-	$pdo->exec( 'UPDATE wp_aq_cast_requests SET partner_id = 0 WHERE id = 1' );
-	$ingest_solo = CastLive::relay_ingest( [ 'id' => 1 ] );
-	t_ok( $ingest_solo instanceof \WP_REST_Response && $ingest_solo->status === 200 && ( $ingest_solo->data['expected_speaker_uids'] ?? null ) === [ $req_uid ], 'relay ingest returns host uid alone in expected_speaker_uids when no guest has accepted' );
-	$partner_uid = ( $req_uid === $GUEST ) ? $HOST : $GUEST;
-	$pdo->exec( "UPDATE wp_aq_cast_requests SET partner_id = $partner_uid WHERE id = 1" );
-	$ingest_duo = CastLive::relay_ingest( [ 'id' => 1 ] );
-	t_ok( $ingest_duo instanceof \WP_REST_Response && $ingest_duo->status === 200 && ( $ingest_duo->data['expected_speaker_uids'] ?? null ) === [ $req_uid, $partner_uid ], 'relay ingest returns [host, guest] in expected_speaker_uids when partner_id > 0' );
-	t_ok( is_string( $ingest_duo->data['rtmps_url'] ?? null ) && str_starts_with( $ingest_duo->data['rtmps_url'], 'rtmps://' ) && str_contains( (string) ( $ingest_duo->headers['Cache-Control'] ?? '' ), 'no-store' ), 'relay ingest preserves RTMPS URL and no-store header with expected_speaker_uids' );
-	$pdo->exec( "UPDATE wp_aq_cast_requests SET partner_id = $orig_partner WHERE id = 1" );
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET format = 'academic', partner_id = 0 WHERE id = 1" );
+	$ingest_acad = CastLive::relay_ingest( [ 'id' => 1 ] );
+	t_ok( $ingest_acad instanceof \WP_REST_Response && $ingest_acad->status === 200 && ( $ingest_acad->data['expected_speaker_uids'] ?? null ) === [ $HOST, $GUEST ], 'relay ingest returns [host, guest] in expected_speaker_uids for academic episode with partner_id = 0' );
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET format = '', partner_id = 70 WHERE id = 1" );
+	$ingest_couples = CastLive::relay_ingest( [ 'id' => 1 ] );
+	t_ok( $ingest_couples instanceof \WP_REST_Response && $ingest_couples->status === 200 && ( $ingest_couples->data['expected_speaker_uids'] ?? null ) === [ $HOST, $GUEST, 70 ], 'relay ingest returns [host, requester, partner] in expected_speaker_uids for couples episode' );
+	t_ok( is_string( $ingest_couples->data['rtmps_url'] ?? null ) && str_starts_with( $ingest_couples->data['rtmps_url'], 'rtmps://' ) && str_contains( (string) ( $ingest_couples->headers['Cache-Control'] ?? '' ), 'no-store' ), 'relay ingest preserves RTMPS URL and no-store header with expected_speaker_uids' );
+	$pdo->exec( "UPDATE wp_aq_cast_requests SET format = 'academic', partner_id = $orig_partner WHERE id = 1" );
 	$saved_http = CastLive::$http;
 	CastLive::$http = function ( $method, $url ) {
 		if ( str_contains( $url, 'oauth2.googleapis.com/token' ) ) { return [ 200, json_encode( [ 'access_token' => 'tok' ] ) ]; }

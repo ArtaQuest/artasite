@@ -1,10 +1,11 @@
 // ART-W1 acceptance tests + shared constants/vector parity checks (imported by test.mjs).
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Writable } from "node:stream";
-import { WpmTracker, WPM_CONSTANTS, meanZone, stdZone } from "./wpm.mjs";
-import { fetchIngestUrl, pushWpmSnapshot } from "./server.mjs";
+import { WpmTracker, WPM_CONSTANTS, meanZone, stdZone, normalizeWordTimestamps } from "./wpm.mjs";
+import { fetchIngestUrl, handleAsrEvent, pushWpmSnapshot } from "./server.mjs";
 import { startOverlayPump } from "./neonCOverlayGenerator.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -96,6 +97,101 @@ export async function runWpmChecks(ok) {
         && stdZone(25) !== "green",
       "test_wpm_zones: inclusive green edges 117/183 and 12/24",
     );
+  }
+
+  // ── word-level timestamps: normalization, cross-bin placement, and ASR pass-through ──
+  {
+    ok(normalizeWordTimestamps(undefined) === null, "normalizeWordTimestamps returns null for absent array");
+    const cleaned = normalizeWordTimestamps([
+      { word: " Hello ", start_s: 1.2345, end_s: 1.5 },
+      { word: "", start_s: 1.6, end_s: 1.7 },
+      { word: "inverted", start_s: 2.5, end_s: 2.1 },
+      { word: "bad", start_s: Number.NaN, end_s: 3.0 },
+    ]);
+    ok(
+      Array.isArray(cleaned)
+        && cleaned.length === 2
+        && cleaned[0].word === "Hello" && cleaned[0].start_s === 1.235 && cleaned[0].end_s === 1.5
+        && cleaned[1].word === "inverted" && cleaned[1].start_s === 2.5 && cleaned[1].end_s === 2.5,
+      "normalizeWordTimestamps trims, clamps, rounds, and drops invalid entries",
+    );
+
+    // Utterance spanning a 10 s bin boundary (18 s -> 24 s, arriving at nowMs=24_000):
+    // 2 words fall in bin 1 [10s..20s) and 3 words fall in bin 2 [20s..30s).
+    const tr = new WpmTracker();
+    const words = [
+      { word: "alpha", start_s: 18.0, end_s: 18.6 },
+      { word: "beta", start_s: 19.0, end_s: 19.4 },
+      { word: "gamma", start_s: 20.2, end_s: 20.8 },
+      { word: "delta", start_s: 21.0, end_s: 21.6 },
+      { word: "epsilon", start_s: 22.0, end_s: 22.8 },
+    ];
+    const msg = handleAsrEvent(
+      { text: "alpha beta gamma delta epsilon", final: true, start_s: 18.0, end_s: 24.0, words },
+      tr,
+      24_000,
+    );
+    const snapAt30 = tr.snapshot(30_000);
+    ok(
+      msg !== null
+        && msg.t === "transcript"
+        && msg.text === "alpha beta gamma delta epsilon"
+        && msg.final === true
+        && msg.start_s === 18.0
+        && msg.end_s === 24.0
+        && Array.isArray(msg.words)
+        && msg.words.length === 5
+        && JSON.stringify(snapAt30.bins) === JSON.stringify([12, 18]),
+      `handleAsrEvent places word-level timestamps across 10s bins (got bins=${JSON.stringify(snapAt30.bins)})`,
+    );
+
+    // Backward compatibility: legacy segment-only ASR event (no words field) still works and omits `words`.
+    const trLegacy = new WpmTracker();
+    const legacyMsg = handleAsrEvent(
+      { text: "one two three four", final: true, start_s: 10.0, end_s: 14.0 },
+      trLegacy,
+      14_000,
+    );
+    ok(
+      legacyMsg !== null
+        && legacyMsg.text === "one two three four"
+        && !Object.prototype.hasOwnProperty.call(legacyMsg, "words")
+        && trLegacy.totalWords === 4,
+      "handleAsrEvent preserves backward-compatible behavior when words is omitted",
+    );
+
+    // Interim event does not double-count words on finalization.
+    const trInterim = new WpmTracker();
+    handleAsrEvent(
+      { text: "testing one", final: false, start_s: 0.0, end_s: 1.2, words: [{ word: "testing", start_s: 0.1, end_s: 0.5 }, { word: "one", start_s: 0.6, end_s: 1.0 }] },
+      trInterim,
+      1200,
+    );
+    const afterFinal = handleAsrEvent(
+      { text: "testing one two", final: true, start_s: 0.0, end_s: 2.0, words: [{ word: "testing", start_s: 0.1, end_s: 0.5 }, { word: "one", start_s: 0.6, end_s: 1.0 }, { word: "two", start_s: 1.1, end_s: 1.6 }] },
+      trInterim,
+      2000,
+    );
+    ok(
+      afterFinal !== null && trInterim.totalWords === 3 && trInterim.interimWords === 0,
+      "handleAsrEvent clears interim word count when final word-timed segment arrives",
+    );
+  }
+
+  // ── Python asr_worker.py unit tests ──
+  {
+    const py = spawnSync(process.env.PYTHON || "python3", ["-m", "unittest", "test_asr_worker.py"], {
+      cwd: HERE,
+      encoding: "utf8",
+    });
+    if (py.error && py.error.code === "ENOENT") {
+      console.log("SKIP  asr_worker.py unit tests (python3 not installed)");
+    } else {
+      ok(py.status === 0, `asr_worker.py unit tests (exit=${py.status})`);
+      if (py.status !== 0) {
+        console.log((py.stderr || py.stdout || "").slice(-1200));
+      }
+    }
   }
 
   // ── test_relay_overlay_150_18 ──

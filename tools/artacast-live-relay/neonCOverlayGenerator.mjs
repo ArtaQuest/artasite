@@ -13,15 +13,22 @@ const require = createRequire(import.meta.url);
 export const OVERLAY_WIDTH = 1280;
 export const OVERLAY_HEIGHT = 148;
 
-/** Pace meters are on unless NEON_C_OVERLAY is 0, false, off, or no. */
+const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+/** Minimal valid 1×1 transparent RGBA PNG used as a heartbeat if rendering fails mid-stream. */
+export const TRANSPARENT_1X1_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** Pace meters are opt-in: enabled only when NEON_C_OVERLAY is 1, true, on, or yes. */
 export function paceOverlayEnabled(env = process.env) {
   const v = String(env.NEON_C_OVERLAY ?? "").trim().toLowerCase();
-  return v !== "0" && v !== "false" && v !== "off" && v !== "no";
+  return v === "1" || v === "true" || v === "on" || v === "yes";
 }
 
 const YIN_BLUE = "#42A6FF";
 const YANG_ORANGE = "#FFA642";
-const RARE_PURPLE = "#A642FF";
 
 let sharedCanvas = null;
 let sharedCtx = null;
@@ -49,6 +56,28 @@ function ensureCanvas() {
   return sharedCtx;
 }
 
+/**
+ * Preflight check that `@napi-rs/canvas` loads and encodes a 1×1 PNG cleanly.
+ * Must be called before creating the overlay FIFO or adding `-i <fifo>` to ffmpeg.
+ */
+export function preflightOverlayCanvas({ loader } = {}) {
+  try {
+    const mod = loader ? loader() : require("@napi-rs/canvas");
+    if (!mod || typeof mod.createCanvas !== "function") {
+      return { ok: false, reason: "@napi-rs/canvas createCanvas is unavailable" };
+    }
+    const probe = mod.createCanvas(1, 1);
+    const png = probe.toBuffer("image/png");
+    if (!Buffer.isBuffer(png) || png.length < 8 || !png.subarray(0, 8).equals(PNG_SIG)) {
+      return { ok: false, reason: "@napi-rs/canvas 1x1 PNG encode failed" };
+    }
+    if (!loader) ensureCanvas();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 function mapAngle(val, min, max) {
   const clamped = Math.max(min, Math.min(max, val));
   return -115 + ((clamped - min) / (max - min)) * 230;
@@ -65,135 +94,6 @@ function drawArc(ctx, cx, cy, r, startDeg, endDeg, color, width = 8) {
   ctx.lineWidth = width;
   ctx.lineCap = "butt";
   ctx.stroke();
-}
-
-function drawBroadcastMeter(ctx, cx, cy, kind, snap) {
-  const r = 42;
-  const isPace = kind === "pace";
-  const val = isPace ? snap.emaMeanWpm : snap.emaStdWpm;
-  const inZone = isPace ? snap.paceInZone : snap.steadinessInZone;
-  const inZonePct = isPace ? snap.paceInZonePct : snap.steadinessInZonePct;
-  const min = isPace ? NEON_C_TARGETS.pace.min : NEON_C_TARGETS.steadiness.min;
-  const max = isPace ? NEON_C_TARGETS.pace.max : NEON_C_TARGETS.steadiness.max;
-  const activeColor = inZone ? YIN_BLUE : YANG_ORANGE;
-
-  drawArc(ctx, cx, cy, r, -115, 115, "rgba(30, 32, 40, 0.95)", 8);
-
-  if (isPace) {
-    drawArc(
-      ctx, cx, cy, r,
-      mapAngle(NEON_C_TARGETS.pace.zoneLow, min, max),
-      mapAngle(NEON_C_TARGETS.pace.zoneHigh, min, max),
-      "rgba(66, 166, 255, 0.45)",
-      8,
-    );
-    const tickRad = degToRad(mapAngle(NEON_C_TARGETS.pace.targetCenter, min, max));
-    ctx.beginPath();
-    ctx.moveTo(cx + (r - 6) * Math.cos(tickRad), cy + (r - 6) * Math.sin(tickRad));
-    ctx.lineTo(cx + (r + 6) * Math.cos(tickRad), cy + (r + 6) * Math.sin(tickRad));
-    ctx.strokeStyle = "#F4F4F5";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  } else {
-    drawArc(ctx, cx, cy, r, -115, mapAngle(NEON_C_TARGETS.steadiness.acceptableLow, min, max), "rgba(255, 166, 66, 0.35)", 8);
-    drawArc(ctx, cx, cy, r, mapAngle(NEON_C_TARGETS.steadiness.acceptableHigh, min, max), 115, "rgba(255, 166, 66, 0.35)", 8);
-    drawArc(
-      ctx, cx, cy, r,
-      mapAngle(NEON_C_TARGETS.steadiness.acceptableLow, min, max),
-      mapAngle(NEON_C_TARGETS.steadiness.acceptableHigh, min, max),
-      "rgba(113, 113, 122, 0.5)",
-      8,
-    );
-    drawArc(
-      ctx, cx, cy, r,
-      mapAngle(NEON_C_TARGETS.steadiness.engagingLow, min, max),
-      mapAngle(NEON_C_TARGETS.steadiness.engagingHigh, min, max),
-      "rgba(66, 166, 255, 0.58)",
-      8,
-    );
-    const tickRad = degToRad(mapAngle(NEON_C_TARGETS.steadiness.medianCenter, min, max));
-    ctx.beginPath();
-    ctx.moveTo(cx + (r - 6) * Math.cos(tickRad), cy + (r - 6) * Math.sin(tickRad));
-    ctx.lineTo(cx + (r + 6) * Math.cos(tickRad), cy + (r + 6) * Math.sin(tickRad));
-    ctx.strokeStyle = "#F4F4F5";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
-
-  const needleRad = degToRad(mapAngle(val, min, max));
-  ctx.beginPath();
-  ctx.moveTo(cx - 5 * Math.cos(needleRad), cy - 5 * Math.sin(needleRad));
-  ctx.lineTo(cx + (r - 3) * Math.cos(needleRad), cy + (r - 3) * Math.sin(needleRad));
-  ctx.strokeStyle = activeColor;
-  ctx.lineWidth = 3;
-  ctx.lineCap = "round";
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
-  ctx.fillStyle = activeColor;
-  ctx.fill();
-
-  ctx.font = "700 11px Inter, sans-serif";
-  ctx.fillStyle = "#A1A1AA";
-  ctx.textAlign = "center";
-  ctx.fillText(isPace ? "PACE" : "STEADINESS", cx, cy - r - 11);
-
-  ctx.font = "700 18px Montserrat, sans-serif";
-  ctx.fillStyle = "#FAFAFA";
-  ctx.fillText(`${Math.round(val)}`, cx, cy + 22);
-
-  ctx.font = "600 11px Inter, sans-serif";
-  ctx.fillStyle = activeColor;
-  const subLabel = isPace
-    ? `${inZonePct}% IN ZONE`
-    : snap.steadinessZoneState === "engaging"
-      ? `ENGAGING · ${inZonePct}%`
-      : snap.steadinessZoneState === "monotone"
-        ? `MONOTONE · ${inZonePct}%`
-        : snap.steadinessZoneState === "erratic"
-          ? `ERRATIC · ${inZonePct}%`
-          : `ACCEPTABLE · ${inZonePct}%`;
-  ctx.fillText(subLabel, cx, cy + 37);
-}
-
-function renderOverlayPng(host, guest) {
-  const ctx = ensureCanvas();
-  ctx.clearRect(0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
-
-  ctx.fillStyle = "rgba(10, 11, 16, 0.86)";
-  ctx.beginPath();
-  ctx.roundRect(36, 10, 390, 126, 14);
-  ctx.fill();
-  ctx.strokeStyle = host.bothInZone ? RARE_PURPLE : "rgba(63, 63, 70, 0.85)";
-  ctx.lineWidth = host.bothInZone ? 2 : 1.25;
-  ctx.stroke();
-
-  ctx.font = "700 12px Inter, sans-serif";
-  ctx.fillStyle = host.bothInZone ? RARE_PURPLE : "#E4E4E7";
-  ctx.textAlign = "left";
-  ctx.fillText(host.bothInZone ? "HOST · IN SYNC" : "HOST", 54, 30);
-
-  drawBroadcastMeter(ctx, 142, 82, "pace", host);
-  drawBroadcastMeter(ctx, 320, 82, "steadiness", host);
-
-  ctx.fillStyle = "rgba(10, 11, 16, 0.86)";
-  ctx.beginPath();
-  ctx.roundRect(854, 10, 390, 126, 14);
-  ctx.fill();
-  ctx.strokeStyle = guest.bothInZone ? RARE_PURPLE : "rgba(63, 63, 70, 0.85)";
-  ctx.lineWidth = guest.bothInZone ? 2 : 1.25;
-  ctx.stroke();
-
-  ctx.font = "700 12px Inter, sans-serif";
-  ctx.fillStyle = guest.bothInZone ? RARE_PURPLE : "#E4E4E7";
-  ctx.textAlign = "right";
-  ctx.fillText(guest.bothInZone ? "IN SYNC · GUEST" : "GUEST", 1226, 30);
-
-  drawBroadcastMeter(ctx, 960, 82, "steadiness", guest);
-  drawBroadcastMeter(ctx, 1138, 82, "pace", guest);
-
-  return sharedCanvas.toBuffer("image/png");
 }
 
 /**
@@ -282,8 +182,7 @@ export function writePngBufferToStream(destStream, pngBuffer) {
 }
 
 /**
- * Renders the lower-third and writes it. Under backpressure the render still
- * happens so the frame flushed on 'drain' is the newest one, not a dropped tick.
+ * Renders the lower-third and returns a PNG buffer.
  * Driven directly by the combined 60 s WpmTracker snapshot (Mean 150 / Std 18).
  */
 export function renderCombinedOverlayPng(snap) {
@@ -382,35 +281,100 @@ export function ensureOverlayFifo(pipePath) {
 }
 
 /**
- * Opens the write end of a fifo without blocking the event loop. Retries while
- * ffmpeg has not opened the read end yet (ENXIO on a non-blocking open).
+ * Opens the write end of a fifo without blocking the event loop. Retries on ENXIO while
+ * ffmpeg finishes probing pipe:0 before opening the read end (up to 30 s by default, or
+ * until `signal` aborts).
  */
-export function openOverlayFifoWriter(pipePath, { attempts = 50, delayMs = 20 } = {}) {
+export function openOverlayFifoWriter(
+  pipePath,
+  { timeoutMs = 30_000, delayMs = 25, attempts, signal } = {},
+) {
   return new Promise((resolve, reject) => {
-    const tryOpen = (left) => {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    let tries = 0;
+    let timer = null;
+    let settled = false;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const onAbort = () => {
+      const err = new Error("overlay fifo open aborted");
+      err.code = "ABORT_ERR";
+      fail(err);
+    };
+
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+
+    const tryOpen = () => {
+      if (settled) return;
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      tries += 1;
       try {
         const fd = fs.openSync(pipePath, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+        settled = true;
+        cleanup();
         resolve(fs.createWriteStream(null, { fd, autoClose: true }));
       } catch (err) {
-        if (left <= 1) {
-          reject(err);
+        const retryable = err && err.code === "ENXIO";
+        const exhausted = typeof attempts === "number"
+          ? tries >= attempts
+          : Date.now() >= deadline;
+        if (!retryable || exhausted) {
+          fail(err);
           return;
         }
-        setTimeout(() => tryOpen(left - 1), delayMs);
+        timer = setTimeout(tryOpen, delayMs);
+        if (typeof timer.unref === "function") timer.unref();
       }
     };
-    tryOpen(attempts);
+    tryOpen();
   });
 }
 
-/** 1 Hz pump driven by the combined WpmTracker. First frame is written immediately so ffmpeg's image2pipe input does not wait a full second. */
-export function startOverlayPump(destStream, wpmTracker, nowMs = () => Date.now()) {
+/**
+ * 1 Hz pump driven by the combined WpmTracker. First frame is written immediately so
+ * ffmpeg's image2pipe input does not wait a full second. If rendering fails mid-stream,
+ * writes the last good PNG (or a 1×1 transparent PNG heartbeat) so ffmpeg never stalls
+ * on an empty FIFO descriptor.
+ */
+export function startOverlayPump(
+  destStream,
+  wpmTracker,
+  nowMs = () => Date.now(),
+  { renderFrame = renderCombinedOverlayPng } = {},
+) {
+  let lastGoodPng = TRANSPARENT_1X1_PNG;
   const tick = () => {
     try {
       const now = nowMs();
-      writeOverlayPngToStream(destStream, wpmTracker.snapshot(now));
+      const pngBuffer = renderFrame(wpmTracker.snapshot(now));
+      if (Buffer.isBuffer(pngBuffer) && pngBuffer.length >= 8 && pngBuffer.subarray(0, 8).equals(PNG_SIG)) {
+        lastGoodPng = pngBuffer;
+      }
+      writePngBufferToStream(destStream, lastGoodPng);
     } catch {
-      /* a failed frame must not take the encode down */
+      /* feed cached PNG / 1×1 transparent heartbeat so image2pipe never stalls on 0 bytes */
+      writePngBufferToStream(destStream, lastGoodPng);
     }
   };
   tick();

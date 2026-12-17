@@ -74,7 +74,13 @@ namespace AQ {
 		public static function stop_now() { self::$stopped++; return [ true, '' ]; }
 		public static function test_now() { return [ true, '' ]; }
 	}
-	final class Health { public static function run() { return [ [ 'id' => 'x', 'status' => 'pass' ] ]; } }
+	final class Health {
+		const OK = 'ok';
+		const WARN = 'warn';
+		const FAIL = 'fail';
+		public static $rows = [ [ 'id' => 'x', 'group' => 'api', 'label' => 'Route handlers', 'status' => 'ok', 'detail' => '' ] ];
+		public static function run() { return self::$rows; }
+	}
 	require dirname( __DIR__ ) . '/src/Mcp.php';
 }
 
@@ -1292,11 +1298,12 @@ namespace {
 	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon D' ), 'get_header falls back to getallheaders() (case-insensitive) → Neon D' );
 	$GLOBALS['aq_headers'] = [];
 
-	// 4. Authenticated 600 calls/hour rate limit → 429 with Retry-After and audit entry
+	// 4. Authenticated 600 calls/hour rate limit → 429 with Retry-After and audit entry (isolated per Neon)
 	$_SERVER['REMOTE_ADDR'] = '198.51.100.8';
-	$GLOBALS['aq_rl']['mcp_calls|198.51.100.8'] = 599;
-	$r600 = Mcp::serve( $tok['A'], $rpc( 'ping' ) );
-	$r601 = Mcp::serve( $tok['A'], $rpc( 'ping' ) );
+	$GLOBALS['aq_rl']['mcp_calls_A|198.51.100.8'] = 599;
+	$r600    = Mcp::serve( $tok['A'], $rpc( 'ping' ) );
+	$r601    = Mcp::serve( $tok['A'], $rpc( 'ping' ) );
+	$r_other = Mcp::serve( $tok['B'], $rpc( 'ping' ) );
 	check(
 		200 === $r600->status
 		&& 429 === $r601->status
@@ -1304,6 +1311,10 @@ namespace {
 		&& '3600' === ( $r601->headers['Retry-After'] ?? '' )
 		&& 'no-store' === ( $r601->headers['Cache-Control'] ?? '' ),
 		'601st authenticated call in an hour → 429 with -32029 and Retry-After: 3600'
+	);
+	check(
+		200 === $r_other->status && 1 === ( $GLOBALS['aq_rl']['mcp_calls_B|198.51.100.8'] ?? 0 ),
+		'per-Neon rate limit isolates Neon B from Neon A on the same REMOTE_ADDR'
 	);
 	$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
 
@@ -1346,6 +1357,83 @@ namespace {
 	$GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'] = 'a:' . hash( 'sha256', $tok['A'] );
 	check( '' === Mcp::letter_for( $tok['A'] ) && [] === Mcp::hashes(), 'lowercase Neon letter in MCP_NEON_TOKEN_HASHES is rejected' );
 	$GLOBALS['aq_secrets']['MCP_NEON_TOKEN_HASHES'] = $orig_hashes;
+
+	// ── #189: site_health Health::OK handling, Health::check_api() with real Rest::ROUTES, eager load ──
+	\AQ\Health::$rows = [
+		[ 'id' => 'api.handlers', 'group' => 'api', 'label' => 'Route handlers', 'status' => \AQ\Health::OK, 'detail' => 'all ok' ],
+		[ 'id' => 'api.open_writes', 'group' => 'api', 'label' => 'Unauthenticated writes', 'status' => \AQ\Health::OK, 'detail' => '' ],
+		[ 'id' => 'ops.cron', 'group' => 'ops', 'label' => 'Cron', 'status' => \AQ\Health::WARN, 'detail' => 'delayed' ],
+		[ 'id' => 'data.schema', 'group' => 'data', 'label' => 'Schema', 'status' => \AQ\Health::FAIL, 'detail' => 'missing table' ],
+	];
+	$r = $call( 'site_health', [] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	$bad_ids = array_column( $j['not_passing'] ?? [], 'id' );
+	check(
+		false === $r['isError']
+		&& [ 'pass' => 2, 'warn' => 1, 'fail' => 1 ] === ( $j['counts'] ?? [] )
+		&& [ 'ops.cron', 'data.schema' ] === $bad_ids,
+		'site_health counts Health::OK ("ok") as pass and excludes passing rows from not_passing'
+	);
+
+	\AQ\Health::$rows = [
+		[ 'id' => 'a', 'group' => 'api', 'label' => 'A', 'status' => \AQ\Health::OK, 'detail' => '' ],
+		[ 'id' => 'b', 'group' => 'api', 'label' => 'B', 'status' => 'pass', 'detail' => '' ],
+	];
+	$r = $call( 'site_health', [] );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check(
+		false === $r['isError']
+		&& [ 'pass' => 2, 'warn' => 0, 'fail' => 0 ] === ( $j['counts'] ?? [] )
+		&& [] === ( $j['not_passing'] ?? null ),
+		'site_health accepts both Health::OK ("ok") and legacy "pass" with empty not_passing'
+	);
+
+	// Real Health::check_api() against real Rest::ROUTES in a clean PHP subprocess (avoids stub class collisions)
+	$plugin_dir = dirname( __DIR__ );
+	$probe_code = <<<'PHP'
+define( 'ABSPATH', $argv[1] );
+define( 'AQ_DIR', $argv[1] );
+define( 'AQ_VERSION', '9.9.9' );
+define( 'MINUTE_IN_SECONDS', 60 );
+define( 'HOUR_IN_SECONDS', 3600 );
+define( 'DAY_IN_SECONDS', 86400 );
+define( 'WEEK_IN_SECONDS', 604800 );
+define( 'MONTH_IN_SECONDS', 2592000 );
+define( 'YEAR_IN_SECONDS', 31536000 );
+spl_autoload_register( function ( $class ) {
+	if ( strpos( $class, 'AQ\\' ) !== 0 ) { return; }
+	$file = AQ_DIR . '/src/' . str_replace( 'AQ\\', '', $class ) . '.php';
+	if ( is_readable( $file ) ) { require_once $file; }
+} );
+$m = new ReflectionMethod( AQ\Health::class, 'check_api' );
+$m->setAccessible( true );
+$rows = $m->invoke( null );
+echo json_encode( $rows );
+PHP;
+	$cmd = escapeshellarg( PHP_BINARY ) . ' -r ' . escapeshellarg( $probe_code ) . ' -- ' . escapeshellarg( $plugin_dir );
+	$probe_out = [];
+	$probe_rc  = 1;
+	exec( $cmd, $probe_out, $probe_rc );
+	$api_rows = 0 === $probe_rc ? json_decode( implode( "\n", $probe_out ), true ) : null;
+	$by_id    = [];
+	if ( is_array( $api_rows ) ) {
+		foreach ( $api_rows as $ar ) { $by_id[ $ar['id'] ?? '' ] = $ar; }
+	}
+	check(
+		0 === $probe_rc
+		&& 'ok' === ( $by_id['api.handlers']['status'] ?? '' )
+		&& 'ok' === ( $by_id['api.tokens']['status'] ?? '' )
+		&& 'ok' === ( $by_id['api.open_writes']['status'] ?? '' ),
+		'Health::check_api() passes api.handlers, api.tokens, and api.open_writes (Mcp::rest_post exempt) with real Rest::ROUTES'
+	);
+
+	// Eager loader in aquest.php includes Mcp and AlumniSearch
+	$bootstrap = (string) file_get_contents( $plugin_dir . '/aquest.php' );
+	check(
+		(bool) preg_match( "/foreach\s*\(\s*\[[^\]]*'Mcp'[^\]]*\]\s*as\s*\\\$aq_cls/", $bootstrap )
+		&& (bool) preg_match( "/foreach\s*\(\s*\[[^\]]*'AlumniSearch'[^\]]*\]\s*as\s*\\\$aq_cls/", $bootstrap ),
+		'aquest.php eager-load list includes Mcp and AlumniSearch'
+	);
 
 	// ── audit ──
 	$log = implode( "\n", $GLOBALS['aq_wd_log'] );
