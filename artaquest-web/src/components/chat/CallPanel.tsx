@@ -3,10 +3,18 @@ import type { CallMode, CallState, LinkReport } from "../../lib/webrtc";
 import { Avatar } from "../ui";
 import { nameClass } from "../../lib/fmt";
 import { CALL_MODES, callModePref, linkShortfall, useVideoLive } from "./callmode";
-import { DARK_SURFACE_CLASS } from "./call-toolbar";
+import {
+  DARK_SURFACE_CLASS,
+  clampPipPosition,
+  pipCornerCoords,
+  snapPipCorner,
+  type PipCorner,
+  type PipPosition,
+} from "./call-toolbar";
 
 /**
- * The 1:1 call surface — edge-to-edge stage, bottom-left name tags, and emoji toolbar.
+ * The 1:1 call surface — edge-to-edge stage, bottom-left name tags, draggable self-view PiP,
+ * and emoji toolbar.
  *
  * Also hosts the two shared call-quality components (`CallModeChoice` and `LinkNote`) imported
  * by `RoomCall` and `Meet`.
@@ -28,7 +36,7 @@ export function CallModeChoice({ value, onChange, compact, suggested }: {
         {CALL_MODES.map((m) => (
           <button key={m.value} type="button" role="radio" aria-checked={value === m.value}
             title={m.blurb} onClick={() => onChange(m.value)}
-            className={`inline-flex h-10 items-center rounded-pill border px-3 text-[12.5px] font-semibold transition-colors ${
+            className={`inline-flex min-h-[44px] items-center rounded-pill border px-3 text-[12.5px] font-semibold transition-colors sm:h-10 sm:min-h-0 ${
               value === m.value ? "border-yin-ink bg-yin/15 text-yang" : "border-line text-ink-2 hover:border-yin-ink hover:text-ink"}`}>
             {m.label}
           </button>
@@ -93,7 +101,8 @@ export function LinkNote({ link, mode, className }: {
   );
 }
 
-/** Attach a MediaStream to a <video> without React fighting it — srcObject is not an attribute. */
+/** Attach a MediaStream to a <video> without React fighting it — srcObject is not an attribute.
+ *  Resumes playback after mobile backgrounding, screen lock, or orientation change. */
 function Video({ stream, muted, mirror, className, label }: {
   stream: MediaStream | null; muted?: boolean; mirror?: boolean; className?: string; label: string;
 }) {
@@ -102,7 +111,21 @@ function Video({ stream, muted, mirror, className, label }: {
     const el = ref.current;
     if (!el) return;
     el.srcObject = stream;
-    if (stream) el.play().catch(() => undefined);
+    const play = () => {
+      if (el.srcObject) el.play().catch(() => undefined);
+    };
+    if (stream) play();
+    const onVis = () => {
+      if (document.visibilityState === "visible") play();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pageshow", play);
+    window.addEventListener("orientationchange", play);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pageshow", play);
+      window.removeEventListener("orientationchange", play);
+    };
   }, [stream]);
   return (
     <video ref={ref} autoPlay playsInline muted={muted} aria-label={label}
@@ -130,6 +153,12 @@ export function CallPanel({
 }) {
   const [full, setFull] = useState(false);
   const [quality, setQuality] = useState(false);
+  const [pipCorner, setPipCorner] = useState<PipCorner>("bottom-right");
+  const [pipPos, setPipPos] = useState<PipPosition | null>(null);
+  const [pipDragging, setPipDragging] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const pipRef = useRef<HTMLDivElement | null>(null);
+  const pipDragRef = useRef<{ pointerId: number; dx: number; dy: number } | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const qualityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const qualityPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -138,6 +167,87 @@ export function CallPanel({
   const effMode = mode ?? prefMode;
   const showQuality = !!onMode;
   const hasLinkShortfall = !!link && !!linkShortfall(link, effMode);
+  const hasLocalVideo = !!(local && local.getVideoTracks().length > 0);
+
+  // Keep the draggable PiP anchored to its snapped corner across stage resizes and orientation changes.
+  useEffect(() => {
+    if (!hasLocalVideo) return;
+    const syncCorner = () => {
+      if (pipDragRef.current) return;
+      const stage = stageRef.current;
+      const pip = pipRef.current;
+      if (!stage || !pip) return;
+      const sr = stage.getBoundingClientRect();
+      const pr = pip.getBoundingClientRect();
+      if (sr.width <= 0 || sr.height <= 0 || pr.width <= 0 || pr.height <= 0) return;
+      setPipPos(pipCornerCoords(pipCorner, sr.width, sr.height, pr.width, pr.height));
+    };
+    syncCorner();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncCorner) : null;
+    if (ro && stageRef.current) ro.observe(stageRef.current);
+    window.addEventListener("orientationchange", syncCorner);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("orientationchange", syncCorner);
+    };
+  }, [hasLocalVideo, pipCorner, full]);
+
+  function onPipPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    const stage = stageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    const curX = pr.left - sr.left;
+    const curY = pr.top - sr.top;
+    pipDragRef.current = { pointerId: e.pointerId, dx: e.clientX - sr.left - curX, dy: e.clientY - sr.top - curY };
+    setPipDragging(true);
+    setPipPos(clampPipPosition({ x: curX, y: curY }, sr.width, sr.height, pr.width, pr.height));
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+  }
+
+  function onPipPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const stage = stageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    const next = clampPipPosition(
+      { x: e.clientX - sr.left - drag.dx, y: e.clientY - sr.top - drag.dy },
+      sr.width,
+      sr.height,
+      pr.width,
+      pr.height,
+    );
+    setPipPos(next);
+  }
+
+  function endPipDrag(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    pipDragRef.current = null;
+    setPipDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch { /* fine */ }
+    const stage = stageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    const cur = clampPipPosition(
+      { x: e.clientX - sr.left - drag.dx, y: e.clientY - sr.top - drag.dy },
+      sr.width,
+      sr.height,
+      pr.width,
+      pr.height,
+    );
+    const corner = snapPipCorner(cur, sr.width, sr.height, pr.width, pr.height);
+    setPipCorner(corner);
+    setPipPos(pipCornerCoords(corner, sr.width, sr.height, pr.width, pr.height));
+  }
 
   useEffect(() => {
     if (!quality) return;
@@ -190,7 +300,7 @@ export function CallPanel({
         ? `fixed inset-0 z-[90] flex h-[100dvh] flex-col overflow-hidden bg-[#0d0d0f] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-ink ${DARK_SURFACE_CLASS}`
         : `flex flex-col overflow-hidden border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
       aria-label="Call">
-      <div className={`relative ${full ? "min-h-0 flex-1" : "h-[42dvh] max-h-[360px] min-h-[200px] sm:h-[340px] [@media(max-height:500px)]:h-[52dvh] [@media(max-height:500px)]:min-h-[160px]"} w-full overflow-hidden bg-black`}>
+      <div ref={stageRef} className={`relative ${full ? "min-h-0 flex-1" : "h-[42dvh] max-h-[360px] min-h-[200px] sm:h-[340px] [@media(max-height:500px)]:h-[52dvh] [@media(max-height:500px)]:min-h-[160px]"} w-full overflow-hidden bg-black`}>
         <Video stream={remote} label="The other person" className="h-full w-full" />
         {(!remote || !remoteVideo) && (
           <div className="absolute inset-0 grid place-items-center bg-[#121215] px-6 text-center">
@@ -228,16 +338,27 @@ export function CallPanel({
           <span className="truncate">{peerName}</span>
         </span>
 
-        {/* Local PiP tile with its own bottom-left tag */}
-        {local && local.getVideoTracks().length > 0 && (
-          <div className="absolute bottom-2 end-2 h-[68px] w-[96px] overflow-hidden rounded-xl border border-white/15 bg-[#161619] shadow-card sm:h-[84px] sm:w-[118px]">
-            <Video stream={local} muted mirror label="Your camera" className="h-full w-full" />
+        {/* Draggable local self-view PiP tile (snaps to corners and stays inside stage on rotate) */}
+        {hasLocalVideo && (
+          <div
+            ref={pipRef}
+            onPointerDown={onPipPointerDown}
+            onPointerMove={onPipPointerMove}
+            onPointerUp={endPipDrag}
+            onPointerCancel={endPipDrag}
+            aria-label="Your camera preview — drag to move"
+            style={pipPos ? { left: pipPos.x, top: pipPos.y } : undefined}
+            className={`absolute ${pipPos ? "" : "bottom-2 end-2"} z-20 h-[72px] w-[100px] touch-none select-none overflow-hidden rounded-xl border border-white/20 bg-[#161619] shadow-card sm:h-[84px] sm:w-[118px] ${
+              pipDragging ? "cursor-grabbing ring-2 ring-yang" : "cursor-grab transition-[left,top] duration-150"
+            }`}
+          >
+            <Video stream={local} muted mirror label="Your camera" className="pointer-events-none h-full w-full" />
             {!camOn && (
-              <div className="absolute inset-0 grid place-items-center bg-[#161619]/90 text-[10.5px] font-semibold text-white/80">
+              <div className="pointer-events-none absolute inset-0 grid place-items-center bg-[#161619]/90 text-[10.5px] font-semibold text-white/80">
                 Camera off
               </div>
             )}
-            <span className="absolute bottom-1 start-1 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white" data-ay-skip="1">
+            <span className="pointer-events-none absolute bottom-1 start-1 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white" data-ay-skip="1">
               {!micOn && <span aria-label="Muted">🔇</span>}
               <span>You</span>
             </span>
@@ -252,9 +373,9 @@ export function CallPanel({
       )}
 
       {/* Zoom-style dark bottom toolbar (toolbar before popovers in DOM order for keyboard Tab flow) */}
-      <div ref={toolbarRef} className={`relative shrink-0 border-t border-white/10 bg-[#161619] ${full ? "pb-[env(safe-area-inset-bottom)]" : ""}`}>
-        <div role="toolbar" aria-label="Call controls" className="flex items-center gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5">
+      <div ref={toolbarRef} className={`relative shrink-0 border-t border-white/10 bg-[#161619] ${full ? "pb-[env(safe-area-inset-bottom)]" : "pb-[env(safe-area-inset-bottom)] sm:pb-0"}`}>
+        <div role="toolbar" aria-label="Call controls" className="flex items-center justify-between gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2">
+          <div className="flex min-w-0 flex-1 items-center justify-around gap-1 sm:justify-start sm:gap-1.5">
             <button
               type="button"
               onClick={onMic}
@@ -325,7 +446,7 @@ export function CallPanel({
           <div
             ref={qualityPopoverRef}
             tabIndex={-1}
-            className={`fixed inset-x-2 ${full ? "bottom-[calc(4rem+env(safe-area-inset-bottom))]" : "bottom-16"} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 sm:w-[340px] [@media(max-height:500px)]:max-h-[75dvh]`}
+            className="fixed inset-x-2 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 sm:w-[340px] [@media(max-height:500px)]:max-h-[75dvh]"
             role="dialog"
             aria-label="Call quality"
           >
@@ -363,9 +484,9 @@ export function IncomingCall({ name, avatar, onAnswer, onDismiss }: {
         <span className="block text-[11.5px] text-ink-3">is calling you</span>
       </span>
       <button type="button" onClick={onDismiss}
-        className="rounded-pill border border-line px-2.5 py-1 text-[11.5px] font-semibold text-ink-3 hover:text-ink">Ignore</button>
+        className="inline-flex min-h-[44px] items-center rounded-pill border border-line px-3 text-[12px] font-semibold text-ink-3 hover:text-ink sm:min-h-0 sm:px-2.5 sm:py-1 sm:text-[11.5px]">Ignore</button>
       <button type="button" onClick={onAnswer}
-        className="rounded-pill bg-yang px-3 py-1 text-[11.5px] font-bold text-on-accent hover:opacity-90">Answer</button>
+        className="inline-flex min-h-[44px] items-center rounded-pill bg-yang px-3.5 text-[12px] font-bold text-on-accent hover:opacity-90 sm:min-h-0 sm:px-3 sm:py-1 sm:text-[11.5px]">Answer</button>
     </div>
   );
 }
@@ -384,9 +505,9 @@ export function CallPrivacyNote({ onAccept, onCancel, peerName }: {
       </p>
       <div className="mt-2.5 flex gap-2">
         <button type="button" onClick={onCancel}
-          className="rounded-pill border border-line px-3 py-1 text-[12px] font-semibold text-ink-2 hover:text-ink">Not now</button>
+          className="inline-flex min-h-[44px] items-center rounded-pill border border-line px-3.5 text-[12px] font-semibold text-ink-2 hover:text-ink sm:min-h-0 sm:px-3 sm:py-1">Not now</button>
         <button type="button" onClick={onAccept}
-          className="rounded-pill bg-yang px-3.5 py-1 text-[12px] font-bold text-on-accent hover:opacity-90">Got it — call</button>
+          className="inline-flex min-h-[44px] items-center rounded-pill bg-yang px-4 text-[12px] font-bold text-on-accent hover:opacity-90 sm:min-h-0 sm:px-3.5 sm:py-1">Got it — call</button>
       </div>
     </div>
   );
