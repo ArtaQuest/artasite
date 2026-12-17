@@ -1,9 +1,25 @@
 // Pace-meter checks that ride along with `node test.mjs` (the relay suite preflight runs).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Writable } from "node:stream";
-import { ffmpegArgs, withNeonCOverlay } from "./encode.mjs";
-import { writePngBufferToStream, writeOverlayPngToStream, OVERLAY_WIDTH, OVERLAY_HEIGHT, paceOverlayEnabled } from "./neonCOverlayGenerator.mjs";
+import { ffmpegArgs, OVERLAY_X, OVERLAY_Y, withNeonCOverlay } from "./encode.mjs";
+import {
+  ensureOverlayFifo,
+  openOverlayFifoWriter,
+  OVERLAY_HEIGHT,
+  OVERLAY_WIDTH,
+  paceOverlayEnabled,
+  preflightOverlayCanvas,
+  startOverlayPump,
+  TRANSPARENT_1X1_PNG,
+  writeOverlayPngToStream,
+  writePngBufferToStream,
+} from "./neonCOverlayGenerator.mjs";
 import { WpmTracker, WPM_CONSTANTS } from "./wpm.mjs";
 import { classifySteadiness, NEON_C_TARGETS } from "./neonCStats.mjs";
+
+const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function mockStream() {
   const handlers = {};
@@ -72,17 +88,112 @@ export async function runNeonCChecks(ok) {
     ok(writePngBufferToStream(stream, Buffer.from("y")) === false, "backpressure: the stream stays closed after a throw");
   }
 
-  // ── the opt-in graph does not change the default encode ──
+  // ── opt-in default-off gate & safe-zone geometry ──
   {
     const plain = ffmpegArgs("rtmps://a.rtmps.youtube.com/live2/k", {}).join(" ");
-    ok(paceOverlayEnabled({}) === true && paceOverlayEnabled({ NEON_C_OVERLAY: "0" }) === false, "overlay: meters are on unless NEON_C_OVERLAY is 0");
+    ok(
+      paceOverlayEnabled({}) === false
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "" }) === false
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "0" }) === false
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "false" }) === false
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "off" }) === false
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "no" }) === false,
+      "overlay: paceOverlayEnabled() defaults to false unless explicitly opted in",
+    );
+    ok(
+      paceOverlayEnabled({ NEON_C_OVERLAY: "1" }) === true
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "true" }) === true
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "on" }) === true
+        && paceOverlayEnabled({ NEON_C_OVERLAY: "YES" }) === true,
+      "overlay: paceOverlayEnabled() enables only on 1|true|on|yes",
+    );
     ok(!plain.includes("image2pipe") && !plain.includes("filter_complex"), "overlay: ffmpegArgs() stays bare until the server adds the PNG");
     const over = withNeonCOverlay(ffmpegArgs("rtmps://a.rtmps.youtube.com/live2/k", {}), "/dev/shm/neon_c_overlay_7.pipe");
     const joined = over.join(" ");
     ok(joined.includes("-f image2pipe -vcodec png -r 1 -i /dev/shm/neon_c_overlay_7.pipe"), "overlay: image2pipe reads the meter fifo at 1 fps");
-    ok(joined.includes("overlay=x=320:y=932:eof_action=repeat") && !joined.includes("shortest=1"), "overlay: the strip is centered on 1080p and a stalled pipe does not end the show");
+    ok(
+      joined.includes(`overlay=x=${OVERLAY_X}:y=${OVERLAY_Y}:eof_action=repeat`)
+        && !joined.includes("shortest=1")
+        && OVERLAY_Y + OVERLAY_HEIGHT <= 960,
+      `overlay: strip sits at x=${OVERLAY_X}, y=${OVERLAY_Y}..${OVERLAY_Y + OVERLAY_HEIGHT} (above y=960 YouTube controls safe zone) without shortest=1`,
+    );
     ok(!over.includes("0:v:0") && over.includes("[outv]"), "overlay: the composited picture replaces the raw video map");
     ok(/-c:v libx264/.test(joined) && /-b:v 10000k/.test(joined), "overlay: the shipping H.264 rate control stays");
+  }
+
+  // ── preflight check & mid-stream render failure heartbeat ──
+  {
+    const failed = preflightOverlayCanvas({ loader: () => { throw new Error("missing @napi-rs/canvas"); } });
+    ok(failed.ok === false && /missing @napi-rs\/canvas/.test(failed.reason), "overlay: preflightOverlayCanvas reports missing canvas cleanly");
+    const badPng = preflightOverlayCanvas({ loader: () => ({ createCanvas: () => ({ toBuffer: () => Buffer.from("not-a-png") }) }) });
+    ok(badPng.ok === false, "overlay: preflightOverlayCanvas rejects invalid PNG output");
+
+    const stream = mockStream();
+    const tr = new WpmTracker();
+    const stop = startOverlayPump(stream, tr, () => 60_000, {
+      renderFrame: () => { throw new Error("canvas crashed mid-stream"); },
+    });
+    stop();
+    ok(
+      stream.writes.length >= 1 && stream.writes[0].equals(TRANSPARENT_1X1_PNG) && stream.writes[0].subarray(0, 8).equals(PNG_SIG),
+      "overlay: startOverlayPump writes a 1×1 transparent PNG heartbeat instead of 0 bytes when render throws",
+    );
+  }
+
+  // ── FIFO ENXIO race: delayed reader (>1.5 s) & abort signal ──
+  {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-fifo-test-"));
+    const fifoPath = path.join(tmpDir, "overlay.pipe");
+    let fifoCreated = false;
+    try {
+      ensureOverlayFifo(fifoPath);
+      fifoCreated = true;
+    } catch {
+      console.log("SKIP  FIFO ENXIO race check (mkfifo unavailable)");
+    }
+    if (fifoCreated) {
+      // 1. Reader opens after 1.6 s (> old 1.0 s ENXIO timeout) — writer must wait and succeed.
+      let readerStream = null;
+      const writerPromise = openOverlayFifoWriter(fifoPath, { timeoutMs: 5000, delayMs: 25 });
+      const readPromise = new Promise((resolve, reject) => {
+        setTimeout(() => {
+          try {
+            readerStream = fs.createReadStream(fifoPath);
+            const chunks = [];
+            readerStream.on("data", (c) => chunks.push(c));
+            readerStream.on("end", () => resolve(Buffer.concat(chunks)));
+            readerStream.on("error", reject);
+          } catch (err) {
+            reject(err);
+          }
+        }, 1600);
+      });
+      let writerStream = null;
+      let received = Buffer.alloc(0);
+      try {
+        writerStream = await writerPromise;
+        writePngBufferToStream(writerStream, TRANSPARENT_1X1_PNG);
+        writerStream.end();
+        received = await readPromise;
+      } finally {
+        try { writerStream?.destroy(); } catch { /* gone */ }
+        try { readerStream?.destroy(); } catch { /* gone */ }
+      }
+      ok(received.equals(TRANSPARENT_1X1_PNG), "overlay: openOverlayFifoWriter survives >1.5 s delayed reader open without ENXIO deadlock");
+
+      // 2. AbortSignal cancels openOverlayFifoWriter promptly when ffmpeg exits before opening FIFO.
+      const ctrl = new AbortController();
+      const t0 = Date.now();
+      setTimeout(() => ctrl.abort(), 100);
+      let abortedCode = "";
+      try {
+        await openOverlayFifoWriter(fifoPath, { timeoutMs: 30_000, delayMs: 25, signal: ctrl.signal });
+      } catch (err) {
+        abortedCode = err?.code || "";
+      }
+      ok(abortedCode === "ABORT_ERR" && Date.now() - t0 < 1500, "overlay: openOverlayFifoWriter aborts promptly when signal fires");
+    }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* fine */ }
   }
 
   // ── unified targets (Mean 150 / 117–183, Std 18 / 12–24) ──
@@ -107,7 +218,7 @@ export async function runNeonCChecks(ok) {
   try {
     const wrote = writeOverlayPngToStream(sink, snap);
     const png = sink.bytes;
-    ok(wrote === true && png && png.length > 32 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), "overlay: a meter frame is a PNG");
+    ok(wrote === true && png && png.length > 32 && png.subarray(0, 8).equals(PNG_SIG), "overlay: a meter frame is a PNG");
     ok(OVERLAY_WIDTH === 1280 && OVERLAY_HEIGHT === 148, "overlay: the frame is the 1280×148 lower third");
   } catch (err) {
     const missing = err && (err.code === "MODULE_NOT_FOUND" || /napi-rs\/canvas|Cannot find module/.test(String(err.message || err)));
