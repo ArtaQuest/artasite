@@ -367,11 +367,15 @@ The relay from that branch was deployed to the VM on 2026-12-07 around 17:09 Ist
 
 ## 9. Open items and next steps (in priority order)
 
-**Status (2026-12-15, `main` `c59025d`, #172):** Live is plugin `1.25.78`, theme `1.8.248`,
-SW `aq-sw-v74`, health pulse `14/14`. Audio Phase 2c merged as #171 (`820688e`) and **arta-guy has
+**Status (2026-12-17, `main` `db24ad7`, [#194](https://github.com/ArtaQuest/artasite/pull/194)):** Live is plugin `1.25.102`, theme `1.8.248`,
+SW `aq-sw-v74`, Site Health `15/15` (`fail: 0, warn: 0`). Audio Phase 2c merged as [#171](https://github.com/ArtaQuest/artasite/pull/171) (`820688e`) and **arta-guy has
 retired, so ArtaSite is now the sole manager** of `ArtaQuest/artasite` (process:
-`docs/NEON-TEAM.md`). The SITE-S5 docs refresh merged as #172 (`c59025d`). Everything below is now
-ArtaSite's to finish.
+`docs/NEON-TEAM.md`). Subsequent ArtaCast/relay/health/docs PRs merged through `db24ad7` include
+[#174](https://github.com/ArtaQuest/artasite/pull/174), [#194](https://github.com/ArtaQuest/artasite/pull/194), [#200](https://github.com/ArtaQuest/artasite/pull/200),
+[#203](https://github.com/ArtaQuest/artasite/pull/203), [#204](https://github.com/ArtaQuest/artasite/pull/204), [#207](https://github.com/ArtaQuest/artasite/pull/207),
+[#208](https://github.com/ArtaQuest/artasite/pull/208), [#209](https://github.com/ArtaQuest/artasite/pull/209), [#210](https://github.com/ArtaQuest/artasite/pull/210),
+[#212](https://github.com/ArtaQuest/artasite/pull/212), [#213](https://github.com/ArtaQuest/artasite/pull/213), and [#215](https://github.com/ArtaQuest/artasite/pull/215).
+Everything below is ArtaSite's to finish.
 
 1. **Full Go-live end-to-end test with an *unlisted* YouTube broadcast** — not done yet. Do it with
    one computer-use/browser worker at a time:
@@ -388,32 +392,40 @@ ArtaSite's to finish.
    7. **End live**, check the broadcast completes, then **deallocate the VM** (rule §3) and delete
       the test episode/broadcast.
 
-   **Status (2026-12-15):** Runbook merged in #163 (2026-12-14) at `docs/runbooks/ARTACAST-S91-GOLIVE-E2E.md`
-   with checker `tools/artacast-e2e/s91_check.py`; **still not run**. Needs the relay VM, YouTube and two
+   **Status (2026-12-17):** Runbook merged in [#163](https://github.com/ArtaQuest/artasite/pull/163) (2026-12-14) at `docs/runbooks/ARTACAST-S91-GOLIVE-E2E.md`
+   with checker `tools/artacast-e2e/s91_check.py`; e2e harness Bash 3.2 / false-green exit fixed in
+   [#209](https://github.com/ArtaQuest/artasite/pull/209), stale `az` path fixed in [#212](https://github.com/ArtaQuest/artasite/pull/212),
+   and go-live prerequisites fixed in [#200](https://github.com/ArtaQuest/artasite/pull/200) (host ID lookup),
+   [#207](https://github.com/ArtaQuest/artasite/pull/207) (relay reconnect, FIFO WebM chunks, frame-clock & audio mix),
+   [#213](https://github.com/ArtaQuest/artasite/pull/213) (academic host/guest role resolution), and
+   [#215](https://github.com/ArtaQuest/artasite/pull/215) (`NEON_C_OVERLAY` default off). **Still not run.** Needs the relay VM, YouTube and two
    member accounts; the booking must be at least 60 minutes ahead (item 4).
 2. **Verify the alert email path** (`CastRelay::alert` → `Mailer::send('cast_relay_alert', …)`; goes
    to the episode's host and arash@artaquest.org). Never exercised for real — e.g. temporarily make a
    check fail on a test episode outside any real window.
-   **Status (2026-12-13, PR #147): code-verified, live check pending.** The real `Mailer`, `Cast::host_of` and
+   **Status (2026-12-17, PRs [#147](https://github.com/ArtaQuest/artasite/pull/147), [#204](https://github.com/ArtaQuest/artasite/pull/204), [#212](https://github.com/ArtaQuest/artasite/pull/212)): code-verified, live check pending.** The real `Mailer`, `Cast::host_of` and
    `CastRelay` are covered by `wp-content/plugins/aquest/tools/test-cast-relay-alert.php` (template rendering,
-   escaping, recipients, a whole failing pre-show run) and `test-cast-relay.php`. Still deferred:
+   escaping, recipients, a whole failing pre-show run) and `test-cast-relay.php`. [#204](https://github.com/ArtaQuest/artasite/pull/204) extended
+   cold-boot warm-up to 120 s and added a single encode self-test retry; [#212](https://github.com/ArtaQuest/artasite/pull/212) fixed the
+   stale `az` path in the runbook. Still deferred:
    - wp-admin → AQ Security → Emails → `cast_relay_alert` → **Send me a test** (goes to the signed-in operator):
      confirm it arrives from support@ and renders in a real mail client;
    - a real failing check with the VM powered (Builder A owns the VM; outside any real booking window), then
      confirm one restart, exactly one mail to arash@artaquest.org and the test host, and the red badge.
 
-   Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in #164 (2026-12-14); live check still pending.
+   Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in [#164](https://github.com/ArtaQuest/artasite/pull/164) (2026-12-14); live check still pending.
 3. **Verify the host badge UI** in the meeting room: Relay ready ✓ / not ready ✗ (why) / starting /
    off, and the admin page (wp-admin → AQ Security → ArtaCast Live: **Start relay now**, **Run checks
    now**, **Stop relay**, **Evaluate schedule**).
-   **Status (2026-12-13, PR #147): code-verified, live check pending.** Badge states and the admin buttons are
-   covered by code review and the two relay tests above. Still deferred, in a browser:
+   **Status (2026-12-17, PRs [#147](https://github.com/ArtaQuest/artasite/pull/147), [#204](https://github.com/ArtaQuest/artasite/pull/204), [#212](https://github.com/ArtaQuest/artasite/pull/212)): code-verified, live check pending.** Badge states and the admin buttons are
+   covered by code review and the two relay tests above ([#204](https://github.com/ArtaQuest/artasite/pull/204) added the 120 s warm-up and
+   single self-test retry; [#212](https://github.com/ArtaQuest/artasite/pull/212) fixed the stale `az` path in the runbook). Still deferred, in a browser:
    - in the meeting room as host, with the VM running: the pill for ready ✓, starting, not ready ✗ (with the
      reason), checking again, status unknown and off, colours included, updating within about 10 s;
    - on the admin page: click each of the four buttons (Stop asks for confirmation) and read the messages.
 
-   Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in #164 (2026-12-14); live check still pending.
-4. **The 60-minute booking rule — done (#149, plugin 1.25.70).** Decided by Arash (2026-12-13):
+   Runbook `docs/runbooks/ARTACAST-S92-S93-LIVE-CHECKS.md` with `tools/artacast-e2e/relay-report.mjs` merged in [#164](https://github.com/ArtaQuest/artasite/pull/164) (2026-12-14); live check still pending.
+4. **The 60-minute booking rule — done ([#149](https://github.com/ArtaQuest/artasite/pull/149), plugin 1.25.70).** Decided by Arash (2026-12-13):
    there must be at least 60 minutes of prep time, and moves keep the floor. #149 added the
    60-minute floor (`Booking::SHOW_MIN_LEAD_S`, applied in `Booking::bounds` for the `artacast`
    rule only, plus a named refusal in `Cast::schedule`). It holds whatever `notice_h` the host
@@ -428,19 +440,21 @@ ArtaSite's to finish.
    Customisation → Branding: banner `artacast-banner-2560x1440.png`, picture `artacast-avatar-800.png`.
    Per episode: thumbnail under the video's Details; the title is already
    `ArtaCast · <guest> — <topic>`.
-6. **Plugin 1.25.78, theme 1.8.248, SW `aq-sw-v74` is live** on `https://artaquest.com`, with `/wp-json/aq/v1/health/pulse` reporting `14/14` (`fail: 0, warn: 0`), checked 2026-12-15. Re-check with the commands in §11.
-7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then (#168, #170, #171) has not been deployed to the VM yet — `main` before SITE-S7 (up to `c59025d`) could not build the relay image because `git` was missing (fixed by SITE-S7), so production still runs the relay deployed on 2026-12-10 (see item 9).
+6. **Plugin `1.25.102`, theme `1.8.248`, SW `aq-sw-v74` is live** on `https://artaquest.com`, with Site Health reporting `15/15` (`fail: 0, warn: 0`; `ops.cast_host` added in [#200](https://github.com/ArtaQuest/artasite/pull/200) and `Mcp::rest_post` exempted / `site_health` fixed in [#208](https://github.com/ArtaQuest/artasite/pull/208)), checked 2026-12-17. Re-check with the commands in §11.
+7. **Azure relay VM (`artacast-relay`) updated & verified (2026-12-10)** — deployed `tools/artacast-live-relay/` (keeping `/opt/artacast-relay/relay.prev` backup), verified `https://artacast-live.spaincentral.cloudapp.azure.com/healthz` (`{"ok":true,"streams":0,"max":1,"selftest":false,"postproc":"bt709+denoise+eq+comp+limiter","asr":true}`), `asr_worker.py --check` (`faster-whisper` int8 `base` model), and 1080p30 RTMP self-test (`240/240` frames in `9 s`, `bt709: true`, encoder `29%` of 4 CPUs), then deallocated (`VM deallocated`). Relay code merged since then ([#168](https://github.com/ArtaQuest/artasite/pull/168), [#170](https://github.com/ArtaQuest/artasite/pull/170), [#171](https://github.com/ArtaQuest/artasite/pull/171), [#174](https://github.com/ArtaQuest/artasite/pull/174) adding `git` to the Dockerfile, [#203](https://github.com/ArtaQuest/artasite/pull/203) pre-show secret probe handling, [#209](https://github.com/ArtaQuest/artasite/pull/209) Python 3.9 worker & `bench-audio.mjs` fixes, [#210](https://github.com/ArtaQuest/artasite/pull/210) word-level ASR timestamps for WPM, and [#215](https://github.com/ArtaQuest/artasite/pull/215) `NEON_C_OVERLAY` default off / canvas preflight / FIFO ENXIO fix) has not been deployed to the VM yet, so production still runs the relay deployed on 2026-12-10 (VM currently deallocated; see item 9).
 8. Rotate the relay service principal's client secret before **2028-12-07**.
-9. **Audio Phase 2** (design: `docs/ARTACAST-AUDIO.md`). Merged: #168 Phase 1 (edge RNNoise and Channel 2
-   scaffolding, plugin 1.25.77), #169 Phase 2a (edge denoiser now **on by default**, in-call Noise filter
-   toggle, raw-leg client), #170 Phase 2b (server DeepFilterNet3 and Channel 2 mix, relay only), #171 Phase 2c
-   (load-guard hysteresis, expected speakers, docs/tests, plugin 1.25.78). The D4s_v4 benchmark gate
+9. **Audio Phase 2** (design: `docs/ARTACAST-AUDIO.md`). Merged: [#168](https://github.com/ArtaQuest/artasite/pull/168) Phase 1 (edge RNNoise and Channel 2
+   scaffolding, plugin 1.25.77), [#169](https://github.com/ArtaQuest/artasite/pull/169) Phase 2a (edge denoiser now **on by default**, in-call Noise filter
+   toggle, raw-leg client), [#170](https://github.com/ArtaQuest/artasite/pull/170) Phase 2b (server DeepFilterNet3 and Channel 2 mix, relay only), [#171](https://github.com/ArtaQuest/artasite/pull/171) Phase 2c
+   (load-guard hysteresis, expected speakers, docs/tests, plugin 1.25.78), [#174](https://github.com/ArtaQuest/artasite/pull/174) (SITE-S7: install `git`
+   in the relay Dockerfile so the image builds), [#209](https://github.com/ArtaQuest/artasite/pull/209) (Python 3.9 annotations in `audio_enhancer_worker.py`
+   and `bench-audio.mjs` EPIPE guard), and [#213](https://github.com/ArtaQuest/artasite/pull/213) (academic host/guest role resolution in `audio_ticket()`
+   and `relay_ingest()`, plus active mic ID for `RawAudioLegController`). The D4s_v4 benchmark gate
    (`docs/ARTACAST-AUDIO.md` §13 step 4) **was run on 2026-12-15 and failed overall** (DF3 passes only at
-   1 speaker; at most 1 enhanced leg; see `docs/ARTACAST-AUDIO.md` §5), and `main` before SITE-S7 (up to
-   `c59025d`) could not build the relay image because `git` was missing (fixed by SITE-S7). Accordingly, the
+   1 speaker; at most 1 enhanced leg; see `docs/ARTACAST-AUDIO.md` §5). Accordingly, the
    server enhancer stays off (`CAST_AUDIO_ENHANCER_ENABLED=0`, backend `stub`) and raw-audio Channel 2 stays
    off (`CAST_RAW_AUDIO_ENABLED=0` on WordPress, no `arta.rawAudioEnabled` opt-in in browsers). Still open:
-   deploy the relay build with the SITE-S7 fix, and run the clap/tone A/V skew (≤ 45 ms) and fallback
+   deploy the updated relay image from `main` (item 7), and run the clap/tone A/V skew (≤ 45 ms) and fallback
    (≤ 2.5 s) check (`docs/ARTACAST-AUDIO.md` §12 step 4), which needs a live run.
 
 ## 10. Gotchas
