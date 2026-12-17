@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import sys
 import tempfile
 import unittest
@@ -239,16 +240,25 @@ class TestCliAndChecklist(unittest.TestCase):
 class TestAzBinConstant(unittest.TestCase):
     def test_default_and_env_override(self) -> None:
         try:
-            with mock.patch.dict(os.environ, {}, clear=False):
+            with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(shutil, "which", return_value="/usr/local/bin/az"):
                 os.environ.pop("AZ_BIN", None)
                 importlib.reload(s91_check)
-                self.assertEqual(s91_check.AZ_BIN, "/home/box/.azcli/bin/az")
+                self.assertEqual(s91_check.AZ_BIN, "/usr/local/bin/az")
 
-            with mock.patch.dict(os.environ, {"AZ_BIN": "   "}, clear=False):
+            with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(shutil, "which", return_value=None):
+                os.environ.pop("AZ_BIN", None)
                 importlib.reload(s91_check)
-                self.assertEqual(s91_check.AZ_BIN, "/home/box/.azcli/bin/az")
+                self.assertEqual(s91_check.AZ_BIN, "az")
 
-            with mock.patch.dict(os.environ, {"AZ_BIN": "/opt/custom/bin/az"}, clear=False):
+            with mock.patch.dict(os.environ, {"AZ_BIN": "   "}, clear=False), mock.patch.object(shutil, "which", return_value="/usr/bin/az"):
+                importlib.reload(s91_check)
+                self.assertEqual(s91_check.AZ_BIN, "/usr/bin/az")
+
+            with mock.patch.dict(os.environ, {"AZ_BIN": "   "}, clear=False), mock.patch.object(shutil, "which", return_value=None):
+                importlib.reload(s91_check)
+                self.assertEqual(s91_check.AZ_BIN, "az")
+
+            with mock.patch.dict(os.environ, {"AZ_BIN": "/opt/custom/bin/az"}, clear=False), mock.patch.object(shutil, "which", return_value="/usr/bin/az"):
                 importlib.reload(s91_check)
                 self.assertEqual(s91_check.AZ_BIN, "/opt/custom/bin/az")
         finally:
