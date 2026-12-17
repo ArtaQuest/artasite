@@ -401,7 +401,9 @@ run_aq_php_test "Alumni — per-platform follows and refollow"          test-alu
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
