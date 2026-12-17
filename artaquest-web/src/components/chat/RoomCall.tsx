@@ -356,6 +356,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   }, [micOn]);
 
   const episodeId = Number(episode?.request_id ?? 0);
+  const rawMicDeviceId = physicalMicId(local?.getAudioTracks()[0], getEdgeHandle)
+    || committedMicRef.current
+    || devicePrefs().mic
+    || undefined;
+  const rawMicDeviceIdRef = useRef(rawMicDeviceId);
+  rawMicDeviceIdRef.current = rawMicDeviceId;
 
   useEffect(() => {
     if (!liveOn || !(episodeId > 0)) {
@@ -364,10 +370,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       setRawState("idle");
       return;
     }
-    const liveMicId = physicalMicId(media.current?.getAudioTracks()[0], getEdgeHandle);
     const ctrl = new RawAudioLegController({
       episodeId,
-      deviceId: liveMicId || committedMicRef.current || devicePrefs().mic || undefined,
+      deviceId: rawMicDeviceIdRef.current,
       muted: !micOnRef.current,
       onStateChange: setRawState,
     });
@@ -378,6 +383,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       if (rawLegRef.current === ctrl) rawLegRef.current = null;
     };
   }, [liveOn, episodeId]);
+
+  useEffect(() => {
+    if (!liveOn || !(episodeId > 0)) return;
+    void rawLegRef.current?.switchDevice(rawMicDeviceId);
+  }, [liveOn, episodeId, rawMicDeviceId]);
 
   const handleEdgeFallback = useCallback((reason: string, sourceTrack: MediaStreamTrack) => {
     setEdgeFallback(reason);
@@ -797,7 +807,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       replaceStreamAudioTrack(s, track);
       setStreamMicEnabled(s, micOnRef.current);
       for (const c of calls.current.values()) c.replaceAudio(track);
-      void rawLegRef.current?.switchDevice(deviceId);
       committedMicRef.current = deviceId;
       rememberDevices({ mic: deviceId });
       setLocal(new MediaStream(s.getTracks()));
@@ -1204,7 +1213,8 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const tbAlert = "bg-red-500/20 text-red-300 hover:bg-red-500/30";
   const caretBtn = `inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[12px] text-ink-2 transition-colors hover:bg-white/10 hover:text-white sm:min-h-[48px] sm:min-w-0 sm:w-9 ${focusRing}`;
   const desktopPopH = focus ? "sm:max-h-[65dvh]" : "sm:max-h-[50dvh]";
-  const menuShell = `fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`;
+  const mobilePopBottom = focus ? "bottom-[calc(4rem+env(safe-area-inset-bottom))]" : "bottom-16";
+  const menuShell = `fixed inset-x-2 ${mobilePopBottom} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`;
 
   const stagePeer = stageUid === me ? null : peers[stageUid];
   const stageEl = (
@@ -1743,7 +1753,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <div
             ref={popoverRef}
             tabIndex={-1}
-            className="fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-1/2 sm:z-30 sm:mb-2 sm:w-auto sm:-translate-x-1/2 [@media(max-height:500px)]:max-h-[75dvh]"
+            className={`fixed inset-x-2 ${mobilePopBottom} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-1/2 sm:z-30 sm:mb-2 sm:w-auto sm:-translate-x-1/2 [@media(max-height:500px)]:max-h-[75dvh]`}
             role="dialog"
             aria-label="Reactions"
           >
@@ -1780,7 +1790,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <div
             ref={popoverRef}
             tabIndex={-1}
-            className={`fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:end-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`}
+            className={`fixed inset-x-2 ${mobilePopBottom} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:end-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`}
             role="dialog"
             aria-label="More call controls"
           >

@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sys
 import time
 import urllib.error
@@ -288,14 +289,15 @@ def evaluate_vm_guard(
                 f"booked episode window [{int(start_ts)}, {int(end_ts)}] is within T-35 or active/tail window"
             )
 
+    az_cmd = shlex.quote(AZ_BIN)
     return {
         "safe_to_deallocate": len(reasons) == 0,
         "reasons": reasons,
         "vm": RELAY_VM_NAME,
         "resource_group": RELAY_RG_NAME,
-        "deallocate_command": f"{AZ_BIN} vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
+        "deallocate_command": f"{az_cmd} vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
         "verify_command": (
-            f"{AZ_BIN} vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
+            f"{az_cmd} vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
             '--query "instanceView.statuses[?starts_with(code, \'PowerState/\')].code" -o tsv'
         ),
     }
@@ -303,6 +305,7 @@ def evaluate_vm_guard(
 
 def build_cleanup_checklist(request_id: int, broadcast_id: str, room_key: str = "") -> dict[str, Any]:
     """Build the operator cleanup checklist for §9.1 step 7 (never mutates anything)."""
+    az_cmd = shlex.quote(AZ_BIN)
     studio_url = (
         f"https://studio.youtube.com/video/{urllib.parse.quote(broadcast_id, safe='')}/edit"
         if broadcast_id else "(check YouTube Studio -> Content -> Live)"
@@ -357,9 +360,9 @@ def build_cleanup_checklist(request_id: int, broadcast_id: str, room_key: str = 
                 "power_op('deallocate')); otherwise run az vm deallocate. Confirm PowerState/deallocated and "
                 "re-check after the next 5-minute artacast-relay-ticker run to confirm it stays deallocated."
             ),
-            "command": f"{AZ_BIN} vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
+            "command": f"{az_cmd} vm deallocate -g {RELAY_RG_NAME} -n {RELAY_VM_NAME}",
             "verify": (
-                f"{AZ_BIN} vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
+                f"{az_cmd} vm get-instance-view -g {RELAY_RG_NAME} -n {RELAY_VM_NAME} "
                 '--query "instanceView.statuses[?starts_with(code, \'PowerState/\')].code" -o tsv'
             ),
         },
