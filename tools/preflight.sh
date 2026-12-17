@@ -372,6 +372,14 @@ if [ -f wp-content/plugins/aquest/tools/test-identity-handle.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-identity-handle.php failed"; mark; fi
 else skip "test-identity-handle.php missing"; fi
 
+# Guest Life Path: validation, alternation/midpoint derivation, rising highs, and privacy.
+step "Guest Life Path — derivation, validation, privacy"
+if [ -f wp-content/plugins/aquest/tools/test-life-path.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-life-path.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-life-path.php failed"; mark; fi
+else skip "test-life-path.php missing"; fi
+
 # ArtaChat is plain text: send/read round-trip, legacy encrypted rows never shipped, the gates kept.
 step "ArtaChat — plain text, legacy rows, protections"
 if [ -f wp-content/plugins/aquest/tools/test-chat-plain.php ]; then
@@ -402,6 +410,11 @@ if [ -f artaquest-web/src/pages/ArtaCast.hostView.test.ts ] && command -v node >
   hv=$(node --test artaquest-web/src/pages/ArtaCast.hostView.test.ts 2>&1); hrc=$?
   if [ $hrc -eq 0 ]; then ok "artacast host view: $(printf '%s' "$hv" | tail -1)"
   else printf '%s\n' "$hv" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "artacast host view tests failed"; mark; fi
+fi
+if [ -f artaquest-web/src/lib/life-path.test.ts ] && command -v node >/dev/null 2>&1; then
+  lp=$(node --test artaquest-web/src/lib/life-path.test.ts 2>&1); lprc=$?
+  if [ $lprc -eq 0 ]; then ok "life path (ts): $(printf '%s' "$lp" | tail -1)"
+  else printf '%s\n' "$lp" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "life path ts tests failed"; mark; fi
 fi
 if [ -f artaquest-web/src/lib/edge-audio.test.ts ] && command -v node >/dev/null 2>&1; then
   ea=$(node --test artaquest-web/src/lib/edge-audio.test.ts 2>&1); earc=$?
