@@ -408,7 +408,7 @@ run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-tas
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
-# stream key never logged. Its one dependency (ws) is installed on first run.
+# stream key never logged. Its dependencies (ws and @napi-rs/canvas) are installed on first run.
 step "ArtaCast live relay — ticket, allow-list, end to end"
 RELAY=tools/artacast-live-relay
 if [ -f "$RELAY/test.mjs" ] && command -v node >/dev/null 2>&1; then
