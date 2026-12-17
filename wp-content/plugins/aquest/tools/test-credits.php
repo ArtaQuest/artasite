@@ -176,8 +176,9 @@ namespace {
 	$ok( Credits::REACH_MIN === 5, 'REACH_MIN constant is 5' );
 	$ok( Credits::SETTLE_DAYS === 30, 'SETTLE_DAYS constant is 30' );
 	$ok( Credits::SYNODIC_S === 2551443, 'SYNODIC_S constant is 2551443' );
+	// PHP coerces numeric string array keys to int, so cast back to string for strict comparison.
 	$ok(
-		array_keys( Credits::BANDS ) === [ '13', '18', '25', '35', '50', '65' ],
+		array_map( 'strval', array_keys( Credits::BANDS ) ) === [ '13', '18', '25', '35', '50', '65' ],
 		'BANDS keys cover under-18 through 65+'
 	);
 	$ok(
@@ -343,6 +344,7 @@ namespace {
 		'65' => [ 65, 130 ],
 	];
 	foreach ( array_keys( Credits::BANDS ) as $band_key ) {
+		$band_key = (string) $band_key;
 		if ( '13' === $band_key ) {
 			continue;
 		}
