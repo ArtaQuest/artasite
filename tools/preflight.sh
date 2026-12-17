@@ -381,6 +381,29 @@ if [ -f wp-content/plugins/aquest/tools/test-chat-plain.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-plain.php failed"; mark; fi
 else skip "test-chat-plain.php missing"; fi
 
+# Standalone aquest PHP tests wired under #223: fail if any test fails (with output) or is missing.
+# Exit 2 = runner lacks an optional PHP extension (e.g. pdo_sqlite): reported as a skip, not a pass.
+run_aq_php_test() { # label  filename
+  local label="$1" file="$2" path="wp-content/plugins/aquest/tools/$2"
+  step "$label"
+  if [ -f "$path" ]; then
+    out=$("$PHP" "$path" 2>&1); rc=$?
+    if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+    elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+    else printf '%s\n' "$out" | sed 's/^/    /'; fail "$file failed"; mark; fi
+  else fail "$file missing"; mark; fi
+}
+run_aq_php_test "Alumni — follow reset and restore"                   test-alumni-follow-reset.php
+run_aq_php_test "Alumni — generic platforms and follower counts"      test-alumni-generic-followers.php
+run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
+run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
+run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
+run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
+run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
+run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
+
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
 # stream key never logged. Its one dependency (ws) is installed on first run.
@@ -552,7 +575,7 @@ step "Neon credentials script — merge, token failure, bad replies"
 if [ -f tools/test-neon-creds.sh ]; then
   if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
-else skip "test-neon-creds.sh missing"; fi
+else skip "tools/test-neon-creds.sh missing"; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"
