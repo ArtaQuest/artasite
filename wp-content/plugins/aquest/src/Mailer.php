@@ -134,7 +134,7 @@ class Mailer {
 			'cta'      => [ 'Open the meeting', '{{meet_url}}' ],
 			'vars'     => [ 'who', 'title', 'when', 'when_short', 'note_line', 'meet_url' ],
 			'sample'   => [
-				'who' => 'Cara', 'title' => 'A chat with Arash', 'when' => 'Thu 20 Aug, 14:00 Europe/Istanbul (the meeting’s own timezone). The room opens 15 minutes before it starts.',
+				'who' => 'Cara', 'title' => 'A chat with Arash', 'when' => 'Thu 20 Aug, 14:00 Europe/Istanbul (the meeting’s own timezone). The room opens 30 minutes before it starts.',
 				'when_short' => 'Thu 20 Aug, 14:00', 'note_line' => "They left a note about what they would like to talk about. It is on the meeting page.\n\n",
 				'meet_url' => '/meet/1',
 			],
@@ -148,7 +148,7 @@ class Mailer {
 			'vars'     => [ 'title', 'host', 'when', 'when_short', 'meet_url' ],
 			'sample'   => [
 				'title' => 'A chat with Arash', 'host' => 'Arash', 'when_short' => 'Thu 20 Aug, 14:00', 'meet_url' => '/meet/1',
-				'when' => 'Thu 20 Aug, 14:00 Europe/Istanbul (the meeting’s own timezone). The room opens 15 minutes before it starts.',
+				'when' => 'Thu 20 Aug, 14:00 Europe/Istanbul (the meeting’s own timezone). The room opens 30 minutes before it starts.',
 			],
 		],
 		'meet_reminder' => [
