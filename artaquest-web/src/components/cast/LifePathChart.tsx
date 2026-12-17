@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ARASH_WORKED_EXAMPLE,
   LABEL_MAX,
@@ -23,6 +23,7 @@ const PAD_T = 28;
 const PAD_B = 42;
 const PLOT_W = VIEW_W - PAD_L - PAD_R;
 const PLOT_H = VIEW_H - PAD_T - PAD_B;
+const MIN_LABEL_GAP = 48;
 
 function formatKnotYear(k: LifePathKnot): string {
   if (k.type === "birth") return String(Math.floor(k.year));
@@ -87,17 +88,40 @@ export function LifePathChart({
   const minX = knots[0]?.year ?? derived.birthYear;
   const maxX = Math.max(minX + 1, knots[knots.length - 1]?.year ?? nowYear);
 
-  const mapX = (yr: number) => PAD_L + ((yr - minX) / (maxX - minX)) * PLOT_W;
-  const mapY = (val: number) => PAD_T + (1 - Math.max(0, Math.min(10, val)) / 10) * PLOT_H;
+  const mapX = useCallback(
+    (yr: number) => PAD_L + ((yr - minX) / (maxX - minX)) * PLOT_W,
+    [minX, maxX],
+  );
+  const mapY = useCallback(
+    (val: number) => PAD_T + (1 - Math.max(0, Math.min(10, val)) / 10) * PLOT_H,
+    [],
+  );
 
-  const linePath = useMemo(() => pchipToSvgPath(knots, mapX, mapY), [knots, minX, maxX]);
+  const linePath = useMemo(() => pchipToSvgPath(knots, mapX, mapY), [knots, mapX, mapY]);
   const areaPath = useMemo(() => {
     if (!linePath || knots.length < 2) return "";
     const xFirst = mapX(knots[0].year).toFixed(2);
     const xLast = mapX(knots[knots.length - 1].year).toFixed(2);
     const yBase = mapY(0).toFixed(2);
     return `${linePath} L ${xLast} ${yBase} L ${xFirst} ${yBase} Z`;
-  }, [linePath, knots, minX, maxX]);
+  }, [linePath, knots, mapX, mapY]);
+
+  // Suppress inline SVG labels on crowded knots so adjacent labels do not collide on narrow
+  // viewports; every knot remains readable via the tap/focus readout bar above the chart.
+  const shownLabels = useMemo(() => {
+    const shown = new Set<number>();
+    let lastX = -Infinity;
+    knots.forEach((k, i) => {
+      const eligible = !k.derived || k.type === "birth" || Boolean(k.label);
+      if (!eligible) return;
+      const x = mapX(k.year);
+      if (x - lastX >= MIN_LABEL_GAP) {
+        shown.add(i);
+        lastX = x;
+      }
+    });
+    return shown;
+  }, [knots, mapX]);
 
   const ticks = useMemo(() => yearTicks(minX, maxX), [minX, maxX]);
   const active = activeIdx !== null ? knots[activeIdx] ?? null : null;
@@ -250,7 +274,7 @@ export function LifePathChart({
           const labelY = k.type === "low" ? Math.min(mapY(0) - 6, cyPos + 16) : Math.max(13, cyPos - 11);
           const age = ageAtYear(k.year, derived.birthYear);
           const yrText = formatKnotYear(k);
-          const showDotLabel = !k.derived || k.type === "birth" || Boolean(k.label);
+          const showDotLabel = isActive || shownLabels.has(i);
 
           return (
             <g
@@ -337,12 +361,22 @@ export function LifePathEditor({ birthDate, points, visibility, onChange }: Life
     return by !== null ? Math.floor(by) : 1900;
   }, [birthDate]);
 
+  const dirtyRef = useRef(false);
   const [rows, setRows] = useState<DraftRow[]>(() => {
     const init = toDraftRows(points);
     return init.length > 0 ? init : [{ id: 1, year: "", label: "", type: "low" }];
   });
   const [nextId, setNextId] = useState(() => Math.max(2, points.length + 2));
   const [showHighs, setShowHighs] = useState(() => points.some((p) => p.type === "high"));
+
+  // Sync saved points that hydrate asynchronously (e.g. from getLifePath()) before the guest edits.
+  useEffect(() => {
+    if (dirtyRef.current || points.length === 0) return;
+    const hydrated = toDraftRows(points);
+    setRows(hydrated);
+    setNextId(Math.max(2, hydrated.length + 2));
+    if (points.some((p) => p.type === "high")) setShowHighs(true);
+  }, [points]);
 
   const lows = rows.filter((r) => r.type === "low");
   const highs = rows.filter((r) => r.type === "high");
@@ -364,6 +398,7 @@ export function LifePathEditor({ birthDate, points, visibility, onChange }: Life
   );
 
   function commitRows(nextRows: DraftRow[], nextVis: LifePathVisibility = visibility) {
+    dirtyRef.current = true;
     setRows(nextRows);
     const pts: LifePathPoint[] = [];
     for (const r of nextRows) {
@@ -372,8 +407,15 @@ export function LifePathEditor({ birthDate, points, visibility, onChange }: Life
         pts.push({ year: y, type: r.type, label: r.label.trim().slice(0, LABEL_MAX) });
       }
     }
+    // Avoid destructive autosave mid-edit (e.g. backspacing a digit on a single saved low):
+    // only emit an empty points array when no row still holds partial input.
+    const hasPartialInput = nextRows.some((r) => {
+      const yr = r.year.trim();
+      return (yr.length > 0 && yr.length < 4) || (yr.length === 0 && r.label.trim().length > 0);
+    });
     const check = validateLifePath(pts, birthDate, nowYear);
     if (check.ok) {
+      if (check.points.length === 0 && hasPartialInput) return;
       onChange({ points: check.points, visibility: nextVis });
     }
   }
@@ -391,6 +433,7 @@ export function LifePathEditor({ birthDate, points, visibility, onChange }: Life
   function addRow(type: "low" | "high") {
     if (rows.length >= MAX_POINTS) return;
     if (type === "low" && lows.length >= MAX_LOWS) return;
+    dirtyRef.current = true;
     const id = nextId;
     setNextId((n) => n + 1);
     setRows((cur) => [...cur, { id, year: "", label: "", type }]);

@@ -114,7 +114,13 @@ describe("life-path derivation", () => {
     assert.ok(highs[highs.length - 1].value < 10);
   });
 
-  it("handles edge cases: one low, low in birth year, low in current year", () => {
+  it("handles edge cases: empty points, one low, low in birth year, low in current year", () => {
+    // Empty points -> 1-knot birth-only array
+    const empty = deriveLifePathKnots([], "1994-02-15", 2026);
+    assert.equal(empty.knots.length, 1);
+    assert.equal(empty.knots[0].type, "birth");
+    assert.equal(empty.knots[0].value, BIRTH_VALUE);
+
     // One low before current year -> ends on derived high at currentYear
     const oneLow = deriveLifePathKnots([{ year: 2010, type: "low" }], "1994-02-15", 2026);
     assert.equal(oneLow.knots.length, 4);

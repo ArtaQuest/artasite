@@ -180,7 +180,6 @@ export function deriveLifePathKnots(
       currentYear,
       knots: [
         { year: birthYear, value: BIRTH_VALUE, type: "birth", derived: false, label: "Birth" },
-        { year: currentYear, value: BIRTH_VALUE, type: "high", derived: true, label: "" },
       ],
     };
   }
