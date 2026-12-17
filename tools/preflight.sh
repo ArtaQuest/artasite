@@ -406,6 +406,7 @@ run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-roo
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
+run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
@@ -624,6 +625,14 @@ if [ -f wp-content/plugins/aquest/tools/test-mcp.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-mcp.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-mcp.php failed"; mark; fi
 else skip "test-mcp.php missing"; fi
+
+# The Health pulse helpers (Health.php): summarise(), c(), hex_of(), check_brand() colour
+# normalisation, ago() and kb() edge cases — standalone with stubbed WP helpers.
+step "Health pulse helpers — summarise, brand colours, ago, kb"
+if [ -f wp-content/plugins/aquest/tools/test-health.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-health.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-health.php failed"; mark; fi
+else fail "test-health.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
