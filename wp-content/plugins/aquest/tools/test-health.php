@@ -207,7 +207,8 @@ $GLOBALS['aq_test_brand_css'] = ':root { --yang: #ffa642; --yin: #0000ff; --rare
 $brand_drift_yin = $call( 'check_brand' );
 $check(
 	Health::WARN === $brand_drift_yin[0]['status']
-	&& false !== strpos( $brand_drift_yin[0]['detail'], '#0000FF' ),
+	&& 'theme brand tokens drifted: #FFA642 / #0000FF / #A642FF' === $brand_drift_yin[0]['detail']
+	&& 'expected #FFA642 / #42A6FF / #A642FF' === $brand_drift_yin[0]['evidence'],
 	'check_brand() warns on drifted --yin'
 );
 
@@ -216,7 +217,8 @@ $GLOBALS['aq_test_brand_css'] = ':root { --yang: #ffa642; --yin: #42a6ff; --rare
 $brand_drift_rare = $call( 'check_brand' );
 $check(
 	Health::WARN === $brand_drift_rare[0]['status']
-	&& false !== strpos( $brand_drift_rare[0]['detail'], '#123456' ),
+	&& 'theme brand tokens drifted: #FFA642 / #42A6FF / #123456' === $brand_drift_rare[0]['detail']
+	&& 'expected #FFA642 / #42A6FF / #A642FF' === $brand_drift_rare[0]['evidence'],
 	'check_brand() warns on drifted --rare'
 );
 
@@ -225,15 +227,26 @@ $GLOBALS['aq_test_brand_css'] = ':root { --yang: #FFA642; }';
 $brand_unparseable = $call( 'check_brand' );
 $check(
 	Health::WARN === $brand_unparseable[0]['status']
-	&& 'could not parse --yang / --yin out of the theme CSS' === $brand_unparseable[0]['detail'],
+	&& 'could not parse --yang / --yin out of the theme CSS' === $brand_unparseable[0]['detail']
+	&& '' === $brand_unparseable[0]['evidence'],
 	'check_brand() warns when --yin is missing from CSS'
+);
+
+$GLOBALS['aq_test_brand_css'] = ':root { --yin: #42A6FF; }';
+$brand_missing_yang = $call( 'check_brand' );
+$check(
+	Health::WARN === $brand_missing_yang[0]['status']
+	&& 'could not parse --yang / --yin out of the theme CSS' === $brand_missing_yang[0]['detail']
+	&& '' === $brand_missing_yang[0]['evidence'],
+	'check_brand() warns when --yang is missing from CSS'
 );
 
 $GLOBALS['aq_test_brand_css'] = '';
 $brand_empty = $call( 'check_brand' );
 $check(
 	Health::WARN === $brand_empty[0]['status']
-	&& 'could not parse --yang / --yin out of the theme CSS' === $brand_empty[0]['detail'],
+	&& 'could not parse --yang / --yin out of the theme CSS' === $brand_empty[0]['detail']
+	&& '' === $brand_empty[0]['evidence'],
 	'check_brand() warns when CSS is empty'
 );
 

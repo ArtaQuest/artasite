@@ -598,7 +598,11 @@ export class LiveSender {
     }
 
     this.flushingGen = prevGen;
-    this.set({ phase: "stopping", note: "Stopping…", reconnectAttempt: 0 });
+    if (quiet) {
+      this.status.phase = "stopping";
+    } else {
+      this.set({ phase: "stopping", note: "Stopping…", reconnectAttempt: 0 });
+    }
     if (this.timer !== null) {
       this.deps.clearIntervalFn(this.timer);
       this.timer = null;
@@ -658,9 +662,13 @@ export class LiveSender {
     }
     const mr = this.mr;
     this.mr = null;
-    if (mr && mr.state !== "inactive") {
+    if (mr) {
+      mr.ondataavailable = null;
+      mr.onerror = null;
       mr.onstop = null;
-      try { mr.stop(); } catch { /* fine */ }
+      if (mr.state !== "inactive") {
+        try { mr.stop(); } catch { /* fine */ }
+      }
     }
     const ws = this.ws;
     this.ws = null;
