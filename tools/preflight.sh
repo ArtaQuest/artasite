@@ -453,6 +453,41 @@ if [ -f artaquest-web/src/lib/raw-audio-leg.test.ts ] && command -v node >/dev/n
   if [ $rlrc -eq 0 ]; then ok "raw audio leg: $(printf '%s' "$rl" | tail -1)"
   else printf '%s\n' "$rl" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "raw audio leg tests failed"; mark; fi
 fi
+# Standalone artaquest-web unit tests wired under #235: fail if any test fails or is missing.
+run_web_unit_test() { # label  rel-path-under-artaquest-web
+  local label="$1" rel="$2" path="artaquest-web/$2" out rc matched
+  if ! command -v node >/dev/null 2>&1; then
+    fail "node missing — cannot run $rel"; mark; return
+  fi
+  if [ ! -f "$path" ]; then
+    fail "$rel missing"; mark; return
+  fi
+  out=$(node --test "$path" 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then
+    ok "$label ($rel): $(printf '%s' "$out" | tail -1)"
+  else
+    matched=$(printf '%s\n' "$out" | grep -E 'not ok|fail' || true)
+    if [ -n "$matched" ]; then printf '%s\n' "$matched" | sed 's/^/    /'
+    else printf '%s\n' "$out" | tail -30 | sed 's/^/    /'; fi
+    fail "$label ($rel) tests failed"; mark
+  fi
+}
+run_web_unit_test "wpm stats"      src/lib/wpm-stats.test.ts
+run_web_unit_test "frame clock"    src/lib/frame-clock.test.ts
+run_web_unit_test "device select"  src/lib/device-select.test.ts
+run_web_unit_test "call toolbar"   src/components/chat/call-toolbar.test.ts
+run_web_unit_test "webrtc opus"    src/lib/webrtc.opus.test.ts
+run_web_unit_test "webrtc agc"     src/lib/webrtc.agc.test.ts
+run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
+run_web_unit_test "webrtc abr"     src/lib/webrtc.abr.test.ts
+if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
+  wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
+  if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
+  else printf '%s\n' "$wt" | sed 's/^/    /'; fail "web test drift guard self-test failed"; mark; fi
+  wt=$(node tools/web-tests-preflight-gate.mjs 2>&1); wtrc=$?
+  if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
+  else printf '%s\n' "$wt" | sed 's/^/    /'; fail "artaquest-web test drift guard failed"; mark; fi
+else fail "tools/web-tests-preflight-gate.mjs or node missing"; mark; fi
 if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command -v "$PHP" >/dev/null 2>&1; then
   at=$("$PHP" wp-content/plugins/aquest/tools/test-cast-audio-ticket.php 2>&1); atrc=$?
   if [ $atrc -eq 0 ]; then ok "cast audio ticket: $(printf '%s' "$at" | tail -1)"
