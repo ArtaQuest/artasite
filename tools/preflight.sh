@@ -403,17 +403,23 @@ run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-ara
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
 run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-credits.php
+run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
+run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
+run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
+run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
 run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
+run_aq_php_test "Secrets — resolution order, aliases, empty, source"  test-secrets.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
+run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
 run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php
 run_aq_php_test "Verify — identity, birthday fallback, and blue check" test-verify.php
 

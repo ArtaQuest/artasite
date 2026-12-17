@@ -1,13 +1,12 @@
 export const ABOUT_HERO_ASSETS = {
-  /** Flip to false after committing the real hero assets from https://www.instagram.com/p/DejbNmGAGrg/. */
-  isPlaceholder: true,
-  src1600Webp: "/wp-content/themes/artaquest-theme/assets/about/founder-hero-1600.webp",
-  src3200Webp: "/wp-content/themes/artaquest-theme/assets/about/founder-hero-3200.webp",
-  src1600Jpg: "/wp-content/themes/artaquest-theme/assets/about/founder-hero-1600.jpg",
-  width: 1600,
-  height: 1067,
+  isPlaceholder: false,
+  src680Webp: "/wp-content/themes/artaquest-theme/assets/about/founder-hero-680.webp",
+  src1400Webp: "/wp-content/themes/artaquest-theme/assets/about/founder-hero-1400.webp",
+  src1400Jpg: "/wp-content/themes/artaquest-theme/assets/about/founder-hero-1400.jpg",
+  width: 1400,
+  height: 2306,
   sizes: "(max-width: 767px) 100vw, 340px",
-  alt: "Arash Ashrafnejad, founder of ArtaQuest.",
+  alt: "Arash Ashrafnejad on the first-place podium holding the trophy, with the second- and third-place runners.",
   caption: "Arash Ashrafnejad · Founder, ArtaQuest Foundation",
   fallbackWidth: 540,
   fallbackHeight: 938,
@@ -18,9 +17,9 @@ export const ABOUT_HERO_ASSETS = {
 
 export type AboutHeroConfig = {
   readonly isPlaceholder: boolean;
-  readonly src1600Webp: string;
-  readonly src3200Webp: string;
-  readonly src1600Jpg: string;
+  readonly src680Webp: string;
+  readonly src1400Webp: string;
+  readonly src1400Jpg: string;
   readonly width: number;
   readonly height: number;
   readonly sizes: string;
@@ -55,9 +54,9 @@ export type ResolvedAboutHero =
     };
 
 export function buildAboutHeroSrcSet(
-  assets: Pick<AboutHeroConfig, "src1600Webp" | "src3200Webp"> = ABOUT_HERO_ASSETS,
+  assets: Pick<AboutHeroConfig, "src680Webp" | "src1400Webp"> = ABOUT_HERO_ASSETS,
 ): string {
-  return `${assets.src1600Webp} 1600w, ${assets.src3200Webp} 3200w`;
+  return `${assets.src680Webp} 680w, ${assets.src1400Webp} 1400w`;
 }
 
 export function resolveAboutHero(
@@ -79,13 +78,13 @@ export function resolveAboutHero(
 
   return {
     mode: "picture",
-    src: assets.src1600Jpg,
+    src: assets.src1400Jpg,
     srcSet: buildAboutHeroSrcSet(assets),
     sizes: assets.sizes,
     width: assets.width,
     height: assets.height,
     alt: assets.alt,
     caption: assets.caption,
-    aspectClass: "aspect-[3/2] object-center",
+    aspectClass: "h-auto aspect-[1400/2306] object-center",
   };
 }
