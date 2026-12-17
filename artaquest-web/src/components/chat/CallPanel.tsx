@@ -182,15 +182,15 @@ export function CallPanel({
     : "";
 
   const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
-  const tbBtn = `inline-flex min-h-[48px] min-w-[56px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-ink transition-colors ${focusRing}`;
+  const tbBtn = `inline-flex min-h-[44px] min-w-[48px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-ink transition-colors sm:min-h-[48px] sm:min-w-[56px] sm:px-2.5 sm:py-1.5 ${focusRing}`;
 
   return (
     <section
       className={full
-        ? `fixed inset-0 z-[90] flex flex-col bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`
+        ? `fixed inset-0 z-[90] flex h-[100dvh] flex-col overflow-hidden bg-[#0d0d0f] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-ink ${DARK_SURFACE_CLASS}`
         : `flex flex-col overflow-hidden border-b border-line bg-[#0d0d0f] text-ink ${DARK_SURFACE_CLASS}`}
       aria-label="Call">
-      <div className={`relative ${full ? "min-h-0 flex-1" : "h-[46vh] max-h-[360px] min-h-[240px] sm:h-[340px]"} w-full overflow-hidden bg-black`}>
+      <div className={`relative ${full ? "min-h-0 flex-1" : "h-[42dvh] max-h-[360px] min-h-[200px] sm:h-[340px] [@media(max-height:500px)]:h-[52dvh] [@media(max-height:500px)]:min-h-[160px]"} w-full overflow-hidden bg-black`}>
         <Video stream={remote} label="The other person" className="h-full w-full" />
         {(!remote || !remoteVideo) && (
           <div className="absolute inset-0 grid place-items-center bg-[#121215] px-6 text-center">
@@ -214,7 +214,7 @@ export function CallPanel({
 
         {/* Top-left subtle connection pill */}
         <span
-          className="pointer-events-none absolute start-2 top-2 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white/85 backdrop-blur-sm"
+          className="pointer-events-none absolute start-2 top-2 max-w-[calc(100%-1rem)] truncate rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white/85 backdrop-blur-sm"
           aria-live="polite"
         >
           {state === "live" ? "Direct, no server in between" : status || "Connecting…"}
@@ -222,7 +222,7 @@ export function CallPanel({
 
         {/* Bottom-left participant name tag */}
         <span
-          className="absolute bottom-2 start-2 flex max-w-[75%] items-center gap-1.5 rounded-md bg-black/70 px-2.5 py-1 text-[12px] font-medium text-white shadow-sm backdrop-blur-sm"
+          className="absolute bottom-2 start-2 flex max-w-[60%] items-center gap-1.5 rounded-md bg-black/70 px-2.5 py-1 text-[12px] font-medium text-white shadow-sm backdrop-blur-sm sm:max-w-[75%]"
           data-ay-skip="1"
         >
           <span className="truncate">{peerName}</span>
@@ -230,7 +230,7 @@ export function CallPanel({
 
         {/* Local PiP tile with its own bottom-left tag */}
         {local && local.getVideoTracks().length > 0 && (
-          <div className="absolute bottom-2 end-2 h-[84px] w-[118px] overflow-hidden rounded-xl border border-white/15 bg-[#161619] shadow-card">
+          <div className="absolute bottom-2 end-2 h-[68px] w-[96px] overflow-hidden rounded-xl border border-white/15 bg-[#161619] shadow-card sm:h-[84px] sm:w-[118px]">
             <Video stream={local} muted mirror label="Your camera" className="h-full w-full" />
             {!camOn && (
               <div className="absolute inset-0 grid place-items-center bg-[#161619]/90 text-[10.5px] font-semibold text-white/80">
@@ -246,14 +246,14 @@ export function CallPanel({
       </div>
 
       {hasLinkShortfall && (
-        <div className="border-t border-white/10 bg-[#161619] px-3 py-1.5">
+        <div className="shrink-0 border-t border-white/10 bg-[#161619] px-3 py-1.5">
           <LinkNote link={link} mode={effMode} />
         </div>
       )}
 
       {/* Zoom-style dark bottom toolbar (toolbar before popovers in DOM order for keyboard Tab flow) */}
-      <div ref={toolbarRef} className="relative border-t border-white/10 bg-[#161619]">
-        <div role="toolbar" aria-label="Call controls" className="flex items-center gap-1.5 px-2 py-2 sm:px-3">
+      <div ref={toolbarRef} className={`relative shrink-0 border-t border-white/10 bg-[#161619] ${full ? "pb-[env(safe-area-inset-bottom)]" : ""}`}>
+        <div role="toolbar" aria-label="Call controls" className="flex items-center gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2">
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5">
             <button
               type="button"
@@ -263,8 +263,8 @@ export function CallPanel({
               title={micOn ? "Mute" : "Unmute"}
               className={`${tbBtn} ${micOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Audio</span>
+              <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">{micOn ? "🎤" : "🔇"}</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Audio</span>
             </button>
 
             <button
@@ -275,8 +275,8 @@ export function CallPanel({
               title={camOn ? "Camera off" : "Camera on"}
               className={`${tbBtn} ${camOn ? "text-ink/90 hover:bg-white/10" : "bg-red-500/20 text-red-300 hover:bg-red-500/30"}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">📹</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Video</span>
+              <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">📹</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Video</span>
             </button>
 
             {showQuality && (
@@ -293,8 +293,8 @@ export function CallPanel({
                 aria-label="Call quality"
                 className={`${tbBtn} ${quality ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
               >
-                <span className="text-[20px] leading-none" aria-hidden="true">📶</span>
-                <span className="whitespace-nowrap text-[11px] font-medium leading-tight">Quality</span>
+                <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">📶</span>
+                <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Quality</span>
               </button>
             )}
 
@@ -305,8 +305,8 @@ export function CallPanel({
               aria-pressed={full}
               className={`${tbBtn} ${full ? "bg-white/15 text-white" : "text-ink/90 hover:bg-white/10"}`}
             >
-              <span className="text-[20px] leading-none" aria-hidden="true">🖥️</span>
-              <span className="whitespace-nowrap text-[11px] font-medium leading-tight">{full ? "Exit" : "Full"}</span>
+              <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">🖥️</span>
+              <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">{full ? "Exit" : "Full"}</span>
             </button>
           </div>
 
@@ -314,10 +314,10 @@ export function CallPanel({
             type="button"
             onClick={onHangup}
             aria-label="Leave call"
-            className={`inline-flex min-h-[48px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-white transition-colors hover:bg-red-500 ${focusRing}`}
+            className={`inline-flex min-h-[44px] min-w-[52px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-red-600 px-2.5 py-1 text-white transition-colors hover:bg-red-500 sm:min-h-[48px] sm:min-w-[60px] sm:px-3.5 sm:py-1.5 ${focusRing}`}
           >
-            <span className="text-[18px] leading-none" aria-hidden="true">❌</span>
-            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">Leave</span>
+            <span className="text-[16px] leading-none sm:text-[18px]" aria-hidden="true">❌</span>
+            <span className="whitespace-nowrap text-[10.5px] font-semibold leading-tight sm:text-[11px]">Leave</span>
           </button>
         </div>
 
@@ -325,7 +325,7 @@ export function CallPanel({
           <div
             ref={qualityPopoverRef}
             tabIndex={-1}
-            className={`fixed inset-x-2 bottom-20 z-[100] max-h-[70dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 sm:w-[340px]`}
+            className={`fixed inset-x-2 bottom-16 z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 sm:w-[340px] [@media(max-height:500px)]:max-h-[75dvh]`}
             role="dialog"
             aria-label="Call quality"
           >

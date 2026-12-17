@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { computeBackingSize, normalizePoint, shouldCommitOnLeave } from "./whiteboard-math";
 
 /**
  * A shared whiteboard — carried by room messages, like everything else in the room.
@@ -40,8 +41,10 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const drawing = useRef<[number, number][] | null>(null);
+  const activePointerId = useRef<number | null>(null);
+  const paintRef = useRef<() => void>(() => {});
   const [color, setColor] = useState(COLORS[0]);
-  const [width, setWidth] = useState(3);
+  const [width, setWidth] = useState(4);
   const [tool, setTool] = useState<"pen" | "point">("pen");
 
   /** Repaint everything. Cheap at whiteboard scale, and it means there is exactly one code path for
@@ -49,7 +52,7 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
   function paint() {
     const c = canvas.current;
     const ctx = c?.getContext("2d");
-    if (!c || !ctx) return;
+    if (!c || !ctx || c.width <= 0 || c.height <= 0) return;
     const { width: w, height: h } = c;
     ctx.clearRect(0, 0, w, h);
     ctx.lineCap = "round";
@@ -78,97 +81,127 @@ export function Whiteboard({ strokes, pings, onStroke, onClear, onUndo, onPoint,
     }
   }
 
-  useEffect(paint);
+  function syncBackingStore(c: HTMLCanvasElement) {
+    const r = c.getBoundingClientRect();
+    const next = computeBackingSize(r.width, r.height, window.devicePixelRatio || 1);
+    if (!next) return;
+    if (c.width !== next.width || c.height !== next.height) {
+      c.width = next.width;
+      c.height = next.height;
+    }
+    paintRef.current();
+  }
+
+  useEffect(() => {
+    paintRef.current = paint;
+    paint();
+  });
 
   // Pulses need repainting while they fade, and only then — an always-on loop would burn a frame
   // budget on a static board.
   useEffect(() => {
     if (!pings.some((p) => Date.now() - p.at < 2000)) return;
-    const t = setInterval(paint, 60);
+    const t = setInterval(() => paintRef.current(), 60);
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pings]);
 
   // Match the backing store to the displayed size, so lines are crisp rather than scaled.
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
-    const fit = () => {
-      const r = c.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      c.width = Math.round(r.width * dpr);
-      c.height = Math.round(r.height * dpr);
-      paint();
-    };
+    const fit = () => syncBackingStore(c);
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(c);
     return () => ro.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function at(e: React.PointerEvent): [number, number] {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  function at(e: React.PointerEvent<HTMLCanvasElement>): [number, number] | null {
+    return normalizePoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
   }
 
-  const btn = "inline-flex min-h-9 items-center rounded-pill px-3 py-0.5 text-[11.5px] font-semibold";
+  function commitStroke() {
+    const pts = drawing.current;
+    drawing.current = null;
+    activePointerId.current = null;
+    if (pts && pts.length) onStroke({ pts, color, w: width });
+    paint();
+  }
+
+  const btn = "inline-flex min-h-[44px] items-center rounded-pill px-2.5 py-0.5 text-[11.5px] font-semibold sm:min-h-[36px] sm:px-3";
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 py-1.5">
+    <div className={tall ? "flex min-h-0 flex-1 flex-col bg-space-1" : "flex shrink-0 flex-col bg-space-1"}>
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-space-2 px-1.5 py-1.5 sm:gap-1.5 sm:px-2">
         {TOOLS.map((t) => (
           <button key={t.k} type="button" onClick={() => setTool(t.k)} title={t.hint}
             className={`${btn} ${tool === t.k ? "bg-yang text-on-accent" : "border border-line text-ink-2 hover:text-ink"}`}>
             {t.label}
           </button>
         ))}
-        <span className="mx-1 h-4 w-px bg-line" aria-hidden />
+        <span className="mx-0.5 hidden h-4 w-px bg-line sm:mx-1 sm:inline-block" aria-hidden />
         {COLORS.map((c) => (
           <button key={c} type="button" onClick={() => { setColor(c); setTool("pen"); }} aria-label={`Colour ${c}`}
-            className={`grid h-9 w-9 place-items-center rounded-full ${color === c ? "ring-2 ring-ink" : ""}`}
-            ><span className="h-6 w-6 rounded-full border-2 border-line" style={{ background: c }} /></button>
+            className={`grid h-11 w-11 place-items-center rounded-full sm:h-9 sm:w-9 ${color === c ? "ring-2 ring-ink" : ""}`}
+            ><span className="h-5 w-5 rounded-full border-2 border-line sm:h-6 sm:w-6" style={{ background: c }} /></button>
         ))}
         {[2, 4, 8].map((w) => (
           <button key={w} type="button" onClick={() => { setWidth(w); setTool("pen"); }} aria-label={`Pen ${w}`}
-            className={`grid h-9 w-9 place-items-center rounded-full ${width === w ? "bg-veil/[0.14]" : "hover:bg-veil/[0.07]"}`}>
+            className={`grid h-11 w-11 place-items-center rounded-full sm:h-9 sm:w-9 ${width === w ? "bg-veil/[0.14]" : "hover:bg-veil/[0.07]"}`}>
             <span className="rounded-full bg-ink-2" style={{ width: w + 2, height: w + 2 }} />
           </button>
         ))}
-        <button type="button" onClick={onUndo} disabled={!canUndo}
-          className={`${btn} ms-auto border border-line text-ink-2 hover:text-ink disabled:opacity-40`}>Undo</button>
-        <button type="button" onClick={onClear}
-          className={`${btn} border border-line text-ink-2 hover:text-ink`}>Clear</button>
+        <div className="ms-auto flex items-center gap-1">
+          <button type="button" onClick={onUndo} disabled={!canUndo}
+            className={`${btn} border border-line text-ink-2 hover:text-ink disabled:opacity-40`}>Undo</button>
+          <button type="button" onClick={onClear}
+            className={`${btn} border border-line text-ink-2 hover:text-ink`}>Clear</button>
+        </div>
       </div>
       <canvas
         ref={canvas}
-        className={`w-full touch-none bg-space-1 ${tall ? "min-h-0 flex-1" : "h-[260px]"} ${tool === "point" ? "cursor-crosshair" : ""}`}
+        className={`w-full cursor-crosshair touch-none bg-[#0C1E32] ${
+          tall
+            ? "min-h-[120px] flex-1 sm:min-h-[180px] [@media(max-height:500px)]:min-h-[88px]"
+            : "h-[220px] shrink-0 sm:h-[260px] [@media(max-height:500px)]:h-[160px]"
+        }`}
         aria-label="Shared whiteboard"
         onPointerDown={(e) => {
-          if (tool === "point") { const [x, y] = at(e); onPoint(x, y); return; }
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          drawing.current = [at(e)];
+          if (activePointerId.current !== null && activePointerId.current !== e.pointerId) return;
+          const c = e.currentTarget;
+          if (c.width <= 0 || c.height <= 0) syncBackingStore(c);
+          const pt = at(e);
+          if (!pt) return;
+          if (tool === "point") { onPoint(pt[0], pt[1]); return; }
+          e.preventDefault();
+          activePointerId.current = e.pointerId;
+          try { c.setPointerCapture(e.pointerId); } catch { /* synthetic or unsupported pointerId */ }
+          drawing.current = [pt];
           paint();
         }}
         onPointerMove={(e) => {
-          if (!drawing.current) return;
-          drawing.current.push(at(e));
+          if (!drawing.current || activePointerId.current !== e.pointerId) return;
+          const pt = at(e);
+          if (!pt) return;
+          drawing.current.push(pt);
           paint();
         }}
-        onPointerUp={() => {
-          const pts = drawing.current;
-          drawing.current = null;
-          if (pts && pts.length) onStroke({ pts, color, w: width });
-          paint();
+        onPointerUp={(e) => {
+          if (activePointerId.current !== e.pointerId) return;
+          commitStroke();
         }}
-        onPointerLeave={() => {
-          if (!drawing.current) return;
-          const p = drawing.current;
-          drawing.current = null;
-          if (p.length) onStroke({ pts: p, color, w: width });
-          paint();
+        onPointerCancel={(e) => {
+          if (activePointerId.current !== e.pointerId) return;
+          commitStroke();
+        }}
+        onPointerLeave={(e) => {
+          if (!drawing.current || activePointerId.current !== e.pointerId) return;
+          const captured = typeof e.currentTarget.hasPointerCapture === "function"
+            && e.currentTarget.hasPointerCapture(e.pointerId);
+          if (!shouldCommitOnLeave(captured)) return;
+          commitStroke();
         }}
       />
-      <p className="px-2 py-1 text-[11px] text-ink-3">
+      <p className="shrink-0 px-2 py-1 text-[10.5px] leading-snug text-ink-3 sm:text-[11px]">
         Strokes travel as room messages — the board is exactly as (un)private as the room: not encrypted.
       </p>
     </div>

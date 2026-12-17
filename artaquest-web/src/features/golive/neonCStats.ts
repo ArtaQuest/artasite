@@ -25,6 +25,42 @@ export function paceSpeakerId(uid: number, hostUid: number): "host" | "guest" {
   return "guest";
 }
 
+export interface TranscriptLineLike {
+  id: string;
+  uid: number;
+  text: string;
+}
+
+/**
+ * Consumes new transcript lines into `seen` and returns `WordToken`s to emit.
+ *
+ * Always marks non-empty lines as seen even when `enabled === false` (skipping emission),
+ * so toggling pace gauges off and back on never flushes a backlog of hidden lines at a
+ * single timestamp and spikes the WPM meter.
+ */
+export function collectTranscriptTokens(
+  lines: readonly TranscriptLineLike[],
+  seen: Set<string>,
+  hostUid: number,
+  enabled: boolean,
+  nowMs: number,
+): WordToken[] {
+  const tokens: WordToken[] = [];
+  for (const line of lines) {
+    if (seen.has(line.id)) continue;
+    const text = line.text.trim();
+    if (!text) continue;
+    seen.add(line.id);
+    if (!enabled) continue;
+    tokens.push({
+      speakerId: paceSpeakerId(line.uid, hostUid),
+      text,
+      timestampMs: nowMs,
+    });
+  }
+  return tokens;
+}
+
 export type SteadinessZoneState =
   | "monotone"
   | "acceptable-low"
