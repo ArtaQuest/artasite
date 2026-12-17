@@ -464,7 +464,7 @@ export class RawAudioLegController {
 
   constructor(opts: RawAudioLegOptions) {
     this.episodeId = opts.episodeId;
-    this.deviceId = opts.deviceId;
+    this.deviceId = opts.deviceId || undefined;
     this.muted = Boolean(opts.muted);
     this.onStateChange = opts.onStateChange;
     this.deps = opts.deps ?? {};
