@@ -147,6 +147,7 @@ await runNeonCChecks(ok);
 await runWpmChecks(ok);
 
 await wsAuthChecks();
+await overlayFallbackChecks();
 
 const have = spawnSync("ffmpeg", ["-version"]).status === 0;
 if (!have) {
@@ -165,7 +166,7 @@ function finish() {
 function startIngestMock(ingest) {
   const hits = [];
   const server = http.createServer((req, res) => {
-    const pathOnly = String(req.url || "").split("?")[0];
+    const pathOnly = String(req.url || "/").split("?")[0];
     if (req.method !== "POST" || pathOnly !== "/wp-json/aq/v1/artacast/live/ingest") {
       res.writeHead(404); res.end("{}"); return;
     }
@@ -204,6 +205,77 @@ function startIngestMock(ingest) {
       });
     });
   });
+}
+
+/** Default env runs bare non-compositing ffmpeg; NEON_C_OVERLAY=1 with unavailable canvas falls back cleanly. */
+async function overlayFallbackChecks() {
+  const runCase = async ({ env, preflightOverlayCanvas }) => {
+    const ws = new EventEmitter();
+    ws.OPEN = 1;
+    ws.readyState = 1;
+    ws.send = () => {};
+    ws.close = () => { ws.readyState = 3; ws.emit("close"); };
+    let spawnedArgs = null;
+    const mockSpawn = (_cmd, args) => {
+      spawnedArgs = args.slice();
+      const ff = new EventEmitter();
+      ff.stdin = new EventEmitter();
+      ff.stdin.write = () => true;
+      ff.stdin.end = () => {};
+      ff.stderr = new EventEmitter();
+      ff.stdio = [ff.stdin, null, ff.stderr];
+      ff.kill = () => {};
+      return ff;
+    };
+    attachIngestConnection(ws, { headers: {}, socket: { remoteAddress: "127.0.0.1" } }, {
+      secret: SECRET,
+      env,
+      preflightOverlayCanvas,
+      targets: ["youtube.com"],
+      sessions: new Map(),
+      fetchIngestUrl: async () => ({
+        rtmpsUrl: "rtmps://a.rtmps.youtube.com/live2/test-key",
+        requestId: 77,
+        roomId: 0,
+        broadcastId: "b",
+        streamId: "s",
+        expectedSpeakers: null,
+      }),
+      spawn: mockSpawn,
+    });
+    const tk = sealTicket({ r: 77, e: Math.floor(Date.now() / 1000) + 300 }, SECRET);
+    ws.emit("message", Buffer.from(JSON.stringify({ t: "hello", ticket: tk, mime: "video/webm" })), false);
+    await new Promise((r) => setTimeout(r, 15));
+    ws.emit("message", Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), true);
+    ws.close();
+    return spawnedArgs || [];
+  };
+
+  let preflightCalls = 0;
+  const bareArgs = await runCase({
+    env: {},
+    preflightOverlayCanvas: () => { preflightCalls++; return { ok: true }; },
+  });
+  ok(
+    bareArgs.length > 0 && !bareArgs.includes("image2pipe") && !bareArgs.includes("-filter_complex") && preflightCalls === 0,
+    "attachIngestConnection: unset NEON_C_OVERLAY spawns bare non-compositing ffmpeg without touching overlay canvas",
+  );
+
+  let fallbackPreflightCalls = 0;
+  const fallbackArgs = await runCase({
+    env: { NEON_C_OVERLAY: "1" },
+    preflightOverlayCanvas: () => {
+      fallbackPreflightCalls++;
+      return { ok: false, reason: "simulated missing @napi-rs/canvas" };
+    },
+  });
+  ok(
+    fallbackPreflightCalls === 1
+      && fallbackArgs.length > 0
+      && !fallbackArgs.includes("image2pipe")
+      && !fallbackArgs.includes("-filter_complex"),
+    "attachIngestConnection: NEON_C_OVERLAY=1 with unavailable @napi-rs/canvas falls back cleanly to non-overlay ffmpeg",
+  );
 }
 
 /** Bare request ids, expired tickets, and CastRelay::run_checks() secret probes never fetch an ingest URL or spawn ffmpeg. Runs without ffmpeg. */
@@ -332,9 +404,11 @@ async function e2e() {
   const sink = spawn("ffmpeg", ["-hide_banner", "-loglevel", "info", "-listen", "1", "-timeout", "20", "-i", `rtmp://127.0.0.1:${RTMP}/live2/secret-key`, "-f", "null", "-"], { stdio: ["ignore", "ignore", "pipe"] });
   let sinkLog = "";
   sink.stderr.on("data", (d) => { sinkLog += String(d); });
-  // 3. the relay, allowed to forward to 127.0.0.1 for the test.
+  // 3. the relay, allowed to forward to 127.0.0.1 for the test (default env: NEON_C_OVERLAY unset).
+  const relayEnv = { ...process.env, PORT: String(PORT), SELFTEST_RTMP_PORT: String(SELFTEST_RTMP), CAST_LIVE_RELAY_SECRET: SECRET, WP_API_BASE: wp.base, ALLOWED_TARGET_HOSTS: "127.0.0.1" };
+  delete relayEnv.NEON_C_OVERLAY;
   const relay = spawn(process.execPath, [path.join(here, "server.mjs")], {
-    env: { ...process.env, PORT: String(PORT), SELFTEST_RTMP_PORT: String(SELFTEST_RTMP), CAST_LIVE_RELAY_SECRET: SECRET, WP_API_BASE: wp.base, ALLOWED_TARGET_HOSTS: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"],
+    env: relayEnv, stdio: ["ignore", "pipe", "pipe"],
   });
   let relayLog = "";
   relay.stdout.on("data", (d) => { relayLog += String(d); });

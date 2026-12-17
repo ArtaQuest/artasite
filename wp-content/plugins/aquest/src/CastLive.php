@@ -327,6 +327,58 @@ final class CastLive {
 			: null;
 	}
 
+	/**
+	 * Resolve episode participant roles and expected speaker UIDs by format.
+	 * Academic interviews: host = linked meeting host_id (falling back to Cast::host_of($r)->ID),
+	 * guest = requester_id. Legacy couples format: meeting host_id (if present) + requester_id + partner_id.
+	 *
+	 * @return array{roles:array<int,string>,expected_uids:int[]}
+	 */
+	public static function resolve_participants( array $r, $m = null ): array {
+		if ( null === $m && (int) ( $r['meet_id'] ?? 0 ) > 0 ) {
+			$m = self::meet_of( $r );
+		}
+		$meeting_host_uid = is_array( $m ) ? (int) ( $m['host_id'] ?? 0 ) : 0;
+		$roles            = [];
+		if ( Cast::is_academic( $r ) ) {
+			$host_uid = $meeting_host_uid;
+			if ( $host_uid <= 0 ) {
+				$host_user = Cast::host_of( $r );
+				$host_uid  = ( $host_user && isset( $host_user->ID ) ) ? (int) $host_user->ID : (int) ( $r['host_id'] ?? 0 );
+			}
+			$guest_uid = (int) ( $r['requester_id'] ?? 0 );
+			if ( $host_uid > 0 ) {
+				$roles[ $host_uid ] = 'host';
+			}
+			if ( $guest_uid > 0 && ! isset( $roles[ $guest_uid ] ) ) {
+				$roles[ $guest_uid ] = 'guest';
+			}
+			$expected_uids = array_values( array_unique( array_filter( [ $host_uid, $guest_uid ], static fn( $id ) => $id > 0 ) ) );
+			return [ 'roles' => $roles, 'expected_uids' => $expected_uids ];
+		}
+		$requester_id = (int) ( $r['requester_id'] ?? 0 );
+		$partner_id   = (int) ( $r['partner_id'] ?? 0 );
+		if ( $meeting_host_uid > 0 ) {
+			$roles[ $meeting_host_uid ] = 'host';
+			if ( $requester_id > 0 && ! isset( $roles[ $requester_id ] ) ) {
+				$roles[ $requester_id ] = 'guest';
+			}
+			if ( $partner_id > 0 && ! isset( $roles[ $partner_id ] ) ) {
+				$roles[ $partner_id ] = 'guest';
+			}
+			$expected_uids = array_values( array_unique( array_filter( [ $meeting_host_uid, $requester_id, $partner_id ], static fn( $id ) => $id > 0 ) ) );
+		} else {
+			if ( $requester_id > 0 ) {
+				$roles[ $requester_id ] = 'host';
+			}
+			if ( $partner_id > 0 && ! isset( $roles[ $partner_id ] ) ) {
+				$roles[ $partner_id ] = 'guest';
+			}
+			$expected_uids = array_values( array_unique( array_filter( [ $requester_id, $partner_id ], static fn( $id ) => $id > 0 ) ) );
+		}
+		return [ 'roles' => $roles, 'expected_uids' => $expected_uids ];
+	}
+
 	/** The live block of a request's API payload. Notes are for the people party to it. */
 	public static function payload( $r, $role = '' ) {
 		$key = (string) ( $r['live_key'] ?? '' );
@@ -1065,15 +1117,8 @@ final class CastLive {
 		if ( '' === (string) ( $r['yt_stream'] ?? '' ) ) { return Rest::err( 'not_ready', 'YouTube stream is not provisioned yet.', 409 ); }
 		[ $ok, $target ] = self::stream_rtmps_url( $r );
 		if ( ! $ok ) { return Rest::err( 'youtube', $target, 502 ); }
-		$expected_speaker_uids = [];
-		$requester_id          = (int) ( $r['requester_id'] ?? 0 );
-		$partner_id            = (int) ( $r['partner_id'] ?? 0 );
-		if ( $requester_id > 0 ) {
-			$expected_speaker_uids[] = $requester_id;
-		}
-		if ( $partner_id > 0 && $partner_id !== $requester_id ) {
-			$expected_speaker_uids[] = $partner_id;
-		}
+		$participants          = self::resolve_participants( $r, $m );
+		$expected_speaker_uids = $participants['expected_uids'];
 		$res = new \WP_REST_Response( [
 			'ok'                    => true,
 			'request_id'            => (int) $r['id'],
@@ -1159,9 +1204,8 @@ final class CastLive {
 		if ( ! in_array( $state, [ 'starting', 'live' ], true ) ) {
 			return new \WP_Error( 'cast_not_live', 'Episode is not live.', [ 'status' => 409 ] );
 		}
-		$requester_id = (int) ( $r['requester_id'] ?? 0 );
-		$partner_id   = (int) ( $r['partner_id'] ?? 0 );
-		$role         = ( $uid === $requester_id ) ? 'host' : ( ( $uid === $partner_id ) ? 'guest' : '' );
+		$participants = self::resolve_participants( $r );
+		$role         = $participants['roles'][ $uid ] ?? '';
 		if ( '' === $role ) {
 			return new \WP_Error( 'cast_forbidden', 'Not a participant of this episode.', [ 'status' => 403 ] );
 		}
