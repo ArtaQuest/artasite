@@ -1,10 +1,14 @@
 # About Page Hero Assets (`wp-content/themes/artaquest-theme/assets/about/`)
 
-Placeholder asset manifest for issue `#197` (`https://www.instagram.com/p/DejbNmGAGrg/`).
-Because direct Instagram retrieval is blocked without a supplied media file, replace these paths with optimized files from the post when provided:
+Asset directory for issue `#197` (`https://www.instagram.com/p/DejbNmGAGrg/`).
+Until the supplied photo is committed here, `/about/` renders the bundled `founder.webp` portrait directly without requesting missing files.
 
-- `founder-hero-1600.webp` (1600px wide, placeholder until Instagram photo is supplied)
-- `founder-hero-3200.webp` (2x retina 3200px wide, placeholder until Instagram photo is supplied)
-- `founder-hero-1600.jpg` (1600px wide JPEG fallback, placeholder until Instagram photo is supplied)
+To activate the new hero photo:
+
+1. Commit the three optimized files in this directory:
+   - `founder-hero-1600.webp` (1600px wide)
+   - `founder-hero-3200.webp` (2x retina 3200px wide)
+   - `founder-hero-1600.jpg` (1600px wide JPEG fallback)
+2. Flip `isPlaceholder: false` (one-line change) in `artaquest-web/src/pages/about-hero.ts`.
 
 Do not hotlink Instagram URLs directly.

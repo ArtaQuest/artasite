@@ -1,10 +1,47 @@
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Card } from "../components/ui";
 import { localePath } from "../lib/wp";
-import founderPhoto from "../assets/founder.webp";
+import founderPhoto from "../assets/founder.webp"; // WebP q82: 30 KB vs the 90 KB JPEG, same 540×938
 import founderAvatar from "../assets/founder-avatar.jpg";
-import { ABOUT_HERO_ASSETS, buildAboutHeroSrcSet } from "./about-hero";
+import { ABOUT_HERO_ASSETS, resolveAboutHero } from "./about-hero";
 
+/**
+ * /about — what ArtaQuest is, who runs it, and the argument it is built on.
+ *
+ * Four audiences land here and want different things: a prospective member deciding whether to trust
+ * the place, a journalist after the entity, a donor, and a CEO candidate deep-linked to `#founder`.
+ *
+ * Every factual claim here was checked against shipped code, because the page's whole argument is
+ * that its claims are checkable. These were DELETED for failing that check and must not come back
+ * without a code path behind them:
+ * • "the small spread on buying and selling coins" — `Economy::sell` returns 503 while
+ * `cashout_enabled()` is false, so the sell leg is not a live revenue source.
+ * • "held in full reserve" — `Economy::reserve()` deliberately publishes the TRUE, possibly
+ * under-collateralised ratio (Economy.php:791-794), and /reserve renders it live. Say the RATIO
+ * is published; never say the coins are fully backed.
+ * • "donations accepted only from independent individuals — never from governments, corporations…"
+ * — implemented nowhere: no donor-class field, no screening, no refusal path in Funds.php.
+ * • "No autoplay" — components/nbview.tsx:471 renders every unflagged teaser `autoPlay={!flagged}
+ * muted loop`; only videos over the viewer's Motion-calm threshold render paused.
+ * • "the only fee anywhere is a challenge entry" — Shop.php:73 prices goods in `price_coins` and
+ * orders carry `coins_total`, so a printed book costs coins. The true form is "the only fee to
+ * take part".
+ * • "The full record on his profile →" — Profile.tsx renders a bio, counts and a post grid. There
+ * is no career record there to link to.
+ * • "Only the person who wrote the notebook can publish it here" — DELETED 2026-08-03, RESTORED in a
+ * NARROWER form 2026-08-04. `Kernel::inspect` blocks on `owner_proven` (`KaggleId::verified_handle()`),
+ * which proves control of the Kaggle account for works submitted since 2026-08-04 (earlier rows 9318,
+ * 9319, 9321 carry no such item). Publishing is still the member's own emailed, passkey-signed decision.
+ * • "it is checked" (the hate/fear line, read as happening at post time) — `Social::comment` and
+ * `Notebook::comment` store comments with `modq = 1` and return; `Fearometer::process_queue` drains
+ * the queue asynchronously. Say it is QUEUED and read, never already checked inline.
+ * • "No scores, rankings, or hidden algorithms" — Games (`Games.php`) ships Elo leaderboards,
+ * Competitions (`Competitions.php`) ships `competition/leaderboard`, and Economy (`Economy.php`)
+ * ships standing/creator-ladder tiers. Keep claims scoped to what shipped code actually guarantees.
+ */
+
+/** A section heading + its anchor. `scroll-mt-24` clears the 60px sticky topbar plus air, so a jump
+ *  lands the heading visible instead of tucked underneath it. */
 function H2({ id, children, className = "" }: { id: string; children: ReactNode; className?: string }) {
   return (
     <h2 id={id} className={`scroll-mt-24 text-[clamp(1.5rem,3vw,2.05rem)] font-extrabold leading-tight tracking-tight ${className}`}>
@@ -13,6 +50,10 @@ function H2({ id, children, className = "" }: { id: string; children: ReactNode;
   );
 }
 
+/**
+ * The founder's note — his own words, not one of them changed. Its English is hashed to the
+ * hand-written Persian and Arabic (tools/about-i18n-gate.php).
+ */
 const FOUNDER: { label: string; body: string }[] = [
   {
     label: "Tehran, 1994",
@@ -47,12 +88,13 @@ const HIGHLIGHTS: { title: string; body: string }[] = [
   },
   {
     title: "Built to think for yourself",
-    body: "No scores, rankings, or hidden algorithms — reading, submitting, and publishing stay free, funded openly through community donations.",
+    body: "Reading and publishing stay free — submit from a Kaggle account you proved you control, sign with your own device, and check every claim in the open.",
   },
 ];
 
 export default function About() {
-  const heroSrcSet = buildAboutHeroSrcSet(ABOUT_HERO_ASSETS);
+  const [heroFailed, setHeroFailed] = useState(false);
+  const hero = resolveAboutHero(ABOUT_HERO_ASSETS, founderPhoto, heroFailed);
 
   return (
     <div className="@container flex flex-col gap-10 pb-12 @xl:gap-14">
@@ -82,28 +124,35 @@ export default function About() {
 
           <div className="@md:col-span-5">
             <figure className="overflow-hidden rounded-card border border-line bg-space-3 shadow-card">
-              <picture>
-                <source type="image/webp" srcSet={heroSrcSet} sizes={ABOUT_HERO_ASSETS.sizes} />
+              {hero.mode === "picture" ? (
+                <picture>
+                  <source type="image/webp" srcSet={hero.srcSet} sizes={hero.sizes} />
+                  <img
+                    src={hero.src}
+                    width={hero.width}
+                    height={hero.height}
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    alt={hero.alt}
+                    onError={() => setHeroFailed(true)}
+                    className={`w-full object-cover ${hero.aspectClass}`}
+                  />
+                </picture>
+              ) : (
                 <img
-                  src={ABOUT_HERO_ASSETS.src1600Jpg}
-                  width={ABOUT_HERO_ASSETS.width}
-                  height={ABOUT_HERO_ASSETS.height}
+                  src={hero.src}
+                  width={hero.width}
+                  height={hero.height}
                   loading="eager"
                   fetchPriority="high"
-                  decoding="sync"
-                  alt={ABOUT_HERO_ASSETS.alt}
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (img.dataset.fallbackApplied === "1") return;
-                    img.dataset.fallbackApplied = "1";
-                    img.removeAttribute("srcset");
-                    img.src = founderPhoto;
-                  }}
-                  className="aspect-[3/2] w-full object-cover object-center"
+                  decoding="async"
+                  alt={hero.alt}
+                  className={`w-full object-cover ${hero.aspectClass}`}
                 />
-              </picture>
+              )}
               <figcaption className="border-t border-line px-4 py-2.5 text-[12px] leading-snug text-ink-2">
-                {ABOUT_HERO_ASSETS.caption}
+                {hero.caption}
               </figcaption>
             </figure>
           </div>
