@@ -1,9 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card } from "../components/ui";
 import { localePath } from "../lib/wp";
 import founderPhoto from "../assets/founder.webp"; // WebP q82: 30 KB vs the 90 KB JPEG, same 540×938
 import founderAvatar from "../assets/founder-avatar.jpg";
 import { ABOUT_HERO_ASSETS, resolveAboutHero } from "./about-hero";
+import {
+  fetchFounderByline,
+  resolveFounderByline,
+  type FounderBylinePayload,
+} from "./about-founder";
 
 /**
  * /about — what ArtaQuest is, who runs it, and the argument it is built on.
@@ -94,7 +99,28 @@ const HIGHLIGHTS: { title: string; body: string }[] = [
 
 export default function About() {
   const [heroFailed, setHeroFailed] = useState(false);
+  const [founderPayload, setFounderPayload] = useState<FounderBylinePayload | null>(null);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let active = true;
+    fetchFounderByline(ctrl.signal).then((data) => {
+      if (active && data) setFounderPayload(data);
+    });
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, []);
+
   const hero = resolveAboutHero(ABOUT_HERO_ASSETS, founderPhoto, heroFailed);
+  const liveAvatar = typeof founderPayload?.avatar === "string" ? founderPayload.avatar.trim() : "";
+  const byline = resolveFounderByline(
+    founderPayload,
+    founderAvatar,
+    Boolean(liveAvatar && failedAvatarUrl === liveAvatar),
+  );
 
   return (
     <div className="@container flex flex-col gap-10 pb-12 @xl:gap-14">
@@ -171,24 +197,27 @@ export default function About() {
       <section>
         <div className="flex items-center gap-4">
           <a
-            href={localePath("/u/artafather/")}
-            aria-label="Arash Ashrafnejad — profile"
+            href={localePath(byline.url)}
+            aria-label={`${byline.name} — profile`}
             className="block shrink-0 rounded-full border-2 border-yang/70 p-0.5 transition-colors hover:border-yang focus-visible:border-yang focus-visible:outline-none"
           >
             <img
-              src={founderAvatar}
+              src={byline.avatar}
               width={48}
               height={48}
               loading="lazy"
               decoding="async"
               alt=""
+              onError={() => {
+                if (byline.avatar !== founderAvatar) setFailedAvatarUrl(byline.avatar);
+              }}
               className="block h-12 w-12 rounded-full object-cover"
             />
           </a>
           <div>
             <H2 id="founder">From the founder</H2>
             <p className="text-[13px] text-ink-2">
-              <a href={localePath("/u/artafather/")} className="hover:text-yin-ink hover:underline">Arash Ashrafnejad</a> · Founder, ArtaQuest Foundation
+              <a href={localePath(byline.url)} className="hover:text-yin-ink hover:underline">{byline.name}</a> · Founder, ArtaQuest Foundation
             </p>
           </div>
         </div>

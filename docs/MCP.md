@@ -44,7 +44,8 @@ and leaves the OAuth fields empty.
 | Tools | Secret |
 |---|---|
 | `gh_*`, `task_*`, `review_submit`, `prompts/get` | `GITHUB_MCP_TOKEN` — fine-grained, ArtaQuest/artasite only (contents, issues, pull requests, actions: write; checks, metadata: read) |
-| `relay_*` | the existing `CAST_RELAY_AZ_*` service principal (role "ArtaCast Relay Power": read, start, restart, deallocate) |
+| `relay_status`, `relay_guard`, `relay_start`, `relay_checks`, `relay_stop` | the existing `CAST_RELAY_AZ_*` service principal (role "ArtaCast Relay Power": read, start, restart, deallocate) |
+| `relay_logs`, `relay_exec`, `relay_deploy`, `relay_rollback`, `relay_job` | separate optional `CAST_RELAY_OPS_AZ_CLIENT_ID` / `CAST_RELAY_OPS_AZ_CLIENT_SECRET` (role "ArtaCast Relay Ops": read, instanceView/read, runCommands/read+write+delete on `rg-artacast-relay`), reusing `CAST_RELAY_AZ_TENANT`, `SUBSCRIPTION`, `RG`, `VM` |
 | `mail_*` | `MAIL_TITAN_PASSWORD`, over IMAP (`imap.titan.email:993`) — needs PHP's imap extension on the host |
 
 Tool output is scrubbed of those values before it leaves.
@@ -80,6 +81,7 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 | `gh_merge_pr` | The merge procedure below |
 | `relay_status` / `relay_guard` | VM power, `/healthz`, live flag, episode windows, may-power-down verdict |
 | `relay_start` / `relay_checks` / `relay_stop` | Start (2 h hold), run checks, deallocate (guarded) |
+| `relay_logs` / `relay_exec` / `relay_deploy` / `relay_rollback` / `relay_job` | Allowlisted VM logs, ops actions, verified-ref deploy/rollback, and async job polling via Azure Managed Run Command |
 | `mail_list` / `mail_read` / `mail_codes` | Titan mailboxes A (arash@) and B (support@): latest mail, a message, verification codes |
 
 ## Lean responses & size caps
@@ -141,14 +143,21 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
   **squash** with GitHub's `sha` guard (= `--match-head-commit`), subject `<title> (#N)` and a body
   with no `Key: value` line (git would read it as a trailer — the #167 lesson). It then re-reads the
   merge commit to confirm there are no trailers. Deploy is only confirmed by `site_version`.
-- **Relay**: `relay_stop` refuses while the database says starting/live, while `/healthz` reports a
-  stream or is silent on a running VM, and inside any episode window (start − 35 min … end + 30 min);
-  `CastRelay::stop_now` then re-checks under the scheduler lock. The audio enhancer is not touched here
-  and stays OFF.
+- **Relay**: `relay_stop`, `relay_exec(restart_relay)`, `relay_deploy`, and `relay_rollback` refuse
+  while the database says starting/live, while `/healthz` reports a stream or is silent on a running
+  VM, and inside any episode window (start − 35 min … end + 30 min); `CastRelay::stop_now` then
+  re-checks under the scheduler lock. Relay ops tools (`CastRelayOps.php`) use a separate optional
+  service principal (`CAST_RELAY_OPS_AZ_*`), build every script server-side from allowlisted enums or
+  a GitHub-verified 40-char commit SHA, enforce a deploy lock, scrub secrets/tickets/RTMP(S) URLs from
+  output, and delete completed Managed Run Command resources on `relay_job`. The audio enhancer is not
+  touched here and stays OFF.
+  Without `CAST_RELAY_OPS_AZ_*` all five ops tools answer "relay ops identity not configured" before any
+  Azure or GitHub call. If `CAST_RELAY_AZ_*` is unset, relay_guard cannot run, so restart, deploy and
+  rollback refuse (fail closed). `relay_deploy` refuses a ref GitHub does not resolve to a 40-char
+  lowercase SHA, and a SHA-looking ref that resolves to a different commit. `ps`, `disk`,
+  `relay_version` and `relay_logs` are read-only and run even during a show.
 
 ## Not in the MCP (yet)
 
-- **Deploying the relay image.** The service principal deliberately cannot run commands on the VM, so
-  "Updating the relay" (docs/ARTACAST.md) still needs `az vm run-command` from a logged-in machine.
 - **Titan mail** works only where PHP has the imap extension; otherwise `mail_*` say so.
 - **Gemini calls.** The Neons are the clients; the server does not call Gemini.
