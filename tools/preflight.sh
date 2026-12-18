@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$'" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -401,6 +401,7 @@ run_aq_php_test "Alumni — generic platforms and follower counts"      test-alu
 run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
+run_aq_php_test "Awards — catalog, metrics, streaks, placements, list" test-awards.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
 run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-credits.php
