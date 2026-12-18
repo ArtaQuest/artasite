@@ -415,6 +415,7 @@ run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mir
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "Search — envelope, throttle, domains, limits, cards" test-search.php
 run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
