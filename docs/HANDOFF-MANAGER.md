@@ -164,8 +164,8 @@ Only one merge at a time (docs/NEON-TEAM.md section 10).
 
 Re-check `main` and open PRs before bumping. Whenever plugin PHP or the web bundle changes,
 bump `Version:` and `AQ_VERSION` together in `wp-content/plugins/aquest/aquest.php` (matching
-[docs/NEON-TEAM.md](NEON-TEAM.md) section 9). Docs-only and test-only PRs (such as #309, #310,
-#312) do not bump the version.
+[docs/NEON-TEAM.md](NEON-TEAM.md) section 9). Docs-only and test-only PRs (such as #309, and
+merged #310, #312) do not bump the version.
 
 ## 7. Hard rules
 
@@ -221,10 +221,13 @@ The `neon:<letter>` label on an issue names its Actor.
 | [#309](https://github.com/ArtaQuest/artasite/pull/309) | handoff docs (this doc) | manager / E | draft, docs-only, Critic E APPROVE 9/10 (refreshed for re-review) | Critic E re-review → merge |
 | [#311](https://github.com/ArtaQuest/artasite/pull/311) | #282 (call media) | C / D | draft, `verify` green, Critic D REQUEST CHANGES 3/10 (takes `1.25.124` if plugin PHP or web bundle changes) | Neon C fix round → Neon D re-review |
 
-Merged recently (Dec 17–18), newest first: #312 (#295 Search tests, `8a31011`, Actor C / Critic E), #310 (#306 ProfileSync tests, `3d506f2`, Actor A / Critic E), #269 (#243 relay ops over MCP, `e427e14`, plugin `1.25.123`), #292 (#275 founder byline, `1949e44`, plugin `1.25.122`), #308 (#307 AboutI18n tests), #305 (#304 Houses tests), #303 (#300), #302 (#299), #301 (#298),
-#297 (#296), #294 (#293), #290 (#197 podium About photo, theme 1.8.249), #285 (#264), #291 (#289),
-#287 (#286), #284 (#272), #283 (#280), #279 (#278), and earlier #256, #268, #274, #267, #246, #270,
-#277, #273 (plugin 1.25.121), #263, #259.
+Merged recently (Dec 17–18), newest first: #312 (#295 Search tests, `8a31011`, tests-only),
+#310 (#306 ProfileSync tests, `3d506f2`, tests-only), #269 (#243 relay ops over MCP, `e427e14`,
+plugin `1.25.123`), #292 (#275 founder byline, `1949e44`, plugin `1.25.122`), #308 (#307
+AboutI18n tests), #305 (#304 Houses tests), #303 (#300), #302 (#299), #301 (#298), #297 (#296),
+#294 (#293), #290 (#197 podium About photo, theme 1.8.249), #285 (#264), #291 (#289),
+#287 (#286), #284 (#272), #283 (#280), #279 (#278), and earlier #256, #268, #274, #267, #246,
+#270, #277, #273 (plugin 1.25.121), #263, #259.
 
 ### Gemini chat links
 
