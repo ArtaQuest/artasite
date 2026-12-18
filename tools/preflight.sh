@@ -407,6 +407,7 @@ run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-cre
 run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
+run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
@@ -500,6 +501,7 @@ run_web_unit_test "webrtc agc"     src/lib/webrtc.agc.test.ts
 run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
 run_web_unit_test "webrtc abr"     src/lib/webrtc.abr.test.ts
 run_web_unit_test "cast live"      src/lib/cast-live.test.ts
+run_web_unit_test "about founder"  src/pages/about-founder.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
