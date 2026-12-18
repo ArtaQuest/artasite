@@ -395,6 +395,7 @@ run_aq_php_test() { # label  filename
     else printf '%s\n' "$out" | sed 's/^/    /'; fail "$file failed"; mark; fi
   else fail "$file missing"; mark; fi
 }
+run_aq_php_test "AboutI18n — pairs, About.tsx drift, seed upsert"     test-about-i18n.php
 run_aq_php_test "Alumni — follow reset and restore"                   test-alumni-follow-reset.php
 run_aq_php_test "Alumni — generic platforms and follower counts"      test-alumni-generic-followers.php
 run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
@@ -406,6 +407,7 @@ run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-cre
 run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
+run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
