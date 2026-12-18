@@ -174,6 +174,16 @@ final class SecretRegistry {
 		'CAST_RELAY_AZ_VM' => [ 'Calls', 'none', 'optional',
 			'Name of the relay VM (default artacast-relay).',
 			'CastRelay.php', 'Where the VM was created.', 'The default is used.' ],
+		'CAST_RELAY_OPS_AZ_CLIENT_ID' => [ 'Calls', 'none', 'optional',
+			'Application (client) ID of the separate relay ops service principal (Azure Managed Run Command for MCP relay logs, exec, deploy, rollback).',
+			'CastRelayOps.php, Mcp.php · MCP relay_logs / relay_exec / relay_deploy / relay_rollback / relay_job',
+			'App registrations → artacast-relay-ops → Application (client) ID.',
+			'MCP relay ops tools return "relay ops identity not configured" and make no Azure call; power schedule is unaffected.' ],
+		'CAST_RELAY_OPS_AZ_CLIENT_SECRET' => [ 'Calls', 'standard', 'optional',
+			'Client secret of the separate relay ops service principal. Its only role is the custom "ArtaCast Relay Ops" (read, instanceView/read, runCommands/read+write+delete) on resource group rg-artacast-relay.',
+			'CastRelayOps.php, Mcp.php · MCP relay_logs / relay_exec / relay_deploy / relay_rollback / relay_job',
+			'App registrations → artacast-relay-ops → Certificates & secrets → New client secret (az ad app credential reset --id <client id> --years 2). Expires; rotate before it does.',
+			'As CAST_RELAY_OPS_AZ_CLIENT_ID.' ],
 
 		// ── Google ──────────────────────────────────────────────────────────────────────────────
 		'GOOGLE_SIGNIN_CLIENT_ID' => [ 'Google', 'none', 'required',

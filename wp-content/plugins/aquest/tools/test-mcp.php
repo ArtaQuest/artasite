@@ -18,7 +18,8 @@
  * & 8000-char cap, global MAX_TEXT truncation, terse <=120-char tool descriptions), segment-by-
  * segment ref encoding, the merge procedure (draft, head SHA, green checks, squash subject "(#N)",
  * clean body + bare URL handling), the relay guard (live, silent relay, T-35 … end+30), relay_stop
- * refusing inside a window, redaction, code extraction, and that no token or secret ever reaches
+ * refusing inside a window, relay ops (relay_logs/exec/deploy/rollback/job: not configured, bad
+ * arguments, relay_guard, verified deploy SHA, deploy lock, job cleanup, output scrubbing), redaction, code extraction, and that no token or secret ever reaches
  * the audit log.
  *
  * Also covers: allowlisted public key, Neon-to-Neon mailbox (neon_send, neon_inbox, neon_reply,
@@ -63,6 +64,8 @@ namespace AQ {
 	final class CastRelay {
 		public static $f = [];
 		public static $stopped = 0;
+		public static $http = null; // CastRelayOps shares this ARM seam
+		public static $now = null;
 		public static function managed() { return true; }
 		public static function power() { return [ self::$f['power'], '' ]; }
 		public static $healthz_ok = null;
@@ -82,6 +85,7 @@ namespace AQ {
 		public static function run() { return self::$rows; }
 	}
 	require dirname( __DIR__ ) . '/src/Mcp.php';
+	require dirname( __DIR__ ) . '/src/CastRelayOps.php';
 }
 
 namespace {
@@ -374,6 +378,118 @@ namespace {
 	\AQ\CastRelay::$healthz_ok = null;
 	$r = $call( 'relay_stop' );
 	check( ! $r['isError'] && 1 === \AQ\CastRelay::$stopped, 'relay_stop deallocates when the guard allows' );
+
+	// ── relay ops (#243): relay_logs / relay_exec / relay_deploy / relay_rollback / relay_job ──
+	$ops_names = array_column( Mcp::tool_list(), 'name' );
+	check( ! array_diff( [ 'relay_logs', 'relay_exec', 'relay_deploy', 'relay_rollback', 'relay_job' ], $ops_names ), 'ops: tools/list has relay_logs, relay_exec, relay_deploy, relay_rollback, relay_job' );
+	$GLOBALS['az_calls'] = []; $GLOBALS['az_exec'] = 'Running'; $GLOBALS['az_out'] = '';
+	\AQ\CastRelay::$http = function ( $m, $u, $args ) {
+		$GLOBALS['az_calls'][] = [ $m, $u, $args['body'] ?? null ];
+		if ( false !== strpos( $u, 'login.microsoftonline.com' ) ) { return [ 200, json_encode( [ 'access_token' => 'az-access-token-xyz' ] ) ]; }
+		if ( 'PUT' === $m ) { return [ 201, json_encode( [ 'properties' => [ 'provisioningState' => 'Creating' ] ] ) ]; }
+		if ( 'GET' === $m ) { return [ 200, json_encode( [ 'properties' => [ 'provisioningState' => 'Succeeded', 'instanceView' => [ 'executionState' => $GLOBALS['az_exec'], 'exitCode' => 'Running' === $GLOBALS['az_exec'] ? null : 0, 'output' => $GLOBALS['az_out'], 'error' => '' ] ] ] ) ]; }
+		if ( 'DELETE' === $m ) { return [ 200, '{}' ]; }
+		return [ 404, '{}' ];
+	};
+	$ops_j = function ( $r ) { return json_decode( $r['content'][0]['text'], true ); };
+	$ops_puts = function () { return array_values( array_filter( $GLOBALS['az_calls'], function ( $c ) { return 'PUT' === $c[0]; } ) ); };
+	$ops_script = function ( $put ) { $b = json_decode( (string) $put[2], true ); return (string) ( $b['properties']['source']['script'] ?? '' ); };
+	\AQ\CastRelayOps::reset();
+	\AQ\CastRelay::$f = [ 'power' => 'running', 'streams' => 0, 'live' => false, 'episodes' => [] ];
+
+	// Missing ops credentials: every tool says "not configured" and makes no Azure call.
+	$nc = true;
+	foreach ( [ [ 'relay_logs', [] ], [ 'relay_exec', [ 'action' => 'ps' ] ], [ 'relay_deploy', [] ], [ 'relay_rollback', [] ], [ 'relay_job', [ 'job' => 'aq-ops-ps-20270101000000-abcdef' ] ] ] as [ $tn, $ta ] ) {
+		$r = $call( $tn, $ta );
+		if ( ! $r['isError'] || false === strpos( $r['content'][0]['text'], 'not configured' ) ) { $nc = false; echo "  not-configured miss: $tn\n"; }
+	}
+	check( $nc && [] === $GLOBALS['az_calls'], 'ops: without CAST_RELAY_OPS_AZ_* all 5 tools say "not configured" with zero Azure calls' );
+
+	$GLOBALS['aq_secrets'] += [ 'CAST_RELAY_AZ_TENANT' => 'tenant-1', 'CAST_RELAY_AZ_SUBSCRIPTION' => 'sub-1', 'CAST_RELAY_OPS_AZ_CLIENT_ID' => 'ops-client-1', 'CAST_RELAY_OPS_AZ_CLIENT_SECRET' => 'ops-secret-value-abcdef12' ];
+
+	// Bad arguments are refused before Azure.
+	$r = $call( 'relay_logs', [ 'service' => 'sshd' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'unknown service' ), 'ops: relay_logs refuses an unknown service' );
+	$r = $call( 'relay_exec', [ 'action' => 'rm -rf /' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'unknown action' ), 'ops: relay_exec refuses an unknown action' );
+	$r = $call( 'relay_job', [ 'job' => '../etc/passwd' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'invalid job id' ), 'ops: relay_job refuses an invalid job id' );
+	$r = $call( 'relay_deploy', [ 'ref' => 'main..evil' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'bad ref' ), 'ops: relay_deploy refuses a bad ref' );
+	check( [] === $GLOBALS['az_calls'], 'ops: bad arguments make no Azure call' );
+
+	// relay_guard: refused inside T-35 … end+30 and while live; read-only actions still run.
+	\AQ\CastRelay::$f['episodes'] = [ [ $now + 600, $now + 4200, 9 ] ];
+	$gr = true;
+	foreach ( [ [ 'relay_exec', [ 'action' => 'restart_relay' ] ], [ 'relay_deploy', [] ], [ 'relay_rollback', [] ] ] as [ $tn, $ta ] ) {
+		$r = $call( $tn, $ta );
+		if ( ! $r['isError'] || false === strpos( $r['content'][0]['text'], 'relay_guard' ) ) { $gr = false; echo "  guard miss: $tn\n"; }
+	}
+	check( $gr && [] === $ops_puts(), 'ops: restart_relay, relay_deploy and relay_rollback are refused inside the T-35 window (no Run Command)' );
+	\AQ\CastRelay::$f['episodes'] = []; \AQ\CastRelay::$f['live'] = true;
+	$r = $call( 'relay_exec', [ 'action' => 'restart_relay' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'live' ) && [] === $ops_puts(), 'ops: restart_relay is refused while an episode is live' );
+	$r = $call( 'relay_exec', [ 'action' => 'ps' ] );
+	$p = $ops_puts();
+	check( ! $r['isError'] && 1 === count( $p ) && false !== strpos( $ops_script( $p[0] ), 'docker compose ps' ), 'ops: relay_exec ps still runs while live (read-only)' );
+	\AQ\CastRelay::$f['live'] = false;
+
+	// relay_logs builds the allowlisted script, clamps lines, returns a job id.
+	$GLOBALS['az_calls'] = [];
+	$r = $call( 'relay_logs', [ 'service' => 'caddy', 'lines' => 9999 ] );
+	$j = $ops_j( $r ); $p = $ops_puts();
+	check( ! $r['isError'] && \AQ\CastRelayOps::valid_job_id( (string) ( $j['job'] ?? '' ) ) && false !== strpos( $ops_script( $p[0] ), '--tail=500 caddy' ) && false !== strpos( $p[0][1], '/runCommands/' . $j['job'] ), 'ops: relay_logs starts a Run Command job (lines clamped to 500)' );
+
+	// relay_deploy resolves the ref to a verified 40-char SHA through GitHub.
+	$dsha = str_repeat( 'ab12', 10 );
+	$GLOBALS['gh_r2'] = function ( $m, $u, $args ) use ( $dsha ) {
+		if ( preg_match( '#/commits/main$#', $u ) ) { return [ 200, json_encode( [ 'sha' => $dsha ] ) ]; }
+		if ( preg_match( '#/commits/short$#', $u ) ) { return [ 200, json_encode( [ 'sha' => 'abc123' ] ) ]; }
+		if ( preg_match( '#/commits/1234567$#', $u ) ) { return [ 200, json_encode( [ 'sha' => $dsha ] ) ]; }
+		return null;
+	};
+	$GLOBALS['az_calls'] = [];
+	$r = $call( 'relay_deploy', [ 'ref' => 'short' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], '40-char' ) && [] === $ops_puts(), 'ops: relay_deploy refuses a ref GitHub does not resolve to a 40-char SHA' );
+	$r = $call( 'relay_deploy', [ 'ref' => '1234567' ] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'different commit' ) && [] === $ops_puts(), 'ops: relay_deploy refuses a SHA ref that resolves to another commit' );
+	$r = $call( 'relay_deploy', [] );
+	$j = $ops_j( $r ); $p = $ops_puts();
+	$deploy_job = (string) ( $j['job'] ?? '' );
+	check( ! $r['isError'] && $dsha === ( $j['sha'] ?? '' ) && 1 === count( $p ) && false !== strpos( $ops_script( $p[0] ), 'SHA=' . $dsha ), 'ops: relay_deploy deploys the verified SHA of main' );
+
+	// Deploy lock: a second deploy or a rollback is refused until the job finishes.
+	$r = $call( 'relay_deploy', [] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'already in progress' ), 'ops: a second relay_deploy is refused while the deploy lock is held' );
+	$r = $call( 'relay_rollback', [] );
+	check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'already in progress' ) && 1 === count( $ops_puts() ), 'ops: relay_rollback is refused while the deploy lock is held' );
+
+	// relay_job: still running → no cleanup; finished → DELETE + lock cleared; output scrubbed.
+	$GLOBALS['az_calls'] = [];
+	$r = $call( 'relay_job', [ 'job' => $deploy_job ] );
+	$j = $ops_j( $r );
+	check( ! $r['isError'] && false === $j['done'] && ! in_array( 'DELETE', array_column( $GLOBALS['az_calls'], 0 ), true ), 'ops: relay_job on a running job reports not done and does not delete it' );
+	$GLOBALS['az_exec'] = 'Succeeded';
+	$GLOBALS['az_out']  = "ok ops-secret-value-abcdef12\nCAST_LIVE_RELAY_SECRET=hunter2-value\nrtmps://a.rtmp.youtube.com/live2/stream-key-1\nAuthorization: Bearer abc.def\n{\"ticket\":\"sealed-ticket-1\"}\nhttps://x/wp-json/aq/v1/mcp/" . str_repeat( 'Z', 40 );
+	$r = $call( 'relay_job', [ 'job' => $deploy_job ] );
+	$j = $ops_j( $r ); $txt = $r['content'][0]['text'];
+	check( ! $r['isError'] && true === $j['done'] && true === $j['cleaned_up'] && in_array( 'DELETE', array_column( $GLOBALS['az_calls'], 0 ), true ), 'ops: relay_job on a finished job deletes the Run Command (cleanup)' );
+	$leak = false;
+	foreach ( [ 'ops-secret-value-abcdef12', 'hunter2-value', 'stream-key-1', 'abc.def', 'sealed-ticket-1', str_repeat( 'Z', 40 ) ] as $needle ) { if ( false !== strpos( $txt, $needle ) ) { $leak = true; echo "  leaked: $needle\n"; } }
+	check( ! $leak, 'ops: relay_job output scrubs the ops secret, relay.env values, RTMP URLs, bearer tokens, tickets and MCP path tokens' );
+	$GLOBALS['az_calls'] = [];
+	$r = $call( 'relay_rollback', [] );
+	$p = $ops_puts();
+	check( ! $r['isError'] && 1 === count( $p ) && false !== strpos( $ops_script( $p[0] ), 'mv relay.prev relay' ), 'ops: relay_rollback runs once the deploy lock is cleared' );
+	\AQ\CastRelayOps::reset();
+	unset( $GLOBALS['gh_r2'] );
+	$GLOBALS['az_exec'] = 'Running'; $GLOBALS['az_out'] = '';
+
+	// Mcp's own guards know the ops secret.
+	check( false === strpos( Mcp::redact( 'x ops-secret-value-abcdef12 y' ), 'ops-secret-value-abcdef12' ), 'ops: Mcp::redact removes CAST_RELAY_OPS_AZ_CLIENT_SECRET' );
+	check( '' !== Mcp::looks_secret( 'see ops-secret-value-abcdef12' ), 'ops: Mcp::looks_secret flags CAST_RELAY_OPS_AZ_CLIENT_SECRET' );
+	check( false !== strpos( implode( "\n", $GLOBALS['aq_wd_log'] ), 'mcp neon=A relay_logs ok' ) && false !== strpos( implode( "\n", $GLOBALS['aq_wd_log'] ), 'mcp neon=A relay_deploy error' ), 'ops: relay ops calls are audited as mcp neon=<X> <tool>' );
+	check( false === strpos( implode( "\n", $GLOBALS['aq_wd_log'] ), 'ops-secret-value-abcdef12' ), 'ops: the ops secret never reaches the audit log' );
 
 	// ── mail ──
 	check( [ '123456' ] === Mcp::codes_in( 'G-123456 is your Google verification code' ), 'codes: Google G-code' );

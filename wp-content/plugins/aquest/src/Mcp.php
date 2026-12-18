@@ -423,6 +423,11 @@ final class Mcp {
 			'relay_start'       => [ 'relay_start', 'Start the relay VM now (held up 2h, checked as usual).', [], [] ],
 			'relay_checks'      => [ 'relay_checks', 'Run relay pre-show checks now (refused while live).', [], [] ],
 			'relay_stop'        => [ 'relay_stop', 'Deallocate the relay VM if relay_guard allows it.', [], [] ],
+			'relay_logs'        => [ 'relay_logs', 'Start a job that tails relay or caddy docker logs on the relay VM; poll relay_job.', [ 'service' => $s( 'relay (default) or caddy' ), 'lines' => $i( 'Tail lines 1-500 (default 200)' ) ], [] ],
+			'relay_exec'        => [ 'relay_exec', 'Start an allowlisted relay VM action: ps, disk, relay_version, restart_relay (guarded).', [ 'action' => $s( 'ps, disk, relay_version or restart_relay' ) ], [ 'action' ] ],
+			'relay_deploy'      => [ 'relay_deploy', 'Deploy the relay at a GitHub-verified commit to the VM (relay_guard, one at a time).', [ 'ref' => $s( 'Branch, tag or SHA (default main)' ) ], [] ],
+			'relay_rollback'    => [ 'relay_rollback', 'Roll the relay VM back to the previous deploy (relay_guard, one at a time).', [], [] ],
+			'relay_job'         => [ 'relay_job', 'Poll a relay ops job: state, exit code, scrubbed output; cleans up when done.', [ 'job' => $s( 'Job id (aq-ops-...) from relay_logs/exec/deploy/rollback' ) ], [ 'job' ] ],
 			'mail_list'         => [ 'mail_list', 'List recent messages in Titan mailbox A (arash@) or B (support@).', [ 'mailbox' => $s( 'A or B (default A)' ), 'limit' => $i( 'Default 10, max 50' ), 'since_min' => $i( 'Last N minutes' ) ], [] ],
 			'mail_read'         => [ 'mail_read', 'Read one plain-text message from Titan mailbox A or B by UID.', [ 'mailbox' => $s( 'A or B' ), 'uid' => $i( 'Message UID from mail_list' ) ], [ 'uid' ] ],
 			'mail_codes'        => [ 'mail_codes', 'Extract 6-8 digit or G-xxxxxx verification codes from recent Titan mail.', [ 'mailbox' => $s( 'A or B (default A)' ), 'since_min' => $i( 'Default 30' ) ], [] ],
@@ -545,7 +550,7 @@ final class Mcp {
 
 	/** Belt and braces: the server's own credentials never leave in a tool result. */
 	public static function redact( $text ) {
-		foreach ( [ 'GITHUB_MCP_TOKEN', 'CAST_RELAY_AZ_CLIENT_SECRET', 'MAIL_TITAN_PASSWORD', 'CAST_LIVE_RELAY_SECRET' ] as $k ) {
+		foreach ( [ 'GITHUB_MCP_TOKEN', 'CAST_RELAY_AZ_CLIENT_SECRET', 'CAST_RELAY_OPS_AZ_CLIENT_SECRET', 'MAIL_TITAN_PASSWORD', 'CAST_LIVE_RELAY_SECRET' ] as $k ) {
 			$v = (string) Secrets::get( $k );
 			if ( strlen( $v ) >= 8 ) { $text = str_replace( $v, '[redacted]', $text ); }
 		}
@@ -1363,7 +1368,7 @@ final class Mcp {
 				}
 			}
 		}
-		foreach ( [ 'GITHUB_MCP_TOKEN', 'CAST_RELAY_AZ_CLIENT_SECRET', 'MAIL_TITAN_PASSWORD', 'CAST_LIVE_RELAY_SECRET' ] as $k ) {
+		foreach ( [ 'GITHUB_MCP_TOKEN', 'CAST_RELAY_AZ_CLIENT_SECRET', 'CAST_RELAY_OPS_AZ_CLIENT_SECRET', 'MAIL_TITAN_PASSWORD', 'CAST_LIVE_RELAY_SECRET' ] as $k ) {
 			$v = (string) Secrets::get( $k );
 			if ( strlen( $v ) >= 8 && false !== strpos( $text, $v ) ) { return 'a vault secret'; }
 		}
@@ -2291,6 +2296,68 @@ final class Mcp {
 		if ( ! $ok ) { return [ 'error' => 'refused: ' . $why ]; }
 		[ $done, $err ] = CastRelay::stop_now(); // re-checks power, live and /healthz under the scheduler lock
 		return $done ? [ 'deallocating' => true ] : [ 'error' => $err ];
+	}
+
+	// ── Relay ops (AQ\CastRelayOps, service principal "ArtaCast Relay Ops", Azure Run Command) ──
+
+	/** Null when relay ops can run, else the error result. Checked before any Azure or GitHub call. */
+	private static function ops_ready() {
+		if ( ! class_exists( '\\AQ\\CastRelayOps' ) ) { return [ 'error' => 'relay ops are not installed here (AQ\\CastRelayOps missing)' ]; }
+		if ( ! CastRelayOps::configured() ) { return CastRelayOps::not_configured_error(); }
+		return null;
+	}
+
+	/** relay_guard for disruptive ops (restart, deploy, rollback): '' = allowed, else the refusal. */
+	private static function ops_guard() {
+		if ( ! class_exists( '\\AQ\\CastRelay' ) || ! CastRelay::managed() ) { return 'refused: relay_guard cannot run here (CAST_RELAY_AZ_* unset), so no restart, deploy or rollback'; }
+		$f = self::relay_facts();
+		[ $ok, $why ] = self::guard( $f['now'], $f['episodes'], $f['live'], $f['streams'], $f['power'], 0, (bool) $f['healthz_ok'] );
+		return $ok ? '' : 'refused by relay_guard: ' . $why;
+	}
+
+	private static function t_relay_logs( $a ) {
+		if ( null !== ( $e = self::ops_ready() ) ) { return $e; }
+		$service = strtolower( trim( (string) ( $a['service'] ?? '' ) ) );
+		$service = '' === $service ? 'relay' : $service;
+		if ( ! in_array( $service, CastRelayOps::SERVICES, true ) ) { return [ 'error' => 'unknown service (use ' . implode( ' or ', CastRelayOps::SERVICES ) . ')' ]; }
+		$lines = array_key_exists( 'lines', $a ) ? (int) $a['lines'] : 200;
+		$lines = max( 1, min( 500, $lines ) );
+		return CastRelayOps::start_job( 'logs-' . $service, CastRelayOps::logs_script( $service, $lines ), 120 );
+	}
+
+	private static function t_relay_exec( $a ) {
+		if ( null !== ( $e = self::ops_ready() ) ) { return $e; }
+		$action = strtolower( trim( (string) $a['action'] ) );
+		if ( ! in_array( $action, CastRelayOps::ACTIONS, true ) ) { return [ 'error' => 'unknown action (use ' . implode( ', ', CastRelayOps::ACTIONS ) . ')' ]; }
+		if ( 'restart_relay' === $action && '' !== ( $why = self::ops_guard() ) ) { return [ 'error' => $why ]; }
+		return CastRelayOps::start_job( $action, CastRelayOps::exec_script( $action ), 'restart_relay' === $action ? 300 : 120 );
+	}
+
+	private static function t_relay_deploy( $a ) {
+		if ( null !== ( $e = self::ops_ready() ) ) { return $e; }
+		$ref = self::ref( $a, 'ref' );
+		if ( '' !== ( $why = self::ops_guard() ) ) { return [ 'error' => $why ]; }
+		[ $code, $c, $raw ] = self::gh( 'GET', '/commits/' . self::enc_ref( $ref ) );
+		if ( 200 !== $code || ! is_array( $c ) ) { return self::gh_err( $code, $c, $raw ); }
+		$sha = strtolower( (string) ( $c['sha'] ?? '' ) );
+		if ( 1 !== preg_match( '/^[0-9a-f]{40}$/', $sha ) ) { return [ 'error' => 'refused: GitHub did not resolve ' . $ref . ' to a 40-char commit SHA' ]; }
+		if ( 1 === preg_match( '/^[0-9a-f]{7,40}$/i', $ref ) && 0 !== strpos( $sha, strtolower( $ref ) ) ) { return [ 'error' => 'refused: GitHub resolved ' . $ref . ' to a different commit (' . $sha . ')' ]; }
+		$out = CastRelayOps::start_job( 'deploy', CastRelayOps::deploy_script( $sha ), 600, $sha );
+		if ( is_array( $out ) && ! isset( $out['error'] ) ) { $out['ref'] = $ref; $out['sha'] = $sha; }
+		return $out;
+	}
+
+	private static function t_relay_rollback( $a ) {
+		if ( null !== ( $e = self::ops_ready() ) ) { return $e; }
+		if ( '' !== ( $why = self::ops_guard() ) ) { return [ 'error' => $why ]; }
+		return CastRelayOps::start_job( 'rollback', CastRelayOps::rollback_script(), 600, 'rollback' );
+	}
+
+	private static function t_relay_job( $a ) {
+		if ( null !== ( $e = self::ops_ready() ) ) { return $e; }
+		$job = trim( (string) $a['job'] );
+		if ( ! CastRelayOps::valid_job_id( $job ) ) { return [ 'error' => 'invalid job id (expected aq-ops-...)' ]; }
+		return CastRelayOps::get_job( $job );
 	}
 
 	// ── Titan mail (IMAP) ────────────────────────────────────────────────────
