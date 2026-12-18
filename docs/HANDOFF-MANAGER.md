@@ -1,6 +1,6 @@
 # Handoff: manager of the Neon team (ArtaQuest/artasite)
 
-Written 2026-12-16, 17:05 and refreshed 2026-12-18, 14:55 (Europe/Istanbul) by ArtaSite, the outgoing manager, for whoever
+Written 2026-12-16, 17:05 and refreshed 2026-12-18, 14:58 (Europe/Istanbul) by ArtaSite, the outgoing manager, for whoever
 takes over as manager of the Neon team on ArtaQuest/artasite (artaquest.com).
 The owner is Arash (GitHub artafather, time zone Europe/Istanbul).
 
@@ -17,9 +17,9 @@ re-derive:
 | [docs/SECRETS.md](SECRETS.md) | the AQ Security vault: secret names only |
 | [docs/runbooks/](runbooks/) | Go-live E2E and live-check runbooks |
 
-State below was checked live on 2026-12-18 14:55 (Europe/Istanbul) while finalizing the handoff:
+State below was checked live on 2026-12-18 14:58 (Europe/Istanbul) while finalizing the handoff:
 
-- origin/main HEAD: `e427e14`
+- origin/main HEAD: `8a31011`
 - main plugin version: `1.25.123`, theme `1.8.249`
 - live: `{"plugin":"1.25.123","theme":"1.8.249"}`
 - next free versions: plugin `1.25.124` (PR #311 takes `1.25.124` if plugin PHP or web bundle changes), theme `1.8.250`
@@ -197,7 +197,7 @@ bump `Version:` and `AQ_VERSION` together in `wp-content/plugins/aquest/aquest.p
   `CAST_RELAY_OPS_AZ_CLIENT_IDCAST_RELAY_OPS_AZ_CLIENT_ID` exists and should be deleted. The
   owner must finish that; until then the tools answer "not configured".
 
-## 9. Current board (2026-12-18 14:55, Europe/Istanbul)
+## 9. Current board (2026-12-18 14:58, Europe/Istanbul)
 
 ### Open issues
 
@@ -210,8 +210,6 @@ The `neon:<letter>` label on an issue names its Actor.
 | [#281](https://github.com/ArtaQuest/artasite/issues/281) | call UI/UX: mobile-first video conferencing (owner request) | D | C | branch `call-mobile-ui-281`, last commit `7712c09` (Dec 17 16:56), no PR; likely stalled | Push Neon D to finish and open the PR; coordinate shared files with #282 / PR #311 |
 | [#282](https://github.com/ArtaQuest/artasite/issues/282) | call backend/media: mobile video conferencing (owner request) | C | D | PR [#311](https://github.com/ArtaQuest/artasite/pull/311) open (draft, `call-mobile-media-282`, head `528d4e4`, `verify` green, Critic D REQUEST CHANGES 3/10) | Neon C fix round (takes plugin `1.25.124` if plugin PHP or web bundle changes) → Neon D re-review |
 | [#288](https://github.com/ArtaQuest/artasite/issues/288) | brand: redo the logo (owner request) | B | E | no branch, no PR | Symmetric mark; ring left rim purple `#A642FF` → right rim blue `#42A6FF`, smooth gradient; solid orange `#FFA642` A in the centre. Generate with `tools/brand-kit.py`, never hand-edit outputs; theme next free `1.8.250` |
-| [#295](https://github.com/ArtaQuest/artasite/issues/295) | tests: Search endpoint envelope, filters, cards | C | E | PR [#312](https://github.com/ArtaQuest/artasite/pull/312) open (draft, `tests-search-295`, head `1bf5686`, `verify` green, awaiting Critic E review) | Neon E review → merge (tests-only, no version bump) |
-| [#306](https://github.com/ArtaQuest/artasite/issues/306) | tests: ProfileSync name split, plan/sync, preview/apply | A | E | PR [#310](https://github.com/ArtaQuest/artasite/pull/310) open (draft, `tests-profile-sync-306`, head `c03a905`, `verify` green, Critic E APPROVE 9.5/10) | Ready to merge (tests-only, no version bump) |
 
 ### Open pull requests
 
@@ -221,11 +219,9 @@ The `neon:<letter>` label on an issue names its Actor.
 | [#206](https://github.com/ArtaQuest/artasite/pull/206) | #195 | C / E | draft, held | Arash (photo + upload agreement) |
 | [#218](https://github.com/ArtaQuest/artasite/pull/218) | #196 | A / B | draft, CONFLICTING, held | Arash (plot approval) |
 | [#309](https://github.com/ArtaQuest/artasite/pull/309) | handoff docs (this doc) | manager / E | draft, docs-only, Critic E APPROVE 9/10 (refreshed for re-review) | Critic E re-review → merge |
-| [#310](https://github.com/ArtaQuest/artasite/pull/310) | #306 (ProfileSync tests) | A / E | draft, tests-only, `verify` green, Critic E APPROVE 9.5/10 | Ready to merge |
 | [#311](https://github.com/ArtaQuest/artasite/pull/311) | #282 (call media) | C / D | draft, `verify` green, Critic D REQUEST CHANGES 3/10 (takes `1.25.124` if plugin PHP or web bundle changes) | Neon C fix round → Neon D re-review |
-| [#312](https://github.com/ArtaQuest/artasite/pull/312) | #295 (Search tests) | C / E | draft, tests-only, `verify` green, awaiting Critic E review | Neon E review → merge |
 
-Merged recently (Dec 17–18), newest first: #269 (#243 relay ops over MCP, `e427e14`, plugin `1.25.123`), #292 (#275 founder byline, `1949e44`, plugin `1.25.122`), #308 (#307 AboutI18n tests), #305 (#304 Houses tests), #303 (#300), #302 (#299), #301 (#298),
+Merged recently (Dec 17–18), newest first: #312 (#295 Search tests, `8a31011`, Actor C / Critic E), #310 (#306 ProfileSync tests, `3d506f2`, Actor A / Critic E), #269 (#243 relay ops over MCP, `e427e14`, plugin `1.25.123`), #292 (#275 founder byline, `1949e44`, plugin `1.25.122`), #308 (#307 AboutI18n tests), #305 (#304 Houses tests), #303 (#300), #302 (#299), #301 (#298),
 #297 (#296), #294 (#293), #290 (#197 podium About photo, theme 1.8.249), #285 (#264), #291 (#289),
 #287 (#286), #284 (#272), #283 (#280), #279 (#278), and earlier #256, #268, #274, #267, #246, #270,
 #277, #273 (plugin 1.25.121), #263, #259.
