@@ -1,15 +1,17 @@
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { normalizeKeyEntry, parseKeyLines } from "./keypool";
 
 /**
  * Every setting the brain reads, in one place. On a Linux host they come from the systemd
- * EnvironmentFile (~/.config/arta-brain/env, mode 600 — see deploy/install.sh); on the operator's Mac
- * from ~/ArtaBrain/env (deploy/macos/arta-brain.sh). Nothing here ever
- * logs a value; `missing()` reports names only.
+ * EnvironmentFile (~/.config/arta-brain/env, mode 600 — see deploy/install.sh); on a Mac from
+ * ~/ArtaBrain/env (deploy/macos/arta-brain.sh). Nothing here ever logs a value; `missing()` reports
+ * names only.
  *
- * There is deliberately NO paid model API in here. Arta answers only through the operator's
- * flat-rate chat subscription, driven in a signed-in browser profile on the VM. When that is
- * unavailable, mentions wait in the site's queue — nothing is ever billed per reply.
+ * Arta answers via the Gemini API (Google AI Studio) rotating across `GEMINI_API_KEY_1..5` (or a
+ * keys file in `GEMINI_KEYS_FILE`). When every key is cooling down, mentions wait in the site's
+ * queue — no placeholder reply is posted.
  */
 export type Config = {
   wpBase: string;             // https://artaquest.com
@@ -20,16 +22,18 @@ export type Config = {
   bugsPerDay: number;
   dryRun: boolean;            // compose, but write nothing anywhere (smoke tests)
 
-  chatUrl: string;            // the chat page the signed-in profile answers on (operator setting, not in the repo)
-  profileDir: string;         // the persistent browser profile holding the sign-in
-  stateDir: string;           // pacer state, heartbeat, probe screenshots
-  headless: boolean;
-  browserChannel: string;     // "" = Playwright's own Chromium; "chrome" = the installed Google Chrome (the Mac setup)
-  modeLabels: string[];       // the picker's modes to try, highest effort first (ARTA_MODE_LABELS)
-  stableSec: number;          // an answer counts as finished once unchanged this long with no stop control showing
-  attachMax: number;          // files IN per mention (uploaded to the chat page)
+  geminiKeys: string[];       // rotated AI Studio keys (GEMINI_API_KEY_1..5, never logged)
+  geminiModel: string;        // default free-tier model (GEMINI_MODEL)
+  geminiImageModel: string;   // optional separate model for follow-up image generation (GEMINI_IMAGE_MODEL)
+  geminiApiBase: string;      // https://generativelanguage.googleapis.com (overridable in tests)
+  geminiCooldownSec: number;  // base cooldown after 429 / RESOURCE_EXHAUSTED
+  geminiMaxCooldownSec: number; // max exponential backoff cooldown
+  keypoolStateFile: string;   // shared cursor & cooldown state across processes (mode 0600)
+
+  stateDir: string;           // pacer state, keypool state, heartbeat
+  attachMax: number;          // files IN per mention
   attachBytes: number;
-  outFilesMax: number;        // files OUT per reply (generated images, the full long answer)
+  outFilesMax: number;        // files OUT per reply (generated images)
   outFileBytes: number;
 
   minGapSec: number;          // at least this long between two prompts
@@ -38,18 +42,8 @@ export type Config = {
   answerTimeoutSec: number;   // one answer may take this long before it is abandoned
   pollSec: number;            // poll interval while there is work
   idlePollSec: number;        // poll interval while the queue is empty
-  busyPauseSec: number;       // pause after the chat page reports a usage limit without saying until when
-  downPauseSec: number;       // pause after the page is signed out / broken, before trying again
-
-  // newChat: optional "new conversation" control, clicked when the page opens on an earlier conversation.
-  // mode: the effort picker's button (default: the composer button labelled with a known mode name);
-  // modeItem: its options; file: the attach control's file input; busy: what is visible while an answer
-  // is still being written (the stop control); uploading: what is visible while an attachment uploads.
-  sel: {
-    input: string; send: string; answer: string; newChat: string; signedOut: string; limitText: string;
-    mode: string; modeItem: string; attach: string; file: string; busy: string; uploading: string;
-    outImage: string; // allow-list: only images the chat GENERATED (never source favicons, cards, avatars, icons)
-  };
+  busyPauseSec: number;       // fallback pause when keys report a limit without a reset time
+  downPauseSec: number;       // pause after a configuration/auth error before trying again
 };
 
 const int = (v: string | undefined, d: number, min = 0) => {
@@ -57,8 +51,29 @@ const int = (v: string | undefined, d: number, min = 0) => {
   return Number.isFinite(n) && n >= min ? n : d;
 };
 
+/** Collect unique non-placeholder Gemini API keys from GEMINI_API_KEY_1..5, GEMINI_KEYS_FILE, or GEMINI_API_KEY. */
+export function loadGeminiKeys(env: NodeJS.ProcessEnv = process.env): string[] {
+  const keys: string[] = [];
+  const add = (raw: string | undefined) => {
+    if (!raw) return;
+    const cleaned = normalizeKeyEntry(raw);
+    if (cleaned !== null && !keys.includes(cleaned)) keys.push(cleaned);
+  };
+  for (let i = 1; i <= 5; i++) add(env[`GEMINI_API_KEY_${i}`]);
+  if (!keys.length && env.GEMINI_KEYS_FILE) {
+    try {
+      for (const k of parseKeyLines(readFileSync(env.GEMINI_KEYS_FILE, "utf8"))) {
+        if (!keys.includes(k)) keys.push(k);
+      }
+    } catch { /* missing or unreadable file -> handled as missing keys */ }
+  }
+  if (!keys.length) add(env.GEMINI_API_KEY);
+  return keys;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const home = env.HOME || homedir();
+  const stateDir = env.ARTA_STATE_DIR || join(home, ".local/state/arta-brain");
   return {
     wpBase: (env.WP_BASE_URL || "https://artaquest.com").replace(/\/+$/, ""),
     replyToken: env.ARTA_REPLY_TOKEN || "",
@@ -68,13 +83,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     bugsPerDay: int(env.BUGS_PER_DAY, 40),
     dryRun: env.ARTA_DRY_RUN === "1",
 
-    chatUrl: env.ARTA_CHAT_URL || "",
-    profileDir: env.ARTA_PROFILE_DIR || join(home, ".local/share/arta-brain/profile"),
-    stateDir: env.ARTA_STATE_DIR || join(home, ".local/state/arta-brain"),
-    headless: env.ARTA_HEADLESS !== "0",
-    browserChannel: env.ARTA_BROWSER_CHANNEL || "",
-    modeLabels: (env.ARTA_MODE_LABELS ?? "Heavy,Expert,Thinking,Auto").split(",").map((x) => x.trim()).filter(Boolean),
-    stableSec: int(env.ARTA_STABLE_SEC, 4, 2),
+    geminiKeys: loadGeminiKeys(env),
+    geminiModel: (env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim(),
+    geminiImageModel: (env.GEMINI_IMAGE_MODEL || "").trim(),
+    geminiApiBase: (env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com").replace(/\/+$/, ""),
+    geminiCooldownSec: int(env.GEMINI_COOLDOWN_SEC, 30, 1),
+    geminiMaxCooldownSec: int(env.GEMINI_MAX_COOLDOWN_SEC, 300, 5),
+    keypoolStateFile: (env.GEMINI_KEYPOOL_STATE_FILE || join(stateDir, "keypool.json")).trim(),
+
+    stateDir,
     attachMax: int(env.ARTA_ATTACH_MAX, 4, 0),
     attachBytes: int(env.ARTA_ATTACH_MB, 20, 1) * 1024 * 1024,
     outFilesMax: int(env.ARTA_OUT_FILES_MAX, 4, 0),
@@ -83,29 +100,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     minGapSec: int(env.ARTA_MIN_GAP_SEC, 45, 5),
     perHour: int(env.ARTA_PER_HOUR, 30, 1),
     perDay: int(env.ARTA_PER_DAY, 300, 1),
-    // The top-effort modes think for minutes before they write; 10 minutes is the default ceiling.
-    answerTimeoutSec: int(env.ARTA_ANSWER_TIMEOUT_SEC, 600, 15),
+    answerTimeoutSec: int(env.ARTA_ANSWER_TIMEOUT_SEC, 120, 15),
     pollSec: int(env.ARTA_POLL_SEC, 10, 3),
     idlePollSec: int(env.ARTA_IDLE_POLL_SEC, 30, 5),
     busyPauseSec: int(env.ARTA_BUSY_PAUSE_SEC, 3600, 60),
     downPauseSec: int(env.ARTA_DOWN_PAUSE_SEC, 600, 60),
-
-    sel: {
-      input: env.ARTA_SEL_INPUT || 'textarea, div[contenteditable="true"]',
-      send: env.ARTA_SEL_SEND || "",
-      answer: env.ARTA_SEL_ANSWER || "",
-      newChat: env.ARTA_SEL_NEW_CHAT || "",
-      mode: env.ARTA_SEL_MODE || "",
-      modeItem: env.ARTA_SEL_MODE_ITEM || '[role="menuitem"], [role="menuitemradio"], [role="option"]',
-      attach: env.ARTA_SEL_ATTACH || "",
-      file: env.ARTA_SEL_FILE || 'input[type="file"]',
-      busy: env.ARTA_SEL_BUSY || 'button[aria-label*="stop" i]',
-      outImage: env.ARTA_SEL_OUT_IMAGE || 'img[alt="Generated image" i], img[src*="/generated/"]',
-      uploading: env.ARTA_SEL_UPLOADING || '[role="progressbar"], [aria-busy="true"]',
-      signedOut: env.ARTA_SEL_SIGNED_OUT || 'a[href*="login"], a[href*="signin"], a[href*="sign-in"]',
-      // Also a mode's own allowance ("you've reached your <mode> limit"): it pauses Arta like any limit.
-      limitText: env.ARTA_LIMIT_TEXT || "(reached|hit) (your|the) ([a-z0-9-]+ )?(usage |message |rate |query )?limit|out of (queries|messages)|too many (requests|messages)|try again (in|later)|limit resets",
-    },
   };
 }
 
@@ -113,8 +112,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 export function missing(c: Config): string[] {
   const out: string[] = [];
   if (c.replyToken.length < 32) out.push("ARTA_REPLY_TOKEN");
-  if (!/^https:\/\//.test(c.chatUrl)) out.push("ARTA_CHAT_URL");
-  if (!c.sel.answer) out.push("ARTA_SEL_ANSWER");
+  if (!c.geminiKeys.length) out.push("GEMINI_API_KEY_1..5");
   if (!c.githubToken) out.push("GITHUB_ISSUES_TOKEN");
   return out;
 }
