@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# Arta brain on the artabot VM (Ubuntu 24.04, user `arta`) — install / sign in / control.
+# Arta brain on a Linux host (Ubuntu 24.04, user `arta`) — install / check / control.
 #
-#   ./deploy/install.sh install     Node 22 + deps + browser, settings file, systemd unit + watchdog
-#   ./deploy/install.sh login       one-time sign-in to the chat subscription, over an SSH-tunnelled VNC
-#   ./deploy/install.sh calibrate   find ARTA_SEL_ANSWER (sends ONE harmless prompt)
-#   ./deploy/install.sh check       settings (names only), site + token, sign-in state; sends no prompt
+#   ./deploy/install.sh install     Node 22 + deps, settings file, systemd unit + watchdog
+#   ./deploy/install.sh check       settings (names only), site + token, Gemini key pool & model; sends no prompt
 #   ./deploy/install.sh start|stop|restart|status|logs|uninstall
 #
 # Patterned on the old tools/ticket-agent/relay-install.sh: a SYSTEM unit with User=, Restart=always,
 # StartLimitIntervalSec in [Unit], and a beat-file watchdog that lives in a script (not in the unit, where
-# systemd would mangle % and $). Nothing listens on the network: the brain only makes outbound calls
-# (the site, GitHub, the chat page), so no NSG rule is needed for it.
+# systemd would mangle % and $). Nothing listens on the network: the brain only makes outbound HTTPS calls
+# (the site, GitHub, Google AI Studio Gemini API), so no NSG rule is needed for it.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,8 +17,6 @@ ENV_DIR="$HOME/.config/arta-brain"
 ENV_FILE="$ENV_DIR/env"
 STATE_DIR="$HOME/.local/state/arta-brain"
 BEAT="$STATE_DIR/beat"
-# :99 is taken on artabot by the older artabot-xvfb.service; sign-in uses its own display.
-DISPLAY_NUM="${ARTA_LOGIN_DISPLAY:-:98}"
 
 need_node() {
   if command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; then return; fi
@@ -33,7 +29,6 @@ build() {
   cd "$HERE"
   npm ci
   npm test
-  npx playwright install --with-deps chromium
 }
 
 ask_secret() { # name prompt — only when empty in the env file; the value is never echoed
@@ -59,12 +54,9 @@ settings() {
   chmod 600 "$ENV_FILE"
   ask_secret ARTA_REPLY_TOKEN "ARTA_REPLY_TOKEN (same as the site's AQ_ARTA_REPLY_TOKEN)"
   ask_secret GITHUB_ISSUES_TOKEN "GITHUB_ISSUES_TOKEN (fine-grained, Issues RW on ArtaQuest/artasite)"
-  if ! grep -qE '^ARTA_CHAT_URL=https://' "$ENV_FILE"; then
-    local url=""
-    if [ -t 0 ]; then read -r -p "ARTA_CHAT_URL (the chat page to answer on): " url || true; fi
-    # An `if`, not `&&`: a false test as the last command would fail settings() under `set -e`.
-    if [ -n "$url" ]; then sed -i "s|^ARTA_CHAT_URL=.*|ARTA_CHAT_URL=$url|" "$ENV_FILE"; fi
-  fi
+  for i in 1 2 3 4 5; do
+    ask_secret "GEMINI_API_KEY_$i" "GEMINI_API_KEY_$i (Google AI Studio key #$i; Enter to skip)"
+  done
 }
 
 with_env() { set -a; . "$ENV_FILE"; set +a; "$@"; }
@@ -89,7 +81,7 @@ ExecStart=$NODE_BIN $HERE/dist/src/main.js run
 Restart=always
 RestartSec=10
 NoNewPrivileges=true
-MemoryMax=1800M
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target
@@ -134,27 +126,11 @@ EOF2
 case "${1:-}" in
   install)
     need_node
-    sudo apt-get update -qq   # a VM resumed after weeks deallocated has a stale package index (404s)
-    sudo apt-get install -y xvfb x11vnc novnc websockify >/dev/null
     build
     settings
     unit
-    echo "✓ installed. Next: ./deploy/install.sh login, then calibrate, then check, then start."
+    echo "✓ installed. Next: ./deploy/install.sh check, then ./deploy/install.sh start."
     ;;
-  login)
-    # A throwaway X display, a VNC server bound to localhost only, and noVNC on localhost:6080.
-    # Reach it from your own computer through SSH — nothing is opened to the internet:
-    #   ssh -L 6080:localhost:6080 arta@<vm-ip>    then open http://localhost:6080/vnc.html
-    sudo systemctl stop "$UNIT" 2>/dev/null || true
-    Xvfb "$DISPLAY_NUM" -screen 0 1280x900x24 >/dev/null 2>&1 & XV=$!
-    sleep 1
-    x11vnc -display "$DISPLAY_NUM" -localhost -forever -shared -nopw -quiet >/dev/null 2>&1 & VNC=$!
-    websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900 >/dev/null 2>&1 & WS=$!
-    trap 'kill $WS $VNC $XV 2>/dev/null || true' EXIT
-    echo "VNC ready on the VM's localhost:6080 — tunnel it: ssh -L 6080:localhost:6080 $(id -un)@<vm-ip>"
-    DISPLAY="$DISPLAY_NUM" with_env node "$HERE/dist/src/main.js" login
-    ;;
-  calibrate) with_env node "$HERE/dist/src/main.js" calibrate ;;
   check)     with_env node "$HERE/dist/src/main.js" check ;;
   start)     sudo systemctl enable --now "$UNIT" "$UNIT-watchdog.timer"; echo "✓ started — logs: ./deploy/install.sh logs" ;;
   restart)   sudo systemctl restart "$UNIT" ;;
@@ -165,7 +141,7 @@ case "${1:-}" in
     sudo systemctl disable --now "$UNIT-watchdog.timer" "$UNIT" 2>/dev/null || true
     sudo rm -f "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$UNIT-watchdog.service" "/etc/systemd/system/$UNIT-watchdog.timer" /usr/local/bin/arta-brain-watchdog
     sudo systemctl daemon-reload
-    echo "✓ removed (settings in $ENV_FILE and the browser profile are kept)"
+    echo "✓ removed (settings in $ENV_FILE are kept)"
     ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  *) sed -n '2,7p' "$0"; exit 1 ;;
 esac
