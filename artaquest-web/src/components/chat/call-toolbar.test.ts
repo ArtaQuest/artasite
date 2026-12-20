@@ -3,16 +3,27 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   DARK_SURFACE_CLASS,
+  MOBILE_BREAKPOINT_PX,
   NOISE_FILTER_OPTIONS,
+  PIP_MARGIN_PX,
   ROOM_COMPOSER_SELECTOR,
   ROOM_CONTAINER_SELECTOR,
   audioButtonLabel,
+  clampPipPosition,
   findRoomComposer,
   handleCallEscape,
+  inspectLocalTracks,
   isNoiseFilterActive,
+  isPermissionDeniedError,
   participantsButtonLabel,
+  pickActiveSpeaker,
+  pipCornerCoords,
+  resolveCallLayout,
+  shouldMirrorVideo,
   shouldShowPaceMeters,
+  snapPipCorner,
   toggleBoardView,
+  toggleCameraFacing,
   toggleMenu,
   toggleStageView,
   videoButtonLabel,
@@ -145,6 +156,128 @@ describe("call view toggles", () => {
   });
 });
 
+describe("mobile-first layout and active speaker selection", () => {
+  it("uses mobile-stage on narrow viewports for grid view while keeping desktop-grid unchanged", () => {
+    assert.equal(MOBILE_BREAKPOINT_PX, 640);
+    assert.equal(resolveCallLayout("grid", false), "mobile-stage");
+    assert.equal(resolveCallLayout("grid", true), "desktop-grid");
+    assert.equal(resolveCallLayout("stage", false), "stage");
+    assert.equal(resolveCallLayout("stage", true), "stage");
+    assert.equal(resolveCallLayout("board", false), "board");
+    assert.equal(resolveCallLayout("board", true), "board");
+  });
+
+  it("prioritizes pinned > screen sharer > active speaker > first remote peer > self", () => {
+    assert.equal(
+      pickActiveSpeaker({ pins: [9], sharer: 8, speaker: 7, peerUids: [6, 7, 8, 9], me: 1 }),
+      9,
+    );
+    assert.equal(
+      pickActiveSpeaker({ pins: [], sharer: 8, speaker: 7, peerUids: [6, 7, 8], me: 1 }),
+      8,
+    );
+    assert.equal(
+      pickActiveSpeaker({ pins: [], sharer: 0, speaker: 7, peerUids: [6, 7], me: 1 }),
+      7,
+    );
+    assert.equal(
+      pickActiveSpeaker({ pins: [], sharer: 0, speaker: 0, peerUids: [6, 7], me: 1 }),
+      6,
+    );
+    assert.equal(
+      pickActiveSpeaker({ pins: [99], sharer: 88, speaker: 77, peerUids: [], me: 1 }),
+      1,
+    );
+  });
+});
+
+describe("draggable self-view PiP math", () => {
+  it("clamps dragged PiP coordinates strictly inside the stage box", () => {
+    assert.equal(PIP_MARGIN_PX, 8);
+    assert.deepEqual(clampPipPosition({ x: -50, y: -20 }, 360, 640, 100, 72), { x: 8, y: 8 });
+    assert.deepEqual(clampPipPosition({ x: 999, y: 999 }, 360, 640, 100, 72), { x: 252, y: 560 });
+    assert.deepEqual(clampPipPosition({ x: 120.4, y: 200.6 }, 360, 640, 100, 72), { x: 120, y: 201 });
+    assert.deepEqual(clampPipPosition({ x: Number.NaN, y: Number.POSITIVE_INFINITY }, 360, 640, 100, 72), { x: 252, y: 560 });
+  });
+
+  it("snaps released PiP tiles to the nearest stage corner and recomputes corner coordinates on resize", () => {
+    assert.equal(snapPipCorner({ x: 10, y: 10 }, 360, 640, 100, 72), "top-left");
+    assert.equal(snapPipCorner({ x: 240, y: 10 }, 360, 640, 100, 72), "top-right");
+    assert.equal(snapPipCorner({ x: 10, y: 540 }, 360, 640, 100, 72), "bottom-left");
+    assert.equal(snapPipCorner({ x: 240, y: 540 }, 360, 640, 100, 72), "bottom-right");
+
+    assert.deepEqual(pipCornerCoords("top-left", 390, 844, 100, 72), { x: 8, y: 8 });
+    assert.deepEqual(pipCornerCoords("top-right", 390, 844, 100, 72), { x: 282, y: 8 });
+    assert.deepEqual(pipCornerCoords("bottom-left", 390, 844, 100, 72), { x: 8, y: 764 });
+    assert.deepEqual(pipCornerCoords("bottom-right", 390, 844, 100, 72), { x: 282, y: 764 });
+  });
+});
+
+describe("camera facing, mirroring, and permission errors", () => {
+  it("toggles front/back camera facing and only mirrors the front camera when not sharing", () => {
+    assert.equal(toggleCameraFacing("user"), "environment");
+    assert.equal(toggleCameraFacing("environment"), "user");
+
+    assert.equal(shouldMirrorVideo(false, "user"), true);
+    assert.equal(shouldMirrorVideo(false, "environment"), false);
+    assert.equal(shouldMirrorVideo(true, "user"), false);
+    assert.equal(shouldMirrorVideo(true, "environment"), false);
+  });
+
+  it("detects permission-denied errors across iOS Safari, Android Chrome, and desktop browsers", () => {
+    assert.equal(isPermissionDeniedError({ name: "NotAllowedError" }), true);
+    assert.equal(isPermissionDeniedError({ name: "PermissionDeniedError" }), true);
+    assert.equal(isPermissionDeniedError({ name: "SecurityError" }), true);
+    assert.equal(isPermissionDeniedError(new Error("The user denied permission")), true);
+    assert.equal(isPermissionDeniedError({ name: "NotFoundError", message: "No camera found" }), false);
+    assert.equal(isPermissionDeniedError(null), false);
+    assert.equal(isPermissionDeniedError("denied"), false);
+  });
+});
+
+describe("local media track liveness inspection", () => {
+  it("detects live vs OS-revoked ended tracks after mobile backgrounding or screen lock", () => {
+    assert.deepEqual(inspectLocalTracks(null), {
+      hasLiveAudio: false,
+      audioEnabled: false,
+      hasLiveVideo: false,
+      videoEnabled: false,
+      audioEnded: false,
+      videoEnded: false,
+    });
+
+    assert.deepEqual(
+      inspectLocalTracks({
+        getAudioTracks: () => [{ readyState: "live", enabled: true }],
+        getVideoTracks: () => [{ readyState: "live", enabled: false }],
+      }),
+      {
+        hasLiveAudio: true,
+        audioEnabled: true,
+        hasLiveVideo: true,
+        videoEnabled: false,
+        audioEnded: false,
+        videoEnded: false,
+      },
+    );
+
+    assert.deepEqual(
+      inspectLocalTracks({
+        getAudioTracks: () => [{ readyState: "ended", enabled: true }],
+        getVideoTracks: () => [{ readyState: "ended", enabled: true }],
+      }),
+      {
+        hasLiveAudio: false,
+        audioEnabled: false,
+        hasLiveVideo: false,
+        videoEnabled: false,
+        audioEnded: true,
+        videoEnded: true,
+      },
+    );
+  });
+});
+
 describe("noise filter options", () => {
   it("exposes On, Auto, and Off options and treats dfn3 exclusively as On", () => {
     assert.deepEqual(
@@ -221,6 +354,8 @@ describe("whiteboard geometry and pointer helpers", () => {
 describe("call UI layout and gauge regression guards", () => {
   const roomCallSrc = readFileSync(new URL("./RoomCall.tsx", import.meta.url), "utf8");
   const callPanelSrc = readFileSync(new URL("./CallPanel.tsx", import.meta.url), "utf8");
+  const preJoinSrc = readFileSync(new URL("./PreJoin.tsx", import.meta.url), "utf8");
+  const roomThreadSrc = readFileSync(new URL("./RoomThread.tsx", import.meta.url), "utf8");
   const whiteboardSrc = readFileSync(new URL("./Whiteboard.tsx", import.meta.url), "utf8");
   const neonCMetersSrc = readFileSync(new URL("../../features/golive/NeonCMeters.tsx", import.meta.url), "utf8");
 
@@ -283,5 +418,30 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(roomCallSrc, /min-h-\[44px\] min-w-\[44px\]/);
     assert.match(whiteboardSrc, /min-h-\[44px\].*sm:min-h-\[36px\]/);
     assert.match(whiteboardSrc, /grid h-11 w-11 place-items-center/);
+  });
+
+  it("keeps PreJoin mobile camera flip, permission guidance, iOS audio unlock, and resume recovery wired", () => {
+    assert.match(preJoinSrc, /toggleCameraFacing/);
+    assert.match(preJoinSrc, /isPermissionDeniedError/);
+    assert.match(preJoinSrc, /Tap to test audio/);
+    assert.match(preJoinSrc, /visibilitychange/);
+    assert.match(preJoinSrc, /orientationchange/);
+  });
+
+  it("keeps CallPanel draggable self-view PiP and playback recovery wired without 100vh", () => {
+    assert.match(callPanelSrc, /snapPipCorner/);
+    assert.match(callPanelSrc, /clampPipPosition/);
+    assert.match(callPanelSrc, /pipCornerCoords/);
+    assert.match(callPanelSrc, /visibilitychange/);
+    assert.match(callPanelSrc, /orientationchange/);
+    assert.doesNotMatch(callPanelSrc, /100vh/);
+  });
+
+  it("keeps RoomThread chat composer above mobile keyboard and home indicator with 100dvh", () => {
+    assert.match(roomThreadSrc, /100dvh/);
+    assert.doesNotMatch(roomThreadSrc, /100vh/);
+    assert.match(roomThreadSrc, /env\(safe-area-inset-bottom\)/);
+    assert.match(roomThreadSrc, /scrollIntoView\(\{\s*block:\s*"nearest"\s*\}\)/);
+    assert.match(roomThreadSrc, /min-h-\[44px\]/);
   });
 });
