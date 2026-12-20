@@ -689,8 +689,41 @@ final class Verify {
 	}
 
 	/**
+	 * Numerology number (1..9) of a YYYY-MM-DD birthday's day-of-month, or 0 when missing/invalid.
+	 * Reduces the calendar day (1..31) by summing its digits until a single digit 1..9 remains
+	 * (i.e. ((day - 1) % 9) + 1: 24 -> 6, 15 -> 6, 29 -> 11 -> 2, 10 -> 1, 9 -> 9).
+	 */
+	public static function birthday_numerology( $birthday ) {
+		if ( ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})$/', trim( (string) $birthday ), $m ) ) {
+			return 0;
+		}
+		$year  = (int) $m[1];
+		$month = (int) $m[2];
+		$day   = (int) $m[3];
+		if ( ! checkdate( $month, $day, $year ) ) {
+			return 0;
+		}
+		return ( ( $day - 1 ) % 9 ) + 1;
+	}
+
+	/**
+	 * Default numbered avatar URL for a birthday-numerology digit (1..9), or '' when out of range.
+	 *
+	 * Season sigils are indexed by cycle position (s1 = Q, s2 = 1, ..., s10 = 9, s11 = 10, s12 = J),
+	 * so digit N (1..9) maps to cycle index N + 1 (s2.svg..s10.svg), which renders the exact digit N.
+	 */
+	public static function numerology_avatar_url( $num ) {
+		$num = (int) $num;
+		if ( $num < 1 || $num > 9 ) {
+			return '';
+		}
+		return (string) Seasons::sigil_url( $num + 1 );
+	}
+
+	/**
 	 * The picture we hold for a member, in precedence order, or '' if we hold none:
-	 * uploaded photo → single-select typology pick → their season sigil.
+	 * Arta mascot → uploaded photo → single-select typology pick → birthday-numerology avatar (1–9)
+	 * → season sigil fallback (when no valid birthday is on record).
 	 *
 	 * ONE definition, because avatar_url() and filter_avatar() below must not drift. They did: the
 	 * filter knew only about the uploaded photo, so every caller that did NOT go through
@@ -708,6 +741,10 @@ final class Verify {
 		if ( $up !== '' ) { return $up; }
 		$pick = (string) get_user_meta( $uid, 'aq_typology_pic', true );
 		if ( $pick !== '' ) { return $pick; }
+		$num = self::birthday_numerology( self::birthday( $uid ) );
+		if ( $num > 0 ) {
+			return self::numerology_avatar_url( $num );
+		}
 		return (string) Seasons::sigil_url( Seasons::of_user( $uid ) );
 	}
 
@@ -736,10 +773,11 @@ final class Verify {
 	public static function avatar_url( $uid, $size = 96 ) {
 		$uid = (int) $uid;
 		if ( $uid <= 0 ) { return ''; }
-		// The member's own picture, if we hold one: uploaded photo (user-managed pictures are never
-		// replaced) → single-select typology pick → their SEASON SIGIL, the dozenal-numeral emblem of
-		// the one season they subscribe to (operator directive 2026-07-10). own_picture() is the one
-		// definition of that order, shared with filter_avatar() so the two cannot disagree.
+		// The member's own picture, if we hold one: Arta mascot → uploaded photo (user-managed
+		// pictures are never replaced) → single-select typology pick → birthday-numerology avatar
+		// (day-of-month reduced to 1–9) → season sigil fallback when no valid birthday is stored.
+		// own_picture() is the one definition of that order, shared with filter_avatar() so the two
+		// cannot disagree.
 		$own = self::own_picture( $uid );
 		if ( $own !== '' ) { return $own; }
 		// Nothing on record — a genuine gravatar, or d=404 so the <img> onError draws the brand
