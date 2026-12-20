@@ -6,6 +6,7 @@ import { CALL_MODES, callModePref, linkShortfall, useVideoLive } from "./callmod
 import {
   DARK_SURFACE_CLASS,
   clampPipPosition,
+  inspectLocalTracks,
   pipCornerCoords,
   snapPipCorner,
   type PipCorner,
@@ -22,6 +23,8 @@ import {
 
 const FOCUSABLE_SEL =
   'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+const PIP_CORNERS: readonly PipCorner[] = ["bottom-right", "bottom-left", "top-left", "top-right"];
 
 export function CallModeChoice({ value, onChange, compact, suggested }: {
   value: CallMode;
@@ -156,6 +159,7 @@ export function CallPanel({
   const [pipCorner, setPipCorner] = useState<PipCorner>("bottom-right");
   const [pipPos, setPipPos] = useState<PipPosition | null>(null);
   const [pipDragging, setPipDragging] = useState(false);
+  const [, setTrackTick] = useState(0);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pipRef = useRef<HTMLDivElement | null>(null);
   const pipDragRef = useRef<{ pointerId: number; dx: number; dy: number } | null>(null);
@@ -167,7 +171,27 @@ export function CallPanel({
   const effMode = mode ?? prefMode;
   const showQuality = !!onMode;
   const hasLinkShortfall = !!link && !!linkShortfall(link, effMode);
-  const hasLocalVideo = !!(local && local.getVideoTracks().length > 0);
+
+  // Re-inspect local track liveness if the OS revokes a track on mobile screen lock / backgrounding.
+  useEffect(() => {
+    if (!local) return;
+    const bump = () => setTrackTick((n) => n + 1);
+    const tracks = local.getTracks();
+    tracks.forEach((t) => t.addEventListener("ended", bump));
+    const onVis = () => {
+      if (document.visibilityState === "visible") bump();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pageshow", bump);
+    return () => {
+      tracks.forEach((t) => t.removeEventListener("ended", bump));
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pageshow", bump);
+    };
+  }, [local]);
+
+  const localTracks = inspectLocalTracks(local);
+  const hasLocalVideo = localTracks.hasLiveVideo;
 
   // Keep the draggable PiP anchored to its snapped corner across stage resizes and orientation changes.
   useEffect(() => {
@@ -247,6 +271,27 @@ export function CallPanel({
     const corner = snapPipCorner(cur, sr.width, sr.height, pr.width, pr.height);
     setPipCorner(corner);
     setPipPos(pipCornerCoords(corner, sr.width, sr.height, pr.width, pr.height));
+  }
+
+  function cancelPipDrag(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    pipDragRef.current = null;
+    setPipDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch { /* fine */ }
+    const stage = stageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    if (sr.width <= 0 || sr.height <= 0 || pr.width <= 0 || pr.height <= 0) return;
+    setPipPos(pipCornerCoords(pipCorner, sr.width, sr.height, pr.width, pr.height));
+  }
+
+  function cyclePipCorner() {
+    setPipCorner((cur) => PIP_CORNERS[(PIP_CORNERS.indexOf(cur) + 1) % PIP_CORNERS.length]);
   }
 
   useEffect(() => {
@@ -342,16 +387,25 @@ export function CallPanel({
         {hasLocalVideo && (
           <div
             ref={pipRef}
+            role="region"
             onPointerDown={onPipPointerDown}
             onPointerMove={onPipPointerMove}
             onPointerUp={endPipDrag}
-            onPointerCancel={endPipDrag}
+            onPointerCancel={cancelPipDrag}
             aria-label="Your camera preview — drag to move"
             style={pipPos ? { left: pipPos.x, top: pipPos.y } : undefined}
             className={`absolute ${pipPos ? "" : "bottom-2 end-2"} z-20 h-[72px] w-[100px] touch-none select-none overflow-hidden rounded-xl border border-white/20 bg-[#161619] shadow-card sm:h-[84px] sm:w-[118px] ${
               pipDragging ? "cursor-grabbing ring-2 ring-yang" : "cursor-grab transition-[left,top] duration-150"
             }`}
           >
+            <button
+              type="button"
+              onClick={cyclePipCorner}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="sr-only focus:not-sr-only focus:absolute focus:inset-x-1 focus:top-1 focus:z-30 focus:rounded focus:bg-black/85 focus:px-1.5 focus:py-0.5 focus:text-[10px] focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-focus"
+            >
+              Move preview corner
+            </button>
             <Video stream={local} muted mirror label="Your camera" className="pointer-events-none h-full w-full" />
             {!camOn && (
               <div className="pointer-events-none absolute inset-0 grid place-items-center bg-[#161619]/90 text-[10.5px] font-semibold text-white/80">

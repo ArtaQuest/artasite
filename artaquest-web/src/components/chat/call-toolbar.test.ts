@@ -420,7 +420,11 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(whiteboardSrc, /grid h-11 w-11 place-items-center/);
   });
 
-  it("keeps PreJoin mobile camera flip, permission guidance, iOS audio unlock, and resume recovery wired", () => {
+  it("keeps PreJoin mobile camera flip without double-open, rear-camera mirror guard, 44px Appearance target, permission guidance, iOS audio unlock, and resume recovery wired", () => {
+    assert.match(preJoinSrc, /const camPref = useFacing \? "" : prefs\.cam/);
+    assert.match(preJoinSrc, /\[open,\s*camPref,\s*prefs\.mic,\s*wantVideo,\s*facing,\s*useFacing,\s*retrySeq\]/);
+    assert.match(preJoinSrc, /trackFacing === "environment"/);
+    assert.match(preJoinSrc, /summary className="flex min-h-\[44px\] cursor-pointer/);
     assert.match(preJoinSrc, /toggleCameraFacing/);
     assert.match(preJoinSrc, /isPermissionDeniedError/);
     assert.match(preJoinSrc, /Tap to test audio/);
@@ -428,7 +432,11 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(preJoinSrc, /orientationchange/);
   });
 
-  it("keeps CallPanel draggable self-view PiP and playback recovery wired without 100vh", () => {
+  it("keeps CallPanel draggable self-view PiP, track liveness inspection, cancel re-snap, keyboard corner toggle, and playback recovery wired without 100vh", () => {
+    assert.match(callPanelSrc, /inspectLocalTracks\(local\)/);
+    assert.match(callPanelSrc, /onPointerCancel=\{cancelPipDrag\}/);
+    assert.match(callPanelSrc, /role="region"/);
+    assert.match(callPanelSrc, /Move preview corner/);
     assert.match(callPanelSrc, /snapPipCorner/);
     assert.match(callPanelSrc, /clampPipPosition/);
     assert.match(callPanelSrc, /pipCornerCoords/);

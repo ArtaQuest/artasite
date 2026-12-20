@@ -37,6 +37,7 @@ export function PreJoin({ mode }: { mode: CallMode }) {
   const vid = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const wantVideo = mode !== "audio";
+  const camPref = useFacing ? "" : prefs.cam;
 
   // Open (and re-open on a device change or front/back flip) while the panel is up; stop everything when it closes.
   useEffect(() => {
@@ -47,8 +48,8 @@ export function PreJoin({ mode }: { mode: CallMode }) {
       setErr("");
       setPermDenied(false);
       const videoConstraint: boolean | MediaTrackConstraints = wantVideo
-        ? (!useFacing && prefs.cam
-            ? { width: { ideal: 640 }, height: { ideal: 360 }, deviceId: { ideal: prefs.cam } }
+        ? (camPref
+            ? { width: { ideal: 640 }, height: { ideal: 360 }, deviceId: { ideal: camPref } }
             : { width: { ideal: 640 }, height: { ideal: 360 }, facingMode: { ideal: facing } })
         : false;
       try {
@@ -85,7 +86,7 @@ export function PreJoin({ mode }: { mode: CallMode }) {
       s?.getTracks().forEach((t) => t.stop());
       setStream(null);
     };
-  }, [open, prefs.cam, prefs.mic, wantVideo, facing, useFacing, retrySeq]);
+  }, [open, camPref, prefs.mic, wantVideo, facing, useFacing, retrySeq]);
 
   // Attach preview stream and resume playback after mobile backgrounding, screen lock, or rotation.
   useEffect(() => {
@@ -179,9 +180,15 @@ export function PreJoin({ mode }: { mode: CallMode }) {
       </button>
     );
   }
-  const camId = stream?.getVideoTracks()[0]?.getSettings?.().deviceId || prefs.cam || "";
+  const camTrackSettings = stream?.getVideoTracks()[0]?.getSettings?.();
+  const camId = camTrackSettings?.deviceId || prefs.cam || "";
   const micId = stream?.getAudioTracks()[0]?.getSettings?.().deviceId || prefs.mic || "";
-  const mirrorPreview = shouldMirrorVideo(false, useFacing ? facing : "user");
+  const trackFacing = camTrackSettings?.facingMode;
+  const effectiveFacing: CameraFacing =
+    trackFacing === "environment" ? "environment"
+    : trackFacing === "user" ? "user"
+    : useFacing ? facing : "user";
+  const mirrorPreview = shouldMirrorVideo(false, effectiveFacing);
 
   return (
     <div className="mb-3 rounded-card border border-line bg-veil/[0.04] p-3" aria-label="Camera and microphone check">
@@ -274,7 +281,7 @@ export function PreJoin({ mode }: { mode: CallMode }) {
       )}
       {wantVideo && stream && (
         <details className="mt-2 rounded-card border border-line px-3 py-1.5">
-          <summary className="flex min-h-[40px] cursor-pointer items-center text-[13px] font-semibold text-ink-2 sm:min-h-0">Appearance</summary>
+          <summary className="flex min-h-[44px] cursor-pointer items-center text-[13px] font-semibold text-ink-2 sm:min-h-0">Appearance</summary>
           <Appearance track={stream.getVideoTracks()[0]} />
         </details>
       )}
