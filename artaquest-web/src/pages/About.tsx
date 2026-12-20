@@ -139,17 +139,23 @@ export default function About() {
             <p className="max-w-xl text-[15px] leading-relaxed text-ink-2">
               Founded as a not-for-profit home for reproducible research and learning, shaped by work across physics, machine intelligence, Neuromatch Academy, and the Center for Rigor.
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <Button href="/works/" size="lg">Open the feed</Button>
-              <Button href="/donate/" variant="outline" size="lg">Support this work</Button>
-              <a href={localePath("/u/artafather/")} className="px-2 py-1.5 text-[14px] font-semibold text-ink-2 hover:text-yin-ink hover:underline">
-                Founder profile
+            <div className="mt-2 flex flex-col items-start gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <Button href="/works/" size="lg">Open the feed</Button>
+                <Button href="/donate/" variant="outline" size="lg">Support this work</Button>
+              </div>
+              <a
+                href={localePath(byline.url)}
+                className="inline-flex items-center gap-1.5 py-0.5 text-[14px] font-semibold text-ink-2 transition-colors hover:text-yin-ink hover:underline"
+              >
+                <span>Founder profile</span>
+                <span aria-hidden="true" className="rtl:rotate-180">→</span>
               </a>
             </div>
           </div>
 
           <div className="@md:col-span-5">
-            <figure className="overflow-hidden rounded-card border border-line bg-space-3 shadow-card">
+            <figure className="mx-auto w-full max-w-sm overflow-hidden rounded-card border border-line bg-space-3 shadow-card @md:max-w-none">
               {hero.mode === "picture" ? (
                 <picture>
                   <source type="image/webp" srcSet={hero.srcSet} sizes={hero.sizes} />
@@ -162,7 +168,7 @@ export default function About() {
                     decoding="async"
                     alt={hero.alt}
                     onError={() => setHeroFailed(true)}
-                    className={`w-full object-cover ${hero.aspectClass}`}
+                    className={`block w-full object-cover ${hero.aspectClass}`}
                   />
                 </picture>
               ) : (
@@ -174,7 +180,7 @@ export default function About() {
                   fetchPriority="high"
                   decoding="async"
                   alt={hero.alt}
-                  className={`w-full object-cover ${hero.aspectClass}`}
+                  className={`block w-full object-cover ${hero.aspectClass}`}
                 />
               )}
               <figcaption className="border-t border-line px-4 py-2.5 text-[12px] leading-snug text-ink-2">
