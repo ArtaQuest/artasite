@@ -57,10 +57,10 @@ describe("Profile cover helpers", () => {
   });
 
   it("keeps cover container and HeaderSkeleton aligned to 3:1 max-h-60 to prevent CLS", () => {
-    assert.match(PROFILE_COVER_CONTAINER_CLASS, /\baspect-\[3\/1\]\b/);
+    assert.match(PROFILE_COVER_CONTAINER_CLASS, /(?:^|\s)aspect-\[3\/1\](?=\s|$)/);
     assert.match(PROFILE_COVER_CONTAINER_CLASS, /\bmax-h-60\b/);
     assert.match(PROFILE_COVER_CONTAINER_CLASS, /\bw-full\b/);
-    assert.match(PROFILE_COVER_SKELETON_CLASS, /\baspect-\[3\/1\]\b/);
+    assert.match(PROFILE_COVER_SKELETON_CLASS, /(?:^|\s)aspect-\[3\/1\](?=\s|$)/);
     assert.match(PROFILE_COVER_SKELETON_CLASS, /\bmax-h-60\b/);
     assert.match(PROFILE_COVER_SKELETON_CLASS, /\bw-full\b/);
   });
