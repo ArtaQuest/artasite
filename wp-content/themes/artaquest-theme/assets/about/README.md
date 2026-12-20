@@ -1,14 +1,11 @@
 # About Page Hero Assets (`wp-content/themes/artaquest-theme/assets/about/`)
 
 Asset directory for issue `#197` (`https://www.instagram.com/p/DejbNmGAGrg/`).
-Until the supplied photo is committed here, `/about/` renders the bundled `founder.webp` portrait directly without requesting missing files.
 
-To activate the new hero photo:
+Shipped portrait hero files (centered on the owner's right eye, all three podium winners in frame):
 
-1. Commit the three optimized files in this directory:
-   - `founder-hero-1600.webp` (1600px wide)
-   - `founder-hero-3200.webp` (2x retina 3200px wide)
-   - `founder-hero-1600.jpg` (1600px wide JPEG fallback)
-2. Flip `isPlaceholder: false` (one-line change) in `artaquest-web/src/pages/about-hero.ts`.
+- `founder-hero-680.webp` (680×1120 — 1x for the 340px desktop column)
+- `founder-hero-1400.webp` (1400×2306 — 2x / high-DPI WebP)
+- `founder-hero-1400.jpg` (1400×2306 — JPEG fallback and `og:image`)
 
-Do not hotlink Instagram URLs directly.
+Referenced by `artaquest-web/src/pages/about-hero.ts` (`680w, 1400w` srcset, `width: 1400`, `height: 2306`) and preloaded on `/about/`. Do not hotlink Instagram URLs directly.

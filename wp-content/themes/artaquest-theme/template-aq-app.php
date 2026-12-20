@@ -88,6 +88,15 @@ if ( ! $aq_lesson_id ) {
 	}
 }
 
+// Detect /about/ (and /<locale>/about/) so the head can preload the podium hero WebP srcset for LCP
+// and set og:image / twitter:image to founder-hero-1400.jpg (1400×2306).
+$aq_about_path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+$aq_is_about   = is_page( 'about' ) || 'about' === $aq_about_path;
+if ( ! $aq_is_about && preg_match( '#^([a-z]{2,3}(?:-[a-z]{2,4})?)/about$#i', $aq_about_path, $aq_am )
+	&& class_exists( '\\AQ\\I18n' ) && \AQ\I18n::is_locale( $aq_am[1] ) ) {
+	$aq_is_about = true;
+}
+
 // Active-language registry for the React language switcher (artaquest-i18n). The
 // SPA builds per-language switch URLs client-side from the live path; we only need
 // the active codes + native labels + the current language here.
@@ -132,6 +141,29 @@ if ( ! $aq_dash ) {
 	// origins the SPA shell never loads from, so each one was a wasted DNS/TLS handshake on a phone. The
 	// hints the shell does need (Google Fonts) are emitted explicitly below.
 	$aq_seo_head = preg_replace( '#<link\b[^>]*\brel=["\']?(?:preconnect|dns-prefetch)["\']?[^>]*>\s*#i', '', (string) $aq_seo_head );
+
+	// On /about/, replace the generic brand-card social image meta with the podium hero photo
+	// (founder-hero-1400.jpg, 1400×2306) so link previews show the owner's hero portrait.
+	if ( $aq_is_about ) {
+		$aq_about_og_url = get_theme_file_uri( 'assets/about/founder-hero-1400.jpg' );
+		$aq_about_og_alt = 'Arash Ashrafnejad on the first-place podium holding the trophy, with the second- and third-place runners.';
+		$aq_seo_head     = preg_replace(
+			'#<meta\b[^>]*\b(?:property=["\']og:image(?::(?:width|height|alt|type|secure_url))?["\']|name=["\']twitter:image(?::alt)?["\'])[^>]*>\s*#i',
+			'',
+			(string) $aq_seo_head
+		);
+		$aq_about_og_tags = array(
+			sprintf( '<meta property="og:image" content="%s" />', esc_url( $aq_about_og_url ) ),
+			'<meta property="og:image:width" content="1400" />',
+			'<meta property="og:image:height" content="2306" />',
+			sprintf( '<meta property="og:image:alt" content="%s" />', esc_attr( $aq_about_og_alt ) ),
+			'<meta property="og:image:type" content="image/jpeg" />',
+			sprintf( '<meta property="og:image:secure_url" content="%s" />', esc_url( set_url_scheme( $aq_about_og_url, 'https' ) ) ),
+			sprintf( '<meta name="twitter:image" content="%s" />', esc_url( $aq_about_og_url ) ),
+			sprintf( '<meta name="twitter:image:alt" content="%s" />', esc_attr( $aq_about_og_alt ) ),
+		);
+		$aq_seo_head = rtrim( (string) $aq_seo_head ) . "\n" . implode( "\n", $aq_about_og_tags );
+	}
 
 	// THE WEBFONTS, RE-EMITTED HERE. The stylesheet strip above is deliberate — a theme stylesheet
 	// would clobber the SPA — but it also removed the ONLY font link the site has (functions.php),
@@ -236,6 +268,9 @@ $aq_html_dir  = ( $aq_i18n && 'rtl' === $aq_i18n['dir'] ) ? 'rtl' : 'ltr';
 	<?php if ( ! $aq_dash && function_exists( 'aq_app_route_preloads' ) ) : foreach ( aq_app_route_preloads() as $aq_pre ) : ?>
 	<link rel="modulepreload" href="<?php echo esc_url( get_theme_file_uri( 'app/' . $aq_pre ) ); ?>">
 	<?php endforeach; endif; ?>
+	<?php if ( ! $aq_dash && $aq_is_about ) : ?>
+	<link rel="preload" as="image" type="image/webp" imagesrcset="<?php echo esc_attr( get_theme_file_uri( 'assets/about/founder-hero-680.webp' ) . ' 680w, ' . get_theme_file_uri( 'assets/about/founder-hero-1400.webp' ) . ' 1400w' ); ?>" imagesizes="(max-width: 767px) 100vw, 340px" fetchpriority="high">
+	<?php endif; ?>
 	<?php echo $aq_jsonld; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped — schema.org JSON-LD from wp_head emitters ?>
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

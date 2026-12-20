@@ -395,22 +395,39 @@ run_aq_php_test() { # label  filename
     else printf '%s\n' "$out" | sed 's/^/    /'; fail "$file failed"; mark; fi
   else fail "$file missing"; mark; fi
 }
+run_aq_php_test "AboutI18n — pairs, About.tsx drift, seed upsert"     test-about-i18n.php
 run_aq_php_test "Alumni — follow reset and restore"                   test-alumni-follow-reset.php
 run_aq_php_test "Alumni — generic platforms and follower counts"      test-alumni-generic-followers.php
 run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
+run_aq_php_test "Calendar — agenda, sorting, cal URLs, VEVENT, gcal"  test-calendar.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
+run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-credits.php
+run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
+run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
+run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
+run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
+run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
+run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
+run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
+run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "Search — envelope, throttle, domains, limits, cards" test-search.php
 run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
+run_aq_php_test "Secrets — resolution order, aliases, empty, source"  test-secrets.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
+run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
+run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php
+run_aq_php_test "Verify — identity, birthday fallback, and blue check" test-verify.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
@@ -487,6 +504,7 @@ run_web_unit_test "webrtc agc"     src/lib/webrtc.agc.test.ts
 run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
 run_web_unit_test "webrtc abr"     src/lib/webrtc.abr.test.ts
 run_web_unit_test "cast live"      src/lib/cast-live.test.ts
+run_web_unit_test "about founder"  src/pages/about-founder.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
