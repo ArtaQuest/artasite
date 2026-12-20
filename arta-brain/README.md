@@ -15,9 +15,10 @@ open a browser or depend on Playwright. It is never deployed by the site's CI �
 - Requests go directly to `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`
   with the key in the `x-goog-api-key` header (never in URLs, logs, or state files).
 - `GeminiKeyPool` (`src/keypool.ts`) ports the exact rotation rules of `relay/keypool.py`:
-  - round-robin across the configured keys (`GEMINI_API_KEY_1` … `GEMINI_API_KEY_5` or `GEMINI_KEYS_FILE`);
+  - round-robin across the configured keys (`GEMINI_API_KEY_1` … `GEMINI_API_KEY_5` or a mode-0600 `GEMINI_KEYS_FILE`);
   - shared state file (`GEMINI_KEYPOOL_STATE_FILE`, default `$ARTA_STATE_DIR/keypool-state.json`) with
-    file locking and atomic writes so concurrent callers do not all hit the same key;
+    `O_EXCL` file locking and atomic writes so concurrent `arta-brain` callers do not all hit the same key
+    (keep this path separate from `relay/keypool.py`'s `flock`-locked state file);
   - HTTP `429` or `RESOURCE_EXHAUSTED` puts that key into exponential-backoff cooldown (default 30 s base,
     300 s max, 5 s jitter) and immediately retries the same request on the next healthy key;
   - when every key is in cooldown, `GeminiEngine` raises `EngineBusy`, leaving the mention queued on the
@@ -68,7 +69,7 @@ logged; `check` prints names and key SHA-256 prefixes only.
 | `GEMINI_API_KEY_1` … `GEMINI_API_KEY_5` | Google AI Studio keys rotated round-robin (or set `GEMINI_KEYS_FILE`) |
 | `GEMINI_MODEL` | Gemini model name (default `gemini-3.5-flash-lite`) |
 | `GEMINI_IMAGE_MODEL` | optional model override for the follow-up image turn |
-| `GEMINI_KEYPOOL_STATE_FILE` | shared cursor/cooldown state JSON (never stores raw keys) |
+| `GEMINI_KEYPOOL_STATE_FILE` | shared cursor/cooldown state JSON (never stores raw keys; keep separate from `relay/keypool.py`) |
 | `ARTA_MIN_GAP_SEC`, `ARTA_PER_HOUR`, `ARTA_PER_DAY` | pace caps |
 | `BUGS_PER_USER_PER_DAY`, `BUGS_PER_DAY` | GitHub issue caps (3 / 40) |
 | `ARTA_DRY_RUN` | `1` = log answers, post nothing |

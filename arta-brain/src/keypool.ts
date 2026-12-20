@@ -67,8 +67,8 @@ export function parseKeyLines(rawText: string): string[] {
 }
 
 /**
- * Load Gemini API keys from `GEMINI_KEYS_FILE` (if set and readable) and/or
- * `GEMINI_API_KEY_1` … `GEMINI_API_KEY_5` (plus `GEMINI_API_KEY` fallback),
+ * Load Gemini API keys from `GEMINI_KEYS_FILE` (if set and readable; must be mode 0600 on POSIX)
+ * and/or `GEMINI_API_KEY_1` … `GEMINI_API_KEY_5` (plus `GEMINI_API_KEY` fallback),
  * deduplicated in slot order. Never logs or prints raw key values.
  */
 export function loadGeminiKeys(env: NodeJS.ProcessEnv = process.env): string[] {
@@ -81,6 +81,14 @@ export function loadGeminiKeys(env: NodeJS.ProcessEnv = process.env): string[] {
 
   const keysFile = (env.GEMINI_KEYS_FILE || "").trim();
   if (keysFile && existsSync(keysFile)) {
+    if (process.platform !== "win32") {
+      const mode = statSync(keysFile).mode & 0o777;
+      if ((mode & 0o077) !== 0) {
+        throw new Error(
+          `GEMINI_KEYS_FILE must have 0600 permissions (no group/other access); found 0${mode.toString(8).padStart(3, "0")}`,
+        );
+      }
+    }
     try {
       const content = readFileSync(keysFile, "utf8");
       for (const k of parseKeyLines(content)) {
@@ -160,6 +168,11 @@ type PersistedState = {
 const LOCK_STALE_MS = 10_000;
 const LOCK_MAX_ATTEMPTS = 200;
 
+/**
+ * Advisory `O_EXCL` (`wx`) lockfile guard for concurrent `arta-brain` callers.
+ * Note: because `arta-brain` uses an `O_EXCL` lockfile rather than POSIX `flock`,
+ * do not point `GEMINI_KEYPOOL_STATE_FILE` at the same path used by `relay/keypool.py`.
+ */
 function withFileLock<T>(lockPath: string | null, fn: () => T): T {
   if (!lockPath) return fn();
   mkdirSync(dirname(lockPath), { recursive: true });
@@ -184,20 +197,22 @@ function withFileLock<T>(lockPath: string | null, fn: () => T): T {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
   }
+  if (fd === null) {
+    throw new Error(`Timed out acquiring keypool lockfile after ${LOCK_MAX_ATTEMPTS} attempts: ${lockPath}`);
+  }
   try {
     return fn();
   } finally {
-    if (fd !== null) {
-      try { closeSync(fd); } catch { /* ignore */ }
-      try { unlinkSync(lockPath); } catch { /* ignore */ }
-    }
+    try { closeSync(fd); } catch { /* ignore */ }
+    try { unlinkSync(lockPath); } catch { /* ignore */ }
   }
 }
 
 /**
  * Shared round-robin Gemini AI Studio key pool matching `relay/keypool.py`:
  * - round-robin cursor across configured keys;
- * - shared state file with atomic writes and lockfile so concurrent callers coordinate;
+ * - shared state file with atomic writes and `O_EXCL` lockfile so concurrent `arta-brain` callers coordinate
+ *   (keep `GEMINI_KEYPOOL_STATE_FILE` separate from `relay/keypool.py`'s `flock`-locked state file);
  * - exponential backoff + jitter quarantine on 429 / RESOURCE_EXHAUSTED;
  * - never logs, prints, or persists raw API keys.
  */
@@ -372,19 +387,26 @@ export class GeminiKeyPool {
     const dir = dirname(this.stateFile);
     mkdirSync(dir, { recursive: true });
     const tmpPath = join(dir, `.${basename(this.stateFile)}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
-    const fd = openSync(tmpPath, "w", 0o600);
+    let fd: number | null = null;
     try {
+      fd = openSync(tmpPath, "w", 0o600);
       writeSync(fd, JSON.stringify(payload, null, 2) + "\n", undefined, "utf8");
       fsyncSync(fd);
-    } finally {
       closeSync(fd);
+      fd = null;
+      try {
+        chmodSync(tmpPath, 0o600);
+      } catch {
+        // Ignore chmod errors on platforms without POSIX modes.
+      }
+      renameSync(tmpPath, this.stateFile);
+    } catch (e) {
+      if (fd !== null) {
+        try { closeSync(fd); } catch { /* ignore */ }
+      }
+      try { unlinkSync(tmpPath); } catch { /* ignore */ }
+      throw e;
     }
-    try {
-      chmodSync(tmpPath, 0o600);
-    } catch {
-      // Ignore chmod errors on platforms without POSIX modes.
-    }
-    renameSync(tmpPath, this.stateFile);
   }
 
   /** Select the next healthy key via round-robin, sharing cursor and cooldowns across callers. */

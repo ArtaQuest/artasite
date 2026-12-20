@@ -34,15 +34,16 @@ function mimeForFile(path: string, bytes: Uint8Array): string {
   return EXT_TO_MIME[ext] || "application/octet-stream";
 }
 
-function parseRetryAfterSec(header: string | null, nowMs: number): number | undefined {
+function parseRetryAfterSec(header: string | null, nowMs: number, maxSec?: number): number | undefined {
   if (!header) return undefined;
+  const clamp = (s: number) => (maxSec !== undefined && maxSec > 0 ? Math.min(s, maxSec) : s);
   const trimmed = header.trim();
   const secs = Number(trimmed);
-  if (Number.isFinite(secs) && secs > 0) return secs;
+  if (Number.isFinite(secs) && secs > 0) return clamp(secs);
   const when = Date.parse(trimmed);
   if (Number.isFinite(when)) {
     const diff = (when - nowMs) / 1000;
-    if (diff > 0) return diff;
+    if (diff > 0) return clamp(diff);
   }
   return undefined;
 }
@@ -212,8 +213,12 @@ export class GeminiEngine implements Engine {
       }
 
       const safeBody = this.redact(rawText);
-      if (isQuotaExhaustedError(resp.status, rawText)) {
-        const retryAfter = parseRetryAfterSec(resp.headers.get("retry-after"), this.clock());
+      if (resp.status === 429 || (!resp.ok && isQuotaExhaustedError(resp.status, rawText))) {
+        const retryAfter = parseRetryAfterSec(
+          resp.headers.get("retry-after"),
+          this.clock(),
+          this.cfg.keyMaxCooldownSec,
+        );
         const delay = pool.quarantineKey(acquired.index, {
           errorCode: resp.status === 429 ? "429_RESOURCE_EXHAUSTED" : `${resp.status}_RESOURCE_EXHAUSTED`,
           cooldownSec: retryAfter,
@@ -294,15 +299,23 @@ export class GeminiEngine implements Engine {
         parts: first.parts.length ? first.parts : [{ text: first.text }],
       };
       const turn2User: GeminiContent = { role: "user", parts: [{ text: nextPrompt.trim() }] };
-      const resp2 = await this.generateWithRotation(
-        this.imageModel,
-        [turn1User, modelTurn1, turn2User],
-        timeoutMs,
-        { responseModalities: ["IMAGE", "TEXT"] },
-      );
-      const second = extractParts(resp2, this.cfg.outFileBytes, this.cfg.outFilesMax);
-      if (second.files.length > 0) {
-        outFiles = second.files;
+      try {
+        const resp2 = await this.generateWithRotation(
+          this.imageModel,
+          [turn1User, modelTurn1, turn2User],
+          timeoutMs,
+          { responseModalities: ["IMAGE", "TEXT"] },
+        );
+        const second = extractParts(resp2, this.cfg.outFileBytes, this.cfg.outFilesMax);
+        if (second.files.length > 0) {
+          outFiles = second.files;
+        }
+      } catch (e) {
+        if (e instanceof EngineBusy || e instanceof EngineDown) {
+          throw e;
+        }
+        const msg = e instanceof Error ? e.message : String(e);
+        this.safeLog(`gemini follow-up image generation failed (${this.imageModel}); returning text-only answer: ${msg}`);
       }
     }
 

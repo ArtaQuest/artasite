@@ -1,13 +1,19 @@
 import { strict as assert } from "node:assert";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EngineBusy, EngineDown } from "../src/engine";
 import { solidPng } from "../src/files";
 import { GeminiEngine } from "../src/gemini";
-import { AllKeysExhaustedError, GeminiKeyPool, keyFingerprint, parseKeyLines } from "../src/keypool";
+import {
+  AllKeysExhaustedError,
+  GeminiKeyPool,
+  keyFingerprint,
+  loadGeminiKeys,
+  parseKeyLines,
+} from "../src/keypool";
 import { handleMention } from "../src/worker";
 import { WpClient } from "../src/wp";
 import { cfg, fakeNet, mention } from "./fakes";
@@ -106,6 +112,37 @@ test("GeminiEngine: round-robin rotation across keys via x-goog-api-key header (
   });
 });
 
+test("GeminiEngine: HTTP 200 answer mentioning 429 and quota succeeds without quarantining any key", async () => {
+  await withFakeGemini((_req, res) => {
+    sendJson(
+      res,
+      200,
+      textCandidate(
+        '{"kind":"answer","reply":"HTTP 429 means Too Many Requests when an API quota or RESOURCE_EXHAUSTED limit is hit."}',
+      ),
+    );
+  }, async (baseUrl, requests) => {
+    const pool = new GeminiKeyPool(DUMMY_KEYS, { jitterSec: 0 });
+    const engine = new GeminiEngine(
+      cfg({ geminiApiBase: baseUrl, geminiKeys: DUMMY_KEYS, keypoolStateFile: "" }),
+      () => {},
+      { pool },
+    );
+
+    const ans = await engine.ask("What does HTTP 429 quota mean?", 5000);
+    assert.equal(requests.length, 1, "must succeed on first attempt without failover");
+    assert.ok(ans.text.includes("HTTP 429"));
+    assert.ok(ans.text.includes("quota"));
+
+    const snap = pool.statusSnapshot();
+    assert.equal(snap.healthy_keys, DUMMY_KEYS.length, "no key should be quarantined on a valid HTTP 200 answer");
+    for (const slot of snap.keys) {
+      assert.equal(slot.healthy, true);
+      assert.equal(slot.total_429s, 0);
+    }
+  });
+});
+
 test("GeminiKeyPool: shared state file coordinates cursor across concurrent callers without storing raw keys", () => {
   const dir = mkdtempSync(join(tmpdir(), "arta-keypool-"));
   const stateFile = join(dir, "keypool-state.json");
@@ -184,6 +221,45 @@ test("GeminiEngine: failover on HTTP 429 and on RESOURCE_EXHAUSTED, then cooldow
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("GeminiEngine: Retry-After header is clamped to keyMaxCooldownSec", async () => {
+  let now = 1_800_000_000_000;
+  let calls = 0;
+
+  await withFakeGemini((_req, res) => {
+    calls += 1;
+    if (calls === 1) {
+      sendJson(
+        res,
+        429,
+        { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "slow down" } },
+        { "Retry-After": "99999" },
+      );
+      return;
+    }
+    sendJson(res, 200, textCandidate('{"kind":"answer","reply":"ok"}'));
+  }, async (baseUrl) => {
+    const pool = new GeminiKeyPool(DUMMY_KEYS.slice(0, 2), {
+      baseCooldownSec: 30,
+      maxCooldownSec: 120,
+      jitterSec: 0,
+      clock: () => now,
+    });
+    const engine = new GeminiEngine(
+      cfg({ geminiApiBase: baseUrl, geminiKeys: DUMMY_KEYS.slice(0, 2), keyMaxCooldownSec: 120, keypoolStateFile: "" }),
+      () => {},
+      { pool, clock: () => now },
+    );
+
+    await engine.ask("hello", 5000);
+    const snap = pool.statusSnapshot();
+    assert.equal(snap.keys[0].healthy, false);
+    assert.ok(
+      snap.keys[0].quarantine_remaining_s <= 120,
+      `expected cooldown <= 120s, got ${snap.keys[0].quarantine_remaining_s}s`,
+    );
+  });
 });
 
 test("GeminiEngine: all keys exhausted throws EngineBusy and leaves mention queued with no placeholder reply", async () => {
@@ -344,6 +420,41 @@ test("GeminiEngine: follow-up turn sends 3-turn conversation and maps generated 
   });
 });
 
+test("GeminiEngine: follow-up image error gracefully degrades to Turn 1 text answer", async () => {
+  const logs: string[] = [];
+  let turn = 0;
+
+  await withFakeGemini((req, res) => {
+    turn += 1;
+    if (turn === 1) {
+      sendJson(res, 200, textCandidate('{"kind":"answer","reply":"Text answer works.","image":"diagram"}'));
+      return;
+    }
+    sendJson(res, 400, {
+      error: {
+        code: 400,
+        status: "INVALID_ARGUMENT",
+        message: `IMAGE modality unsupported for ${req.apiKey}`,
+      },
+    });
+  }, async (baseUrl) => {
+    const pool = new GeminiKeyPool(DUMMY_KEYS, { jitterSec: 0 });
+    const engine = new GeminiEngine(
+      cfg({ geminiApiBase: baseUrl, geminiKeys: DUMMY_KEYS, keypoolStateFile: "" }),
+      (msg) => logs.push(msg),
+      { pool },
+    );
+
+    const ans = await engine.ask("explain with a diagram", 5000, [], () => "Generate an image now: diagram");
+    assert.equal(ans.text, '{"kind":"answer","reply":"Text answer works.","image":"diagram"}');
+    assert.equal(ans.files.length, 0);
+    assert.ok(logs.some((l) => l.includes("follow-up image generation failed")));
+    for (const k of DUMMY_KEYS) {
+      assert.ok(!logs.join("\n").includes(k), "warning log must redact raw keys");
+    }
+  });
+});
+
 test("GeminiEngine: API keys never appear in logs, error messages, or check() output", async () => {
   const logs: string[] = [];
   let n = 0;
@@ -381,6 +492,26 @@ test("GeminiEngine: API keys never appear in logs, error messages, or check() ou
     }
     assert.ok(combined.includes(keyFingerprint(DUMMY_KEYS[0])), "logs/check should include non-reversible fingerprint");
   });
+});
+
+test("loadGeminiKeys: enforces 0600 permissions on GEMINI_KEYS_FILE on POSIX", () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "arta-keysfile-"));
+  const keysFile = join(dir, "ai-keys.env");
+  try {
+    writeFileSync(keysFile, "GEMINI_API_KEY_1=dummy-file-key-1\nGEMINI_API_KEY_2=dummy-file-key-2\n", { mode: 0o644 });
+    chmodSync(keysFile, 0o644);
+    assert.throws(
+      () => loadGeminiKeys({ GEMINI_KEYS_FILE: keysFile }),
+      /0600/,
+      "must reject GEMINI_KEYS_FILE with group/other permissions",
+    );
+
+    chmodSync(keysFile, 0o600);
+    assert.deepEqual(loadGeminiKeys({ GEMINI_KEYS_FILE: keysFile }), ["dummy-file-key-1", "dummy-file-key-2"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("parseKeyLines: ignores comments, blanks, non-Gemini vars, and REPLACE_ME placeholders", () => {
