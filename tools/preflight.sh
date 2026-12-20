@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$'" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -505,6 +505,7 @@ run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
 run_web_unit_test "webrtc abr"     src/lib/webrtc.abr.test.ts
 run_web_unit_test "cast live"      src/lib/cast-live.test.ts
 run_web_unit_test "about founder"  src/pages/about-founder.test.ts
+run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
