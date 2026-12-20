@@ -5,7 +5,7 @@ export const ABOUT_HERO_ASSETS = {
   src1400Jpg: "/wp-content/themes/artaquest-theme/assets/about/founder-hero-1400.jpg",
   width: 1400,
   height: 2306,
-  sizes: "(max-width: 767px) 100vw, 340px",
+  sizes: "(max-width: 767px) 100vw, 440px",
   alt: "Arash Ashrafnejad on the first-place podium holding the trophy, with the second- and third-place runners.",
   caption: "Arash Ashrafnejad · Founder, ArtaQuest Foundation",
   fallbackWidth: 540,
@@ -85,6 +85,6 @@ export function resolveAboutHero(
     height: assets.height,
     alt: assets.alt,
     caption: assets.caption,
-    aspectClass: "h-auto aspect-[1400/2306] object-center",
+    aspectClass: "aspect-[4/5] object-[50%_15%]",
   };
 }
