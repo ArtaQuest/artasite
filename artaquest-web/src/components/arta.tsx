@@ -195,21 +195,26 @@ export function ArtaFiles({ items }: { items: LibraryItem[] }) {
 
 // ── live status of @artabot mentions ────────────────────────────────────────────
 /**
- * Arta's state on a thread, kept quiet: while it works, a reply-shaped row ("Arta is replying…" with
- * typing dots) sits where its answer will land; other states are one muted line.
+ * Arta's state on a thread, framed as a compact status banner: pending/queued states carry a soft
+ * yin tint with typing dots; timeout/limit notices carry a subtle yang border; offline/paused
+ * notices stay neutral on the surface so every state reads clearly on desktop and mobile.
  */
 export function ArtaStatusPill({ state, className }: { state: ArtaPillState; className?: string }) {
   if (!state) return null;
   if (state.kind === "replied") return null; // the answer itself is shown inline, like any reply
   if (state.kind === "thinking" || state.kind === "queued") {
+    const label = state.kind === "thinking"
+      ? "Arta is replying"
+      : state.position <= 1
+        ? "Arta will reply shortly"
+        : `Arta will reply soon · #${state.position} in line`;
     return (
-      <div role="status" aria-live="polite" className={cx("flex items-center gap-2.5 py-1", className)}
+      <div role="status" aria-live="polite"
+        className={cx("flex items-center gap-2.5 rounded-xl border border-yin/25 bg-yin/[0.06] px-3 py-2 text-[13px] leading-snug text-ink-2", className)}
         title={state.kind === "queued" ? "The answer will appear in this thread — no need to ask again." : undefined}>
-        <ArtaAvatar className="h-8 w-8 shrink-0" />
-        <span className="flex min-w-0 items-center gap-2 rounded-2xl bg-veil/[0.05] px-3 py-2 text-[13px] text-ink-3">
-          <span className="truncate">{state.kind === "thinking" ? "Arta is replying" : state.position <= 1 ? "Arta will reply shortly" : `Arta will reply soon · #${state.position} in line`}</span>
-          <span aria-hidden className="aq-think-dots aq-think-dots--tiny aq-think-dots--quiet"><i /><i /><i /></span>
-        </span>
+        <ArtaAvatar className="h-6 w-6 shrink-0" />
+        <span className="min-w-0 flex-1">{label}</span>
+        <span aria-hidden className="aq-think-dots aq-think-dots--tiny shrink-0 text-yin-ink"><i /><i /><i /></span>
       </div>
     );
   }
@@ -218,11 +223,19 @@ export function ArtaStatusPill({ state, className }: { state: ArtaPillState; cla
     : state.kind === "paused" ? "Arta is taking a short break — your question is saved"
     : state.kind === "limited" ? "Arta's limit is reached for now — mention it again a little later"
     : "Arta couldn't answer this one in time";
+  const warn = state.kind === "failed" || state.kind === "limited";
   return (
-    <p role="status" aria-live="polite" className={cx("flex min-h-8 items-center gap-2 text-[12.5px] text-ink-3", className)}>
-      <ArtaAvatar className={cx("h-5 w-5 shrink-0", state.kind === "offline" && "opacity-60 grayscale")} />
-      <span className="min-w-0">{text}</span>
-    </p>
+    <div role="status" aria-live="polite"
+      className={cx(
+        "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-[12.5px] leading-snug",
+        warn
+          ? "border-yang/30 bg-yang/[0.07] text-ink-2"
+          : "border-line bg-space-2/80 text-ink-3",
+        className,
+      )}>
+      <ArtaAvatar className={cx("h-6 w-6 shrink-0", state.kind === "offline" && "opacity-60 grayscale")} />
+      <span className="min-w-0 flex-1">{text}</span>
+    </div>
   );
 }
 
