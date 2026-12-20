@@ -137,7 +137,7 @@ export function ArtaMarkdown({ text, className }: { text: string; className?: st
         (cur as { items: string[] }).items.push((ul || ol)![1]);
       } else if (h) { flush(); out.push({ t: "h", lines: [h[1]] }); }
       else if (q) {
-        if (!cur || cur.t !== "q") { flush(); cur = { t: "q", lines: [] }; }
+        if (!cur || cur.t !== "q") { flush(); cur = { t, lines: [] }; }
         (cur as { lines: string[] }).lines.push(q[1]);
       } else {
         if (!cur || cur.t !== "p") { flush(); cur = { t: "p", lines: [] }; }
@@ -223,7 +223,7 @@ export function ArtaStatusPill({ state, className }: { state: ArtaPillState; cla
     : state.kind === "paused" ? "Arta is taking a short break — your question is saved"
     : state.kind === "limited" ? "Arta's limit is reached for now — mention it again a little later"
     : "Arta couldn't answer this one in time";
-  const warn = state.kind === "failed" || state.kind === "limited";
+  const warn = state.kind === "missed" || state.kind === "limited";
   return (
     <div role="status" aria-live="polite"
       className={cx(
