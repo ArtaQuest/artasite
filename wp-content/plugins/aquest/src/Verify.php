@@ -723,7 +723,7 @@ final class Verify {
 	/**
 	 * The picture we hold for a member, in precedence order, or '' if we hold none:
 	 * Arta mascot → uploaded photo → single-select typology pick → birthday-numerology avatar (1–9)
-	 * → season sigil fallback (when no valid birthday is on record).
+	 * → explicit season sigil fallback (when no valid birthday is on record).
 	 *
 	 * ONE definition, because avatar_url() and filter_avatar() below must not drift. They did: the
 	 * filter knew only about the uploaded photo, so every caller that did NOT go through
@@ -745,7 +745,7 @@ final class Verify {
 		if ( $num > 0 ) {
 			return self::numerology_avatar_url( $num );
 		}
-		return (string) Seasons::sigil_url( Seasons::of_user( $uid ) );
+		return (string) Seasons::sigil_url( (int) get_user_meta( $uid, Seasons::META, true ) );
 	}
 
 	/** Swap our own picture in for the gravatar default, everywhere get_avatar(_url) is used —
@@ -775,9 +775,9 @@ final class Verify {
 		if ( $uid <= 0 ) { return ''; }
 		// The member's own picture, if we hold one: Arta mascot → uploaded photo (user-managed
 		// pictures are never replaced) → single-select typology pick → birthday-numerology avatar
-		// (day-of-month reduced to 1–9) → season sigil fallback when no valid birthday is stored.
-		// own_picture() is the one definition of that order, shared with filter_avatar() so the two
-		// cannot disagree.
+		// (day-of-month reduced to 1–9) → explicit season sigil fallback when no valid birthday is
+		// stored. own_picture() is the one definition of that order, shared with filter_avatar() so
+		// the two cannot disagree.
 		$own = self::own_picture( $uid );
 		if ( $own !== '' ) { return $own; }
 		// Nothing on record — a genuine gravatar, or d=404 so the <img> onError draws the brand
