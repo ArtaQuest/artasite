@@ -308,7 +308,7 @@ add_action( 'plugins_loaded', function () {
 	if ( wp_next_scheduled( 'aq_video_refresh' ) && wp_get_schedule( 'aq_video_refresh' ) !== 'hourly' ) { wp_clear_scheduled_hook( 'aq_video_refresh' ); }
 	if ( ! wp_next_scheduled( 'aq_video_refresh' ) ) { wp_schedule_event( time() + 120, 'hourly', 'aq_video_refresh' ); }
 	if ( ! wp_next_scheduled( 'aq_video_sync' ) )    { wp_schedule_event( time() + 180, 'daily', 'aq_video_sync' ); }
-	if ( wp_next_scheduled( 'aq_trend_sweep' ) && wp_get_schedule( 'aq_trend_sweep' ) !== 'hourly' ) { wp_clear_scheduled_hook( 'aq_trend_sweep' ); }
+	if ( ! wp_next_scheduled( 'aq_trend_sweep' ) && wp_get_schedule( 'aq_trend_sweep' ) !== 'hourly' ) { wp_clear_scheduled_hook( 'aq_trend_sweep' ); }
 	if ( ! wp_next_scheduled( 'aq_trend_sweep' ) )   { wp_schedule_event( time() + 300, 'hourly', 'aq_trend_sweep' ); }
 	if ( ! wp_next_scheduled( 'aq_retriage' ) )      { wp_schedule_event( time() + 240, 'aq_15min', 'aq_retriage' ); }
 	// ArtaMod moderation queue (subscription-only): drain queued section comments through the relay.

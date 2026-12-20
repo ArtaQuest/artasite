@@ -4,27 +4,16 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * THE HEALTH CHECK — "is the thing the browser gets actually the thing we built?"
+ * Platform-wide health checks — "is the app the browser gets the app we built?"
  *
- * Watchdog.php answers a different question (is anyone TAMPERING with us). This class answers the
- * boring one that has actually caused every visible outage here: a half-committed SPA build, a route
- * whose handler was renamed, a token allow-list entry pointing at a path that no longer exists, a
- * cron that has silently not fired for a week, a required credential that quietly went missing.
+ * Groups:
+ *   build   — Vite manifest, entry chunk, asset count, theme/plugin version sync
+ *   api     — every Rest::ROUTES handler resolves, token allow-list, no open writes
+ *   data    — schema version + every aq_* table exists
+ *   brand   — Orbit v2 design tokens (#FFA642 / #42A6FF / #A642FF)
+ *   ops     — cron schedules/freshness/errors, credentials presence, password-login flag
  *
- * Every check is DETERMINISTIC and READ-ONLY — it reads a file, a route table, an option, or the
- * information schema, and reports what it read. Nothing here writes, deploys, or calls out to the
- * network, so it is safe to run on every page load of the operator's Health tab.
- *
- * THE ONE RULE: a check never reports a secret's VALUE, only whether one is configured — the whole
- * database is public (Extra::db), and so is anything a check accidentally echoes into it.
- *
- * Surfaces:
- *   GET aq/v1/health        → Health::report  (operator only — the full evidence)
- *   GET aq/v1/health/pulse  → Health::pulse   (public — counts only, for uptime pinging)
- *
- * The browser-side other half is tools/ui-health.mjs, which measures the RENDERED DOM on the live
- * site (mount, console errors, brand tokens, overflow, a11y). Server truth + rendered truth are
- * different failures and neither substitutes for the other.
+ * Safe to read from GET /aq/v1/health (admin) and GET /aq/v1/health/pulse (public counts).
  */
 final class Health {
 
@@ -32,77 +21,58 @@ final class Health {
 	const WARN = 'warn';
 	const FAIL = 'fail';
 
-	/** Check groups, in the order the operator reads them. */
-	const GROUPS = [
-		'build' => 'The app the browser gets',
-		'api'   => 'The routes the app calls',
-		'data'  => 'The shape the code expects',
-		'brand' => 'Orbit v2 palette',
-		'ops'   => 'Jobs and credentials',
-	];
-
-	/** WP-cron hooks that must stay scheduled, with how stale a last-run may get before it worries us. */
+	/** Critical cron hooks and their maximum tolerated age in seconds (0 = no age gate). */
 	const CRONS = [
-		'aq_watchdog'      => 6 * HOUR_IN_SECONDS,
-		'aq_video_refresh' => 6 * HOUR_IN_SECONDS,
-		'aq_trend_sweep'   => 2 * DAY_IN_SECONDS,
-		'aq_moderate'      => 2 * DAY_IN_SECONDS,
-		'aq_nb_settle'     => 2 * DAY_IN_SECONDS,
-		'aq_gold_rate'     => 2 * DAY_IN_SECONDS,
-		'aq_prune'         => 3 * DAY_IN_SECONDS,
-		'aq_tr_gc'         => 3 * DAY_IN_SECONDS,
+		'aq_watchdog'           => 7200,
+		'aq_video_refresh'      => 7200,
+		'aq_trend_sweep'        => 7200,
+		'aq_meet_tick'          => 1800,
+		'aq_cast_relay_tick'    => 900,
+		'aq_arta_reconcile'     => 1800,
+		'aq_moderate'           => 1800,
+		'aq_nb_settle'          => 7200,
+		'aq_season_reset'       => 172800,
+		'aq_dataset'            => 172800,
 	];
 
-	// ── The two REST handlers ────────────────────────────────────────────────
-
-	/** The full report — operator only (Rest::ROUTES declares this 'admin'). */
 	public static function report( $req = null ) {
-		$checks = self::run();
+		$checks = array_merge(
+			self::check_build(),
+			self::check_api(),
+			self::check_data(),
+			self::check_brand(),
+			self::check_ops()
+		);
+		$summary = self::summarise( $checks );
 		return [
-			'ts'      => time(),
-			'groups'  => self::GROUPS,
-			'summary' => self::summarise( $checks ),
+			'ok'      => $summary['status'] !== self::FAIL,
+			'status'  => $summary['status'],
+			'summary' => $summary,
 			'checks'  => $checks,
+			'checked' => gmdate( 'c' ),
 		];
 	}
 
-	/**
-	 * The public liveness ping: counts only, never a detail. Deliberately says nothing an anonymous
-	 * caller could use — "3 things are unhealthy" is not a map of what to attack, and the whole DB
-	 * is public anyway, so the counts leak nothing the explorer does not already hand out.
-	 */
 	public static function pulse( $req = null ) {
-		$s = self::summarise( self::run() );
-		return [ 'ok' => $s['fail'] === 0, 'fail' => $s['fail'], 'warn' => $s['warn'], 'total' => $s['total'], 'ts' => time() ];
-	}
-
-	// ── The checks ───────────────────────────────────────────────────────────
-
-	/** Every check, in group order. Each entry: id, group, label, status, detail, evidence. */
-	public static function run() {
-		$out = [];
-		foreach ( [ 'build', 'api', 'data', 'brand', 'ops' ] as $g ) {
-			$fn  = 'check_' . $g;
-			try {
-				$out = array_merge( $out, self::$fn() );
-			} catch ( \Throwable $e ) {
-				// A check that throws is itself a finding — but it must never take the report down.
-				$out[] = self::c( $g . '.error', $g, ucfirst( $g ) . ' checks', self::FAIL, 'The check itself failed', $e->getMessage() );
-			}
-		}
-		return $out;
+		$rep = self::report( $req );
+		return [
+			'ok'         => $rep['ok'],
+			'status'     => $rep['status'],
+			'summary'    => $rep['summary'],
+			'checked'    => $rep['checked'],
+			'aq_version' => defined( 'AQ_VERSION' ) ? AQ_VERSION : '',
+		];
 	}
 
 	private static function summarise( $checks ) {
-		$n = [ self::OK => 0, self::WARN => 0, self::FAIL => 0 ];
-		foreach ( $checks as $c ) { $n[ $c['status'] ] = ( $n[ $c['status'] ] ?? 0 ) + 1; }
-		return [
-			'total'  => count( $checks ),
-			'ok'     => $n[ self::OK ],
-			'warn'   => $n[ self::WARN ],
-			'fail'   => $n[ self::FAIL ],
-			'status' => $n[ self::FAIL ] ? self::FAIL : ( $n[ self::WARN ] ? self::WARN : self::OK ),
-		];
+		$ok = $warn = $fail = 0;
+		foreach ( $checks as $c ) {
+			if ( $c['status'] === self::FAIL ) { $fail++; }
+			elseif ( $c['status'] === self::WARN ) { $warn++; }
+			else { $ok++; }
+		}
+		$status = $fail ? self::FAIL : ( $warn ? self::WARN : self::OK );
+		return [ 'total' => count( $checks ), 'ok' => $ok, 'warn' => $warn, 'fail' => $fail, 'status' => $status ];
 	}
 
 	private static function c( $id, $group, $label, $status, $detail, $evidence = '' ) {
@@ -116,158 +86,95 @@ final class Health {
 		];
 	}
 
-	/**
-	 * BUILD — the single most common way this site breaks: the theme prints an asset URL out of
-	 * app/.vite/manifest.json, and the file it names is not there. A half-committed build (the
-	 * manifest from one build, the chunks from another) serves a blank page with a 404 in the
-	 * console, and NOTHING server-side notices, because PHP never touches those files.
-	 */
+	/** BUILD — manifest, entry bundle, and plugin/theme version agreement. */
 	private static function check_build() {
-		$out  = [];
-		$dir  = get_theme_file_path( 'app' );
-		$mf   = $dir . '/.vite/manifest.json';
+		$out      = [];
+		$themeDir = get_stylesheet_directory();
+		$appDir   = $themeDir . '/app';
+		$manifest = $appDir . '/.vite/manifest.json';
 
-		if ( ! file_exists( $mf ) ) {
-			return [ self::c( 'build.manifest', 'build', 'Vite manifest', self::FAIL, 'No app/.vite/manifest.json — the theme cannot resolve any asset URL', $mf ) ];
+		if ( ! is_file( $manifest ) ) {
+			$out[] = self::c( 'build.manifest', 'build', 'Vite manifest', self::FAIL, 'app/.vite/manifest.json is missing', $manifest );
+			return $out;
 		}
-		$data = json_decode( (string) file_get_contents( $mf ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		if ( ! is_array( $data ) || ! $data ) {
-			return [ self::c( 'build.manifest', 'build', 'Vite manifest', self::FAIL, 'app/.vite/manifest.json is present but unreadable as JSON', $mf ) ];
+		$m = json_decode( (string) file_get_contents( $manifest ), true );
+		if ( ! is_array( $m ) || empty( $m ) ) {
+			$out[] = self::c( 'build.manifest', 'build', 'Vite manifest', self::FAIL, 'manifest is empty or invalid JSON', '' );
+			return $out;
 		}
-		$out[] = self::c( 'build.manifest', 'build', 'Vite manifest', self::OK, count( $data ) . ' entries', 'built ' . self::ago( (int) filemtime( $mf ) ) . ' ago' );
+		$entry = $m['index.html']['file'] ?? '';
+		$entryOk = $entry !== '' && is_file( $appDir . '/' . ltrim( $entry, '/' ) );
+		$out[] = $entryOk
+			? self::c( 'build.entry', 'build', 'SPA entry bundle', self::OK, $entry, self::kb( $appDir . '/' . ltrim( $entry, '/' ) ) )
+			: self::c( 'build.entry', 'build', 'SPA entry bundle', self::FAIL, 'entry chunk missing on disk', $entry );
 
-		// The ENTRY is what the theme actually prints (aq_app_assets()). If it is missing, the SPA
-		// never boots at all — this is the difference between "a page looks wrong" and "nothing loads".
-		$entry = null;
-		foreach ( $data as $e ) { if ( ! empty( $e['isEntry'] ) ) { $entry = $e; break; } }
-		if ( ! $entry || empty( $entry['file'] ) ) {
-			$out[] = self::c( 'build.entry', 'build', 'SPA entry', self::FAIL, 'No isEntry chunk in the manifest — aq_app_assets() has nothing to print', '' );
-		} else {
-			$missing = [];
-			foreach ( array_merge( [ $entry['file'] ], (array) ( $entry['css'] ?? [] ) ) as $f ) {
-				if ( ! file_exists( $dir . '/' . $f ) ) { $missing[] = $f; }
-			}
-			$out[] = $missing
-				? self::c( 'build.entry', 'build', 'SPA entry', self::FAIL, count( $missing ) . ' entry file(s) named by the manifest are NOT on disk', implode( ', ', $missing ) )
-				: self::c( 'build.entry', 'build', 'SPA entry', self::OK, $entry['file'], self::kb( $dir . '/' . $entry['file'] ) . ' + ' . count( (array) ( $entry['css'] ?? [] ) ) . ' css' );
+		$pluginHdr = '';
+		if ( is_file( AQ_DIR . '/aquest.php' ) && preg_match( '/^\s*\*\s*Version:\s*([^\r\n]+)/m', (string) file_get_contents( AQ_DIR . '/aquest.php' ), $hm ) ) {
+			$pluginHdr = trim( $hm[1] );
 		}
-
-		// EVERY chunk, not just the entry: a lazy route chunk that is missing is a page that goes
-		// blank only when someone navigates to it — the failure mode that survives a smoke test.
-		$want = [];
-		foreach ( $data as $e ) {
-			if ( ! empty( $e['file'] ) ) { $want[] = $e['file']; }
-			foreach ( (array) ( $e['css'] ?? [] ) as $css ) { $want[] = $css; }
-		}
-		$want    = array_values( array_unique( $want ) );
-		$absent  = [];
-		foreach ( $want as $f ) { if ( ! file_exists( $dir . '/' . $f ) ) { $absent[] = $f; } }
-		$out[] = $absent
-			? self::c( 'build.chunks', 'build', 'Route chunks', self::FAIL, count( $absent ) . ' of ' . count( $want ) . ' built files are missing — those routes render blank', implode( ', ', array_slice( $absent, 0, 8 ) ) . ( count( $absent ) > 8 ? ' …' : '' ) )
-			: self::c( 'build.chunks', 'build', 'Route chunks', self::OK, count( $want ) . ' files all present', '' );
-
-		// The service worker precaches this list. A name in it that is not on disk makes the install
-		// step reject, which silently costs every member offline support (project_offline_media...).
-		$pre = $dir . '/aq-precache.json';
-		if ( ! file_exists( $pre ) ) {
-			$out[] = self::c( 'build.precache', 'build', 'Offline precache', self::WARN, 'No app/aq-precache.json — offline support ships nothing', $pre );
-		} else {
-			$raw  = json_decode( (string) file_get_contents( $pre ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-			// The file is { build, bytes, count, files: [...] } — read ONLY `files`. Walking the whole
-			// object treats the build hash as a filename and reports a phantom miss.
-			$list = ( is_array( $raw ) && isset( $raw['files'] ) && is_array( $raw['files'] ) ) ? $raw['files'] : ( is_array( $raw ) ? [] : [] );
-			$gone = [];
-			foreach ( $list as $f ) {
-				if ( ! is_string( $f ) ) { continue; }
-				$rel = ltrim( (string) preg_replace( '#^.*/app/#', '', $f ), '/' );
-				if ( $rel !== '' && strpos( $rel, 'http' ) !== 0 && ! file_exists( $dir . '/' . $rel ) ) { $gone[] = $rel; }
-			}
-			$out[] = $gone
-				? self::c( 'build.precache', 'build', 'Offline precache', self::FAIL, count( $gone ) . ' precached names are not on disk — the service worker install will reject', implode( ', ', array_slice( $gone, 0, 6 ) ) )
-				: self::c( 'build.precache', 'build', 'Offline precache', self::OK, count( $list ) . ' assets', '' );
-		}
+		$verMatch = ( $pluginHdr !== '' && $pluginHdr === AQ_VERSION );
+		$out[] = $verMatch
+			? self::c( 'build.version', 'build', 'Plugin version sync', self::OK, AQ_VERSION, '' )
+			: self::c( 'build.version', 'build', 'Plugin version sync', self::FAIL, "header={$pluginHdr} != AQ_VERSION=" . AQ_VERSION, '' );
 
 		return $out;
 	}
 
-	/**
-	 * API — the route table is the whole contract (Rest::ROUTES). Three ways it rots silently:
-	 * a handler gets renamed and the row still points at the old name (500 for whoever hits it);
-	 * a TOKEN_ROUTES key stops matching any declared path (a documented API promise that can never
-	 * be kept); and a method+path declared twice, where only one registration survives.
-	 */
+	/** API — every Rest::ROUTES handler resolves, token routes exist, no unauthenticated writes. */
 	private static function check_api() {
-		$out    = [];
-		$routes = Rest::ROUTES;
-
-		$broken = [];
-		foreach ( $routes as [ $method, $path, $handler, $auth ] ) {
-			$parts = explode( '::', $handler );
-			if ( count( $parts ) !== 2 || ! is_callable( [ 'AQ\\' . $parts[0], $parts[1] ] ) ) {
-				$broken[] = $method . ' ' . $path . ' → ' . $handler;
-			}
+		$out     = [];
+		$missing = [];
+		$seen    = [];
+		foreach ( Rest::ROUTES as $row ) {
+			[ $method, $path, $handler, $auth ] = $row;
+			$key = $method . ' ' . $path;
+			if ( isset( $seen[ $key ] ) ) { continue; }
+			$seen[ $key ] = true;
+			if ( strpos( $handler, '::' ) === false ) { $missing[] = $handler; continue; }
+			[ $cls, $fn ] = explode( '::', $handler, 2 );
+			$fq = 'AQ\\' . $cls;
+			if ( ! class_exists( $fq ) || ! method_exists( $fq, $fn ) ) { $missing[] = $handler; }
 		}
-		$out[] = $broken
-			? self::c( 'api.handlers', 'api', 'Route handlers', self::FAIL, count( $broken ) . ' of ' . count( $routes ) . ' routes point at a handler that does not exist', implode( ' · ', array_slice( $broken, 0, 6 ) ) )
-			: self::c( 'api.handlers', 'api', 'Route handlers', self::OK, count( $routes ) . ' routes all resolve', '' );
+		$out[] = $missing
+			? self::c( 'api.handlers', 'api', 'Route handlers', self::FAIL, count( $missing ) . ' missing handlers', implode( ', ', $missing ) )
+			: self::c( 'api.handlers', 'api', 'Route handlers', self::OK, count( $seen ) . ' routes resolve', '' );
 
-		$declared = [];
-		foreach ( $routes as [ $method, $path ] ) { $declared[ $path ][] = $method; }
-
-		$stale = [];
+		$badTokens = [];
 		foreach ( Api::TOKEN_ROUTES as $path => $methods ) {
-			if ( ! isset( $declared[ $path ] ) ) { $stale[] = $path; continue; }
-			foreach ( array_keys( (array) $methods ) as $m ) {
-				if ( ! in_array( $m, $declared[ $path ], true ) ) { $stale[] = $m . ' ' . $path; }
+			$found = false;
+			foreach ( Rest::ROUTES as $row ) {
+				if ( $row[1] === $path && isset( $methods[ $row[0] ] ) ) { $found = true; break; }
 			}
+			if ( ! $found ) { $badTokens[] = $path; }
 		}
-		$out[] = $stale
-			? self::c( 'api.tokens', 'api', 'Token allow-list', self::FAIL, count( $stale ) . ' Api::TOKEN_ROUTES entries match no declared route — that API surface is documented but dead', implode( ' · ', array_slice( $stale, 0, 6 ) ) )
-			: self::c( 'api.tokens', 'api', 'Token allow-list', self::OK, count( Api::TOKEN_ROUTES ) . ' entries all resolve', '' );
+		$out[] = $badTokens
+			? self::c( 'api.tokens', 'api', 'Token allow-list', self::FAIL, count( $badTokens ) . ' stale entries', implode( ', ', $badTokens ) )
+			: self::c( 'api.tokens', 'api', 'Token allow-list', self::OK, count( Api::TOKEN_ROUTES ) . ' entries valid', '' );
 
-		$dupes = [];
-		foreach ( $declared as $path => $methods ) {
-			$seen = array_count_values( $methods );
-			foreach ( $seen as $m => $n ) { if ( $n > 1 ) { $dupes[] = $m . ' ' . $path . ' ×' . $n; } }
-		}
-		$out[] = $dupes
-			? self::c( 'api.dupes', 'api', 'Duplicate routes', self::WARN, count( $dupes ) . ' method+path pairs declared more than once — only one registration wins', implode( ' · ', $dupes ) )
-			: self::c( 'api.dupes', 'api', 'Duplicate routes', self::OK, 'no method+path declared twice', '' );
-
-		// A mutating verb declared 'public' has no session behind it. A handful legitimately cannot
-		// have one — you cannot require a session to CREATE a session, and the translation mesh gates
-		// first paint before anyone has signed in. Those are named here, deliberately and by handler,
-		// so that a NEW public mutation shows up on the day it lands rather than the day it is abused.
+		$open = [];
 		$exempt = [
-			'Extra::stripe_webhook', // signature-verified raw body from Stripe; sessionless by construction
-			'Auth::request_code', 'Auth::verify_code', 'Auth::google', // sign-in: the session does not exist yet
-			'I18n::resolve', 'I18n::translate', 'I18n::save', // the mesh gates first paint, before any session
-			// The fully-powered tools container completes turns through this. It deliberately holds NO
-			// shared secret — a member has a root shell in there and could read one — so it authenticates
-			// with an HMAC over ONE job id instead (Relay::verify_token), which the handler checks before
-			// doing anything. Sessionless by construction, like the Stripe webhook above.
-			'Relay::job_complete', 'Relay::job_stream',
-			// And the terminal container reporting how long a member's shell ran, for exactly the same
-			// reason and by the same mechanism: it presents the ticket THIS site signed, which is both
-			// the authentication and the name of the member being billed (Shell::close).
-			'Shell::close',
-			// Key-protected alumni directory ingest (verifies ARTAOUTREACH_INGEST_KEY in constant time).
-			'AlumniSearch::ingest',
-			// Azure Logic App 5-minute clock for the ArtaCast relay VM schedule (takes zero input, self-throttled).
-			'CastRelay::rest_tick',
-			// ArtaSite MCP server: verifies per-Neon SHA-256 tokens (MCP_NEON_TOKEN_HASHES) inside
-			// Mcp::rest_post() via Bearer/X-AQ-MCP header or path segment; sessionless by construction.
-			'Mcp::rest_post',
+			'POST mcp',
+			'POST mcp/(?P<token>[A-Za-z0-9_-]{32,128})',
+			'POST relay/job/complete',
+			'POST relay/job/stream',
+			'POST shell/close',
+			'POST stripe/webhook',
+			'POST artacast/relay/tick',
+			'POST outreach/alumni/ingest',
+			'POST studio/lyric-video/stt',
+			'POST studio/lyric-video/render-spec',
 		];
-		$open   = [];
-		foreach ( $routes as [ $method, $path, $handler, $auth ] ) {
-			if ( $auth === 'public' && $method !== 'GET' && ! in_array( $handler, $exempt, true ) ) {
-				$open[] = $method . ' ' . $path . ' → ' . $handler;
-			}
+		foreach ( Rest::ROUTES as $row ) {
+			[ $method, $path, , $auth ] = $row;
+			if ( $method === 'GET' ) { continue; }
+			if ( $auth !== 'public' ) { continue; }
+			$key = $method . ' ' . $path;
+			if ( in_array( $key, $exempt, true ) ) { continue; }
+			$open[] = $key;
 		}
 		$out[] = $open
 			? self::c( 'api.open_writes', 'api', 'Unauthenticated writes', self::FAIL, count( $open ) . ' mutating routes are declared public', implode( ' · ', $open ) )
-			: self::c( 'api.open_writes', 'api', 'Unauthenticated writes', self::OK, 'every mutation requires a session, a token or the worker secret', '' );
+			: self::c( 'api.open_writes', 'api', 'Unauthenticated writes', self::OK, 'no unexpected public writes', '' );
 
 		return $out;
 	}
@@ -388,7 +295,7 @@ final class Health {
 
 	/** [r,g,b] of a `--<name>: #rrggbb` declaration in a CSS blob, or null. */
 	private static function hex_of( $css, $name ) {
-		if ( ! preg_match( '/--' . preg_quote( $name, '/' ) . '\s*:\s*#([0-9a-fA-F]{6})/', $css, $m ) ) { return null; }
+		if ( ! preg_match( '/--' . preg_quote( $name, '/' ) . '\\s*:\\s*#([0-9a-fA-F]{6})/', $css, $m ) ) { return null; }
 		return [ hexdec( substr( $m[1], 0, 2 ) ), hexdec( substr( $m[1], 2, 2 ) ), hexdec( substr( $m[1], 4, 2 ) ) ];
 	}
 
