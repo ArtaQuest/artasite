@@ -57,6 +57,7 @@ const Data = lazy(() => import("./pages/Data"));
 const Pricing = lazy(() => import("./pages/Pricing"));
 const OfflinePage = lazy(() => import("./pages/Offline"));
 const ConsolePage = lazy(() => import("./pages/Studio")); // legacy operator console (ArtaAI/Members/Console tabs) at /console
+const StudioDev = lazy(() => import("./pages/StudioDev")); // admin-only Neon Dev Dashboard at /studio/dev
 // ── The Notebook Feed (2026-07-13) — the whole platform is these three surfaces now.
 //    Every legacy content surface (courses, library, challenges, competitions, research, games,
 //    shop, topics …) is retired; its route 301s into the matching feed shelf below.
@@ -141,7 +142,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/artacast": "ArtaCast", "/artaoutreach": "Outreach",
   "/login": "Sign in", "/sponsors": "Sponsors",
   "/fearometer": "ArtaMod",
-  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/console": "Operator console",
+  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/console": "Operator console",
   // /topics is titled here because pages/Fields.tsx sets no title of its own; /lab is deliberately
   // absent — pages/Lab.tsx names the open notebook, and this would clobber it.
   "/topics": "Topics",
@@ -187,7 +188,7 @@ const STATIC_ROUTES = new Set([
   "/my-library", "/library", "/ceo",
   "/user-account", "/login", "/donate", "/messages", "/meet", "/calendar", "/book", "/artacast", "/artaoutreach",
   "/finances",
-  "/sponsors", "/offline", "/studio", "/console", "/fearometer",
+  "/sponsors", "/offline", "/studio", "/studio/dev", "/console", "/fearometer",
   "/works", "/challenges", "/rankings", "/topics", "/lab",
   "/surveys", "/datasets", "/models", "/articles",
   "/2d-illustrations", "/3d-illustrations", "/2d-animations", "/3d-animations", "/2d-games", "/3d-games",
@@ -419,6 +420,8 @@ export default function App() {
           <Route path="/lab/" element={<Lab />} />
           <Route path="/studio" element={<NotebookStudio />} />
           <Route path="/studio/" element={<NotebookStudio />} />
+          <Route path="/studio/dev" element={<StudioDev />} />
+          <Route path="/studio/dev/" element={<StudioDev />} />
           <Route path="/studio/nb/:id" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/edit" element={<NotebookStudio />} />
