@@ -137,7 +137,7 @@ export function ArtaMarkdown({ text, className }: { text: string; className?: st
         (cur as { items: string[] }).items.push((ul || ol)![1]);
       } else if (h) { flush(); out.push({ t: "h", lines: [h[1]] }); }
       else if (q) {
-        if (!cur || cur.t !== "q") { flush(); cur = { t, lines: [] }; }
+        if (!cur || cur.t !== "q") { flush(); cur = { t: "q", lines: [] }; }
         (cur as { lines: string[] }).lines.push(q[1]);
       } else {
         if (!cur || cur.t !== "p") { flush(); cur = { t: "p", lines: [] }; }
