@@ -152,6 +152,13 @@ export function PreJoin({ mode }: { mode: CallMode }) {
     };
   }, [stream]);
 
+  const camTrackSettings = stream?.getVideoTracks()[0]?.getSettings?.();
+  const trackFacing = camTrackSettings?.facingMode;
+  const effectiveFacing: CameraFacing =
+    trackFacing === "environment" ? "environment"
+    : trackFacing === "user" ? "user"
+    : useFacing ? facing : "user";
+
   const pick = (k: "cam" | "mic" | "out", id: string) => {
     if (k === "cam") setUseFacing(false);
     rememberDevices({ [k]: id });
@@ -160,7 +167,7 @@ export function PreJoin({ mode }: { mode: CallMode }) {
 
   const flipCamera = () => {
     setUseFacing(true);
-    setFacing((cur) => toggleCameraFacing(cur));
+    setFacing(toggleCameraFacing(effectiveFacing));
   };
 
   const unlockAudio = () => {
@@ -180,14 +187,8 @@ export function PreJoin({ mode }: { mode: CallMode }) {
       </button>
     );
   }
-  const camTrackSettings = stream?.getVideoTracks()[0]?.getSettings?.();
   const camId = camTrackSettings?.deviceId || prefs.cam || "";
   const micId = stream?.getAudioTracks()[0]?.getSettings?.().deviceId || prefs.mic || "";
-  const trackFacing = camTrackSettings?.facingMode;
-  const effectiveFacing: CameraFacing =
-    trackFacing === "environment" ? "environment"
-    : trackFacing === "user" ? "user"
-    : useFacing ? facing : "user";
   const mirrorPreview = shouldMirrorVideo(false, effectiveFacing);
 
   return (
@@ -208,11 +209,11 @@ export function PreJoin({ mode }: { mode: CallMode }) {
           <button
             type="button"
             onClick={flipCamera}
-            aria-label={facing === "user" ? "Switch to back camera" : "Switch to front camera"}
+            aria-label={effectiveFacing === "user" ? "Switch to back camera" : "Switch to front camera"}
             className="absolute bottom-2 end-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-black/70 px-3 text-[12px] font-semibold text-white backdrop-blur-sm transition-colors hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             <span aria-hidden="true">🔄</span>
-            <span>{facing === "user" ? "Flip camera" : "Front camera"}</span>
+            <span>{effectiveFacing === "user" ? "Flip camera" : "Front camera"}</span>
           </button>
         </div>
       )}

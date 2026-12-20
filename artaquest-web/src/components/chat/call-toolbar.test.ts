@@ -420,10 +420,13 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(whiteboardSrc, /grid h-11 w-11 place-items-center/);
   });
 
-  it("keeps PreJoin mobile camera flip without double-open, rear-camera mirror guard, 44px Appearance target, permission guidance, iOS audio unlock, and resume recovery wired", () => {
+  it("keeps PreJoin mobile camera flip without double-open, rear-camera mirror guard, effectiveFacing flip/label, 44px Appearance target, permission guidance, iOS audio unlock, and resume recovery wired", () => {
     assert.match(preJoinSrc, /const camPref = useFacing \? "" : prefs\.cam/);
     assert.match(preJoinSrc, /\[open,\s*camPref,\s*prefs\.mic,\s*wantVideo,\s*facing,\s*useFacing,\s*retrySeq\]/);
     assert.match(preJoinSrc, /trackFacing === "environment"/);
+    assert.match(preJoinSrc, /setFacing\(toggleCameraFacing\(effectiveFacing\)\)/);
+    assert.match(preJoinSrc, /aria-label=\{effectiveFacing === "user" \? "Switch to back camera" : "Switch to front camera"\}/);
+    assert.match(preJoinSrc, /\{effectiveFacing === "user" \? "Flip camera" : "Front camera"\}/);
     assert.match(preJoinSrc, /summary className="flex min-h-\[44px\] cursor-pointer/);
     assert.match(preJoinSrc, /toggleCameraFacing/);
     assert.match(preJoinSrc, /isPermissionDeniedError/);
