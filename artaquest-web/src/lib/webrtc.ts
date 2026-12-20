@@ -66,18 +66,36 @@ import {
   type TrackControlLike,
 } from "./edge-audio";
 import {
+  inferCameraFacing,
+  nextCameraFacing,
+  pickCameraForFacing,
+} from "./device-select";
+import {
   ABR_AUDIO_RESERVE_ORDINARY_KBPS,
   ABR_AUDIO_RESERVE_STUDIO_KBPS,
   computeHarmonicAbr,
   createAbrState,
   decodeBwPacket,
+  decodeTileRolePacket,
+  decodeVideoPausePacket,
+  effectiveVideoBudgetKbps,
   encodeBwPacket,
+  encodeTileRolePacket,
+  encodeVideoPausePacket,
+  initialAbrVideoKbps,
+  isMobileOrCellular,
   isPeerBwFresh,
   measureDownKbps,
+  mobileCaptureConstraints,
   perPeerMaxVideoKbps,
   stepAbrState,
+  tileVideoCap,
   type AbrState,
   type BwPacket,
+  type FacingMode,
+  type MobileHintInput,
+  type TileRole,
+  type TileVideoPlan,
 } from "./webrtc-abr";
 
 export {
@@ -109,15 +127,30 @@ export {
   ABR_RTT_STABLE_DELTA_MS,
   ABR_UP_SAMPLES,
   ABR_VIDEO_FLOOR_KBPS,
+  BACKGROUND_TILE_CAP_KBPS,
+  BACKGROUND_TILE_FPS,
+  CELLULAR_START_VIDEO_KBPS,
+  CELLULAR_UPLINK_CAP_KBPS,
+  MOBILE_START_VIDEO_KBPS,
+  MOBILE_UPLINK_CAP_KBPS,
   computeHarmonicAbr,
   createAbrState,
   decodeBwPacket,
+  decodeTileRolePacket,
+  decodeVideoPausePacket,
+  effectiveVideoBudgetKbps,
   encodeBwPacket,
-  isPeerBwFresh,
+  encodeTileRolePacket,
+  encodeVideoPausePacket,
+  initialAbrVideoKbps,
+  isCellularConnection,
+  isMobileOrCellular,
   isRttStable,
   measureDownKbps,
+  mobileCaptureConstraints,
   perPeerMaxVideoKbps,
   stepAbrState,
+  tileVideoCap,
   type AbrGovernor,
   type AbrInput,
   type AbrResult,
@@ -125,7 +158,19 @@ export {
   type AbrStepOutput,
   type BwPacket,
   type DownlinkSampleInput,
+  type FacingMode,
+  type MobileHintInput,
+  type TileRole,
+  type TileRolePacket,
+  type TileVideoPlan,
+  type VideoPausePacket,
 } from "./webrtc-abr";
+export {
+  inferCameraFacing,
+  nextCameraFacing,
+  pickCameraForFacing,
+  type CameraFacing,
+} from "./device-select";
 
 const STUN_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -155,6 +200,10 @@ export function hasRelay(): boolean {
 const GATHER_MS = 1200;
 const GATHER_QUIET_MS = 220;
 const GATHER_RELAY_GRACE_MS = 550;
+
+/** Debounce & cooldown for Wi-Fi <-> cellular / online ICE restarts so rapid flaps never spam signalling. */
+const NET_RESTART_DEBOUNCE_MS = 800;
+const NET_RESTART_COOLDOWN_MS = 4000;
 
 /**
  * ── WHAT THE CALL IS ALLOWED TO SEND ────────────────────────────────────────────────────────────
@@ -366,6 +415,7 @@ function num(v: unknown): number {
 
 type NetInfo = {
   saveData?: boolean;
+  type?: string;
   effectiveType?: string;
   downlink?: number;
   addEventListener?: (t: string, fn: () => void) => void;
@@ -377,6 +427,43 @@ type NetInfo = {
 function netInfo(): NetInfo | undefined {
   if (typeof navigator === "undefined") return undefined;
   return (navigator as unknown as { connection?: NetInfo }).connection;
+}
+
+/** Snapshot of browser network and device hints for mobile/cellular ABR and capture policy. */
+function mobileHint(): MobileHintInput {
+  const conn = netInfo();
+  const coarsePointer = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const userAgent = typeof navigator !== "undefined" ? (navigator.userAgent || "") : "";
+  return {
+    saveData: conn?.saveData,
+    connectionType: conn?.type,
+    effectiveType: conn?.effectiveType,
+    downlinkMbps: conn?.downlink,
+    coarsePointer,
+    userAgent,
+  };
+}
+
+/** Compact signature of the current network interface so Wi-Fi <-> cellular switches are detected. */
+function netSignature(): string {
+  const conn = netInfo();
+  return `${conn?.type ?? ""}|${conn?.effectiveType ?? ""}`;
+}
+
+/** Build capture constraints for `low` or `full` mode, applying mobile ideal-only 640×360@24 while
+ *  preserving studio 1080p30 and desktop defaults. */
+function captureConstraintsFor(
+  mode: "low" | "full",
+  opts: { facingMode?: FacingMode; deviceId?: string } = {},
+): MediaTrackConstraints {
+  if (studioOn && mode === "full") {
+    return opts.deviceId ? { ...STUDIO.capture, deviceId: { ideal: opts.deviceId } } : STUDIO.capture;
+  }
+  return mobileCaptureConstraints(mode, {
+    mobile: isMobileOrCellular(mobileHint()),
+    facingMode: opts.facingMode,
+    deviceId: opts.deviceId,
+  });
 }
 
 /** A phone, as far as anything can tell. Coarse pointer + a short side is the honest test — user
@@ -431,7 +518,7 @@ export function suggestedMode(): CallMode {
  */
 export async function openCallMedia(
   mode: CallMode = "auto",
-  opts: { onEdgeFallback?: (reason: string, sourceTrack: MediaStreamTrack) => void } = {},
+  opts: { onEdgeFallback?: (reason: string, sourceTrack: MediaStreamTrack) => void; facingMode?: FacingMode } = {},
 ): Promise<MediaStream> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const pref = devicePrefs();
@@ -440,7 +527,10 @@ export async function openCallMedia(
   const ask = (withPref: boolean): MediaStreamConstraints => ({
     audio: withPref && pref.mic ? { ...mic, deviceId: { ideal: pref.mic } } : mic,
     video: m === "audio" ? false
-      : withPref && pref.cam ? { ...CAPTURE[m], deviceId: { ideal: pref.cam } } : CAPTURE[m],
+      : captureConstraintsFor(m, {
+        facingMode: opts.facingMode,
+        deviceId: withPref && pref.cam ? pref.cam : undefined,
+      }),
   });
   let stream: MediaStream;
   try { stream = await navigator.mediaDevices.getUserMedia(ask(true)); }
@@ -473,7 +563,7 @@ export async function openCallMedia(
 }
 
 /**
- * THE LOOK GOES ON HERE. Every camera track a call uses passes through one of the three openers in
+ * THE LOOK GOES ON HERE. Every camera track a call uses passes through one of the openers in
  * this file, and each hands the raw track to lib/look's `dress` before anybody else sees it. The
  * dressed track is what the stream carries, what every sender sends, what the tile and the recorder
  * draw — and it answers `applyConstraints`/`getSettings` like the camera, so `shapeCapture` above
@@ -491,14 +581,80 @@ function dressInto(stream: MediaStream, raw: MediaStreamTrack): MediaStreamTrack
  * A remembered camera is asked for with `ideal`, so one that is unplugged costs nothing; the track
  * comes back shaped to the mode and dressed.
  */
-export async function openCamera(deviceId: string | undefined, mode: CallMode = "auto"): Promise<MediaStreamTrack> {
+export async function openCamera(
+  deviceId: string | undefined,
+  mode: CallMode = "auto",
+  facingMode?: FacingMode,
+): Promise<MediaStreamTrack> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
-  const cap = CAPTURE[m === "audio" ? "full" : m];
-  const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: deviceId ? { ...cap, deviceId: { ideal: deviceId } } : cap });
+  const cap = captureConstraintsFor(m === "audio" ? "full" : m, { deviceId, facingMode });
+  const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: cap });
   const t = s.getVideoTracks()[0];
   if (!t) throw new Error("no track");
   if (m !== "audio") await shapeCapture(t, m);
   return dressInto(s, t);
+}
+
+/**
+ * Open a camera for a target `facingMode` (`"user"` front or `"environment"` rear).
+ * Requests `facingMode: { ideal }` first; if the browser returned the same sensor (common on some
+ * Android WebViews and iOS builds), falls back to `pickCameraForFacing()` across enumerated cameras.
+ */
+export async function openCameraFacing(
+  facing: FacingMode,
+  mode: CallMode = "auto",
+  currentTrack?: MediaStreamTrack | null,
+): Promise<MediaStreamTrack> {
+  const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
+  const targetMode: "low" | "full" = m === "audio" ? "full" : m;
+  const prevId = currentTrack?.getSettings?.()?.deviceId || "";
+  const firstCap = captureConstraintsFor(targetMode, { facingMode: facing });
+  let s = await navigator.mediaDevices.getUserMedia({ audio: false, video: firstCap });
+  let t = s.getVideoTracks()[0];
+  if (!t) throw new Error("no track");
+
+  const gotId = t.getSettings?.()?.deviceId || "";
+  const gotFacing = inferCameraFacing(t);
+  const unchanged = (prevId !== "" && gotId === prevId) || gotFacing !== facing;
+  if (unchanged) {
+    const { cams } = await listDevices();
+    const fallbackId = pickCameraForFacing(cams, facing, prevId || gotId);
+    if (fallbackId && fallbackId !== gotId) {
+      t.stop();
+      const fallbackCap = captureConstraintsFor(targetMode, { facingMode: facing, deviceId: fallbackId });
+      s = await navigator.mediaDevices.getUserMedia({ audio: false, video: fallbackCap });
+      t = s.getVideoTracks()[0];
+      if (!t) throw new Error("no track");
+    }
+  }
+  if (m !== "audio") await shapeCapture(t, targetMode);
+  return dressInto(s, t);
+}
+
+/**
+ * Switch between front (`"user"`) and rear (`"environment"`) cameras mid-call with ZERO
+ * renegotiation: swaps the video track in `stream` (if provided) and calls `replaceTrack` on every
+ * live `Call` peer connection.
+ */
+export async function switchCameraFacing(
+  stream: MediaStream | null,
+  mode: CallMode = "auto",
+  targetFacing?: FacingMode,
+): Promise<{ track: MediaStreamTrack; facing: FacingMode }> {
+  const prevTrack = stream?.getVideoTracks()[0] ?? null;
+  const currentFacing = inferCameraFacing(prevTrack);
+  const facing: FacingMode = targetFacing ?? nextCameraFacing(currentFacing);
+  const nextTrack = await openCameraFacing(facing, mode, prevTrack);
+  if (prevTrack) nextTrack.enabled = prevTrack.enabled;
+  if (stream) {
+    for (const old of stream.getVideoTracks()) {
+      stream.removeTrack(old);
+      old.stop();
+    }
+    stream.addTrack(nextTrack);
+  }
+  Call.replaceSharedVideo(nextTrack);
+  return { track: nextTrack, facing };
 }
 
 /* ── WHICH CAMERA, WHICH MICROPHONE, WHICH SPEAKER ────────────────────────────────────────────
@@ -539,9 +695,10 @@ export async function openDevice(
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const edgeMode = getEdgeAudioMode();
   const micBase = micConstraints(studioOn, { edgeEnhancer: edgeMode !== "off" });
+  const videoBase = captureConstraintsFor(m === "audio" ? "low" : m);
   const cons: MediaStreamConstraints = kind === "mic"
     ? { audio: deviceId ? { ...micBase, deviceId: { exact: deviceId } } : micBase, video: false }
-    : { audio: false, video: { ...CAPTURE[m === "audio" ? "low" : m], deviceId: { exact: deviceId } } };
+    : { audio: false, video: deviceId ? { ...videoBase, deviceId: { exact: deviceId } } : videoBase };
   const s = await navigator.mediaDevices.getUserMedia(cons);
   const t = kind === "mic" ? s.getAudioTracks()[0] : s.getVideoTracks()[0];
   if (!t) throw new Error("no track");
@@ -576,10 +733,11 @@ async function shapeCapture(track: MediaStreamTrack, mode: "low" | "full"): Prom
   try { if (!track.contentHint) track.contentHint = "motion"; } catch { /* readonly */ }
   if (SHAPED.get(track) === mode) return;
   SHAPED.set(track, mode);
-  const want = CAPTURE[mode];
-  const w = (want.width as { ideal: number }).ideal;
-  const h = (want.height as { ideal: number }).ideal;
-  const fps = (want.frameRate as { max: number }).max;
+  const want = captureConstraintsFor(mode, { facingMode: inferCameraFacing(track) });
+  const w = (want.width as { ideal?: number } | undefined)?.ideal ?? (mode === "full" ? 640 : 320);
+  const h = (want.height as { ideal?: number } | undefined)?.ideal ?? (mode === "full" ? 360 : 180);
+  const fr = want.frameRate as { ideal?: number; max?: number } | undefined;
+  const fps = fr?.max ?? fr?.ideal ?? (mode === "full" ? 24 : 12);
   try { await track.applyConstraints(want); } catch { /* fixed-format camera — the encoder still caps */ }
   let got: MediaTrackSettings = {};
   try { got = track.getSettings(); } catch { /* not implemented — nothing more we can check */ }
@@ -736,6 +894,11 @@ export class Call {
    */
   private static live = new Set<Call>();
 
+  /** Replace the shared video track across every live peer connection without renegotiating. */
+  static replaceSharedVideo(track: MediaStreamTrack): void {
+    for (const c of Call.live) c.replaceVideo(track);
+  }
+
   /** The member's PREFERENCE. May be "auto", in which case the link decides within a device ceiling. */
   private pref: CallMode;
   /** What is actually going out. Never "auto". */
@@ -755,10 +918,26 @@ export class Call {
   private clearLostTimer(): void {
     if (this.lostTimer !== null) { window.clearTimeout(this.lostTimer); this.lostTimer = null; }
   }
+  /** Debounces Wi-Fi <-> cellular / online ICE restarts without dropping the room. */
+  private netRestartTimer: number | null = null;
+  private lastNetRestartAt = 0;
+  private lastNetSig = "";
+  private clearNetRestartTimer(): void {
+    if (this.netRestartTimer !== null) { window.clearTimeout(this.netRestartTimer); this.netRestartTimer = null; }
+  }
   /** False until the encoder plan has actually been accepted. Safari hands back a sender with no
    *  encodings until negotiation has settled, so the first attempt can silently do nothing — the
    *  sampler keeps retrying until one lands rather than leaving a call uncapped forever. */
   private applied = false;
+  /** Last applied encoder parameter signatures so redundant setParameters() re-encodes are skipped. */
+  private lastAudioParamsKey = "";
+  private lastVideoParamsKey = "";
+  /** Outgoing tile layer role requested by the remote peer via `{ t: "tile", role }` packets. */
+  private peerTileRole: TileRole = "active";
+  /** True when the remote peer asked us to pause outgoing video via `{ t: "vp", on: false }`. */
+  private peerVideoPaused = false;
+  /** True while our own browser tab/page is hidden (`document.hidden === true`). */
+  private pageHidden = false;
   private prev: { at: number; bytes: number; sent: number; lost: number } | null = null;
   private bad = 0;      // consecutive samples where the voice is at risk
   private hurt = 0;     // consecutive samples of strain or worse
@@ -823,6 +1002,26 @@ export class Call {
     this.emit(this.lastRtt, this.lastLoss, this.lastKbps);
   }
 
+  /** Ask the remote peer to pause (`paused = true`) or resume (`paused = false`) sending video to
+   *  us (e.g. when their tile is scrolled off-screen or hidden). */
+  setRemoteVideoPaused(paused: boolean): boolean {
+    return this.sendData(encodeVideoPausePacket(!paused));
+  }
+
+  /** Tell the remote peer what visibility layer (`"active"`, `"background"`, or `"hidden"`) their
+   *  tile currently occupies on our screen so they cap or pause their outgoing video accordingly. */
+  setTileRole(role: TileRole): boolean {
+    return this.sendData(encodeTileRolePacket(role));
+  }
+
+  /** Switch front/back camera on this call via `replaceTrack` with zero renegotiation. */
+  async switchCamera(facing?: FacingMode): Promise<FacingMode | null> {
+    if (this.done) return null;
+    const res = await switchCameraFacing(this.local, this.pref, facing);
+    if (!this.local) this.replaceVideo(res.track);
+    return res.facing;
+  }
+
   /** The highest rung this call may currently reach. */
   private ceiling(): SendMode {
     return this.pref === "auto" ? this.autoTop : this.pref;
@@ -854,7 +1053,7 @@ export class Call {
     pc.onconnectionstatechange = () => {
       if (this.done) return;
       switch (pc.connectionState) {
-        case "connected": this.clearLostTimer(); this.h.onState("live"); break;
+        case "connected": this.clearLostTimer(); this.clearNetRestartTimer(); this.h.onState("live"); break;
         // `failed` is terminal for THIS ICE session — but not for the call. An ICE restart asks
         // both sides for fresh candidates (a relay among them, if there is one) on the same
         // negotiated media, and it is the difference between a phone that changed networks in a
@@ -872,34 +1071,88 @@ export class Call {
             if (this.pc.connectionState === "disconnected" || this.pc.connectionState === "failed") this.h.onRestart?.();
           }, LOST_MS);
           break;
-        case "closed": this.clearLostTimer(); this.h.onState("ended"); break;
+        case "closed": this.clearLostTimer(); this.clearNetRestartTimer(); this.h.onState("ended"); break;
       }
     };
     this.pc = pc;
+    this.pageHidden = typeof document !== "undefined" && document.hidden === true;
+    this.lastNetSig = netSignature();
     Call.live.add(this);
     netInfo()?.addEventListener?.("change", this.onNetChange);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", this.onOnline);
+    }
     this.startSampling();
     return pc;
   }
 
+  /** Schedule a debounced ICE restart after a network switch (Wi-Fi <-> cellular or `online`)
+   *  without dropping the room or tearing down negotiated media. */
+  private scheduleNetworkRestart(): void {
+    if (this.done || !this.pc || this.pc.connectionState === "closed") return;
+    const now = Date.now();
+    if (now - this.lastNetRestartAt < NET_RESTART_COOLDOWN_MS) return;
+    this.clearNetRestartTimer();
+    this.netRestartTimer = window.setTimeout(() => {
+      this.netRestartTimer = null;
+      if (this.done || !this.pc || this.pc.connectionState === "closed") return;
+      this.lastNetRestartAt = Date.now();
+      this.h.onState("reconnecting");
+      this.h.onRestart?.();
+    }, NET_RESTART_DEBOUNCE_MS);
+  }
+
   /**
-   * The browser has noticed the network changed (wifi lost, data saver switched on).
+   * The browser has noticed the network changed (wifi lost, cellular switch, data saver on).
    *
-   * Only ever acted on DOWNWARDS. A browser saying "you are on 2g now" is worth believing at once;
-   * a browser saying "you are on 4g now" has said that from a lift before, so climbing back stays
-   * the stats ladder's job, on its own slow evidence.
+   * Mode adjustments only ever act DOWNWARDS (climbing back stays the stats ladder's job). When
+   * the network interface itself switches (e.g. Wi-Fi to cellular), trigger a debounced ICE restart
+   * so media migrates cleanly without dropping the room.
    */
   private onNetChange = () => {
-    if (this.done || this.pref !== "auto") return;
-    this.autoTop = deviceCeiling();
-    const want = Math.min(RUNG[this.ceiling()], RUNG[suggestedMode() as SendMode]);
-    if (want < RUNG[this.send]) {
-      this.send = BY_RUNG[want];
-      this.bad = this.hurt = this.good = 0;
-      void this.applySend();
-      Call.retune();
-      this.emit(this.lastRtt, this.lastLoss, this.lastKbps);
+    if (this.done) return;
+    const sig = netSignature();
+    const ifaceChanged = sig !== this.lastNetSig;
+    this.lastNetSig = sig;
+    if (this.pref === "auto") {
+      this.autoTop = deviceCeiling();
+      const want = Math.min(RUNG[this.ceiling()], RUNG[suggestedMode() as SendMode]);
+      if (want < RUNG[this.send]) {
+        this.send = BY_RUNG[want];
+        this.bad = this.hurt = this.good = 0;
+        void this.applySend();
+        Call.retune();
+        this.emit(this.lastRtt, this.lastLoss, this.lastKbps);
+      } else if (ifaceChanged) {
+        // Mobile/cellular uplink budget may have tightened even at the same rung.
+        void this.applySend();
+      }
     }
+    if (ifaceChanged) this.scheduleNetworkRestart();
+  };
+
+  /** Browser regained connectivity after a drop or Wi-Fi <-> cellular handoff: request ICE restart. */
+  private onOnline = () => {
+    if (this.done) return;
+    this.lastNetSig = netSignature();
+    this.scheduleNetworkRestart();
+  };
+
+  /**
+   * Pause outgoing video when the tab/page is hidden (`visibilitychange`) to save mobile battery
+   * and CPU, and resume cleanly when visible — respecting audio-only, camera-off (`track.enabled`
+   * is never mutated), and studio recording states.
+   */
+  private onVisibilityChange = () => {
+    if (this.done || typeof document === "undefined") return;
+    const hidden = document.hidden === true;
+    if (hidden === this.pageHidden) return;
+    this.pageHidden = hidden;
+    if (studioOn || this.send === "audio") return;
+    void this.applySend();
   };
 
   /** Open the pre-negotiated SCTP data channel (`id: 0`) for low-latency P2P captions and telemetry. */
@@ -913,6 +1166,23 @@ export class Call {
           const bw = decodeBwPacket(e.data);
           if (bw) {
             this.peerBw = { ...bw, receivedAt: Date.now() };
+            return;
+          }
+          const vp = decodeVideoPausePacket(e.data);
+          if (vp) {
+            const paused = !vp.on;
+            if (paused !== this.peerVideoPaused) {
+              this.peerVideoPaused = paused;
+              void this.applySend();
+            }
+            return;
+          }
+          const tile = decodeTileRolePacket(e.data);
+          if (tile) {
+            if (tile.role !== this.peerTileRole) {
+              this.peerTileRole = tile.role;
+              void this.applySend();
+            }
             return;
           }
           this.h.onData?.(e.data);
@@ -995,18 +1265,23 @@ export class Call {
     // asks the network to do the same. `priority` is the older name for the same field and is still
     // what some builds read, so both are set.
     if (this.audioSender) {
-      try {
-        const p = this.audioSender.getParameters();
-        if (p.encodings && p.encodings.length) {
-          for (const e of p.encodings) {
-            e.active = true;
-            e.networkPriority = "high";
-            e.priority = "high";
-            e.maxBitrate = studioOn && mode === "full" ? STUDIO.audioBps : AUDIO_BPS[mode];
-          }
-          await this.audioSender.setParameters(p);
-        } else landed = false;
-      } catch { landed = false; /* Safari can refuse encodings; the SDP ceiling still applies */ }
+      const audioBitrate = studioOn && mode === "full" ? STUDIO.audioBps : AUDIO_BPS[mode];
+      const audioKey = String(audioBitrate);
+      if (!this.applied || audioKey !== this.lastAudioParamsKey) {
+        try {
+          const p = this.audioSender.getParameters();
+          if (p.encodings && p.encodings.length) {
+            for (const e of p.encodings) {
+              e.active = true;
+              e.networkPriority = "high";
+              e.priority = "high";
+              e.maxBitrate = audioBitrate;
+            }
+            await this.audioSender.setParameters(p);
+            this.lastAudioParamsKey = audioKey;
+          } else landed = false;
+        } catch { landed = false; /* Safari can refuse encodings; the SDP ceiling still applies */ }
+      }
     }
 
     if (this.videoSender) {
@@ -1016,42 +1291,61 @@ export class Call {
       // camera every other peer connection is also sending, and the audio track is never touched.
       // Nothing renegotiates, and the picture returns the moment the link earns it.
       if (want !== have) {
+        this.lastVideoParamsKey = "";
         try { await this.videoSender.replaceTrack(want); } catch { /* stale sender; the next pass retries */ }
       }
       if (mode !== "audio") {
-        const plan = Call.videoPlan(mode, this.abr.appliedVideoKbps);
-        try {
-          const p = this.videoSender.getParameters();
-          if (p.encodings && p.encodings.length) {
-            for (const e of p.encodings) {
-              e.active = true;
-              e.maxBitrate = plan.bps;
-              e.maxFramerate = plan.fps;
-              e.scaleResolutionDownBy = plan.scale;
-              e.networkPriority = "low";
-              e.priority = "low";
-            }
-            // A FROZEN FACE IS WORSE THAN A SOFT ONE. maintain-framerate spends the shortfall on
-            // resolution and keeps the motion, so a struggling call looks blurred rather than dead.
-            p.degradationPreference = "maintain-framerate";
-            await this.videoSender.setParameters(p);
-          } else landed = false;
-        } catch { landed = false; /* older Safari: the SDP rail is the ceiling there, and it holds */ }
+        const effectiveRole: TileRole = (this.pageHidden && !studioOn) || this.peerVideoPaused || this.peerTileRole === "hidden"
+          ? "hidden"
+          : this.peerTileRole;
+        const plan = Call.videoPlan(mode, this.abr.appliedVideoKbps, effectiveRole);
+        const videoKey = `${plan.active ? 1 : 0}:${plan.bps}:${plan.fps}:${plan.scale}`;
+        if (!this.applied || videoKey !== this.lastVideoParamsKey) {
+          try {
+            const p = this.videoSender.getParameters();
+            if (p.encodings && p.encodings.length) {
+              for (const e of p.encodings) {
+                e.active = plan.active;
+                if (plan.active) {
+                  e.maxBitrate = plan.bps;
+                  e.maxFramerate = plan.fps;
+                  e.scaleResolutionDownBy = plan.scale;
+                  e.networkPriority = "low";
+                  e.priority = "low";
+                }
+              }
+              // A FROZEN FACE IS WORSE THAN A SOFT ONE. maintain-framerate spends the shortfall on
+              // resolution and keeps the motion, so a struggling call looks blurred rather than dead.
+              p.degradationPreference = "maintain-framerate";
+              await this.videoSender.setParameters(p);
+              this.lastVideoParamsKey = videoKey;
+            } else landed = false;
+          } catch { landed = false; /* older Safari: the SDP rail is the ceiling there, and it holds */ }
+        }
       }
     }
     this.applied = landed;
   }
 
-  /** The video budget, divided by however many peers this device is uploading to right now. */
-  private static videoPlan(mode: "low" | "full", abrKbps?: number | null): { bps: number; fps: number; scale: number } {
+  /** The video budget, divided by however many peers this device is uploading to right now,
+   *  capped for mobile/cellular links and shaped by tile visibility role. */
+  private static videoPlan(
+    mode: "low" | "full",
+    abrKbps?: number | null,
+    role: TileRole = "active",
+  ): TileVideoPlan {
     const peers = Math.max(1, Call.live.size);
-    const maxKbps = perPeerMaxVideoKbps(VIDEO_BUDGET[mode], peers);
+    const hint = mobileHint();
+    const budget = effectiveVideoBudgetKbps(mode, VIDEO_BUDGET[mode], hint, studioOn);
+    const maxKbps = perPeerMaxVideoKbps(budget, peers);
+    const startKbps = abrKbps === null || abrKbps === undefined
+      ? initialAbrVideoKbps(maxKbps, hint, studioOn)
+      : null;
     const kbps = abrKbps !== null && abrKbps !== undefined && abrKbps >= VIDEO_FLOOR_KBPS
       ? Math.min(maxKbps, Math.round(abrKbps))
-      : maxKbps;
-    // 360p at 90 kbit/s is a smear of blocks. Halve the pixels and spend the bits on what is left.
-    const scale = mode === "full" && kbps < 150 ? 2 : 1;
-    return { bps: kbps * 1000, fps: mode === "full" ? (studioOn ? 30 : 24) : 12, scale };
+      : (startKbps ?? maxKbps);
+    const baseFps = mode === "full" ? (studioOn ? 30 : 24) : 12;
+    return tileVideoCap(role, kbps, baseFps, mode);
   }
 
   /**
@@ -1232,6 +1526,7 @@ export class Call {
   /** A different microphone, mid-call: the new track goes into the sender that already exists.
    *  No renegotiation — the same act as swapping the camera. */
   replaceAudio(track: MediaStreamTrack): void {
+    this.lastAudioParamsKey = "";
     this.audioSender?.replaceTrack(track).catch(() => undefined);
   }
 
@@ -1357,7 +1652,12 @@ export class Call {
     // estimate ramps up; judging the link against it would call a healthy 3 Mbit/s uplink "short"
     // and shed the guest's picture. Below ~600 kbit/s is where a studio picture stops being one, so
     // it is judged against 1.2 Mbit/s; in between, the encoder itself trades resolution for frames.
-    const plan = carrying && this.send !== "audio" ? Call.videoPlan(this.send, this.abr.appliedVideoKbps).bps / 1000 : 0;
+    const effectiveRole: TileRole = (this.pageHidden && !studioOn) || this.peerVideoPaused || this.peerTileRole === "hidden"
+      ? "hidden"
+      : this.peerTileRole;
+    const plan = carrying && this.send !== "audio"
+      ? Call.videoPlan(this.send, this.abr.appliedVideoKbps, effectiveRole).bps / 1000
+      : 0;
     const wantKbps = studioOn ? Math.min(plan, 1200) : plan;
     const level = classify(rtt, lossPct, carrying ? kbps : 0, wantKbps);
     this.bad = level >= 2 ? this.bad + 1 : 0;
@@ -1378,7 +1678,9 @@ export class Call {
       const audioReserveKbps = studioOn
         ? ABR_AUDIO_RESERVE_STUDIO_KBPS
         : ABR_AUDIO_RESERVE_ORDINARY_KBPS;
-      const maxVideoKbps = perPeerMaxVideoKbps(VIDEO_BUDGET[this.send === "full" ? "full" : "low"], Call.live.size);
+      const modeKey = this.send === "full" ? "full" : "low";
+      const budgetKbps = effectiveVideoBudgetKbps(modeKey, VIDEO_BUDGET[modeKey], mobileHint(), studioOn);
+      const maxVideoKbps = perPeerMaxVideoKbps(budgetKbps, Call.live.size);
       const abrRes = computeHarmonicAbr({
         localUpKbps: kbps,
         peerDownKbps: freshPeer.downKbps,
@@ -1449,17 +1751,18 @@ export class Call {
   }
 
   /**
-   * Swap the outgoing video track — screen sharing, without renegotiating.
+   * Swap the outgoing video track — screen sharing or camera flip, without renegotiating.
    *
    * `RTCRtpSender.replaceTrack` changes what is being sent on an ESTABLISHED connection with no new
-   * offer/answer, so a share starts instantly and cannot fail the way a fresh handshake can. The
-   * receiving side sees the picture change and nothing else.
+   * offer/answer, so a share or camera flip starts instantly and cannot fail the way a fresh
+   * handshake can. The receiving side sees the picture change and nothing else.
    *
    * While video is shed the new track is REMEMBERED rather than sent: the link is not able to carry
    * a picture, and a screen share is a picture. It goes out by itself the moment video returns.
    */
   replaceVideo(track: MediaStreamTrack): void {
     this.videoTrack = track;
+    this.lastVideoParamsKey = "";
     if (this.send === "audio") return;
     this.videoSender?.replaceTrack(track).catch(() => undefined);
   }
@@ -1484,7 +1787,14 @@ export class Call {
     this.done = true;
     if (this.timer !== null) { clearInterval(this.timer); this.timer = null; }
     this.clearLostTimer();
+    this.clearNetRestartTimer();
     netInfo()?.removeEventListener?.("change", this.onNetChange);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.onOnline);
+    }
     Call.live.delete(this);
     if (this.ownsMedia) this.local?.getTracks().forEach((t) => t.stop());
     this.remote?.getTracks().forEach((t) => t.stop());
@@ -1497,6 +1807,11 @@ export class Call {
     this.audioSender = null;
     this.videoSender = null;
     this.videoTrack = null;
+    this.lastAudioParamsKey = "";
+    this.lastVideoParamsKey = "";
+    this.peerTileRole = "active";
+    this.peerVideoPaused = false;
+    this.pageHidden = false;
     this.lastAudioLatency = null;
     this.lastLatencyLogAt = 0;
     this.prevJitter = null;
