@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   ABOUT_HERO_ASSETS,
@@ -17,29 +18,30 @@ describe("About hero asset helpers", () => {
     );
   });
 
-  it("renders responsive picture with live 680w/1400w WebP srcset and 1400x2306 portrait framing by default", () => {
+  it("renders responsive picture with 680w/1400w WebP srcset and balanced top-weighted 4:5 portrait framing", () => {
     assert.equal(ABOUT_HERO_ASSETS.isPlaceholder, false);
     const hero = resolveAboutHero(ABOUT_HERO_ASSETS, BUNDLED_FALLBACK, false);
     assert.equal(hero.mode, "picture");
     if (hero.mode !== "picture") throw new Error("expected picture mode");
     assert.equal(hero.src, ABOUT_HERO_ASSETS.src1400Jpg);
     assert.equal(hero.srcSet, buildAboutHeroSrcSet(ABOUT_HERO_ASSETS));
-    assert.equal(hero.sizes, ABOUT_HERO_ASSETS.sizes);
+    assert.equal(hero.sizes, "(max-width: 767px) 100vw, 440px");
     assert.equal(hero.width, 1400);
     assert.equal(hero.height, 2306);
-    assert.equal(hero.aspectClass, "h-auto aspect-[1400/2306] object-center");
+    assert.equal(hero.aspectClass, "aspect-[4/5] object-[50%_15%]");
+    assert.doesNotMatch(hero.aspectClass, /aspect-\[1400\/2306\]|object-center/);
     assert.match(hero.alt, /podium/i);
     assert.doesNotMatch(hero.caption, /\b(19|20)\d{2}\b/);
   });
 
-  it("renders bundled fallback directly with portrait dimensions when placeholder mode is forced", () => {
+  it("renders bundled fallback directly with balanced 4:5 top-weighted framing when placeholder mode is forced", () => {
     const placeholderConfig = { ...ABOUT_HERO_ASSETS, isPlaceholder: true };
     const hero = resolveAboutHero(placeholderConfig, BUNDLED_FALLBACK, false);
     assert.equal(hero.mode, "fallback");
     assert.equal(hero.src, BUNDLED_FALLBACK);
     assert.equal(hero.width, 540);
     assert.equal(hero.height, 938);
-    assert.match(hero.aspectClass, /object-top/);
+    assert.equal(hero.aspectClass, "aspect-[4/5] object-top");
     assert.equal("srcSet" in hero, false);
   });
 
@@ -49,6 +51,7 @@ describe("About hero asset helpers", () => {
     assert.equal(hero.src, BUNDLED_FALLBACK);
     assert.equal(hero.width, 540);
     assert.equal(hero.height, 938);
+    assert.equal(hero.aspectClass, "aspect-[4/5] object-top");
     assert.equal(hero.caption, ABOUT_HERO_ASSETS.fallbackCaption);
     assert.equal(hero.alt, ABOUT_HERO_ASSETS.fallbackAlt);
   });
@@ -64,5 +67,11 @@ describe("About hero asset helpers", () => {
       assert.ok(copy.trim().length > 10);
       assert.equal(forbidden.test(copy), false, `unexpected internal copy: ${copy}`);
     }
+  });
+
+  it("wires the hero Founder profile CTA to resolved byline.url without hardcoded /u/artafather/", () => {
+    const aboutSource = readFileSync(new URL("./About.tsx", import.meta.url), "utf8");
+    assert.equal(aboutSource.includes("/u/artafather/"), false);
+    assert.match(aboutSource, /href=\{localePath\(byline\.url\)\}[\s\S]{0,220}Founder profile/);
   });
 });
