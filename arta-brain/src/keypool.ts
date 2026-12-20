@@ -138,7 +138,6 @@ export type KeyPoolOptions = {
 
 type InternalSlot = {
   index: number;
-  key: string;
   sha256Prefix: string;
   quarantinedUntilMs: number;
   consecutiveFailures: number;
@@ -181,7 +180,7 @@ function withFileLock<T>(lockPath: string | null, fn: () => T): T {
       } catch {
         // Lock disappeared between EEXIST and stat; retry immediately.
       }
-      // Brief busy-wait (1ms) via Atomics.wait on a throwaway buffer so the lock remains synchronous.
+      // Brief pause (5ms) via Atomics.wait so the lock remains synchronous without busy-spinning.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
   }
@@ -204,6 +203,7 @@ function withFileLock<T>(lockPath: string | null, fn: () => T): T {
  */
 export class GeminiKeyPool {
   private readonly slots: InternalSlot[];
+  private readonly secrets: Map<number, string>;
   private cursor = 0;
   private activeIndex = 0;
   private readonly stateFile: string | null;
@@ -226,17 +226,20 @@ export class GeminiKeyPool {
       throw new Error("GeminiKeyPool requires at least one non-placeholder API key");
     }
 
-    this.slots = unique.map((key, index) => ({
-      index,
-      key,
-      sha256Prefix: keyFingerprint(key),
-      quarantinedUntilMs: 0,
-      consecutiveFailures: 0,
-      total429s: 0,
-      totalFailures: 0,
-      lastErrorCode: "",
-      lastUsedMs: null,
-    }));
+    this.secrets = new Map();
+    this.slots = unique.map((key, index) => {
+      this.secrets.set(index, key);
+      return {
+        index,
+        sha256Prefix: keyFingerprint(key),
+        quarantinedUntilMs: 0,
+        consecutiveFailures: 0,
+        total429s: 0,
+        totalFailures: 0,
+        lastErrorCode: "",
+        lastUsedMs: null,
+      };
+    });
 
     this.baseCooldownSec = opts.baseCooldownSec ?? 30;
     this.maxCooldownSec = opts.maxCooldownSec ?? 300;
@@ -264,9 +267,9 @@ export class GeminiKeyPool {
   /** Replace every configured raw key in `text` with `[REDACTED]`. */
   redact(text: string): string {
     let out = text;
-    for (const slot of this.slots) {
-      if (slot.key && out.includes(slot.key)) {
-        out = out.split(slot.key).join("[REDACTED]");
+    for (const key of this.secrets.values()) {
+      if (key && out.includes(key)) {
+        out = out.split(key).join("[REDACTED]");
       }
     }
     return out;
@@ -334,9 +337,11 @@ export class GeminiKeyPool {
     for (const slot of this.slots) {
       const rec = byPrefix.get(slot.sha256Prefix);
       if (!rec) continue;
-      if (typeof rec.quarantined_until_ms === "number" && savedNow !== null) {
-        const remMs = Math.max(0, rec.quarantined_until_ms - savedNow);
-        slot.quarantinedUntilMs = remMs > 0 ? now + remMs : 0;
+      if (typeof rec.quarantined_until_ms === "number") {
+        slot.quarantinedUntilMs = rec.quarantined_until_ms > now ? rec.quarantined_until_ms : 0;
+      } else if (typeof rec.quarantine_remaining_s === "number" && savedNow !== null) {
+        const until = savedNow + rec.quarantine_remaining_s * 1000;
+        slot.quarantinedUntilMs = until > now ? until : 0;
       } else {
         const remSec = Number(rec.quarantine_remaining_s || 0);
         slot.quarantinedUntilMs = remSec > 0 ? now + remSec * 1000 : 0;
@@ -404,7 +409,7 @@ export class GeminiKeyPool {
           this.activeIndex = idx;
           this.cursor = (idx + 1) % total;
           this.writeStateUnlocked(now);
-          return { index: idx, key: slot.key, sha256Prefix: slot.sha256Prefix };
+          return { index: idx, key: this.secrets.get(idx)!, sha256Prefix: slot.sha256Prefix };
         }
       }
 

@@ -8,7 +8,7 @@ import { AllKeysExhaustedError, GeminiKeyPool, isQuotaExhaustedError } from "./k
 import type { OutFile } from "./types";
 
 type GeminiInlineData = { mimeType?: string; mime_type?: string; data?: string };
-type GeminiPart = { text?: string; inlineData?: GeminiInlineData; inline_data?: GeminiInlineData };
+type GeminiPart = { text?: string; thought?: boolean; inlineData?: GeminiInlineData; inline_data?: GeminiInlineData };
 type GeminiContent = { role: "user" | "model"; parts: GeminiPart[] };
 type GeminiCandidate = { content?: { role?: string; parts?: GeminiPart[] }; finishReason?: string };
 type GeminiResponse = {
@@ -34,37 +34,41 @@ function mimeForFile(path: string, bytes: Uint8Array): string {
   return EXT_TO_MIME[ext] || "application/octet-stream";
 }
 
-function parseRetryAfterSec(header: string | null): number | undefined {
+function parseRetryAfterSec(header: string | null, nowMs: number): number | undefined {
   if (!header) return undefined;
   const trimmed = header.trim();
   const secs = Number(trimmed);
   if (Number.isFinite(secs) && secs > 0) return secs;
   const when = Date.parse(trimmed);
   if (Number.isFinite(when)) {
-    const diff = (when - Date.now()) / 1000;
+    const diff = (when - nowMs) / 1000;
     if (diff > 0) return diff;
   }
   return undefined;
 }
 
-function extractParts(resp: GeminiResponse): { text: string; parts: GeminiPart[]; files: OutFile[] } {
+function extractParts(
+  resp: GeminiResponse,
+  outFileBytes: number,
+  outFilesMax: number,
+): { text: string; parts: GeminiPart[]; files: OutFile[] } {
   const parts = resp.candidates?.[0]?.content?.parts ?? [];
   const texts: string[] = [];
   const files: OutFile[] = [];
   let imgIndex = 0;
 
   for (const part of parts) {
-    if (typeof part.text === "string" && part.text.length > 0) {
+    if (typeof part.text === "string" && part.text.length > 0 && !part.thought) {
       texts.push(part.text);
     }
     const inline = part.inlineData ?? part.inline_data;
     const rawMime = inline?.mimeType ?? inline?.mime_type ?? "";
     const rawData = inline?.data ?? "";
-    if (rawMime && rawData) {
+    if (rawMime && rawData && files.length < outFilesMax) {
       const bytes = Uint8Array.from(Buffer.from(rawData, "base64"));
-      if (bytes.byteLength > 0) {
-        const mime = sniffMime(bytes) || rawMime;
-        if (mime.startsWith("image/")) {
+      if (bytes.byteLength > 0 && bytes.byteLength <= outFileBytes) {
+        const mime = sniffMime(bytes) || (FILE_TYPES[rawMime] ? rawMime : "");
+        if (mime && mime.startsWith("image/")) {
           imgIndex += 1;
           const ext = FILE_TYPES[mime] || "png";
           files.push({ name: `generated-${imgIndex}.${ext}`, mime, bytes });
@@ -118,6 +122,10 @@ export class GeminiEngine implements Engine {
     return this.pool ? this.pool.redact(text) : text;
   }
 
+  private safeLog(msg: string): void {
+    this.log(this.redact(msg));
+  }
+
   private requirePool(): GeminiKeyPool {
     if (!this.pool || this.pool.size === 0) {
       throw new EngineDown("no Gemini API keys configured (set GEMINI_API_KEY_1..5 or GEMINI_KEYS_FILE)");
@@ -154,6 +162,7 @@ export class GeminiEngine implements Engine {
     if (generationConfig) payload.generationConfig = generationConfig;
     const bodyJson = JSON.stringify(payload);
 
+    const deadline = this.clock() + Math.max(1000, timeoutMs);
     const maxAttempts = pool.size;
     let authFailures = 0;
 
@@ -166,6 +175,11 @@ export class GeminiEngine implements Engine {
           throw new EngineBusy(e.soonestAvailableMs, this.redact(e.message));
         }
         throw e;
+      }
+
+      const remainingMs = deadline - this.clock();
+      if (remainingMs <= 0) {
+        throw new Error("Gemini request timed out");
       }
 
       const label = pool.slotLabel(acquired.index);
@@ -184,14 +198,14 @@ export class GeminiEngine implements Engine {
             },
             body: bodyJson,
           },
-          timeoutMs,
+          remainingMs,
         );
         rawText = await resp.text();
       } catch (e) {
         const msg = this.redact(e instanceof Error ? e.message : String(e));
         if (isQuotaExhaustedError(undefined, "", e)) {
           const delay = pool.quarantineKey(acquired.index, { errorCode: "429_RESOURCE_EXHAUSTED" });
-          this.log(`gemini ${label} quota error; quarantined ${Math.round(delay)}s, failing over`);
+          this.safeLog(`gemini ${label} quota error; quarantined ${Math.round(delay)}s, failing over`);
           continue;
         }
         throw new Error(`Gemini request failed (${label}): ${msg}`);
@@ -199,12 +213,12 @@ export class GeminiEngine implements Engine {
 
       const safeBody = this.redact(rawText);
       if (isQuotaExhaustedError(resp.status, rawText)) {
-        const retryAfter = parseRetryAfterSec(resp.headers.get("retry-after"));
+        const retryAfter = parseRetryAfterSec(resp.headers.get("retry-after"), this.clock());
         const delay = pool.quarantineKey(acquired.index, {
           errorCode: resp.status === 429 ? "429_RESOURCE_EXHAUSTED" : `${resp.status}_RESOURCE_EXHAUSTED`,
           cooldownSec: retryAfter,
         });
-        this.log(`gemini ${label} rate-limited (${resp.status}); quarantined ${Math.round(delay)}s, failing over`);
+        this.safeLog(`gemini ${label} rate-limited (${resp.status}); quarantined ${Math.round(delay)}s, failing over`);
         continue;
       }
 
@@ -214,7 +228,7 @@ export class GeminiEngine implements Engine {
           errorCode: `${resp.status}_AUTH`,
           cooldownSec: this.cfg.keyMaxCooldownSec,
         });
-        this.log(`gemini ${label} auth error (${resp.status}); quarantined, failing over`);
+        this.safeLog(`gemini ${label} auth error (${resp.status}); quarantined, failing over`);
         continue;
       }
 
@@ -234,7 +248,7 @@ export class GeminiEngine implements Engine {
         const errMsg = this.redact(parsed.error.message || "");
         if (isQuotaExhaustedError(parsed.error.code, `${errStatus} ${errMsg}`)) {
           const delay = pool.quarantineKey(acquired.index, { errorCode: "429_RESOURCE_EXHAUSTED" });
-          this.log(`gemini ${label} RESOURCE_EXHAUSTED; quarantined ${Math.round(delay)}s, failing over`);
+          this.safeLog(`gemini ${label} RESOURCE_EXHAUSTED; quarantined ${Math.round(delay)}s, failing over`);
           continue;
         }
         throw new Error(`Gemini API error (${label}): ${errStatus || parsed.error.code || "error"} ${errMsg.slice(0, 200)}`.trim());
@@ -267,7 +281,7 @@ export class GeminiEngine implements Engine {
     const turn1User: GeminiContent = { role: "user", parts: userParts };
 
     const resp1 = await this.generateWithRotation(this.model, [turn1User], timeoutMs);
-    const first = extractParts(resp1);
+    const first = extractParts(resp1, this.cfg.outFileBytes, this.cfg.outFilesMax);
     if (!first.text) {
       throw new Error("Gemini returned an empty answer");
     }
@@ -286,7 +300,7 @@ export class GeminiEngine implements Engine {
         timeoutMs,
         { responseModalities: ["IMAGE", "TEXT"] },
       );
-      const second = extractParts(resp2);
+      const second = extractParts(resp2, this.cfg.outFileBytes, this.cfg.outFilesMax);
       if (second.files.length > 0) {
         outFiles = second.files;
       }
