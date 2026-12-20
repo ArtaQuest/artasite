@@ -8,7 +8,8 @@ when Pillow is installed):
   2. Smooth horizontal linearGradient on the ring from Rare Purple (#A642FF) on the
      left rim to Azure Blue (#42A6FF) on the right rim, using gradientUnits="userSpaceOnUse".
   3. Solid flat Solar Orange (#FFA642) fill for the centre A, with no background rect.
-  4. Byte-for-byte parity between svg_mark() and the on-disk mark/favicon SVGs.
+  4. Byte-for-byte parity between svg_mark() and the on-disk mark/favicon SVGs, plus
+     geometry/gradient sync checks for updated inline SPA marks.
 """
 import importlib.util
 import os
@@ -192,6 +193,35 @@ class BrandKitMarkTest(unittest.TestCase):
             with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 with open(path, "r", encoding="utf-8") as fh:
                     self.assertEqual(fh.read(), expected)
+
+    def test_inline_spa_marks_match_symmetric_spec(self):
+        a_full = self.bk.A_OUTER_D + self.bk.A_COUNTER_D
+        targets = (
+            (
+                os.path.join(REPO_ROOT, "artaquest-web", "index.html"),
+                "aqbRingGrad",
+            ),
+            (
+                os.path.join(REPO_ROOT, "artaquest-web", "src", "components", "cast", "CastPreview.tsx"),
+                "aq-cast-ring-grad",
+            ),
+        )
+        for path, grad_id in targets:
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
+                with open(path, "r", encoding="utf-8") as fh:
+                    src = fh.read()
+                self.assertIn(self.bk.A_OUTER_D, src)
+                self.assertIn(a_full, src)
+                self.assertIn(f'id="{grad_id}"', src)
+                self.assertIn('gradientUnits="userSpaceOnUse"', src)
+                self.assertIn(f'x1="{self.bk.RING_X1:g}"', src)
+                self.assertIn(f'x2="{self.bk.RING_X2:g}"', src)
+                self.assertIn(f'stroke="url(#{grad_id})"', src)
+                self.assertIn("#A642FF", src.upper())
+                self.assertIn("#42A6FF", src.upper())
+                self.assertIn("#FFA642", src.upper())
+                self.assertNotIn("M43.33", src, "old asymmetric A path must be removed")
+                self.assertNotIn("79.42", src, "old off-axis star path must be removed")
 
     def test_raster_mark_symmetry_and_colours_if_pillow_available(self):
         if self.bk.Image is None:
