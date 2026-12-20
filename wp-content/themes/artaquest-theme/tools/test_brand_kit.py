@@ -8,6 +8,7 @@ when Pillow is installed):
   2. Smooth horizontal linearGradient on the ring from Rare Purple (#A642FF) on the
      left rim to Azure Blue (#42A6FF) on the right rim, using gradientUnits="userSpaceOnUse".
   3. Solid flat Solar Orange (#FFA642) fill for the centre A, with no background rect.
+  4. Byte-for-byte parity between svg_mark() and the on-disk mark/favicon SVGs.
 """
 import importlib.util
 import os
@@ -17,6 +18,8 @@ import xml.etree.ElementTree as ET
 
 SVG_NS = "http://www.w3.org/2000/svg"
 HERE = os.path.dirname(os.path.abspath(__file__))
+THEME_DIR = os.path.dirname(HERE)
+REPO_ROOT = os.path.abspath(os.path.join(THEME_DIR, "..", "..", ".."))
 
 
 def _load_brand_kit():
@@ -63,6 +66,25 @@ def _is_mirror_symmetric(pts, axis=50.0, tol=1e-6):
         if not any(abs(ox - mx) <= tol and abs(oy - y) <= tol for ox, oy in pts):
             return False
     return True
+
+
+class _MockFace:
+    """Minimal Face stand-in so svg_lockup() can be tested without fontTools."""
+    upem = 1000.0
+    cap = 700.0
+
+    def advance(self, _ch):
+        return 600.0
+
+    def run_width(self, text, size, tracking):
+        adv = sum(self.advance(c) for c in text) / self.upem * size
+        return adv + tracking * size * max(0, len(text) - 1)
+
+    def ink(self, _text):
+        return (0.72, 0.12)
+
+    def svg_path(self, _ch):
+        return "M0 0L500 0L500 700L0 700Z"
 
 
 class BrandKitMarkTest(unittest.TestCase):
@@ -126,6 +148,7 @@ class BrandKitMarkTest(unittest.TestCase):
         self.assertAlmostEqual(float(ring.attrib["cx"]), 50.0, places=6)
         self.assertAlmostEqual(float(ring.attrib["cy"]), 50.0, places=6)
         self.assertEqual(ring.attrib.get("stroke"), "url(#aq-ring-grad)")
+        self.assertIn("stroke:url(#aq-ring-grad)", ring.attrib.get("style", ""))
         self.assertEqual(ring.attrib.get("mask"), "url(#aq-moat)")
 
         # Centre A: single direct <path>, solid #FFA642 fill, symmetric outer + counter.
@@ -134,12 +157,41 @@ class BrandKitMarkTest(unittest.TestCase):
         a_el = direct_paths[0]
         self.assertEqual(a_el.attrib.get("fill", "").upper(), "#FFA642")
         self.assertNotIn("url(", a_el.attrib.get("fill", ""))
-        self.assertIn("fill:#FFA642", a_el.attrib.get("style", "").upper())
+        self.assertIn("FILL:#FFA642", a_el.attrib.get("style", "").upper())
         self.assertEqual(a_el.attrib.get("fill-rule"), "evenodd")
         subpaths = _parse_polygon_subpaths(a_el.attrib["d"])
         self.assertEqual(len(subpaths), 2)
         for poly in subpaths:
             self.assertTrue(_is_mirror_symmetric(poly, axis=50.0))
+
+    def test_svg_lockup_uses_aql_ring_grad_and_solid_orange_centre(self):
+        root = ET.fromstring(self.bk.svg_lockup(_MockFace()))
+        grads = root.findall(f".//{{{SVG_NS}}}linearGradient")
+        self.assertEqual(len(grads), 1)
+        grad = grads[0]
+        self.assertEqual(grad.attrib.get("id"), "aql-ring-grad")
+        self.assertEqual(grad.attrib.get("gradientUnits"), "userSpaceOnUse")
+        stops = grad.findall(f"{{{SVG_NS}}}stop")
+        self.assertEqual(len(stops), 2)
+        self.assertEqual(stops[0].attrib.get("stop-color", "").upper(), "#A642FF")
+        self.assertEqual(stops[1].attrib.get("stop-color", "").upper(), "#42A6FF")
+
+        circles = root.findall(f".//{{{SVG_NS}}}circle")
+        self.assertEqual(len(circles), 1)
+        self.assertEqual(circles[0].attrib.get("stroke"), "url(#aql-ring-grad)")
+        self.assertIn("stroke:url(#aql-ring-grad)", circles[0].attrib.get("style", ""))
+
+    def test_on_disk_mark_svgs_match_generator(self):
+        expected = self.bk.svg_mark()
+        targets = (
+            os.path.join(THEME_DIR, "assets", "brand", "artaquest-mark.svg"),
+            os.path.join(THEME_DIR, "assets", "favicon.svg"),
+            os.path.join(REPO_ROOT, "artaquest-web", "public", "favicon.svg"),
+        )
+        for path in targets:
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
+                with open(path, "r", encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), expected)
 
     def test_raster_mark_symmetry_and_colours_if_pillow_available(self):
         if self.bk.Image is None:
