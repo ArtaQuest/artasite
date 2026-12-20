@@ -158,7 +158,6 @@ export function CastFrame({ data, className }: { data: PreviewData; className?: 
 /** The ArtaQuest mark, as the thumbnail carries it: mirror-symmetric solid orange A through a
  *  smooth purple-to-blue gradient ring, 250px. */
 function Mark({ size = 250 }: { size?: number }) {
-  const aOuter = "M43.4 21.21L56.6 21.21L90.75 96.67L77.75 96.67L66.52 70.3L33.48 70.3L22.25 96.67L9.25 96.67Z";
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="-9 -9 118 118" width={size} height={size} fill="none" role="img" aria-label="ArtaQuest" style={{ display: "block", flex: "none" }}>
       <defs>
@@ -168,11 +167,11 @@ function Mark({ size = 250 }: { size?: number }) {
         </linearGradient>
         <mask id="aq-cast-moat">
           <rect x="-9" y="-9" width="118" height="118" fill="#fff" />
-          <path d={aOuter} fill="#000" stroke="#000" strokeWidth="7" strokeLinejoin="round" />
+          <path d="M43.4 21.21L56.6 21.21L90.75 96.67L77.75 96.67L66.52 70.3L33.48 70.3L22.25 96.67L9.25 96.67Z" fill="#000" stroke="#000" strokeWidth="7" strokeLinejoin="round" />
         </mask>
       </defs>
       <circle cx="50" cy="50" r="41.6" fill="none" stroke="url(#aq-cast-ring-grad)" strokeWidth="11.66" mask="url(#aq-cast-moat)" />
-      <path fill={GOLD} fillRule="evenodd" d={`${aOuter}M50 34.55L38.57 59.3L61.43 59.3Z`} />
+      <path fill={GOLD} fillRule="evenodd" d="M43.4 21.21L56.6 21.21L90.75 96.67L77.75 96.67L66.52 70.3L33.48 70.3L22.25 96.67L9.25 96.67ZM50 34.55L38.57 59.3L61.43 59.3Z" />
     </svg>
   );
 }
