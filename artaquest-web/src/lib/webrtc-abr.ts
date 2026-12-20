@@ -167,24 +167,23 @@ export function isCellularConnection(hint: MobileHintInput): boolean {
 
 /**
  * True when the device is a phone/tablet or on a cellular link.
- * Uses `navigator.connection` when available, falling back to `pointer: coarse` or UA/touch hints.
+ * Uses `navigator.connection` when available, falling back to `pointer: coarse` (covers phones
+ * and iPadOS without catching fine-pointer desktop touchscreens) or a mobile UA hint.
  */
 export function isMobileOrCellular(hint: MobileHintInput): boolean {
   if (isCellularConnection(hint)) return true;
-  if (hint.coarsePointer && isFiniteNonNeg(hint.screenShortSidePx) && hint.screenShortSidePx > 0 && hint.screenShortSidePx <= 500) {
-    return true;
-  }
+  if (hint.coarsePointer === true) return true;
   const ua = hint.userAgent || "";
-  if (hint.coarsePointer && /Mobile|Android|iPhone|iPad|iPod/i.test(ua)) return true;
-  if ((hint.maxTouchPoints ?? 0) > 1 && /iPhone|iPad|iPod|Android/i.test(ua)) return true;
+  if (/Mobile|Android|iPhone|iPad|iPod/i.test(ua)) return true;
   return false;
 }
 
 /**
  * Build camera capture constraints for `low` or `full` mode.
- * Always uses `ideal` (never `exact`) so single-camera laptops and quirky mobile sensors degrade
- * quietly instead of throwing `OverconstrainedError`. On mobile, caps `full` at 640×360 @ 24 fps
- * with `facingMode: { ideal: facingMode }` (default `"user"`).
+ * Always uses `ideal` (never `exact` or hard `max` on mobile frameRate) so single-camera laptops
+ * and fixed-30fps mobile sensors degrade quietly instead of throwing `OverconstrainedError`.
+ * On mobile, requests 640×360 @ 24 fps ideal with `facingMode: { ideal: facingMode }` (default `"user"`);
+ * the 24 fps ceiling is enforced on the encoder via `RTCRtpSender.setParameters()`.
  */
 export function mobileCaptureConstraints(
   mode: "low" | "full",
@@ -195,13 +194,13 @@ export function mobileCaptureConstraints(
     ? {
       width: { ideal: 320 },
       height: { ideal: 180 },
-      frameRate: { ideal: 12, max: 15 },
+      frameRate: opts.mobile ? { ideal: 12 } : { ideal: 12, max: 15 },
       facingMode: { ideal: facing },
     }
     : {
       width: { ideal: 640 },
       height: { ideal: 360 },
-      frameRate: opts.mobile ? { ideal: 24, max: 24 } : { ideal: 24, max: 30 },
+      frameRate: opts.mobile ? { ideal: 24 } : { ideal: 24, max: 30 },
       facingMode: { ideal: facing },
     };
   if (opts.deviceId) {
@@ -254,7 +253,7 @@ export function initialAbrVideoKbps(
 
 /**
  * Compute per-peer video encoder parameters for a tile's visibility role:
- * - `"hidden"`: pause outgoing video completely (`active: false`, 0 bps).
+ * - `"hidden"` (or `targetKbps <= 0`): pause outgoing video completely (`active: false`, 0 bps).
  * - `"background"`: drop to a low simulcast/layer cap (<=120 kbps, <=10 fps, 2× downscale).
  * - `"active"`: use the full allocated target.
  */
@@ -264,10 +263,10 @@ export function tileVideoCap(
   baseFps: number,
   mode: "low" | "full" = "full",
 ): TileVideoPlan {
-  if (role === "hidden") {
+  const safeKbps = isFiniteNonNeg(targetKbps) ? Math.round(targetKbps) : 0;
+  if (role === "hidden" || safeKbps <= 0) {
     return { bps: 0, fps: 0, scale: 4, active: false };
   }
-  const safeKbps = isFiniteNonNeg(targetKbps) ? Math.round(targetKbps) : 0;
   const safeFps = isFiniteNonNeg(baseFps) ? Math.round(baseFps) : 12;
   if (role === "background") {
     const capKbps = Math.max(ABR_VIDEO_FLOOR_KBPS, Math.min(safeKbps, BACKGROUND_TILE_CAP_KBPS));

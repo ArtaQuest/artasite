@@ -357,31 +357,34 @@ describe("ART-V2 hysteresis deadband, asymmetric ramp, and mesh share", () => {
 });
 
 describe("mobile capture constraints, ABR caps, tile layers, and control packets (#282)", () => {
-  it("detects cellular and mobile environments via connection API, pointer:coarse, and UA/touch hints", () => {
+  it("detects cellular and mobile environments via connection API, pointer:coarse, iPadOS, and UA hints without catching desktop touchscreens", () => {
     assert.equal(isCellularConnection({ connectionType: "cellular" }), true);
     assert.equal(isCellularConnection({ effectiveType: "3g" }), true);
     assert.equal(isCellularConnection({ saveData: true }), true);
     assert.equal(isCellularConnection({ downlinkMbps: 1.0 }), true);
     assert.equal(isCellularConnection({ connectionType: "wifi", effectiveType: "4g", downlinkMbps: 10 }), false);
 
+    assert.equal(isMobileOrCellular({ coarsePointer: true }), true);
     assert.equal(isMobileOrCellular({ coarsePointer: true, screenShortSidePx: 390 }), true);
-    assert.equal(isMobileOrCellular({ maxTouchPoints: 5, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)" }), true);
-    assert.equal(isMobileOrCellular({ coarsePointer: true, userAgent: "Mozilla/5.0 (Linux; Android 15; Mobile)" }), true);
+    assert.equal(isMobileOrCellular({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)" }), true);
+    assert.equal(isMobileOrCellular({ coarsePointer: true, screenShortSidePx: 768, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" }), true);
+    assert.equal(isMobileOrCellular({ coarsePointer: false, screenShortSidePx: 1080, maxTouchPoints: 10, userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }), false);
     assert.equal(isMobileOrCellular({ coarsePointer: false, screenShortSidePx: 1080, maxTouchPoints: 0, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" }), false);
   });
 
-  it("builds ideal-only capture constraints capped at 640x360@24 on mobile with user/environment facingMode", () => {
+  it("builds ideal-only capture constraints at 640x360@24 on mobile (no hard max frameRate) with user/environment facingMode", () => {
     const mobileFront = mobileCaptureConstraints("full", { mobile: true });
     assert.deepEqual(mobileFront, {
       width: { ideal: 640 },
       height: { ideal: 360 },
-      frameRate: { ideal: 24, max: 24 },
+      frameRate: { ideal: 24 },
       facingMode: { ideal: "user" },
     });
 
     const mobileRear = mobileCaptureConstraints("full", { mobile: true, facingMode: "environment" });
     assert.deepEqual(mobileRear.facingMode, { ideal: "environment" });
     assert.equal("exact" in (mobileRear.facingMode as Record<string, unknown>), false);
+    assert.equal("max" in (mobileRear.frameRate as Record<string, unknown>), false);
 
     const desktopFull = mobileCaptureConstraints("full", { mobile: false, deviceId: "cam-1" });
     assert.deepEqual(desktopFull, {
@@ -396,7 +399,7 @@ describe("mobile capture constraints, ABR caps, tile layers, and control packets
     assert.deepEqual(mobileLow, {
       width: { ideal: 320 },
       height: { ideal: 180 },
-      frameRate: { ideal: 12, max: 15 },
+      frameRate: { ideal: 12 },
       facingMode: { ideal: "environment" },
     });
   });
@@ -421,7 +424,7 @@ describe("mobile capture constraints, ABR caps, tile layers, and control packets
     assert.equal(initialAbrVideoKbps(CELLULAR_UPLINK_CAP_KBPS, cellularHint), CELLULAR_START_VIDEO_KBPS);
   });
 
-  it("computes tile video caps for active, background (low layer), and hidden (paused) tiles", () => {
+  it("computes tile video caps for active, background (low layer), hidden (paused), and shed (0 kbps) tiles", () => {
     assert.deepEqual(tileVideoCap("active", 450, 24, "full"), { bps: 450_000, fps: 24, scale: 1, active: true });
     assert.deepEqual(tileVideoCap("background", 450, 24, "full"), {
       bps: BACKGROUND_TILE_CAP_KBPS * 1000,
@@ -429,6 +432,8 @@ describe("mobile capture constraints, ABR caps, tile layers, and control packets
       scale: 2,
       active: true,
     });
+    assert.deepEqual(tileVideoCap("background", 0, 24, "full"), { bps: 0, fps: 0, scale: 4, active: false });
+    assert.deepEqual(tileVideoCap("active", 0, 24, "full"), { bps: 0, fps: 0, scale: 4, active: false });
     assert.deepEqual(tileVideoCap("hidden", 450, 24, "full"), { bps: 0, fps: 0, scale: 4, active: false });
   });
 
