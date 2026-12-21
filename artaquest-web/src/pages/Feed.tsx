@@ -48,7 +48,7 @@ import { displayMentions } from "../lib/mentions";
 
 /**
  * A post's replies, oldest first, with a reply box. Arta's answers arrive as replies too; the parent
- * FeedPost watches its own @artabot mention and bumps `reloadKey` when the answer lands, so this list
+ * FeedPost watches its own @arta mention and bumps `reloadKey` when the answer lands, so this list
  * refreshes itself without a page reload.
  */
 function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number; onCount: (n: number) => void; reloadKey?: number; pill?: React.ReactNode }) {
@@ -187,7 +187,7 @@ function Collapse({ children }: { children: React.ReactNode }) {
 const MEDIA_MAX = 4;
 /** A post's words as a share caption: markdown links → their label, folded, ≤ 200 chars. */
 function shareText(body: string): string {
-  const t = stripLinks(body || "").replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^)\s]+)\)/g, "$1").replace(/(^|[^A-Za-z0-9_@./+-])@arta(?![A-Za-z0-9_-])/gi, "$1@artabot").replace(/\s+/g, " ").trim();
+  const t = stripLinks(body || "").replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^)\s]+)\)/g, "$1").replace(/(^|[^A-Za-z0-9_@./+-])@artabot(?![A-Za-z0-9_-])/gi, "$1@arta").replace(/\s+/g, " ").trim();
   return t.length > 200 ? `${t.slice(0, 199).trimEnd()}…` : t || "A post on ArtaQuest";
 }
 function mediaOf(p: FeedPostT | null | undefined): LibraryItem[] {
@@ -445,7 +445,7 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   // notebook comment thread below.
   const [replyOpen, setReplyOpen] = useState(!!watchArta || !!openReplies || (!post.nb && (post.replies || 0) > 0 && mentionsArta(post.body)));
   const [replyCount, setReplyCount] = useState(post.replies || 0);
-  // ARTA'S ANSWER, LIVE. A post that asks @artabot (and is young enough to still be answered — the
+  // ARTA'S ANSWER, LIVE. A post that asks @arta (and is young enough to still be answered — the
   // server expires a mention after 48h) watches its own mention: a pill says where it is, and when
   // the answer lands the thread refreshes (or opens, for the member who just asked).
   const [mountedAt] = useState(() => Date.now() / 1000);
@@ -760,7 +760,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
     return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
   }, [nbOpen]);
   useEffect(() => { quoteIntent = (p) => { setQuote(p); setOpen(true); box.current?.focus(); }; return () => { quoteIntent = null; }; }, []);
-  // "Ask @artabot" links land here with the handle already typed: focus with the caret at the end.
+  // "Ask @arta" links land here with the handle already typed: focus with the caret at the end.
   useEffect(() => {
     if (!initialText) return;
     setText(initialText); setOpen(true);

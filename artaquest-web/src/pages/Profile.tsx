@@ -17,7 +17,8 @@ import {
   type FollowRow, type Profile as ProfileData,
 } from "../lib/wp";
 import { CoinMark } from "../lib/currency";
-import { sendCoins, ARTA_HANDLE } from "../lib/api";
+import { sendCoins } from "../lib/api";
+import { isArta } from "../lib/arta";
 import ArtaBotProfile from "./ArtaBotProfile";
 import { nameClass } from "../lib/fmt";
 import { VerifyApi, fileToImage } from "../lib/verify";
@@ -407,7 +408,7 @@ export default function Profile() {
 
   // ARTA — the public assistant gets its own variant: no wallet, diary or inbox (the server refuses
   // all three), its status, a how-to, and its recent public answers instead of a notebook grid.
-  if (p && (p.bot || p.slug === ARTA_HANDLE)) {
+  if (p && isArta(p)) {
     return <ArtaBotProfile p={p} following={following} followers={followers} followBusy={followBusy} onToggleFollow={toggleFollow} loginHref={loginHref} />;
   }
 
