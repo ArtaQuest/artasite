@@ -445,7 +445,7 @@ final class Chat {
 		$uid  = Rest::uid();
 		$peer = Rest::pint( $req, 'with', 0 );
 		if ( ! $peer || ! get_userdata( $peer ) ) { return Rest::err( 'bad_peer', 'No such member', 404 ); }
-		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @artabot in a post or a comment.', 403 ); }
+		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @arta in a post or a comment.', 403 ); }
 		$chat = self::chat_row( $uid, $peer );
 		if ( ! $chat ) { return Rest::err( 'no_chat', 'Open the conversation first.', 400 ); }
 		$act = (string) Rest::p( $req, 'action', 'ring' );
@@ -1099,7 +1099,7 @@ final class Chat {
 		$peer = Rest::pint( $req, 'to', 0 );
 		// Self-chat is allowed — 'notes to yourself' (operator 2026-07-14).
 		if ( ! $peer || ! get_userdata( $peer ) ) { return Rest::err( 'bad_peer', 'No such member', 404 ); }
-		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @artabot in a post or a comment.', 403 ); }
+		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @arta in a post or a comment.', 403 ); }
 		[ $body, $blob, $why ] = self::clean_payload( Rest::p( $req, 'body', '' ) );
 		if ( $body === null ) { return Rest::err( 'bad_body', $why, 400 ); }
 		// First contact mints the row, and ensure_chat() is where "conversation or REQUEST" is decided.
@@ -1362,7 +1362,7 @@ final class Chat {
 		$peer = Rest::pint( $req, 'with', 0 );
 		// Self-chat is allowed — 'notes to yourself' (operator 2026-07-14).
 		if ( ! $peer || ! get_userdata( $peer ) ) { return Rest::err( 'bad_peer', 'No such member', 404 ); }
-		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @artabot in a post or a comment.', 403 ); }
+		if ( Arta::is_arta( $peer ) ) { return Rest::err( 'arta_public_only', 'Arta only talks in public — mention @arta in a post or a comment.', 403 ); }
 		$ttl = Rest::pint( $req, 'ttl', 0 );
 		if ( ! in_array( $ttl, self::TTLS, true ) ) { return Rest::err( 'bad_ttl', 'Unsupported timer.', 400 ); }
 		// Through ensure_chat, so setting a timer on a conversation that does not exist yet cannot
