@@ -1,10 +1,18 @@
 /**
- * @arta helpers that are not components (components/arta.tsx draws them): the avatar URL, mention
- * detection, the bug: prefix, which attachments are Arta's own files, and the live-status hook.
+ * @arta helpers that are not components (components/arta.tsx draws them): the canonical handle,
+ * composer link, avatar URL, mention detection, the bug: prefix, which attachments are Arta's own
+ * files, and the live-status hook.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import artaAvatarUrl from "../assets/arta-thinking.svg";
-import { artaWatch, ARTA_HANDLE, type ArtaWatch, type ArtaMentionState, type LibraryItem } from "./api";
+import { artaWatch, type ArtaWatch, type ArtaMentionState, type LibraryItem } from "./api";
+
+export const ARTA_HANDLE = "arta";
+/** Open the composer with "@arta " (plus an optional question) already typed. */
+export function askArtaHref(q = ""): string {
+  const text = `@${ARTA_HANDLE} ${q.trim()}`.trimEnd() + " ";
+  return `/works/?compose=${encodeURIComponent(text)}`;
+}
 
 /** Arta's avatar: upper-body crop of artalife's official think() pose (v5: centred, legible at 16px, gold rim for dark pages). Same file the server
  *  hands out (wp-content/plugins/aquest/assets/arta/arta-thinking.svg) — keep the two identical. */

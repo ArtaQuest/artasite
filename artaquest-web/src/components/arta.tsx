@@ -20,8 +20,8 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { searchMembers, ARTA_HANDLE, type LibraryItem, type MemberCard } from "../lib/api";
-import { ARTA_AVATAR, MENTION_RE, looksLikeBug, mentionsArta, type ArtaPillState } from "../lib/arta";
+import { searchMembers, type LibraryItem, type MemberCard } from "../lib/api";
+import { ARTA_AVATAR, ARTA_HANDLE, MENTION_RE, looksLikeBug, mentionsArta, type ArtaPillState } from "../lib/arta";
 import { Avatar, cx } from "./ui";
 
 export function ArtaAvatar({ className, alt = "" }: { className?: string; alt?: string }) {

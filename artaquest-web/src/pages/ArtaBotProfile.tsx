@@ -13,8 +13,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { artaReplies, artaStatus, askArtaHref, type ArtaStatus, type FeedPostT } from "../lib/api";
-import { isArtaFile } from "../lib/arta";
+import { artaReplies, artaStatus, type ArtaStatus, type FeedPostT } from "../lib/api";
+import { askArtaHref, isArtaFile } from "../lib/arta";
 import { ArtaAvatar, ArtaFiles, MentionText } from "../components/arta";
 import { Avatar, Button, EmptyState, LoadMoreButton, StatusNote, cx } from "../components/ui";
 import { isLoggedIn, localePath, type Profile as ProfileData } from "../lib/wp";
