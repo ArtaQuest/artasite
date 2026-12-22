@@ -157,41 +157,53 @@ namespace {
 	$res_admin = NeonActivity::dashboard( [ 'range' => '7d' ] );
 	$check( 200 === $res_admin->get_status() && '7d' === ( $res_admin->get_data()['range'] ?? '' ), 'cookie-authenticated admin receives 200 with 7d payload' );
 
-	// 7. Fail-safe DB path: NeonActivity::record() returns false and never throws on DB failure
+	// 7. Fail-safe DB path (NeonActivity::$store = null, stub $wpdb returning false or throwing)
 	$saved_store         = NeonActivity::$store;
 	NeonActivity::$store = null;
 
-	// 7a. $wpdb->query() returns false
-	$GLOBALS['wpdb'] = new class {
+	$wpdb_false = new class {
 		public $prefix     = 'wp_';
 		public $suppressed = false;
+		public $queries    = 0;
 		public function suppress_errors( $suppress = true ) {
 			$prev             = $this->suppressed;
 			$this->suppressed = (bool) $suppress;
 			return $prev;
 		}
 		public function prepare( $query, ...$args ) { return $query; }
-		public function query( $sql ) { return false; }
+		public function query( $sql ) {
+			$this->queries++;
+			return false;
+		}
 	};
-	$res_db_false = NeonActivity::record( 'B', 'gh_ci', true, [ 'ref' => 'main' ], '{"ok":true}', $now );
-	$check( false === $res_db_false, 'record() returns false when $wpdb->query() returns false' );
-	$check( false === $GLOBALS['wpdb']->suppressed, 'record() restores $wpdb->suppress_errors() after false return' );
+	$GLOBALS['wpdb'] = $wpdb_false;
+	$ok_db_false     = NeonActivity::record( 'B', 'gh_ci', true, [ 'ref' => 'main' ], '{"ok":true}', $now );
+	$check( false === $ok_db_false && 1 === $wpdb_false->queries && false === $wpdb_false->suppressed, 'record() returns false cleanly and restores suppress_errors when $wpdb->query returns false' );
 
-	// 7b. $wpdb->query() throws an exception
-	$GLOBALS['wpdb'] = new class {
+	$wpdb_throw = new class {
 		public $prefix     = 'wp_';
 		public $suppressed = false;
+		public $queries    = 0;
 		public function suppress_errors( $suppress = true ) {
 			$prev             = $this->suppressed;
 			$this->suppressed = (bool) $suppress;
 			return $prev;
 		}
 		public function prepare( $query, ...$args ) { return $query; }
-		public function query( $sql ) { throw new \RuntimeException( 'DB connection lost' ); }
+		public function query( $sql ) {
+			$this->queries++;
+			throw new \RuntimeException( 'Simulated DB failure' );
+		}
 	};
-	$res_db_throw = NeonActivity::record( 'B', 'gh_ci', true, [ 'ref' => 'main' ], '{"ok":true}', $now );
-	$check( false === $res_db_throw, 'record() swallows DB exception and returns false (fail-safe)' );
-	$check( false === $GLOBALS['wpdb']->suppressed, 'record() restores $wpdb->suppress_errors() after DB exception' );
+	$GLOBALS['wpdb'] = $wpdb_throw;
+	$threw           = false;
+	try {
+		$ok_db_throw = NeonActivity::record( 'B', 'gh_ci', true, [ 'ref' => 'main' ], '{"ok":true}', $now );
+	} catch ( \Throwable $e ) {
+		$threw       = true;
+		$ok_db_throw = true;
+	}
+	$check( ! $threw && false === $ok_db_throw && 1 === $wpdb_throw->queries && false === $wpdb_throw->suppressed, 'record() catches DB exceptions, returns false, and restores suppress_errors' );
 
 	unset( $GLOBALS['wpdb'] );
 	NeonActivity::$store = $saved_store;
