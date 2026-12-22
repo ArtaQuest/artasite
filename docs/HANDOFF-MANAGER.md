@@ -1,7 +1,8 @@
 # Handoff: manager of the Neon team (ArtaQuest/artasite)
 
-Written 2026-12-16, 17:05, refreshed 2026-12-18, 14:58 and again 2026-12-22, 11:10 (Europe/Istanbul) by ArtaSite, the outgoing manager, for whoever
-takes over as manager of the Neon team on ArtaQuest/artasite (artaquest.com).
+Written 2026-12-16, 17:05, refreshed 2026-12-18, 14:58, 2026-12-22, 11:10, and again
+2026-12-22, 16:40 (Europe/Istanbul) by ArtaSite (outgoing manager, retired on Arash's request)
+for whoever takes over as manager of the Neon team on ArtaQuest/artasite (artaquest.com).
 The owner is Arash (GitHub artafather, time zone Europe/Istanbul).
 
 This page is the manager's map. The detail lives in the files it links to; read those, don't
@@ -17,14 +18,13 @@ re-derive:
 | [docs/SECRETS.md](SECRETS.md) | the AQ Security vault: secret names only |
 | [docs/runbooks/](runbooks/) | Go-live E2E and live-check runbooks |
 
-State below was checked live on 2026-12-22 11:10 (Europe/Istanbul) while finalizing the handoff:
+State below was checked live on 2026-12-22 16:40 (Europe/Istanbul) while finalizing the handoff:
 
-- origin/main HEAD before this docs refresh: `3110c16` (PR #330, #320 admin dev dashboard)
-- main plugin version: `1.25.132`, theme `1.8.249`
-- live: `{"plugin":"1.25.132","theme":"1.8.249"}`
-- next free versions: plugin `1.25.133`, theme `1.8.250`
-- The plain `/wp-json/aq/v1/version` URL is CDN-cached (on Dec 22 it still showed `1.25.124` after
-  `1.25.127` was live), so always add a cache-buster: `?cb=$(date +%s)`.
+- `origin/main` HEAD: `a4de0436517acbe6ce1ea6166aa497614c1bb4e9` (PR #316, #288 symmetric logo generator; deploy run `51057555528` succeeded 2026-12-22 15:32 Europe/Istanbul)
+- `main` plugin version: `1.25.135`, theme `1.8.250`
+- live: `{"plugin":"1.25.135","theme":"1.8.250"}` (verified with `?cb=$(date +%s)`)
+- next free versions: plugin `1.25.138` (`#311` uses `1.25.136`, `#335` assigned `1.25.137`), theme `1.8.254` (`#335` assigned `1.8.252`, `#324` uses `1.8.253`)
+- The plain `/wp-json/aq/v1/version` URL is CDN-cached, so always add a cache-buster: `?cb=$(date +%s)`.
 
 Re-check before acting:
 
@@ -39,329 +39,281 @@ The manager is only a relay between Arash and the Neons.
 
 - The Neons (Gemini accounts) do the building, investigating, reviewing and testing. The
   manager writes no product code.
-- The manager assigns work evenly through GitHub issues labelled neon-task plus neon:A ..
-  neon:E.
+- The manager assigns work evenly through GitHub issues labelled `neon-task` plus `neon:A` ..
+  `neon:E`.
 - Every issue has an Actor and a different Neon as Critic. The issue body starts with the line
 
       **Assignment:** Actor Neon X, Critic Neon Y.
 
-- When the Actor's PR opens, the Critic gets a separate Critic issue (labelled neon-task and
-  neon:<critic letter>).
-- Neons pull their next issue through the ArtaSite MCP (task_next, task_claim, task_report),
-  or from the "run your next task" prompt in docs/neon-prompts/next.md.
-- Neons coordinate directly through the Neon mailbox (`neon_inbox`, `neon_send`,
+- When the Actor's PR opens, the Critic gets a separate Critic review (different Neon).
+- Neons pull their next issue through the ArtaSite MCP (`task_next`, `task_claim`,
+  `task_report`), or from the "run your next task" prompt in `docs/neon-prompts/next.md`.
+- Neons coordinate directly through the Neon mailbox (`neon_whoami`, `neon_inbox`, `neon_send`,
   `neon_reply`) over ArtaSite MCP (live since plugin `1.25.113`,
-  [#216](https://github.com/ArtaQuest/artasite/pull/216)); every Neon calls `neon_inbox` at
-  the start of each job.
-- Keep all five Neons busy. Send short prompts, use "Always allow" where Gemini offers it,
-  wake on events instead of polling, and stay quiet when nothing is new (docs/NEON-TEAM.md
-  section 6). Check results with one-line gh queries, not screenshots or long logs.
-- Spread Actor and Critic roles fairly. Every active issue has its roles tracked on the board
-  (see section 9). The `neon:<letter>` label should name the current Actor; when it does not,
-  the Neon's `task_report` is refused (see the label notes in section 9).
+  [#216](https://github.com/ArtaQuest/artasite/pull/216)); every Neon calls `neon_whoami` +
+  `neon_inbox` at the start of each job.
+- Keep all five Neons busy (2 jobs per Neon, 10 total). Send short ASCII prompts, wake on
+  events instead of polling, and stay quiet when nothing is new (docs/NEON-TEAM.md section 6).
+  Check results with one-line `gh` queries.
+- The `neon:<letter>` label should name the current Actor; when it does not, the Neon's
+  `task_report` is refused.
 
 ## 2. Neon accounts
 
-| Neon | Google account | Last known browser slot |
-|---|---|---|
-| A | arash@artaquest.org | `/u/1` |
-| B | support@artaquest.org | `/u/0` (Chrome has a stale saved password; ignore it) |
-| C | arash.ashra@gmail.com | `/u/4` (do not click "Try another way" at sign-in) |
-| D | arash.asn94@gmail.com | `/u/2` |
-| E | artafather@gmail.com | `/u/3` |
+Verified in the browser switcher on 2026-12-22 afternoon (Europe/Istanbul):
 
-Each Neon runs **2 jobs at a time (10 in total)**, one Gemini chat per job.
+| Slot | Account | Role | Notes |
+|---|---|---|---|
+| `/u/0` (`authuser=0`) | `arash.ashrafnejad@gmail.com` | **PROTECTED** | **Arash's personal account. Never touch.** |
+| `/u/1` (`authuser=1`) | `arash@artaquest.org` | Neon A | |
+| `/u/2` (`authuser=2`) | `support@artaquest.org` | Neon B | Ignore Chrome's stale saved password |
+| `/u/3` (`authuser=3`) | `arash.asn94@gmail.com` | Neon D | |
+| `/u/4` (`authuser=4`) | `artafather@gmail.com` | Neon E | |
+| `/u/5` (`authuser=5`) | `arash.ashra@gmail.com` | Neon C | Do not click "Try another way" at sign-in |
 
 Browser slot numbers follow sign-in order and change whenever an account signs out and back
-in, so confirm the email in the account switcher rather than relying on slot numbers
-([docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7.1). Never touch
-`arash.ashrafnejad@gmail.com` (Arash's own account).
-
-Neon C can need a 2-Step phone approval at sign-in (see section 7.1).
+in, so always confirm the email in the account switcher rather than relying on slot numbers.
 
 ## 3. Using a Neon's Gemini chat
 
-- Use **Chat mode**, model **"Deeper analysis - Neon"**, and attach the **@ArtaSite MCP**
-  chip to each message (type `@` in the prompt box and pick the "ArtaSite MCP" chip).
-- Call `neon_inbox` at the start of each job and coordinate with other Neons via `neon_send`
-  / `neon_reply` (the Neon mailbox is live since plugin `1.25.113`,
-  [#216](https://github.com/ArtaQuest/artasite/pull/216)).
+- Use **Chat mode**, model **"Deeper analysis - Neon"** (button shows `"Neon"`; switch off
+  `"Everyday help / Helium"`), and attach the **@ArtaSite MCP** chip to each message.
+- Call `neon_whoami` and `neon_inbox` at the start of each job and coordinate via `neon_send` /
+  `neon_reply`.
 - MCP endpoint: `https://artaquest.com/wp-json/aq/v1/mcp/<token>` (HTTP). Do not use stdio or
   the Cloudflare tunnel.
-- Use a NEW chat for each critic round. The Actor and the Critic must be different Neons,
-  and the same Critic re-verifies fix rounds.
+- Use a NEW chat for each critic round. The Actor and the Critic must be different Neons, and
+  the same Critic re-verifies fix rounds.
 - Keep prompt files ASCII.
-- Only one browser session drives the desktop at a time.
+- Open one Gemini tab at a time per browser dispatch; run only one browser session on the
+  desktop at a time.
 
 ## 4. Credentials
 
-- Get the Neon logins only through tools/neon-creds.sh, which reads them from the AQ
-  Security vault. It writes /home/box/.secrets/neon-google.env (mode 600) with the variables
-  NEON_A_EMAIL / NEON_A_PASSWORD ... NEON_E_EMAIL / NEON_E_PASSWORD. It needs gh logged in as
-  artafather or ArtaCEO.
-- Never ask Arash for credentials unless neon-creds.sh fails (recovery order in
-  docs/HANDOFF-ARTACAST.md section 7.1).
+- Get the Neon logins only through `tools/neon-creds.sh`, which writes
+  `/home/box/.secrets/neon-google.env` (mode 600) with `NEON_A_EMAIL` / `NEON_A_PASSWORD` ..
+  `NEON_E_EMAIL` / `NEON_E_PASSWORD`. Needs `gh` logged in as `artafather` or `ArtaCEO`.
+- Never ask Arash for credentials unless `neon-creds.sh` fails.
 - Never print, echo, log or commit secrets. Pass a password only into the browser sign-in
-  field. This document names files and variables only.
-- Pass a password only by clipboard: `/workspace/artasite-mgr/clip.sh <LETTER>` (box-local
-  script on the manager machine; copies the Neon's password without printing it), paste with
-  Ctrl+V in the Google sign-in field, then run `clip.sh clear`.
-- Usually A and E can be re-signed by the manager; B, C and D often need Arash's phone approval.
+  field via clipboard (`/workspace/artasite-mgr/clip.sh <LETTER>`, then `clip.sh clear`).
+- Other box-local secret files (paths only): `/home/box/.secrets/artasite-mcp.env`,
+  `/home/box/.secrets/relay-ops-sp.json`.
 
 ## 5. PROTOCOL Actor/Critic flow
 
-- Every assignment has an Actor and a different Critic. The Critic lists MUST, SHOULD and
-  NIT findings, a verdict and a score out of 10, and submits through review_submit.
+- Every assignment has an Actor and a different Critic. The Critic lists MUST, SHOULD and NIT
+  findings, a verdict and a score out of 10, and submits through `review_submit`.
 - Fix rounds go back to the same Actor and are re-verified by the same Critic in a new chat.
-- The PR body must contain, under "## Actor-Critic Protocol":
+- The PR body must contain, under `## Actor-Critic Protocol`:
   - **Manager:** ArtaSite
   - **Actor:** Neon X (Gemini)
   - **Critic:** Neon Y (Gemini), different from the Actor
   - **Critic verdict / score:** SHIP, Approve or FIX-THEN-SHIP, with the score
   - **All MUSTs fixed:** yes
-  - the Gemini chat links for every Actor and Critic round
-- CI's actor-critic check (tools/pr-protocol-check.py) enforces these fields. It stays red
-  until the Critic has approved.
-- If Gemini fell back to another model, note it in the PR. If the fallback model was
-  "Hydrogen", name Hydrogen in the PR body.
-- Deadlock: if Actor and Critic still disagree after 2 fix rounds, escalate to artafather,
-  whose decision is final.
+  - Gemini chat links for every Actor and Critic round
+- CI's `actor-critic` check (`tools/pr-protocol-check.py`) enforces these fields. It stays red
+  until the Critic approves and all MUSTs are fixed.
+- If Gemini fell back to another model (for example "Hydrogen"), note it in the PR body.
+- Deadlock: if Actor and Critic still disagree after 2 fix rounds, escalate to `artafather`.
 
 ## 6. Merge procedure
 
-Recent merges on main are squash merges, as CONTRIBUTING.md describes.
-gh pr merge --squash can add a Co-authored-by trailer of its own, which fails the gate, so
-pass an explicit subject and body with no trailer:
+Recent merges on `main` are squash merges:
 
     gh pr ready <N> -R ArtaQuest/artasite            # if the PR is still a draft
     gh pr merge <N> -R ArtaQuest/artasite --squash \
       --subject "<PR title> (#<N>)" \
       --body "<short summary: what changed, Actor, Critic, verdict; no trailer>"
 
-Write Actor and Critic inline in a sentence inside the body. Do not put `Actor: ...` or
-`Critic: ...` on their own lines at the end of the body: git parses those lines as trailers, and
+Write Actor and Critic **inline** in a sentence inside the body. Do not put `Actor: ...` or
+`Critic: ...` on their own trailing lines: git parses those lines as trailers, and
 `git log -1 --format='%(trailers)'` is then not empty (this happened on `abf6005`, PR #327).
 
-Before merging, run the merge checklist in docs/NEON-TEAM.md section 11: Critic approved, all
-MUSTs fixed, actor-critic and verify green, preflight green, no secrets, version correct.
+Before merging: Critic APPROVE, all MUSTs fixed, `actor-critic` and `verify` green, preflight
+green, no secrets, version correct.
 
 After merging:
 
-1. git fetch origin && git log -1 --format='%(trailers)' origin/main  (must be empty)
-2. If plugin PHP or the web bundle changed, poll
-   curl -s "https://artaquest.com/wp-json/aq/v1/version?cb=$(date +%s)" until it shows the
-   new version. A green check is not a deploy.
-3. Close the Actor and Critic issues if they are still open, and give any freed Neon its
-   next task.
+1. `git fetch origin && git log -1 --format='%(trailers)' origin/main` (must be empty)
+2. Poll `curl -s "https://artaquest.com/wp-json/aq/v1/version?cb=$(date +%s)"` until the new
+   version is live. A green check is not a deploy.
+3. Close the Actor/Critic issues and assign freed Neons their next tasks.
 
-Only one merge at a time (docs/NEON-TEAM.md section 10).
+Only one merge at a time.
 
-### Plugin version reservations
+### Plugin and theme version reservations
 
-`main` is at `1.25.132` (theme `1.8.249`). Next free plugin version: `1.25.133` (theme `1.8.250`).
+`main` is at plugin `1.25.135`, theme `1.8.250`.
+Next free versions: plugin `1.25.138`, theme `1.8.254`.
 
-| PR / issue | Version | Note |
+| PR / issue | Version | State |
 |---|---|---|
 | [#325](https://github.com/ArtaQuest/artasite/pull/325) (#321) | plugin `1.25.124` | merged (`5e94b0f`) |
 | [#327](https://github.com/ArtaQuest/artasite/pull/327) (#317) | plugin `1.25.127` | merged (`abf6005`) |
 | [#331](https://github.com/ArtaQuest/artasite/pull/331) (#319) | plugin `1.25.128` | merged (`1b97c99`) |
-| [#330](https://github.com/ArtaQuest/artasite/pull/330) (#320) | plugin `1.25.132` | merged (`3110c16`); `1.25.129`-`1.25.131` were skipped because open branches already carried them |
-| [#328](https://github.com/ArtaQuest/artasite/pull/328) (#323) | branch has `1.25.129` | stale (below `main`); re-bump above `main` when syncing |
-| [#333](https://github.com/ArtaQuest/artasite/pull/333) (#318) | branch has `1.25.129` | stale (below `main`); re-bump above `main` when syncing |
-| [#329](https://github.com/ArtaQuest/artasite/pull/329) (#322) | branch has `1.25.131` | stale (below `main`); re-bump above `main` when syncing |
-| [#332](https://github.com/ArtaQuest/artasite/pull/332) (#315) | branch has `1.25.126` | stale; re-bump above `main` when syncing |
-| [#311](https://github.com/ArtaQuest/artasite/pull/311) (#282) | branch has `1.25.124` | stale; re-bump above `main` when syncing |
-| [#324](https://github.com/ArtaQuest/artasite/pull/324) (#281), [#316](https://github.com/ArtaQuest/artasite/pull/316) (#288) | branch has `1.25.123`; theme `1.8.250` if theme files change | coordinate the theme bump between the two |
-| [#218](https://github.com/ArtaQuest/artasite/pull/218), [#178](https://github.com/ArtaQuest/artasite/pull/178) (held) | take the next free version when synced | |
+| [#330](https://github.com/ArtaQuest/artasite/pull/330) (#320) | plugin `1.25.132` | merged (`3110c16`) |
+| [#329](https://github.com/ArtaQuest/artasite/pull/329) (#322) | plugin `1.25.133` | merged (`ac722f3`) |
+| [#333](https://github.com/ArtaQuest/artasite/pull/333) (#318) | plugin `1.25.134` | merged (`4fe4578`) |
+| [#332](https://github.com/ArtaQuest/artasite/pull/332) (#315) | plugin `1.25.135` | merged (`eb0cf3a`) |
+| [#316](https://github.com/ArtaQuest/artasite/pull/316) (#288) | theme `1.8.250` | merged (`a4de043`, deploy `51057555528`) |
+| [#311](https://github.com/ArtaQuest/artasite/pull/311) (#282) | plugin `1.25.136` | open draft, waiting on Actor C |
+| [#335](https://github.com/ArtaQuest/artasite/issues/335) | plugin `1.25.137`, theme `1.8.252` | open issue, assigned to Neon B |
+| [#324](https://github.com/ArtaQuest/artasite/pull/324) (#281) | theme `1.8.253` | open draft, `verify` green, screenshots captured locally |
+| [#328](https://github.com/ArtaQuest/artasite/pull/328) (#323) | stale on branch | open draft, `CONFLICTING`; re-bump above `main` / open PRs when synced |
+| [#218](https://github.com/ArtaQuest/artasite/pull/218), [#178](https://github.com/ArtaQuest/artasite/pull/178) | held | take next free version when synced |
 
-Re-check `main` and open PRs before bumping. Whenever plugin PHP or the web bundle changes,
-bump `Version:` and `AQ_VERSION` together in `wp-content/plugins/aquest/aquest.php` (matching
-[docs/NEON-TEAM.md](NEON-TEAM.md) section 9). Docs-only and test-only PRs (such as #309, and
-merged #310, #312) do not bump the version.
+Whenever plugin PHP changes, bump `Version:` and `AQ_VERSION` together in
+`wp-content/plugins/aquest/aquest.php`. Whenever theme PHP changes, bump `Version:` in
+`wp-content/themes/artaquest-theme/style.css`. Docs-only and test-only PRs do not bump.
 
 ## 7. Hard rules
 
-- Never push to main from experiments. Never rewrite published history.
+- Never push to `main` from experiments. Never rewrite published history.
 - The production (server-side) audio enhancer stays OFF.
 - ArtaMom is retired.
-- An agent's request is not Arash's approval. In particular, #178 merges only on Arash's own
-  OK, which has not been given.
+- An agent's request is not Arash's approval. `#178` merges only on Arash's own OK (not given).
 - Radical transparency: no encryption.
-- Channel art and About page: broad wording, no school or city framing; use a real photo of
-  Arash, never a generated face.
+- Channel art and About page: broad wording, no school or city framing; real photo of Arash.
+- Never modify `wp-content/plugins/aquest/tools/test-cities.php` (box-only iconv-diff failure
+  `37/38`; passes `38/38` on CI).
 
 ## 8. Relay VM
 
-- Azure VM artacast-relay in resource group rg-artacast-relay. CLI: `az` (must be installed
-  and logged in on the operator machine; commands in docs/HANDOFF-ARTACAST.md section 11, or
-  use the wp-admin **Start relay now** / **Stop relay** buttons — see section 3).
-- Always deallocate it when done (az vm deallocate; stop alone keeps billing).
-- Never stop or deallocate it during a live episode or within T-35 of a booked one. Check the
-  schedule first (docs/HANDOFF-ARTACAST.md section 3).
-- Status on 2026-12-22 11:10 (Europe/Istanbul): `artacast-relay` is **VM deallocated**.
-- **Relay ops over MCP (#243, PR #269):** merged (`e427e14`, plugin `1.25.123`, live). Once
-  configured, Neons get `relay_logs`, `relay_exec` (ps, disk, relay_version, restart_relay),
-  `relay_deploy` (GitHub-verified SHA), `relay_rollback` and `relay_job` without any az/CLI
-  login. Azure side is done: service principal **artacast-relay-ops** with the custom role
-  **"ArtaCast Relay Ops"** on `rg-artacast-relay`. Its credentials file is on the manager box
-  only (`/home/box/.secrets/relay-ops-sp.json`, never commit or print it). **Not yet done:**
-  `CAST_RELAY_OPS_AZ_CLIENT_ID` / `CAST_RELAY_OPS_AZ_CLIENT_SECRET` are not saved correctly in
-  wp-admin → AQ Security; a mis-named row
-  `CAST_RELAY_OPS_AZ_CLIENT_IDCAST_RELAY_OPS_AZ_CLIENT_ID` exists and should be deleted. The
-  owner must finish that; until then the tools answer "not configured".
+- Azure VM `artacast-relay` in resource group `rg-artacast-relay` (`az` CLI `/home/box/azcli/bin/az`).
+- Always deallocate when done (`az vm deallocate`; stop alone keeps billing).
+- Never stop or deallocate during a live episode or within T-35 of a booked one.
+- Status on 2026-12-22: `artacast-relay` is **VM deallocated**.
+- **Relay ops over MCP (#243, PR #269):** merged (`e427e14`, plugin `1.25.123`, live). Azure
+  side is done (`artacast-relay-ops` service principal; creds in
+  `/home/box/.secrets/relay-ops-sp.json`). **Not yet done (owner-only):** save
+  `CAST_RELAY_OPS_AZ_CLIENT_ID` / `CAST_RELAY_OPS_AZ_CLIENT_SECRET` in wp-admin -> AQ Security
+  and delete the mis-named duplicate row
+  `CAST_RELAY_OPS_AZ_CLIENT_IDCAST_RELAY_OPS_AZ_CLIENT_ID`.
 
-## 9. Current board (2026-12-22 11:10, Europe/Istanbul)
+## 9. Current board (2026-12-22 16:40, Europe/Istanbul)
 
-### Merged during this manager shift (Dec 20-22)
+### Merged Dec 20-22
 
 | PR | Issue | Squash on `main` | Actor / Critic | Notes |
 |---|---|---|---|---|
-| [#325](https://github.com/ArtaQuest/artasite/pull/325) | #321 about hero framing + CTA | `5e94b0f` (Dec 20 18:52) | E / A, Approve 9/10 | plugin `1.25.124`; no trailers |
-| [#326](https://github.com/ArtaQuest/artasite/pull/326) | #313 arta-brain Gemini API + key rotation | `5e75a55` (Dec 22 09:57) | A / E, Approve 9/10 | arta-brain only, no plugin/web change; no trailers |
-| [#327](https://github.com/ArtaQuest/artasite/pull/327) | #317 feed UI/UX | `abf6005` (Dec 22 10:23) | B / D, Approve 9/10 | plugin `1.25.127`; **`abf6005` has `Actor:`/`Critic:` lines that git parses as trailers** (no `Co-authored-by`); left as is because fixing needs a history rewrite |
-| [#331](https://github.com/ArtaQuest/artasite/pull/331) | #319 birthday numerology default avatar | `1b97c99` (Dec 22 10:32) | B / E, Approve 9/10 | plugin `1.25.128`; no trailers |
-| [#330](https://github.com/ArtaQuest/artasite/pull/330) | #320 admin Neon dev dashboard | `3110c16` (Dec 22 11:04) | B / D, Approve 9/10 | plugin `1.25.132`, live; no trailers; see note below |
+| [#325](https://github.com/ArtaQuest/artasite/pull/325) | #321 about hero framing + CTA | `5e94b0f` (Dec 20 18:52) | E / A, Approve 9/10 | plugin `1.25.124` |
+| [#326](https://github.com/ArtaQuest/artasite/pull/326) | #313 arta-brain Gemini API + key rotation | `5e75a55` (Dec 22 09:57) | A / E, Approve 9/10 | arta-brain only |
+| [#327](https://github.com/ArtaQuest/artasite/pull/327) | #317 feed UI/UX | `abf6005` (Dec 22 10:23) | B / D, Approve 9/10 | plugin `1.25.127`; has `Actor:`/`Critic:` trailers |
+| [#331](https://github.com/ArtaQuest/artasite/pull/331) | #319 birthday numerology default avatar | `1b97c99` (Dec 22 10:32) | B / E, Approve 9/10 | plugin `1.25.128` |
+| [#330](https://github.com/ArtaQuest/artasite/pull/330) | #320 admin Neon dev dashboard | `3110c16` (Dec 22 11:04) | B / D, Approve 9/10 | plugin `1.25.132` |
+| [#329](https://github.com/ArtaQuest/artasite/pull/329) | #322 default YOU CAN profile cover | `ac722f3` (Dec 22 14:33) | B / C, Approve 9/10 | plugin `1.25.133` |
+| [#333](https://github.com/ArtaQuest/artasite/pull/333) | #318 `@arta` canonical handle | `4fe4578` (Dec 22 14:44) | B / D, Approve 9/10 | plugin `1.25.134`; optional SHOULD: dead `ARTA_HANDLE = "artabot"` export in `api.ts` |
+| [#332](https://github.com/ArtaQuest/artasite/pull/332) | #315 mcp `gh_create_issue` tool | `eb0cf3a` (Dec 22 15:03) | E / A, Approve 9/10 | plugin `1.25.135` |
+| [#316](https://github.com/ArtaQuest/artasite/pull/316) | #288 symmetric logo generator | `a4de043` (Dec 22 15:28) | B / D, Approve 9/10 | theme `1.8.250`, deploy `51057555528` (15:32); optional SHOULDs below |
 
-PR #330 note: Critic D approved `e3be613`, which conflicted with `main`. The manager merged
-`origin/main` into `neon-b/neon-dev-dashboard-320` (merge commit `3a6f2b7`, kept `1.25.130` and both
-`submit-guard` and `neon-activity-utils` test entries). That sync brought `main`'s `Verify.php`
-change into the branch without moving the version, so CI `verify` failed its "Changed PHP carries a
-version bump" gate, which compares against the previous push. A follow-up commit `2aed0a7` moved
-`Version:` and `AQ_VERSION` to `1.25.132`; `verify` and `actor-critic` then went green and the PR
-was squash-merged. Expect the same gate on any sync merge that touches plugin PHP.
+Optional follow-up SHOULDs left from afternoon merges:
+- From `#333`: remove dead `ARTA_HANDLE = "artabot"` export in `api.ts`.
+- From `#316`: extend `test_inline_spa_marks_match_symmetric_spec` in `test_brand_kit.py` to cover
+  `functions.php`, `template-aq-app.php`, `ui.tsx`, `episode-frame.ts`; Arta Coin icons
+  (`CoinDisc.tsx`, `CoinMark` in `currency.ts`) still use `M43.33`.
 
-### Open issues
+### Open pull requests (7 open: 4 non-held + 3 held)
 
-The `neon:<letter>` label on an issue should name its Actor. 9 open `neon-task` issues: 7 non-held
-and 2 held.
-
-| Issue | Title | Actor | Critic | Label | State | Next step |
+| PR | Issue | Actor / Critic | Branch @ head | CI | Latest review | Next step |
 |---|---|---|---|---|---|---|
-| [#315](https://github.com/ArtaQuest/artasite/issues/315) | [P1] mcp: add gh_create_issue tool | E | A | neon:E | PR [#332](https://github.com/ArtaQuest/artasite/pull/332) | mechanical `Mcp.php` hook apply (box clone), then Critic A review |
-| [#318](https://github.com/ArtaQuest/artasite/issues/318) | [P2] @arta canonical handle | B (issue body still says C) | D | neon:B (fixed Dec 22 10:37) | PR [#333](https://github.com/ArtaQuest/artasite/pull/333) | Critic D review in a new chat |
-| [#322](https://github.com/ArtaQuest/artasite/issues/322) | [P2] YOU CAN default profile cover | B | C | neon:B | PR [#329](https://github.com/ArtaQuest/artasite/pull/329) | Critic C re-review |
-| [#323](https://github.com/ArtaQuest/artasite/issues/323) | [P2] lyric video producer + public API | A (moved from D by the MILP) | E | **neon:D, should be neon:A** | PR [#328](https://github.com/ArtaQuest/artasite/pull/328) | fix round by A; relabel to neon:A so A's `task_report` is not refused |
-| [#281](https://github.com/ArtaQuest/artasite/issues/281) | call UI/UX mobile-first | D | C | neon:D | PR [#324](https://github.com/ArtaQuest/artasite/pull/324) | mechanical box-clone relay |
-| [#282](https://github.com/ArtaQuest/artasite/issues/282) | call backend/media mobile | C | D | neon:C | PR [#311](https://github.com/ArtaQuest/artasite/pull/311) | Actor C fix round |
-| [#288](https://github.com/ArtaQuest/artasite/issues/288) | symmetric logo | B | E (issue) / D (PR reviews) | neon:B | PR [#316](https://github.com/ArtaQuest/artasite/pull/316) | mechanical box-clone relay |
-| [#195](https://github.com/ArtaQuest/artasite/issues/195) | ArtaCast YouTube channel art redesign | C | E | neon:C | **Held for Arash.** PR [#206](https://github.com/ArtaQuest/artasite/pull/206) | real host photo + Arash's agreement before any YouTube upload; do not merge/close without him |
-| [#196](https://github.com/ArtaQuest/artasite/issues/196) | Guest life path chart | A | B | neon:A | **Held for Arash.** PR [#218](https://github.com/ArtaQuest/artasite/pull/218) | Arash's plot approval, then sync and take the next free plugin version |
+| [#324](https://github.com/ArtaQuest/artasite/pull/324) | #281 | D / C | `call-mobile-ui-281` @ `22d35c7` (theme `1.8.253`) | `verify` **PASS** (run `51068891801`), `actor-critic` fail; MERGEABLE | C REQUEST CHANGES 9/10 (15:52, `issuecomment-7951608958`) — both code fixes passed; only MUST is visual screenshots or owner waiver | **Closest to merge.** 56 local screenshots are done (see note below). Decide on the minor filmstrip thumbnail label overlap nit (`360x640`/`390x844`), post verification comment/contact sheet, send Critic C final sign-off prompt, then merge |
+| [#311](https://github.com/ArtaQuest/artasite/pull/311) | #282 | C / D | `call-mobile-media-282` @ `23510e4` (plugin `1.25.136`) | `verify` pass, `actor-critic` fail; MERGEABLE | D REQUEST CHANGES 6/10 (Dec 20) | Waiting on Actor C fix round (`webrtc.ts` ABR false shedding + track swap encoder settings + PR body refresh), then Critic D re-review |
+| [#328](https://github.com/ArtaQuest/artasite/pull/328) | #323 | A / E | `neon-a/lyric-video-323` @ `0b23ed5` | `verify` pass, `actor-critic` fail; **CONFLICTING** | E REQUEST CHANGES 7/10 (Dec 22 10:39, `issuecomment-7941746613`) | Waiting on Actor A fix round + conflict sync + version bump, then Critic E re-review |
+| [#334](https://github.com/ArtaQuest/artasite/pull/334) | docs | manager | `docs/handoff-manager-1222` (this PR) | docs-only | none | Handoff PR (refresh/close as incoming manager prefers) |
+| [#178](https://github.com/ArtaQuest/artasite/pull/178) | pace meter | E / A | `site-pace-tedx` @ `3515b84` | `DIRTY` | A APPROVE 9/10 | **held: only on Arash's own OK** |
+| [#206](https://github.com/ArtaQuest/artasite/pull/206) | #195 | C / E | `site-channel-art-195` @ `6401e40` | `MERGEABLE` | D REQUEST CHANGES 8/10 | **held for Arash** (photo + upload agreement) |
+| [#218](https://github.com/ArtaQuest/artasite/pull/218) | #196 | A / B | `site-life-path-196` @ `844a918` | `DIRTY` | B APPROVE 9/10 | **held for Arash** (plot approval) |
 
-### Open pull requests
+### PR #324 local acceptance screenshots (captured 2026-12-22 16:38, NOT committed)
 
-No open non-held PR is approved and mergeable right now. 10 open PRs: 7 non-held and 3 held.
+- Harness: `/workspace/artasite-mgr/pr324-harness/` (Vite on port 5325 = `before` at `origin/main` `a4de043` in `/workspace/artasite-mgr/wt-before-a4de043`; port 5324 = `after` at `22d35c7` in `/workspace/artasite-mgr/wt-324`). `22d35c7` differs from `7469368` only by `style.css` `Version: 1.8.253`.
+- Artifacts: `/workspace/artasite-mgr/pr324-shots/` — 56 PNGs, `contact-sheet.png` (8 cols x 7 rows), and `results.json`.
+- Matrix: 7 viewports (`360x640`, `640x360`, `390x844`, `844x390`, `768x1024`, `1024x768`, `1280x800`) x 4 views (`prejoin`, `roomcall`, `roomcall-more`, `roomthread`) x 2 sides (`before`, `after`).
+- Overflow check: **56/56 pass `scrollWidth <= innerWidth`** (`fails: 0`; `scrollWidth === innerWidth === viewport width` on every shot; `remoteTilesWithVideo: 2` on all RoomCall/RoomCall-more/RoomThread shots; 0 page errors except favicon 404).
+- Visual notes & gaps spotted during inspection:
+  1. On `360x640` and `390x844` `after` shots, the secondary remote filmstrip thumbnail (`Sara Ahmadi`) is small enough that the signal badge, `...` menu button, and `Sara Ahm...` label overlap/crowd each other. Decide with Arash whether to fix on `#324` before merge or defer as a follow-up.
+  2. Mocked rooms API + canvas `captureStream` + 2 mocked remote peers answering real WebRTC offers (not a signed-in live room).
+  3. `RoomThread` shows the active call header (`Study room - 3 members - 3 in the call`) and call panel rather than the message list because the mocked user is `in_call`.
+  4. On landscape/desktop widths the More menu renders as a popover instead of a bottom sheet (intended component behavior).
+- Note: Posting the verification comment on PR #324 was held by Auto-review during handoff (not posted yet); Arash has the contact sheet in chat and the incoming manager can post/attach as needed.
+- PR #324 SHOULD from Critic C: sync `aquest.php` bump at deploy if needed.
 
-| PR | Issue | Actor / Critic | Branch @ head | CI | Latest Neon review | Next step |
-|---|---|---|---|---|---|---|
-| [#329](https://github.com/ArtaQuest/artasite/pull/329) | #322 | B / C | `neon-b/default-profile-cover-322` @ `30eb2fc` | `verify` green | C REQUEST CHANGES 8/10 (Dec 22 10:08); B then bumped to `1.25.131` and reset `failedCoverSrc` in `30eb2fc` | sync with `main` (conflicts in `aquest.php`, `artaquest-web/package.json`, `tools/preflight.sh`; re-bump above `1.25.132`), then Critic C re-review in a new chat |
-| [#333](https://github.com/ArtaQuest/artasite/pull/333) | #318 | B / D | `neon-b/arta-handle-318` @ `c16e167` | `verify` green, `actor-critic` red (pending) | not reviewed yet; the D review chat fell back to another model with 0 tool calls | sync with `main` (conflict only in `aquest.php` version lines), Critic D review in a new chat (reuse `/workspace/artasite-mgr/prompts/w3/D1-333.txt`) |
-| [#328](https://github.com/ArtaQuest/artasite/pull/328) | #323 | A / E | `neon-a/lyric-video-323` @ `0b23ed5` | `verify` green, `actor-critic` red | E REQUEST CHANGES 7/10 (Dec 22 10:39): rate limit on public `render-spec`, lyric/title/artist size caps, early size check on data URIs in `stt()`, export/cleanup bugs in `LyricVideoStudio.tsx` (MediaRecorder fallback, audio in recording, blob URL revoke, play() rejection), URL scheme check and ffmpeg argument escaping in `tools/lyric_video_client.py` | fix round by Actor A, sync with `main` (conflicts in `package.json`, `App.tsx`, `preflight.sh`, `aquest.php`), then Critic E re-review |
-| [#332](https://github.com/ArtaQuest/artasite/pull/332) | #315 (P1) | E / A | `mcp-create-issue-315` @ `aed9bd5` | `verify` red (`test-mcp-create-issue.php` fails: `Mcp.php` hook not applied) | none yet | **mechanical box-clone step:** apply Neon E's minimal 2-hunk `Mcp.php` diff from the PR body, sync with `main` (conflict in `aquest.php`), bump above `1.25.132`, run preflight; then Critic A review. E1 chat may still be generating |
-| [#311](https://github.com/ArtaQuest/artasite/pull/311) | #282 | C / D | `call-mobile-media-282` @ `78e426a` | `verify` red (aquest PHP test drift guard), `actor-critic` red | D REQUEST CHANGES 6/10 (Dec 20) | Actor C fix round (C1 chat), sync with `main`, wire any new `test-*.php` into `tools/preflight.sh`, re-bump version; then Critic D re-review |
-| [#324](https://github.com/ArtaQuest/artasite/pull/324) | #281 | D / C | `call-mobile-ui-281` @ `cf3b03b` | `verify` green, `actor-critic` red; MERGEABLE | C REQUEST CHANGES 6.5/10 (Dec 20) | **mechanical box-clone step:** apply the Actor's unified diff wiring helpers into `RoomCall.tsx` (2,169 lines), theme bump to `1.8.250`, SPA build, screenshots at 3 sizes; then Critic C re-review |
-| [#316](https://github.com/ArtaQuest/artasite/pull/316) | #288 | B / D | `brand-logo-symmetric-288` @ `a9d1794` | `verify` green, `actor-critic` red; MERGEABLE | D REQUEST CHANGES 7/10 (Dec 20) | **mechanical box-clone step:** regenerate binary PNGs with `python3 wp-content/themes/artaquest-theme/tools/brand-kit.py` (needs Pillow + fontTools), finish inline SVG sync, theme `1.8.250`, acceptance screenshots; then Critic D re-review |
-| [#178](https://github.com/ArtaQuest/artasite/pull/178) | pace meter (TEDx) | E / A | `site-pace-tedx` @ `3515b84` | `verify` green | A APPROVE 9/10 | **held: only on Arash's own OK** |
-| [#206](https://github.com/ArtaQuest/artasite/pull/206) | #195 | C / E | `site-channel-art-195` @ `6401e40` | `verify` green | D REQUEST CHANGES 8/10 | **held for Arash** (photo + upload agreement) |
-| [#218](https://github.com/ArtaQuest/artasite/pull/218) | #196 | A / B | `site-life-path-196` @ `844a918` | `verify` green, `actor-critic` green | B APPROVE 9/10 | **held for Arash** (plot approval) |
+### Open `neon-task` issues (6 open: 4 non-held + 2 held)
 
-Suggested order for the incoming manager: #329 (closest to approval), #333 (first review), #328
-(fix round), #332 (mechanical `Mcp.php` apply, P1), then #324/#316 (mechanical), then #311.
+| Issue | Title | Actor | Critic | Label | State / Next step |
+|---|---|---|---|---|---|
+| [#335](https://github.com/ArtaQuest/artasite/issues/335) | [P2] feed: admin ability (@artaceo) to hide posts from main feed | B | E | `neon:B` | 0 comments, no PR yet; assigned plugin `1.25.137`, theme `1.8.252`. Check Neon B chat below |
+| [#323](https://github.com/ArtaQuest/artasite/issues/323) | [P2] studio: integrate Lyric Video Producer + public API | A | E | `neon:A` | PR [#328](https://github.com/ArtaQuest/artasite/pull/328); fix round in Neon A chat |
+| [#282](https://github.com/ArtaQuest/artasite/issues/282) | [P2] call backend/media mobile | C | D | `neon:C` | PR [#311](https://github.com/ArtaQuest/artasite/pull/311); fix round in Neon C chat |
+| [#281](https://github.com/ArtaQuest/artasite/issues/281) | [P2] call UI/UX mobile-first | D | C | `neon:D` | PR [#324](https://github.com/ArtaQuest/artasite/pull/324); screenshots done locally, awaiting Critic C sign-off / filmstrip nit call |
+| [#196](https://github.com/ArtaQuest/artasite/issues/196) | Actor: guest life path chart | A | B | `neon:A` | **Held for Arash.** PR [#218](https://github.com/ArtaQuest/artasite/pull/218) |
+| [#195](https://github.com/ArtaQuest/artasite/issues/195) | Actor: ArtaCast YouTube channel art redesign | C | E | `neon:C` | **Held for Arash.** PR [#206](https://github.com/ArtaQuest/artasite/pull/206) |
 
-**Re-check PR heads before acting.** Four Gemini chats were still running when the shepherd paused
-on Dec 22 and may still push: B1 #330 fix `/u/0/app/82a7e95647ed80fd` (PR #330 is merged now, so any
-later push there is stale), B2 #329 fix `/u/0/app/0b4e2e2b979095c3`, C1 #311
-`/u/2/app/d41b4b55e21a47cc`, E1 #315 `/u/4/app/b66fef93bb2691ec`.
+### Active Gemini chat links (afternoon Dec 22)
 
-### Gemini chat links
+Check these before opening new chats so work is not duplicated (verify account email in switcher):
 
-Last known Gemini chats per slot (from `/workspace/artasite-mgr/shepherd-state.md`, Wave 3/4 on
-Dec 22). Inspect these before starting new chats so work is not duplicated.
-
-| Slot | Neon | Chat | Last known job / state |
+| Neon | Slot | Chat | Job |
 |---|---|---|---|
-| A1 | A | https://gemini.google.com/u/1/app/856b0ba375052dfa | PR #328 fix round; pushed `0b23ed5` |
-| A2 | A | https://gemini.google.com/u/1/app/81baf8c41a890c0f | #323 lyric video Actor (older); free |
-| B1 | B | https://gemini.google.com/u/0/app/82a7e95647ed80fd | PR #330 fix; still showed generating at pause (PR now merged) |
-| B2 | B | https://gemini.google.com/u/0/app/0b4e2e2b979095c3 | PR #329 fix; pushed `30eb2fc`, still generating at pause |
-| B2 (older) | B | https://gemini.google.com/u/0/app/7a095fd1ed5e3236 | #318 Actor; PR #333 |
-| C1 | C | https://gemini.google.com/u/2/app/d41b4b55e21a47cc | PR #311 fix; head `78e426a`, still generating at pause |
-| C2 | C | https://gemini.google.com/u/2/app/fa47b239003266e9 | Critic C review of PR #329 (REQUEST CHANGES 8/10); done |
-| D1 | D | https://gemini.google.com/u/3/app/f0dd6481601595a2 | PR #333 review; failed (model fallback, 0 tool calls) |
-| D1 (older) | D | https://gemini.google.com/u/3/app/6c6dd2fea664e61c | PR #333 review attempt; said MCP tools not attached |
-| D2 | D | https://gemini.google.com/u/3/app/fc28e2a9055123b8 | Critic D re-review of PR #330 (APPROVE 9/10); done |
-| E1 | E | https://gemini.google.com/u/4/app/b66fef93bb2691ec | #315 Actor; opened PR #332, still generating at pause |
-| E2 | E | https://gemini.google.com/u/4/app/5cd42aa826fec892 | Critic E review of PR #328 (REQUEST CHANGES 7/10); done |
-
-Browser slots on Dec 22: `/u/0` = B, `/u/1` = A, `/u/2` = C, `/u/3` = D, `/u/4` = E (confirm in the
-account switcher).
+| A | `/u/1` | https://gemini.google.com/u/1/app/8091ea72e0a4f9ef | PR #328 fix round (`A1-fix-328.txt`) |
+| B | `/u/2` | https://gemini.google.com/u/2/app/e0db4212e77432c3 | Issue #335 (`B1-issue-335.txt`, plugin `1.25.137` / theme `1.8.252`) |
+| C | `/u/5` | https://gemini.google.com/u/5/app/5d1076e0246de6f7 | Critic C review of PR #324 (`C3`/`C4`) |
+| C | `/u/5` | https://gemini.google.com/u/5/app/f642b5e813e3ddb1?pageId=none | PR #311 fix round (`C2-fix-311.txt`) |
+| D | `/u/3` | https://gemini.google.com/u/3/app/e0650374d83e1e72 | Actor D PR #324 (`D3-fix-324.txt`) |
 
 ### Manager workspace on the shared box
 
-`/workspace/artasite-mgr/` (box-local, not in the repo):
-
-- `shepherd-state.md`: full run log, board snapshots, merge logs, chat URLs (latest entries at the end)
-- `milp_schedule.py`, `milp_wave3.py`, `milp_wave4.py`: MILP schedulers (scipy / HiGHS) for assigning slots
-- `milp_result.json`: last MILP result
-- `make_prompts.py`: builds Neon prompts
-- `prompts/`, `prompts/w3/`, `prompts/w4/`: prompt files per slot, plus `prompts/launcher.html`
-- `src/`: copies of handoff and prompt templates taken on Dec 20
-
-Local clone: `/workspace/artasite` (on `main`). Do not touch the Titan WIP worktree
-`/workspace/artasite-main` (`wip/titan-mail-2026-12-07-2`) or branches `wip/titan-mail-2026-12-07*`.
+- Repo: `/workspace/artasite-mcp/repo` (`gh` logged in as `artafather`).
+- Worktrees under `/workspace/artasite-mgr/`: `wt-329`, `wt-333`, `wt-332`, `wt-main`, `wt-316`, `wt-324`, `wt-311`, `wt-334`, `wt-before-a4de043`.
+- Prompt files under `/workspace/artasite-mgr/prompts/next/`: `A1-fix-328.txt`, `A2-critic-332.txt`, `B1-issue-335.txt`, `C1-critic-329.txt`, `C2-fix-311.txt`, `C3-critic-324.txt`, `C4-critic-324-rereview.txt`, `D1-critic-333.txt`, `D2-critic-316.txt`, `D3-fix-324.txt`.
+- Screenshot harness + outputs: `/workspace/artasite-mgr/pr324-harness/` and `/workspace/artasite-mgr/pr324-shots/`.
+- PHP binary with sodium/intl: `/workspace/artasite-mcp/runtime/php-bulk/php` (pass via `AQ_PHP_BIN=/workspace/artasite-mcp/runtime/php-bulk/php`).
+- Do **NOT** touch Titan WIP worktree `/workspace/artasite-main` (`wip/titan-mail-2026-12-07-2`) or branches `wip/titan-mail-2026-12-07*`.
 
 ### Accounts and CLI
 
 - GitHub `gh`: logged in as `artafather`.
 - Azure CLI `/home/box/azcli/bin/az`: signed in as `arash.ashra@ozu.edu.tr` (Azure for Students).
-- All 5 Neon Chrome profiles `/u/0` .. `/u/4` were signed in on Dec 22.
 - Secrets stay in the AQ Security vault and `/home/box/.secrets/` (paths only; never print them).
 
 ## 10. Held items and things only the owner / Arash can do
 
 1. [#178](https://github.com/ArtaQuest/artasite/pull/178) pace meter: merge only on Arash's own OK (not given).
 2. [#195](https://github.com/ArtaQuest/artasite/issues/195) / [#206](https://github.com/ArtaQuest/artasite/pull/206) channel art: Arash's agreement to the YouTube upload and a real photo of him (never a generated face); broad wording, no school or city names. Style reference on branch `neon-assets` (`docs/neon-assets/channel-art-reference.png`).
-3. [#196](https://github.com/ArtaQuest/artasite/issues/196) / [#218](https://github.com/ArtaQuest/artasite/pull/218) life path: Arash must approve his plot (`docs/life-path/arash-example.svg`); the PR is CONFLICTING and needs a sync and a new version after approval. Rules: ask only for the years of lows; points alternate low/high (insert the opposite at the midpoint, also at birth and today); each high strictly above the previous; Arash's example: born 1994-02-15, lows 2002, 2014, 2026.
-4. YouTube live streaming access: only the channel owner can click Request at https://studio.youtube.com/channel/UC07sb0Qs3heHGDgg5fgEk0Q/livestreaming. Then re-run the livestream E2E (go live ~3 min, stop, deallocate the relay VM).
-5. "S8 speakers message": still undefined — ask Arash what it should say before anyone works on it.
-6. `GITHUB_MCP_TOKEN` needs **Issues: Read and write** (fine-grained token); Neon `task_report` and issue comments return 403 until it is widened. Do not run `tools/mcp-tokens.sh --rotate` without the owner's OK.
-7. #243 relay ops credentials: see section 8 — the owner must save `CAST_RELAY_OPS_AZ_CLIENT_ID` / `CAST_RELAY_OPS_AZ_CLIENT_SECRET` in wp-admin → AQ Security and delete the mis-named row.
+3. [#196](https://github.com/ArtaQuest/artasite/issues/196) / [#218](https://github.com/ArtaQuest/artasite/pull/218) life path: Arash must approve his plot (`docs/life-path/arash-example.svg`); PR is `DIRTY` and needs sync + version bump after approval.
+4. YouTube live streaming access: only the channel owner can click Request at `https://studio.youtube.com/channel/UC07sb0Qs3heHGDgg5fgEk0Q/livestreaming`.
+5. "S8 speakers message": still undefined; ask Arash before anyone works on it.
+6. `GITHUB_MCP_TOKEN` needs **Issues: Read and write** (fine-grained token). Do not run `tools/mcp-tokens.sh --rotate` without the owner's OK.
+7. #243 relay ops credentials: save `CAST_RELAY_OPS_AZ_CLIENT_ID` / `CAST_RELAY_OPS_AZ_CLIENT_SECRET` in wp-admin -> AQ Security and delete the mis-named row.
 
-## 11. Automation
+## 11. Automation (ALL PAUSED at retirement)
 
-- Routine **"ArtaSite Neon 24/7 MILP shepherd"** (`artasite-neon-24-7-milp-shepherd`, ArtaSite's bot)
-  kept the Neon slots busy, launched Critic reviews and logged each run in
-  `/workspace/artasite-mgr/shepherd-state.md`. It is **PAUSED** as of 2026-12-22 for this handoff, so
-  it will not collide with the incoming manager. The next manager should either take it over or set
-  up an equivalent one.
-- The earlier routine "ArtaSite Neon 24/7 monitor" and older routines "Neon PR opened in artasite"
-  and "ArtaSite board check" may still exist; check whether they are enabled after the handover so
-  they do not double-assign.
+Both active ArtaSite routines were **PAUSED** on 2026-12-22 16:40 (Europe/Istanbul) for
+retirement/handoff so they will not collide with the incoming manager:
+
+- `neon-pr-opened-in-artasite` ("Neon PR opened in artasite"): GitHub `pr-opened` on `ArtaQuest/artasite` — **PAUSED**.
+- `artasite-board-check-assign-issues-and-catch-rev` ("ArtaSite board check: assign issues and catch reviews"): `@every 1h` flexible + GitHub review/merge/close events — **PAUSED**.
+
+(The earlier `artasite-neon-24-7-milp-shepherd` routine was already paused before this shift.)
+The incoming manager should set up its own routines or resume these on its own bot.
 
 ## 12. Gotchas
 
-- Google shows an "unusual traffic" page (429) on bursts of new tab loads; reuse open tabs, solve the
-  captcha if offered, and space out navigations.
-- Neons commit through MCP `gh_commit_files`, which needs whole-file content: large files such as
-  `src/Mcp.php` or `tools/test-mcp.php` are too big, so patches there need a git-capable worker
-  (the manager's box clone).
-- The MCP cannot always read issue bodies (token scope); paste the issue text into the prompt.
-- Gemini stops after its per-turn tool limit; reply "Continue".
-- CI `verify`'s "Changed PHP carries a version bump" gate diffs against the previous push on the branch;
-  a second push that changes plugin PHP without moving the version fails even if the branch is already
-  above `main`.
-- Preflight drift guards: every new `wp-content/plugins/aquest/tools/test-*.php` must be wired with
-  `run_aq_php_test` (alphabetical), every new artaquest-web `*.test.ts` must be in
-  `artaquest-web/package.json` scripts.test **and** in `tools/preflight.sh` (`run_web_unit_test`).
-  When syncing branches, keep every `run_aq_php_test` line from both sides.
+- Google shows an "unusual traffic" page (429) on bursts of new tab loads; open one Gemini tab at a time per dispatch and reuse open tabs.
+- Neons commit through MCP `gh_commit_files`, which needs whole-file content: large files such as `src/Mcp.php`, `RoomCall.tsx`, or `tools/test-mcp.php` often need a git-capable box-clone relay.
+- CI `verify`'s "Changed PHP carries a version bump" gate diffs against `github.event.before` (the previous push on the branch), NOT `main`. Any sync merge that brings in plugin/theme PHP changes fails unless the version moves in that push (seen on PR #330 and PR #324).
+- Local preflight: pass `AQ_PHP_BIN=/workspace/artasite-mcp/runtime/php-bulk/php` (putting the php binary path itself onto `PATH` fails every PHP step). Expect box-only `test-cities.php` `37/38` iconv-diff failure; do not modify `test-cities.php`.
+- Local WebRTC screenshot harness: `/usr/bin/google-chrome` 157 produced no ICE candidates; Playwright Chromium (`~/.cache/ms-playwright/chromium-1260`) worked.
+- Preflight drift guards: every new `test-*.php` must be wired with `run_aq_php_test` (alphabetical), and every new artaquest-web `*.test.ts` must be in `artaquest-web/package.json` `scripts.test` AND `tools/preflight.sh` (`run_web_unit_test`).
 - Google SSO to WordPress.com fails; use the Titan login link.
 - "Neon" means the Gemini accounts, not Neon Postgres.
-- Production `/version` lags `main` by a few minutes after a merge; check with a cache-buster
-  (`https://artaquest.com/wp-json/aq/v1/version?t=$(date +%s)`).
+- Production `/version` lags `main` by a few minutes after a merge; always check with `?cb=$(date +%s)`.
 - Arash's own email is on Titan; never touch `arash.ashrafnejad@gmail.com`.
-- The changed-PHP version gate on a branch push compares against the previous push on that branch
-  (`github.event.before`), not against `main`. A sync merge from `main` that brings plugin PHP
-  changes fails it unless the version moves in that push (seen on PR #330, fixed by bumping to
-  `1.25.132`).
-- Gemini was reachable from the box network while the owner's computer was offline; idle runs on
-  Dec 21 came from not opening Gemini, not from an outage. Open at most one or two new Gemini tabs
-  per run to avoid the Google 429 page.
+
+## 13. Suggested first steps for the incoming manager
+
+1. Verify live state and accounts (`gh pr list`, `gh issue list`, `/version?cb=...`, Gemini account switcher emails for `/u/1`..`/u/5`).
+2. **Finish PR #324** (#281): review `/workspace/artasite-mgr/pr324-shots/contact-sheet.png` with Arash, decide on the `Sara Ahmadi` filmstrip thumbnail overlap on `360x640`/`390x844`, post the screenshot verification comment on PR #324, get Critic C's sign-off, and squash-merge once `actor-critic` is green.
+3. **Check active Neon chats** for PR #311 (C), PR #328 (A), and Issue #335 (B); pull diffs/PRs and dispatch Critics (D for #311, E for #328, E for #335).
+4. **Optional small cleanup issues** from afternoon merges: dead `ARTA_HANDLE = "artabot"` in `api.ts` (#333); `test_brand_kit.py` inline mark checks and `CoinDisc.tsx` / `currency.ts` `M43.33` update (#316).
+5. Leave held items (`#178`, `#195`/`#206`, `#196`/`#218`) alone until Arash acts.
