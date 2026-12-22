@@ -5,7 +5,7 @@ import type { Mention } from "../src/types";
 
 export const cfg = (over: Partial<Config> = {}): Config => ({
   ...loadConfig({ HOME: "/tmp/arta-brain-test" }),
-  wpBase: "https://wp.test", replyToken: "t".repeat(40), chatUrl: "https://chat.test/",
+  wpBase: "https://wp.test", replyToken: "t".repeat(40), geminiKeys: ["dummy-key-alpha-1"],
   githubToken: "gh", githubRepo: "ArtaQuest/artasite", bugsPerUserPerDay: 2, bugsPerDay: 3, dryRun: false,
   pollSec: 10, idlePollSec: 30, minGapSec: 45, perHour: 30, perDay: 300, answerTimeoutSec: 60, downPauseSec: 600, busyPauseSec: 3600, ...over,
 });

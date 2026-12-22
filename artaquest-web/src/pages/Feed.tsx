@@ -38,6 +38,7 @@ import { isLoggedIn } from "../lib/auth";
 // login and lost their language mid-flow.
 import { currentUser, localePath } from "../lib/wp";
 import { displayMentions } from "../lib/mentions";
+import { createSubmitGuard } from "../lib/submit-guard";
 
 // ── little helpers ───────────────────────────────────────────────────────────
 
@@ -48,7 +49,7 @@ import { displayMentions } from "../lib/mentions";
 
 /**
  * A post's replies, oldest first, with a reply box. Arta's answers arrive as replies too; the parent
- * FeedPost watches its own @artabot mention and bumps `reloadKey` when the answer lands, so this list
+ * FeedPost watches its own @arta mention and bumps `reloadKey` when the answer lands, so this list
  * refreshes itself without a page reload.
  */
 function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number; onCount: (n: number) => void; reloadKey?: number; pill?: React.ReactNode }) {
@@ -59,6 +60,7 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [fresh, setFresh] = useState<Set<number>>(new Set());
+  const sendLock = useRef(createSubmitGuard());
   const me = currentUser();
   // Replies that arrive after the first load (yours, or Arta's answer replacing its "replying…" row)
   // fade in rather than pop, so the pending status hands over to the real reply smoothly.
@@ -73,7 +75,7 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
   const canSend = !!text.trim() && left >= 0 && !busy;
   const send = () => {
     const body = text.trim();
-    if (!canSend) return;
+    if (!canSend || !sendLock.current.tryAcquire()) return;
     setBusy(true); setErr("");
     replyToPost(postId, body)
       .then((p) => {
@@ -83,17 +85,17 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
         onCount(1);
       })
       .catch((e: unknown) => setErr((e as { message?: string })?.message || "That reply could not be sent."))
-      .finally(() => setBusy(false));
+      .finally(() => { sendLock.current.release(); setBusy(false); });
   };
   return (
-    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="mt-2 flex cursor-default flex-col gap-2.5">
+    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="mt-2.5 flex cursor-default flex-col gap-2.5">
       {items === null ? (
         <div className="overflow-hidden rounded-2xl border border-line" aria-label="Loading replies" role="status">
           <ReplySkeleton /><ReplySkeleton short />
         </div>
       ) : null}
       {items && items.length ? (
-        <div className="overflow-hidden rounded-2xl border border-line bg-space-1/50">
+        <div className="overflow-hidden rounded-2xl border border-line bg-space-2/40">
           <div className="divide-y divide-line">
             {items.map((r) => <div key={r.id} className={seen.current && !seen.current.has(r.id) ? "aq-fade-in" : undefined}><FeedPost post={r} nested hearted={mine.has(r.id)} watchArta={fresh.has(r.id) && mentionsArta(r.body)}
               onDeleted={(id) => { setItems((cur) => (cur || []).filter((x) => x.id !== id)); onCount(-1); }} /></div>)}
@@ -106,20 +108,21 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
           ) : null}
         </div>
       ) : null}
-      {pill ? <div className="px-1">{pill}</div> : null}
+      {pill ? <div>{pill}</div> : null}
       {isLoggedIn() ? (
         <div className="group/compose flex flex-col gap-1">
           {/* X's inline composer: your avatar, an auto-growing field, Reply sitting on its baseline. */}
           <div className="flex items-start gap-2.5">
             <Avatar name={me?.name || "You"} src={me?.avatar} className="mt-0.5 h-8 w-8 shrink-0 text-[12px]" />
-            <div className="flex min-w-0 flex-1 items-end gap-2 rounded-2xl border border-line bg-space-1 py-1 pe-1 ps-3 transition-colors focus-within:border-yin-ink">
+            <div className="flex min-w-0 flex-1 items-end gap-2 rounded-2xl border border-line bg-space-1 py-1 pe-1 ps-3 transition-colors focus-within:border-yin-ink focus-within:ring-2 focus-within:ring-yin/15">
               <MentionTextarea value={text} onValue={setText} onSubmit={send} rows={1} maxLength={CHAR_LIMIT + 60} maxGrow={160}
-                placeholder="Post your reply" aria-label="Write a reply" wrapClassName="min-w-0 flex-1"
-                className="block min-h-9 w-full resize-none bg-transparent py-[7px] text-[15px] leading-snug text-ink outline-none placeholder:text-ink-3" />
-              <button type="button" onClick={send} disabled={!canSend} aria-disabled={!canSend}
-                className={cx("min-h-9 shrink-0 rounded-pill px-4 text-[14px] font-bold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus",
+                readOnly={busy} placeholder="Post your reply" aria-label="Write a reply" wrapClassName="min-w-0 flex-1"
+                className={cx("block min-h-9 w-full resize-none bg-transparent py-[7px] text-[15px] leading-snug text-ink outline-none placeholder:text-ink-3", busy && "opacity-70")} />
+              <button type="button" onClick={send} disabled={!canSend} aria-disabled={!canSend} aria-busy={busy}
+                className={cx("inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-pill px-4 text-[14px] font-bold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus",
                   canSend ? "bg-yang text-on-accent hover:bg-yang-light active:bg-yang" : "cursor-not-allowed bg-veil/[0.07] text-ink-3")}>
-                {busy ? "Sending…" : "Reply"}
+                {busy ? <span aria-hidden className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" /> : null}
+                <span>{busy ? "Sending…" : "Reply"}</span>
               </button>
             </div>
           </div>
@@ -132,7 +135,7 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
           </div>
         </div>
       ) : null}
-      {err ? <p role="alert" className="text-[12.5px] text-rose-400">{err}</p> : null}
+      {err ? <p role="alert" className="rounded-xl border border-rose-400/30 bg-rose-400/10 px-3 py-1.5 text-[12.5px] text-rose-300">{err}</p> : null}
     </div>
   );
 }
@@ -187,7 +190,7 @@ function Collapse({ children }: { children: React.ReactNode }) {
 const MEDIA_MAX = 4;
 /** A post's words as a share caption: markdown links → their label, folded, ≤ 200 chars. */
 function shareText(body: string): string {
-  const t = stripLinks(body || "").replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^)\s]+)\)/g, "$1").replace(/(^|[^A-Za-z0-9_@./+-])@arta(?![A-Za-z0-9_-])/gi, "$1@artabot").replace(/\s+/g, " ").trim();
+  const t = stripLinks(body || "").replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^)\s]+)\)/g, "$1").replace(/(^|[^A-Za-z0-9_@./+-])@artabot(?![A-Za-z0-9_-])/gi, "$1@arta").replace(/\s+/g, " ").trim();
   return t.length > 200 ? `${t.slice(0, 199).trimEnd()}…` : t || "A post on ArtaQuest";
 }
 function mediaOf(p: FeedPostT | null | undefined): LibraryItem[] {
@@ -200,7 +203,7 @@ export function PostMedia({ items }: { items: LibraryItem[] }) {
   if (!items.length) return null;
   const one = items.length === 1;
   return (
-    <div className="mt-2">
+    <div className="mt-2.5">
       <ul className={cx("grid gap-1.5", one ? "grid-cols-1" : "grid-cols-2")}>
         {items.map((it, i) => {
           const wide = one || (items.length === 3 && i === 2); // the odd third tile runs the full width
@@ -264,7 +267,7 @@ function NbBlock({ nb, compact }: { nb: NotebookCard; compact?: boolean }) {
   const heroCls = nb.hero?.class;
   if (!compact && (audioAsset || heroCls === "video" || heroCls === "scene")) {
     return (
-      <div className="mt-1.5">
+      <div className="mt-2">
         {audioAsset ? (
           /* MUSIC alone gets the player — play button, band, seek. */
           <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -297,7 +300,7 @@ function NbBlock({ nb, compact }: { nb: NotebookCard; compact?: boolean }) {
           role="link" tabIndex={0} aria-label={nb.title}
           onClick={(e) => { e.stopPropagation(); nav(`/nb/${nb.id}/${nb.slug}`); }}
           onKeyDown={(e) => { if (e.key === "Enter") nav(`/nb/${nb.id}/${nb.slug}`); }}
-          className="mt-0.5 flex cursor-pointer items-baseline gap-2 px-0.5"
+          className="mt-1 flex cursor-pointer items-baseline gap-2 px-0.5"
         >
           <span className="truncate text-[14px] font-semibold text-ink hover:underline">{nb.title}</span>
           <span className="shrink-0 text-[11px] uppercase tracking-wider text-ink-3">{meta?.label || nb.kind}</span>
@@ -310,41 +313,41 @@ function NbBlock({ nb, compact }: { nb: NotebookCard; compact?: boolean }) {
       role="link" tabIndex={0} aria-label={nb.title}
       onClick={(e) => { e.stopPropagation(); nav(`/nb/${nb.id}/${nb.slug}`); }}
       onKeyDown={(e) => { if (e.key === "Enter") nav(`/nb/${nb.id}/${nb.slug}`); }}
-      className="mt-2 cursor-pointer rounded-2xl border border-line p-3 transition-colors hover:border-yin-ink"
+      className="mt-2.5 cursor-pointer rounded-2xl border border-line bg-space-2/40 p-3.5 transition-colors hover:border-yin-ink/60 hover:bg-space-2/70"
     >
-      <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-ink-3">
+      <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-ink-3">
         <span>{meta?.label || nb.kind}</span>
-        {nb.calm < 100 ? <span className="rounded-pill border border-line px-1.5" title="Measured change rate — higher is calmer">Calm {nb.calm}/100</span> : null}
+        {nb.calm < 100 ? <span className="rounded-pill border border-line px-1.5 font-medium" title="Measured change rate — higher is calmer">Calm {nb.calm}/100</span> : null}
       </div>
-      <h2 className="mt-0.5 text-[15px] font-semibold leading-snug text-ink">{nb.title}</h2>
+      <h2 className="mt-1 text-[15px] font-semibold leading-snug text-ink">{nb.title}</h2>
 
-      {!compact && nb.abstract ? <p className="mt-1 line-clamp-3 text-sm leading-relaxed text-ink-2">{nb.abstract}</p> : null}
+      {!compact && nb.abstract ? <p className="mt-1 line-clamp-3 text-[14px] leading-relaxed text-ink-2">{nb.abstract}</p> : null}
       {/* THE uniform feed hero: the standard teaser pair (alpha, transparent background — blends
           with the adaptive global background), the active theme's variant. Same element for every
           kind; the interactive deliverable lives on the notebook page. Legacy thumb only as
           fallback. Keyed on src so a theme flip swaps the variant cleanly. */}
       {!compact && teaser && teaserOk ? (
-        <span className="mt-2 block aspect-[16/9] w-full">
+        <span className="mt-2.5 block aspect-[16/9] w-full">
           <TeaserVideo src={teaser} poster={nb.thumb || undefined} flagged={flagged} onError={() => setTeaserOk(false)}
             className={"h-full w-full object-contain" + (flagged ? "" : " pointer-events-none")} />
         </span>
       ) : !compact && nb.thumb ? (
-        <img src={nb.thumb} alt="" loading="lazy" className="mt-2 aspect-[16/9] w-full rounded-xl border border-line object-cover" />
+        <img src={nb.thumb} alt="" loading="lazy" className="mt-2.5 aspect-[16/9] w-full rounded-xl border border-line object-cover" />
       ) : !compact && nb.hero ? (
         /* THE WORK ITSELF. teaser/thumb were written by the retired execution relay, so without
            this every Kaggle-era publication landed in the timeline as a grey box bearing its own
            kind's name — a member's first work looking broken while its artifact sat on our CDN. */
         nb.hero.class === "audio" ? (
           /* A track brings its own surface (the player) — no outer panel to nest it in. */
-          <div className="mt-2"><LibraryMedia item={nb.hero} className="w-full" /></div>
+          <div className="mt-2.5"><LibraryMedia item={nb.hero} className="w-full" /></div>
         ) : (
-          <div className="mt-2 aspect-[16/9] overflow-hidden rounded-xl border border-line bg-space-2">
+          <div className="mt-2.5 aspect-[16/9] overflow-hidden rounded-xl border border-line bg-space-2">
             <LibraryMedia item={nb.hero} className="h-full w-full" />
           </div>
         )
       ) : !compact ? (
         /* Last resort — a work with no serveable file still keeps a visual, not a bare text card. */
-        <div className="mt-2 grid aspect-[16/9] w-full place-items-center rounded-xl border border-line bg-space-2 text-xs uppercase tracking-widest text-ink-3">
+        <div className="mt-2.5 grid aspect-[16/9] w-full place-items-center rounded-xl border border-line bg-space-2 text-xs uppercase tracking-widest text-ink-3">
           {meta?.label || nb.kind}
         </div>
       ) : null}
@@ -417,7 +420,7 @@ function OwnMenu({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => voi
 }
 
 /** One verb in a post's action row: a round icon that tints on hover/focus and darkens while pressed,
- *  its count beside it in tabular figures (0 included, so every row reads the same), a 44px hit target. */
+ *  its count beside it in tabular figures (0 included, so every row reads the same), with a touch-safe hit target. */
 function Act({ label, count, onClick, active, tone = "yin", pressed, expanded, title, children }: {
   label: string; count?: number; onClick: (e: React.MouseEvent) => void; active?: boolean; tone?: "yin" | "yang";
   pressed?: boolean; expanded?: boolean; title?: string; children: React.ReactNode;
@@ -425,13 +428,14 @@ function Act({ label, count, onClick, active, tone = "yin", pressed, expanded, t
   const yin = tone === "yin";
   return (
     <button type="button" onClick={onClick} aria-label={label} aria-pressed={pressed} aria-expanded={expanded} title={title || label}
-      className={cx("group -my-1.5 inline-flex min-h-11 min-w-11 items-center gap-0.5 rounded-pill pe-1.5 text-[13px] tabular-nums outline-none transition-colors",
+      className={cx("group -my-1 inline-flex min-h-10 min-w-9 items-center gap-1 rounded-pill pe-1.5 text-[12.5px] font-medium tabular-nums outline-none transition-colors sm:min-h-11 sm:min-w-10 sm:text-[13px]",
         active ? (yin ? "text-yin-ink" : "text-yang-ink") : cx("text-ink-3", yin ? "hover:text-yin-ink focus-visible:text-yin-ink" : "hover:text-yang-ink focus-visible:text-yang-ink"))}>
       <span className={cx("grid h-8 w-8 shrink-0 place-items-center rounded-full transition-colors group-focus-visible:ring-2 group-focus-visible:ring-focus",
+        active && (yin ? "bg-yin/[0.10]" : "bg-yang/[0.12]"),
         yin ? "group-hover:bg-yin/[0.12] group-active:bg-yin/[0.22]" : "group-hover:bg-yang/[0.14] group-active:bg-yang/[0.24]")}>
         {children}
       </span>
-      <span className="min-w-[2ch] text-start">{count != null ? fmtCount(count) : ""}</span>
+      {count != null ? <span className="min-w-[1.5ch] text-start">{fmtCount(count)}</span> : null}
     </button>
   );
 }
@@ -445,7 +449,7 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   // notebook comment thread below.
   const [replyOpen, setReplyOpen] = useState(!!watchArta || !!openReplies || (!post.nb && (post.replies || 0) > 0 && mentionsArta(post.body)));
   const [replyCount, setReplyCount] = useState(post.replies || 0);
-  // ARTA'S ANSWER, LIVE. A post that asks @artabot (and is young enough to still be answered — the
+  // ARTA'S ANSWER, LIVE. A post that asks @arta (and is young enough to still be answered — the
   // server expires a mention after 48h) watches its own mention: a pill says where it is, and when
   // the answer lands the thread refreshes (or opens, for the member who just asked).
   const [mountedAt] = useState(() => Date.now() / 1000);
@@ -462,6 +466,8 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   const own = !!me?.slug && me.slug === post.author.slug;
   const [body, setBody] = useState(post.body);
   const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const editLock = useRef(createSubmitGuard());
   // The post's own confirmation, in our surface rather than the browser's (ui.tsx ConfirmDialog).
   // No typed word here: a post is one sentence and deleting it is not a DOI-bearing act — the guard
   // is the second deliberate click, not a spelling test.
@@ -512,7 +518,7 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   };
   return (
     <article onDoubleClick={doubleTap}
-      className={cx("relative transition-colors hover:bg-space-2/40", nested ? "px-3.5 py-3" : "px-4 py-4")}>
+      className={cx("relative transition-colors hover:bg-veil/[0.025]", nested ? "px-3.5 py-3" : "px-4 py-4 sm:px-5")}>
       {burst ? (
         <span aria-hidden className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
           <span className="animate-ping text-5xl">❤️</span>
@@ -527,12 +533,12 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
         <div className="min-w-0 flex-1" ref={bodyRef}>
           {/* X's byline: bold name, muted @handle, dot, relative time — then the ⋯ corner menu on
               your own posts. The handle doubles as the profile link's visible address. */}
-          <div className="flex items-center gap-1.5 text-sm">
+          <div className="flex items-center gap-1.5 text-[14px] leading-snug">
             <Link to={`/u/${post.author.slug}`} className={`min-w-0 truncate font-bold text-ink hover:underline ${nameClass(post.author.name)}`}>{post.author.name}</Link>
-            {post.author.verified ? <BlueCheck size={16} className="-ms-0.5" /> : null}
-            <Link to={`/u/${post.author.slug}`} tabIndex={-1} className="hidden min-w-0 shrink-[2] break-all text-ink-3 sm:block"><bdi dir="ltr" data-ay-skip="1">@{post.author.slug}</bdi></Link>
+            {post.author.verified ? <BlueCheck size={16} className="-ms-0.5 shrink-0" /> : null}
+            <Link to={`/u/${post.author.slug}`} tabIndex={-1} className="hidden min-w-0 shrink-[2] truncate text-[13px] text-ink-3 sm:block"><bdi dir="ltr" data-ay-skip="1">@{post.author.slug}</bdi></Link>
             <span className="text-ink-3">·</span>
-            <time className="shrink-0 text-ink-3" dateTime={new Date(post.created * 1000).toISOString()}>{timeAgo(post.created)}</time>
+            <time className="shrink-0 text-[13px] tabular-nums text-ink-3" dateTime={new Date(post.created * 1000).toISOString()}>{timeAgo(post.created)}</time>
             {own ? (
               <OwnMenu onEdit={() => setEditing(true)} onDelete={() => setAskDelete(true)} />
             ) : null}
@@ -554,39 +560,46 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
           />
           <Collapse>
             {editing ? (
-              <div onClick={(e) => e.stopPropagation()} className="mt-1">
-                <textarea value={draft} onChange={(e) => setDraft(e.currentTarget.value)} maxLength={340} rows={3}
-                  className="w-full resize-none rounded-xl border border-line bg-space-1 p-2.5 text-[15px] text-ink outline-none focus:border-yin-ink" />
-                <div className="mt-1 flex items-center gap-3 text-[12px]">
-                  <span className={280 - draft.length < 0 ? "font-bold text-yang" : "text-ink-3"}>{280 - draft.length}</span>
-                  <button type="button" className="ml-auto text-ink-3 hover:text-ink" onClick={() => { setEditing(false); setDraft(body); }}>Cancel</button>
-                  <button type="button" className="rounded-pill bg-yang px-3 py-1 font-bold text-on-accent disabled:opacity-40"
-                    disabled={draft.length > 280}
+              <div onClick={(e) => e.stopPropagation()} className="mt-1.5">
+                <textarea value={draft} onChange={(e) => setDraft(e.currentTarget.value)} maxLength={340} rows={3} readOnly={savingEdit}
+                  className={cx("w-full resize-none rounded-xl border border-line bg-space-1 p-2.5 text-[15px] leading-relaxed text-ink outline-none focus:border-yin-ink focus:ring-2 focus:ring-yin/15", savingEdit && "opacity-70")} />
+                <div className="mt-1.5 flex items-center gap-3 text-[12px]">
+                  <span className={cx("tabular-nums", 280 - draft.length < 0 ? "font-bold text-rose-400" : "text-ink-3")}>{280 - draft.length}</span>
+                  <button type="button" disabled={savingEdit} className="ms-auto rounded-pill px-2.5 py-1 text-ink-3 transition-colors hover:bg-veil/[0.06] hover:text-ink disabled:opacity-40"
+                    onClick={() => { setEditing(false); setDraft(body); }}>Cancel</button>
+                  <button type="button" aria-busy={savingEdit} className="inline-flex items-center gap-1.5 rounded-pill bg-yang px-3.5 py-1 font-bold text-on-accent transition-colors hover:bg-yang-light disabled:cursor-not-allowed disabled:opacity-40"
+                    disabled={draft.length > 280 || savingEdit}
                     onClick={() => {
+                      if (draft.length > 280 || savingEdit || !editLock.current.tryAcquire()) return;
+                      setSavingEdit(true);
                       setWriteErr("");
                       editPost(post.id, draft.trim())
                         .then((r) => { setBody(r.body); setEditing(false); })
-                        .catch((e) => setWriteErr(e instanceof Error && e.message ? e.message : "Couldn't save your edit."));
-                    }}>Save</button>
+                        .catch((e) => setWriteErr(e instanceof Error && e.message ? e.message : "Couldn't save your edit."))
+                        .finally(() => { editLock.current.release(); setSavingEdit(false); });
+                    }}>
+                    {savingEdit ? <span aria-hidden className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" /> : null}
+                    <span>{savingEdit ? "Saving…" : "Save"}</span>
+                  </button>
                 </div>
               </div>
             ) : body ? (
-              <p className="mt-0.5 whitespace-pre-wrap text-[15px] leading-relaxed text-ink [overflow-wrap:anywhere]"><LinkedText text={body} /></p>
+              <p className="mt-1 whitespace-pre-wrap text-[15px] leading-[1.55] text-ink [overflow-wrap:anywhere]"><LinkedText text={body} /></p>
             ) : null}
             {writeErr ? (
-              <p role="status" className="mt-1 text-[12.5px] text-yang" onClick={(e) => e.stopPropagation()}>{writeErr}</p>
+              <p role="alert" className="mt-2 rounded-xl border border-rose-400/30 bg-rose-400/10 px-3 py-1.5 text-[12.5px] text-rose-300" onClick={(e) => e.stopPropagation()}>{writeErr}</p>
             ) : null}
             {/* Arta's photo renders exactly like any member's image; text files never show on its replies. */}
             <PostMedia items={mediaOf(post)} />
             {post.repost ? (
-              <div className="mt-2 rounded-2xl border border-line bg-space-2/40 px-3 py-2.5">
+              <div className="mt-2.5 rounded-2xl border border-line bg-space-2/50 px-3.5 py-3">
                 <p className="flex items-center gap-1.5 text-[13px]">
                   <Avatar name={post.repost.author.name} src={post.repost.author.avatar} className="h-5 w-5 text-[9px]" />
-                  <span className="font-bold text-ink">{post.repost.author.name}</span>
-                  {post.repost.author.verified ? <BlueCheck size={14} className="-ms-0.5" /> : null}
-                  <span className="text-ink-3">· {timeAgo(post.repost.created)}</span>
+                  <span className="truncate font-bold text-ink">{post.repost.author.name}</span>
+                  {post.repost.author.verified ? <BlueCheck size={14} className="-ms-0.5 shrink-0" /> : null}
+                  <span className="shrink-0 tabular-nums text-ink-3">· {timeAgo(post.repost.created)}</span>
                 </p>
-                {post.repost.body ? <p className="mt-1 whitespace-pre-wrap text-[14px] leading-relaxed text-ink-2 [overflow-wrap:anywhere]"><MentionText text={stripLinks(post.repost.body)} /></p> : null}
+                {post.repost.body ? <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-ink-2 [overflow-wrap:anywhere]"><MentionText text={stripLinks(post.repost.body)} /></p> : null}
                 <PostMedia items={mediaOf(post.repost)} />
                 {post.repost.nb ? <NbBlock nb={post.repost.nb} compact /> : null}
               </div>
@@ -595,11 +608,9 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
           {/* The attached work stands OUTSIDE the height clamp: a player half-hidden behind a
               Show more fade is a broken control, and the lean card is short by construction. */}
           {nb ? <NbBlock nb={nb} /> : null}
-          {/* X's action row: the verbs SPREAD across the card (justify-between up to ~460px), in X's
-              order — reply · repost · quote · heart, then views · share · run for a work. Every verb is
-              the same Act: a round icon that tints on hover/focus, its count beside it, 44px tall.
-              Quote is an icon now (it was the one worded control, which threw the spacing off). */}
-          <div className="-ms-2 mt-1 grid max-w-[520px] auto-cols-fr grid-flow-col items-center text-[13px] text-ink-3">
+          {/* Action row: responsive flex wrap prevents horizontal overflow on narrow phones while
+              keeping balanced spacing across desktop viewports. */}
+          <div className="-ms-2 mt-2 flex max-w-[500px] flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-[13px] text-ink-3 sm:gap-x-2">
             {nb ? (
               <Act label={nb.comments > 0 ? `Reply, ${nb.comments} comments` : "Reply"} count={nb.comments} expanded={talk} active={talk}
                 onClick={(e) => { e.stopPropagation(); setTalk((v) => !v); }}>
@@ -624,13 +635,13 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
             {/* Always rendered for a work, zero included: a count that disappears at 0 made two
                 cards in the same timeline look like different kinds of card. */}
             {nb ? (
-              <span className="inline-flex min-h-11 items-center gap-0.5 pe-1.5 tabular-nums" title="Views" aria-label={`${nb.views} views`}>
+              <span className="inline-flex min-h-10 items-center gap-0.5 pe-1 text-[12.5px] font-medium tabular-nums sm:min-h-11 sm:text-[13px]" title="Views" aria-label={`${nb.views} views`}>
                 <span className="grid h-8 w-8 place-items-center"><svg {...ICO} width={16} height={16}><path d="M4 20V10M12 20V4M20 20v-7" /></svg></span>
                 {fmtCount(nb.views)}
               </span>
             ) : null}
             {/* External share — the WORK's link with its OG unfurl, a different act from Quote
-                (which reposts the POST here). Same row, same 44px target as its neighbours. */}
+                (which reposts the POST here). Same row, same touch-safe target as its neighbours. */}
             {!nb ? (
               /* A post's own permalink (/works/?post=<id>) — the server renders its card (title, text,
                  first image) into the page head, so X, LinkedIn and Facebook unfurl it. */
@@ -656,13 +667,13 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
                 />
               </span>
             ) : null}
-            {/* Measured at 48x20 in the rendered feed while every button beside it was 44 tall —
-                the last short target in the row. */}
-            {nb ? <a href={liteRunUrl(nb.id, nb.slug)} onClick={(e) => e.stopPropagation()} target="_blank" rel="noopener" className="-my-2 -me-1.5 inline-flex min-h-11 shrink-0 items-center rounded-pill px-1 py-2 transition-colors min-[400px]:px-1.5 hover:text-ink-2" title="Runs in your browser — nothing leaves your device">
+            {nb ? <a href={liteRunUrl(nb.id, nb.slug)} onClick={(e) => e.stopPropagation()} target="_blank" rel="noopener"
+              className="inline-flex min-h-9 shrink-0 items-center rounded-pill border border-line/80 bg-space-2/60 px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:border-yin-ink/50 hover:text-yin-ink"
+              title="Runs in your browser — nothing leaves your device">
               <span className="hidden min-[400px]:inline">Run it&nbsp;↗</span><span className="min-[400px]:hidden">Run&nbsp;↗</span>
             </a> : null}
           </div>
-          {!replyOpen && pill ? <div className="mt-1.5 flex">{pill}</div> : null}
+          {!replyOpen && pill ? <div className="mt-2">{pill}</div> : null}
           {replyOpen && !nb ? (
             // On a phone the thread breaks out of the avatar gutter so nested replies keep a readable measure.
             <div className={nested ? "" : "-ms-[52px] sm:ms-0"}>
@@ -670,7 +681,7 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
             </div>
           ) : null}
           {talk && nb ? (
-            <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="mt-3 cursor-default rounded-2xl border border-line bg-space-1/60 p-3">
+            <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="mt-3 cursor-default rounded-2xl border border-line bg-space-2/40 p-3.5">
               <PostThread id={nb.id} count={nb.comments} />
             </div>
           ) : null}
@@ -685,7 +696,7 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
  *  a timeline that was not coming. */
 function PostSkeleton({ media = false }: { media?: boolean }) {
   return (
-    <div className="flex gap-3 px-4 py-4" aria-hidden>
+    <div className="flex gap-3 px-4 py-4 sm:px-5" aria-hidden>
       <div className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-veil/[0.08]" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
@@ -751,6 +762,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
   const [err, setErr] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const nbBox = useRef<HTMLDivElement>(null);
+  const postLock = useRef(createSubmitGuard());
   useEffect(() => {
     if (!nbOpen) return;
     const down = (e: MouseEvent) => { if (nbBox.current && !nbBox.current.contains(e.target as Node)) setNbOpen(false); };
@@ -760,7 +772,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
     return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
   }, [nbOpen]);
   useEffect(() => { quoteIntent = (p) => { setQuote(p); setOpen(true); box.current?.focus(); }; return () => { quoteIntent = null; }; }, []);
-  // "Ask @artabot" links land here with the handle already typed: focus with the caret at the end.
+  // "Ask @arta" links land here with the handle already typed: focus with the caret at the end.
   useEffect(() => {
     if (!initialText) return;
     setText(initialText); setOpen(true);
@@ -770,6 +782,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
   // Insert AT THE CARET, not at the end: the old strip appended, so picking an emoji after
   // going back to fix a word dropped it at the tail of the sentence.
   const insert = (e: string) => {
+    if (busy) return;
     const ta = box.current;
     if (!ta) { setText((t) => t + e); return; }
     const a = ta.selectionStart ?? text.length, b = ta.selectionEnd ?? a;
@@ -782,7 +795,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
   // A post with attachments and no words is a real post now — the files are the content.
   const empty = !text.trim() && !attach && !quote && !media.length;
   const post = () => {
-    if (empty || left < 0 || busy) return;
+    if (empty || left < 0 || busy || !postLock.current.tryAcquire()) return;
     setBusy(true);
     setErr("");
     createPost(text.trim(), attach?.id, quote?.id, media.map((m) => m.id))
@@ -790,7 +803,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
       // Without this a rejected post simply disappeared: the box emptied, nothing appeared in the
       // timeline, and the member was never told why.
       .catch((e: unknown) => setErr((e as { message?: string })?.message || "That post could not be sent."))
-      .finally(() => setBusy(false));
+      .finally(() => { postLock.current.release(); setBusy(false); });
   };
   const addMedia = (picked: LibraryItem[]) => {
     setPicking(false);
@@ -806,29 +819,37 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
     });
   };
   return (
-    <div className="border-b border-line px-4 py-3">
+    <div className="border-b border-line bg-space-2/30 px-4 py-3.5 transition-colors focus-within:bg-space-2/50 sm:px-5">
       <div className="flex gap-3">
         <Avatar name={me?.name} src={me?.avatar} className="h-10 w-10 shrink-0" />
         <div className="min-w-0 flex-1">
           <MentionTextarea textareaRef={box} value={text} onValue={setText} onSubmit={() => post()} onFocus={() => setOpen(true)}
-            rows={open ? 3 : 1} maxLength={CHAR_LIMIT + 60} placeholder={quote ? "Say something about this…" : "What's happening?"}
+            readOnly={busy} rows={open ? 3 : 1} maxLength={CHAR_LIMIT + 60} placeholder={quote ? "Say something about this…" : "What's happening?"}
             aria-label="Compose a post"
-            className="block w-full resize-none bg-transparent pt-1.5 text-[17px] leading-snug text-ink outline-none placeholder:text-ink-2" />
+            className={cx("block w-full resize-none bg-transparent pt-1.5 text-[16px] leading-relaxed text-ink outline-none placeholder:text-ink-2 sm:text-[17px]", busy && "opacity-70")} />
           {quote ? (
-            <div className="mb-2 rounded-xl border border-line bg-space-2/60 px-3 py-2 text-[13px] text-ink-3">
-              Quoting <span className="font-semibold text-ink-2">{quote.author.name}</span>: {displayMentions(quote.body) || quote.nb?.title}
-              <button type="button" onClick={() => setQuote(null)} className="ms-2 text-yin-ink hover:underline">remove</button>
+            <div className="mb-2.5 flex items-start justify-between gap-2 rounded-xl border border-line bg-space-2/80 px-3 py-2 text-[13px] text-ink-3">
+              <p className="min-w-0 line-clamp-2">
+                Quoting <span className="font-semibold text-ink-2">{quote.author.name}</span>: {displayMentions(quote.body) || quote.nb?.title}
+              </p>
+              <button type="button" disabled={busy} onClick={() => setQuote(null)}
+                className="shrink-0 rounded-pill px-2 py-0.5 text-[12px] font-semibold text-ink-3 transition-colors hover:bg-veil/[0.07] hover:text-ink disabled:opacity-40">
+                Remove
+              </button>
             </div>
           ) : null}
           {attach ? (
-            <div className="mb-2 flex items-center gap-2 rounded-xl border border-yin-ink/50 bg-yin/10 px-3 py-2 text-[13px]">
-              <span className="truncate text-ink-2">📓 {attach.title}</span>
-              <button type="button" onClick={() => setAttach(null)} className="ml-auto text-yin-ink hover:underline">remove</button>
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-yin-ink/40 bg-yin/10 px-3 py-2 text-[13px]">
+              <span className="min-w-0 truncate font-medium text-ink">📓 {attach.title}</span>
+              <button type="button" disabled={busy} onClick={() => setAttach(null)}
+                className="shrink-0 rounded-pill px-2 py-0.5 text-[12px] font-semibold text-yin-ink transition-colors hover:bg-yin/15 disabled:opacity-40">
+                Remove
+              </button>
             </div>
           ) : null}
           {/* Chosen Library files — small square thumbs, each removable, above the action row. */}
           {media.length ? (
-            <ul className="mb-2 flex flex-wrap gap-2 pt-1">
+            <ul className="mb-2.5 flex flex-wrap gap-2 pt-1">
               {media.map((it) => (
                 <li key={it.id} className="relative w-16">
                   <span className="block aspect-square w-16 overflow-hidden rounded-xl border border-line bg-space-2">
@@ -836,9 +857,9 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
                         game, mount a PDF viewer or start a ranged fetch — four at a time. */}
                     <LibraryMedia item={it} className="h-full w-full" still />
                   </span>
-                  <button type="button" onClick={() => setMedia((cur) => cur.filter((m) => m.id !== it.id))}
+                  <button type="button" disabled={busy} onClick={() => setMedia((cur) => cur.filter((m) => m.id !== it.id))}
                     aria-label="Remove attachment" title="Remove attachment"
-                    className="absolute -top-1 end-[-4px] grid h-8 w-8 place-items-center rounded-full border border-line bg-space-1 text-ink-2 transition-colors hover:text-ink">
+                    className="absolute -top-1 end-[-4px] grid h-8 w-8 place-items-center rounded-full border border-line bg-space-1 text-ink-2 transition-colors hover:text-ink disabled:opacity-40">
                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
                   </button>
                   <span data-ay-skip="1" className="mt-0.5 block w-16 truncate text-[10px] leading-tight text-ink-3">{it.label}</span>
@@ -848,11 +869,21 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
           ) : null}
           {open ? (
             <>
-              {err !== "" && <p role="alert" className="pb-2 text-[13px] text-yin-ink">{err}</p>}
-              <div className="flex items-center gap-1.5 border-t border-line pt-2">
-                <button type="button" onClick={() => setPicking(true)} disabled={media.length >= MEDIA_MAX}
+              {err !== "" && (
+                <p role="alert" className="mb-2.5 rounded-xl border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-[13px] text-rose-300">
+                  {err}
+                </p>
+              )}
+              {busy ? (
+                <p role="status" aria-live="polite" className="mb-2 flex items-center gap-2 text-[12.5px] font-medium text-yin-ink">
+                  <span aria-hidden className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
+                  <span>Publishing your post…</span>
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-line/80 pt-2.5">
+                <button type="button" onClick={() => setPicking(true)} disabled={busy || media.length >= MEDIA_MAX}
                   aria-label="Attach from Library" title="Attach from Library"
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-yin-ink transition-colors hover:bg-veil/[0.06] disabled:opacity-40">
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-yin-ink transition-colors hover:bg-veil/[0.06] disabled:cursor-not-allowed disabled:opacity-40">
                   <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path d="M21.4 11.1 12.2 20.3a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 5 5l-9.2 9.2a2 2 0 0 1-2.8-2.9l8.5-8.4" />
                   </svg>
@@ -862,10 +893,10 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
                     one piece of chrome inside the writing area, and it read as part of the post. */}
                 {!attach && !quote ? (
                   <div ref={nbBox} className="relative">
-                    <button type="button"
+                    <button type="button" disabled={busy}
                       onClick={(e) => { setNbUp(e.currentTarget.getBoundingClientRect().top > 272); setNbOpen((o) => !o); loadMine(); }}
                       aria-haspopup="dialog" aria-expanded={nbOpen} aria-label="Attach one of your works" title="Attach one of your works"
-                      className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-yin-ink transition-colors hover:bg-veil/[0.06]">
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-yin-ink transition-colors hover:bg-veil/[0.06] disabled:cursor-not-allowed disabled:opacity-40">
                       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                         <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H18a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6.5A1.5 1.5 0 0 1 5 19.5Z" />
                         <path d="M5 17.5h14M9 3v18" />
@@ -897,18 +928,20 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
                 {/* One trigger, so nothing has to be dropped on a phone — the old six-glyph strip
                     could not share the row with the counter and Post below 400px. */}
                 <EmojiPicker onPick={insert} />
-                <span aria-live="polite" className={cx("ms-auto shrink-0 text-[12px] tabular-nums",
-                  left < 0 ? "font-bold text-yang" : left <= 20 ? "text-yang-ink" : "text-ink-3")}>{left}</span>
+                {!busy ? <span aria-hidden className="ms-auto hidden shrink-0 text-[11.5px] text-ink-3 sm:inline">⌘/Ctrl + Enter</span> : null}
+                <span aria-live="polite" className={cx(busy ? "ms-auto" : "ms-auto sm:ms-2", "shrink-0 text-[12px] tabular-nums",
+                  left < 0 ? "font-bold text-rose-400" : left <= 20 ? "font-semibold text-yang-ink" : "text-ink-3")}>{left}</span>
                 <svg viewBox="0 0 24 24" width="20" height="20" className="hidden shrink-0 -rotate-90 min-[400px]:block" aria-hidden>
                   <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" className="text-veil/15" />
                   <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2"
                     strokeDasharray={`${Math.max(0, Math.min(1, text.length / CHAR_LIMIT)) * 56.5} 56.5`}
-                    className={left < 0 ? "text-yang" : left <= 20 ? "text-yang-ink" : "text-yin-ink"} />
+                    className={left < 0 ? "text-rose-400" : left <= 20 ? "text-yang-ink" : "text-yin-ink"} />
                 </svg>
-                <button type="button" onClick={post} disabled={empty || left < 0 || busy}
-                  className={cx("h-9 shrink-0 rounded-pill px-4 text-sm font-bold transition-colors",
+                <button type="button" onClick={post} disabled={empty || left < 0 || busy} aria-busy={busy}
+                  className={cx("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-pill px-4 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
                     empty || left < 0 || busy ? "cursor-not-allowed bg-veil/[0.07] text-ink-3" : "bg-yang text-on-accent shadow-sm hover:bg-yang-light")}>
-                  {busy ? "Posting…" : "Post"}
+                  {busy ? <span aria-hidden className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" /> : null}
+                  <span>{busy ? "Posting…" : "Post"}</span>
                 </button>
               </div>
               <ArtaHint text={text} className="pt-2" />
@@ -943,14 +976,14 @@ function PostFocus({ id }: { id: number }) {
   const mine = new Set(data.mine || []);
   return (
     <section aria-label="Post" className="border-b-4 border-line">
-      <div className="flex items-center justify-between px-4 pt-3 text-[13px] text-ink-3">
+      <div className="flex items-center justify-between border-b border-line/60 bg-space-2/40 px-4 py-2.5 text-[13px] font-medium text-ink-3">
         <span>Post</span>
-        <Link to="/works/" className="text-yin-ink hover:underline">Close</Link>
+        <Link to="/works/" className="font-semibold text-yin-ink hover:underline">Close</Link>
       </div>
       {data.parent ? (
-        <div className="opacity-80">
+        <div className="opacity-85">
           <FeedPost post={data.parent} hearted={mine.has(data.parent.id)} />
-          <p className="px-4 pb-1 text-[12.5px] text-ink-3">Replying to <Link to={`/u/${data.parent.author.slug}`} className="text-yin-ink hover:underline">@{data.parent.author.slug}</Link></p>
+          <p className="px-4 pb-1.5 text-[12.5px] text-ink-3 sm:px-5">Replying to <Link to={`/u/${data.parent.author.slug}`} className="text-yin-ink hover:underline">@{data.parent.author.slug}</Link></p>
         </div>
       ) : null}
       <FeedPost key={data.id} post={data} hearted={mine.has(data.id)} openReplies />
@@ -1055,7 +1088,7 @@ export default function Feed({ initialKind, embedded = false }: { initialKind?: 
             sticky one, pinned inside a bordered card it does not own. `embedded` renders the feed
             as proof, not as a destination; the header belongs to the destination. */}
         {embedded ? null : (
-        <div className="sticky top-topbar z-10 border-b border-line bg-space-1/85 backdrop-blur">
+        <div className="sticky top-topbar z-10 border-b border-line bg-space-1/90 backdrop-blur-md">
           <div className="flex min-h-[52px] items-center">
             {meta ? (
               <div className="flex min-w-0 flex-1 items-center gap-1 px-2">
@@ -1063,10 +1096,10 @@ export default function Feed({ initialKind, embedded = false }: { initialKind?: 
                   className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink transition-colors hover:bg-veil/[0.06]">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M19 12H5m7-7-7 7 7 7" /></svg>
                 </button>
-                <h1 className="truncate px-1 text-lg font-extrabold tracking-tight">{meta.plural}</h1>
+                <h1 className="truncate px-1 font-display text-[17px] font-bold tracking-tight text-ink">{meta.plural}</h1>
               </div>
             ) : (
-              <Title className="flex min-w-0 flex-1 items-center px-4 text-lg font-extrabold tracking-tight">Home</Title>
+              <Title className="flex min-w-0 flex-1 items-center px-4 font-display text-[17px] font-bold tracking-tight text-ink sm:px-5">Home</Title>
             )}
           </div>
         </div>
@@ -1078,9 +1111,9 @@ export default function Feed({ initialKind, embedded = false }: { initialKind?: 
         {isLoggedIn() ? (
           <Composer initialText={composeText} onPosted={(p) => { setItems((cur) => [p, ...cur]); if (mentionsArta(p.body)) setWatching((cur) => new Set([...cur, p.id])); }} />
         ) : (
-          <div className="flex items-center gap-3 border-b border-line px-4 py-3.5">
+          <div className="flex items-center gap-3 border-b border-line bg-space-2/30 px-4 py-3.5 sm:px-5">
             <p className="text-[14px] text-ink-2">Every post is a notebook that ran. Run it again yourself.</p>
-            <Button href="/login/" size="sm" className="ml-auto shrink-0">Join</Button>
+            <Button href="/login/" size="sm" className="ms-auto shrink-0">Join</Button>
           </div>
         )}
 

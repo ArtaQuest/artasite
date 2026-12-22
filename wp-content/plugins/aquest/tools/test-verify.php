@@ -1,16 +1,30 @@
 <?php
 /**
- * Standalone unit tests for AQ\Verify identity and blue-check helpers
+ * Standalone unit tests for AQ\Verify identity, blue-check, and default avatar helpers
  * (birthday fallback, full_name, nationality, claimed_country, valid_birthday,
- * has_identity, is_verified, is_granted, has_badge, badge_via, grant_badge).
+ * has_identity, is_verified, is_granted, has_badge, badge_via, grant_badge,
+ * birthday_numerology, numerology_avatar_url, avatar_url, filter_avatar).
  *
  *   php wp-content/plugins/aquest/tools/test-verify.php   (exit 0 pass, 1 fail)
  */
+namespace AQ {
+	final class Arta {
+		public static $arta_uid = 0;
+		public static function is_arta( $uid ) {
+			return self::$arta_uid > 0 && (int) $uid === self::$arta_uid;
+		}
+		public static function avatar_url() {
+			return 'https://example.test/wp-content/themes/artaquest-theme/assets/arta/arta-think.svg';
+		}
+	}
+}
+
 namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 
-	$GLOBALS['T_META']  = [];
-	$GLOBALS['T_USERS'] = [];
+	$GLOBALS['T_META']      = [];
+	$GLOBALS['T_USERS']     = [];
+	$GLOBALS['T_THEME_URI'] = 'https://example.test/wp-content/themes/artaquest-theme';
 
 	function get_user_meta( $uid, $key, $single = false ) {
 		return $GLOBALS['T_META'][ (int) $uid ][ $key ] ?? '';
@@ -30,6 +44,17 @@ namespace {
 		return $GLOBALS['T_USERS'][ (int) $uid ] ?? false;
 	}
 
+	function get_stylesheet_directory_uri() {
+		return $GLOBALS['T_THEME_URI'];
+	}
+
+	function get_avatar_url( $uid, $args = [] ) {
+		$size = (int) ( $args['size'] ?? 96 );
+		$def  = (string) ( $args['default'] ?? '' );
+		return 'https://gravatar.example/avatar/' . (int) $uid . '?s=' . $size . '&d=' . $def;
+	}
+
+	require_once dirname( __DIR__ ) . '/src/Seasons.php';
 	require_once dirname( __DIR__ ) . '/src/Verify.php';
 
 	$passes = 0;
@@ -233,6 +258,132 @@ namespace {
 	$ok( \AQ\Verify::has_badge( 50 ) === false, 'grant_badge(50, false) invalidates memo so has_badge() turns false' );
 	$ok( \AQ\Verify::grant_badge( 0, true ) === false, 'grant_badge(0, true) refuses uid 0' );
 	$ok( \AQ\Verify::grant_badge( 9999, true ) === false, 'grant_badge() refuses unknown uid without userdata' );
+
+	// ── 8. birthday_numerology() and numerology_avatar_url() (#319) ───────────
+	$expected_by_day = [
+		1  => 1,  2  => 2,  3  => 3,  4  => 4,  5  => 5,  6  => 6,  7  => 7,  8  => 8,  9  => 9,
+		10 => 1,  11 => 2,  12 => 3,  13 => 4,  14 => 5,  15 => 6,  16 => 7,  17 => 8,  18 => 9,
+		19 => 1,  20 => 2,  21 => 3,  22 => 4,  23 => 5,  24 => 6,  25 => 7,  26 => 8,  27 => 9,
+		28 => 1,  29 => 2,  30 => 3,  31 => 4,
+	];
+	$all_days_ok = true;
+	foreach ( $expected_by_day as $day => $exp ) {
+		$bday = sprintf( '1996-03-%02d', $day );
+		if ( \AQ\Verify::birthday_numerology( $bday ) !== $exp ) {
+			$all_days_ok = false;
+		}
+	}
+	$ok( $all_days_ok, 'birthday_numerology() reduces all days 1..31 deterministically to 1..9' );
+	$ok( \AQ\Verify::birthday_numerology( '1996-03-24' ) === 6, 'birthday_numerology() maps day 24 -> 6' );
+	$ok( \AQ\Verify::birthday_numerology( '1994-05-15' ) === 6, 'birthday_numerology() maps day 15 -> 6' );
+	$ok( \AQ\Verify::birthday_numerology( '1994-01-09' ) === 9, 'birthday_numerology() maps day 9 -> 9' );
+	$ok( \AQ\Verify::birthday_numerology( '1994-01-10' ) === 1, 'birthday_numerology() maps day 10 -> 1' );
+	$ok( \AQ\Verify::birthday_numerology( '1994-01-19' ) === 1, 'birthday_numerology() maps day 19 -> 1' );
+	$ok( \AQ\Verify::birthday_numerology( '1994-01-28' ) === 1, 'birthday_numerology() maps day 28 -> 1' );
+	$ok( \AQ\Verify::birthday_numerology( '2000-02-29' ) === 2, 'birthday_numerology() maps leap day 29 -> 2' );
+	$ok( \AQ\Verify::birthday_numerology( '1994-01-31' ) === 4, 'birthday_numerology() maps day 31 -> 4' );
+	$ok( \AQ\Verify::birthday_numerology( '' ) === 0, 'birthday_numerology() returns 0 for empty string' );
+	$ok( \AQ\Verify::birthday_numerology( null ) === 0, 'birthday_numerology() returns 0 for null' );
+	$ok( \AQ\Verify::birthday_numerology( 'not-a-date' ) === 0, 'birthday_numerology() returns 0 for garbage string' );
+	$ok( \AQ\Verify::birthday_numerology( '2001-02-29' ) === 0, 'birthday_numerology() returns 0 for non-leap Feb 29' );
+	$ok( \AQ\Verify::birthday_numerology( '2000-04-31' ) === 0, 'birthday_numerology() returns 0 for Apr 31' );
+	$ok( \AQ\Verify::birthday_numerology( '2000-13-24' ) === 0, 'birthday_numerology() returns 0 for month 13' );
+	$ok( \AQ\Verify::birthday_numerology( '1996/03/24' ) === 0, 'birthday_numerology() returns 0 for slash-separated date' );
+
+	$rev  = \AQ\Seasons::SIGIL_REV;
+	$base = $GLOBALS['T_THEME_URI'] . '/app/seasons/';
+	$ok( \AQ\Verify::numerology_avatar_url( 0 ) === '', 'numerology_avatar_url(0) returns empty string' );
+	$ok( \AQ\Verify::numerology_avatar_url( -1 ) === '', 'numerology_avatar_url(-1) returns empty string' );
+	$ok( \AQ\Verify::numerology_avatar_url( 10 ) === '', 'numerology_avatar_url(10) returns empty string' );
+
+	$repo_root     = dirname( __DIR__, 4 );
+	$svg_digits_ok = true;
+	foreach ( range( 1, 9 ) as $num ) {
+		$expected_url = $base . 's' . ( $num + 1 ) . '.svg?v=' . $rev;
+		if ( \AQ\Verify::numerology_avatar_url( $num ) !== $expected_url ) {
+			$svg_digits_ok = false;
+		}
+		$svg_path = $repo_root . '/artaquest-web/public/seasons/s' . ( $num + 1 ) . '.svg';
+		$svg_body = is_readable( $svg_path ) ? (string) file_get_contents( $svg_path ) : '';
+		if ( strpos( $svg_body, '>' . $num . '</text>' ) === false ) {
+			$svg_digits_ok = false;
+		}
+	}
+	$ok( $svg_digits_ok, 'numerology_avatar_url(1..9) maps to bundled SVG sigils displaying exact digits 1..9' );
+
+	// ── 9. avatar_url() and filter_avatar() precedence and fallback (#319) ────
+	// 60: born on 24th of March (season 8 -> s8.svg shows 7), must get numerology 6 -> s7.svg (shows 6).
+	$GLOBALS['T_META'][60] = [ 'aq_birthday' => '1996-03-24', 'aq_season' => 8 ];
+	$ok(
+		\AQ\Verify::avatar_url( 60 ) === $base . 's7.svg?v=' . $rev,
+		'avatar_url() uses birthday numerology 6 (s7.svg) for day 24 instead of season 8 (s8.svg)'
+	);
+
+	// 61: legacy _aq_birthday key only (day 24 -> 6 -> s7.svg).
+	$GLOBALS['T_META'][61] = [ '_aq_birthday' => '1998-07-24' ];
+	$ok(
+		\AQ\Verify::avatar_url( 61 ) === $base . 's7.svg?v=' . $rev,
+		'avatar_url() honours legacy _aq_birthday for numerology default'
+	);
+
+	// 62: uploaded avatar takes precedence over typology pick and birthday numerology.
+	$GLOBALS['T_META'][62] = [
+		'aq_avatar_url'   => 'https://example.test/uploads/member-62.jpg',
+		'aq_typology_pic' => 'https://example.test/uploads/typology-62.png',
+		'aq_birthday'     => '1996-03-24',
+	];
+	$ok(
+		\AQ\Verify::avatar_url( 62 ) === 'https://example.test/uploads/member-62.jpg',
+		'avatar_url() prefers uploaded aq_avatar_url over typology pick and birthday numerology'
+	);
+
+	// 63: explicit typology pick takes precedence over birthday numerology when no upload exists.
+	$GLOBALS['T_META'][63] = [
+		'aq_typology_pic' => 'https://example.test/uploads/typology-63.png',
+		'aq_birthday'     => '1996-03-24',
+	];
+	$ok(
+		\AQ\Verify::avatar_url( 63 ) === 'https://example.test/uploads/typology-63.png',
+		'avatar_url() prefers explicit aq_typology_pic over birthday numerology'
+	);
+
+	// 64: Arta mascot takes precedence over uploaded avatar and birthday numerology.
+	\AQ\Arta::$arta_uid    = 64;
+	$GLOBALS['T_META'][64] = [
+		'aq_avatar_url' => 'https://example.test/uploads/ignored.jpg',
+		'aq_birthday'   => '1996-03-24',
+	];
+	$ok(
+		\AQ\Verify::avatar_url( 64 ) === \AQ\Arta::avatar_url(),
+		'avatar_url() keeps Arta mascot untouched'
+	);
+	\AQ\Arta::$arta_uid = 0;
+
+	// 65: missing birthday with explicit season subscription falls back to season sigil.
+	$GLOBALS['T_META'][65] = [ 'aq_season' => 4 ];
+	$ok(
+		\AQ\Verify::avatar_url( 65 ) === $base . 's4.svg?v=' . $rev,
+		'avatar_url() falls back to season sigil when birthday is missing'
+	);
+
+	// 66: invalid birthday and no season falls back to gravatar d=404.
+	$GLOBALS['T_META'][66] = [ 'aq_birthday' => '2001-02-29' ];
+	$ok(
+		\AQ\Verify::avatar_url( 66, 96 ) === 'https://gravatar.example/avatar/66?s=96&d=404',
+		'avatar_url() falls back to gravatar d=404 when birthday is invalid and no season is set'
+	);
+
+	// filter_avatar() mirrors own_picture() and leaves args untouched when no own picture exists.
+	$filtered_60 = \AQ\Verify::filter_avatar( [ 'url' => 'https://gravatar.example/orig' ], 60 );
+	$filtered_66 = \AQ\Verify::filter_avatar( [ 'url' => 'https://gravatar.example/orig' ], 66 );
+	$ok(
+		$filtered_60['url'] === $base . 's7.svg?v=' . $rev,
+		'filter_avatar() swaps in birthday-numerology avatar for day 24'
+	);
+	$ok(
+		$filtered_66['url'] === 'https://gravatar.example/orig',
+		'filter_avatar() leaves args url untouched when member has no own picture'
+	);
 
 	echo "\n" . ( $fails ? "FAIL ($fails)" : 'ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
 	exit( $fails ? 1 : 0 );

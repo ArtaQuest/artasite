@@ -412,7 +412,9 @@ run_aq_php_test "Founder — live /about/ byline payload and cache"     test-fou
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
+run_aq_php_test "McpCreateIssue — gh_create_issue schema, validation" test-mcp-create-issue.php
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
+run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
@@ -505,6 +507,9 @@ run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
 run_web_unit_test "webrtc abr"     src/lib/webrtc.abr.test.ts
 run_web_unit_test "cast live"      src/lib/cast-live.test.ts
 run_web_unit_test "about founder"  src/pages/about-founder.test.ts
+run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
+run_web_unit_test "neon activity"  src/lib/neon-activity-utils.test.ts
+run_web_unit_test "profile cover"  src/pages/profile-cover.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"

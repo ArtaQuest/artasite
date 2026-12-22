@@ -3,8 +3,8 @@
 
 Why a generator and not hand-made files: the mark's geometry lives in exactly one place
 (the path data below, identical to <LogoMark/> in artaquest-web/src/components/ui.tsx and
-aq_brand_svg() in the theme), and the colours are DERIVED from the single canonical gold
-so the hard brand invariant — gold + blue == (255,255,255) per channel — cannot drift.
+aq_brand_svg() in the theme), and the palette constants are kept in one place so every
+SVG and PNG derivative stays in step.
 
     python3 tools/brand-kit.py [--font <Montserrat[wght].ttf>] [--out <theme dir>]
 
@@ -13,29 +13,46 @@ Everything it writes is listed in assets/brand/README.md.
 import argparse
 import os
 import sys
-from PIL import Image, ImageDraw, ImageFont
-from fontTools.ttLib import TTFont
-from fontTools.varLib import instancer
-from fontTools.pens.svgPathPen import SVGPathPen
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    Image = ImageDraw = ImageFont = None
+
+try:
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib import instancer
+    from fontTools.pens.svgPathPen import SVGPathPen
+except ImportError:
+    TTFont = instancer = SVGPathPen = None
 
 # ── the mark, in viewBox 0 0 100 100 units ──────────────────────────────────
-A_OUTER_D = ("M43.33 21.21L56.52 21.21L90.61 96.67L78.18 96.67L66.52 70.3"
-             "L33.48 70.3L22.73 96.67L9.09 96.67Z")
-A_COUNTER_D = "M50 34.55L38.57 59.3L61.43 59.3Z"
-STAR_D = "M79.42 12.38L81.92 18.08L87.62 20.58L81.92 23.08L79.42 28.78L76.92 23.08L71.22 20.58L76.92 18.08Z"
-A_OUTER = [(43.33, 21.21), (56.52, 21.21), (90.61, 96.67), (78.18, 96.67),
-           (66.52, 70.30), (33.48, 70.30), (22.73, 96.67), (9.09, 96.67)]
-A_COUNTER = [(50.0, 34.55), (38.57, 59.30), (61.43, 59.30)]
-STAR_PTS = [(79.42, 12.38), (81.92, 18.08), (87.62, 20.58), (81.92, 23.08),
-            (79.42, 28.78), (76.92, 23.08), (71.22, 20.58), (76.92, 18.08)]
+# Strictly mirror-symmetric about x = 50 (every vertex pair satisfies x1 + x2 == 100).
+A_OUTER = [
+    (43.4, 21.21), (56.6, 21.21),
+    (90.75, 96.67), (77.75, 96.67),
+    (66.52, 70.3), (33.48, 70.3),
+    (22.25, 96.67), (9.25, 96.67),
+]
+A_COUNTER = [(50.0, 34.55), (38.57, 59.3), (61.43, 59.3)]
+
+
+def _poly_d(pts):
+    return "M" + "L".join(f"{x:g} {y:g}" for x, y in pts) + "Z"
+
+
+A_OUTER_D = _poly_d(A_OUTER)
+A_COUNTER_D = _poly_d(A_COUNTER)
 RING_R, RING_W, MOAT = 41.6, 11.66, 7.0
+RING_X1 = round(50.0 - (RING_R + RING_W / 2.0), 2)   # 2.57 — leftmost outer rim
+RING_X2 = round(50.0 + (RING_R + RING_W / 2.0), 2)   # 97.43 — rightmost outer rim
 PAD = 9.0                     # clear space around the 100-unit box, in the same units
 BOX = 100.0 + 2 * PAD         # 118 — matches the favicon viewBox "-9 -9 118 118"
 
 # — colour: Orbit v2 palette
-GOLD = (255, 166, 66)  # #FFA642 (Yang Orange)
-BLUE = (66, 166, 255)  # #42A6FF (Yin Blue)
-PURPLE = (166, 66, 255)  # #A642FF (Rare Purple)
+GOLD = (255, 166, 66)    # #FFA642 (Yang / Solar Orange — solid centre A)
+BLUE = (66, 166, 255)    # #42A6FF (Yin / Azure Blue — ring right rim)
+PURPLE = (166, 66, 255)  # #A642FF (Rare Purple — ring left rim)
 HEX = lambda c: "#%02X%02X%02X" % c
 SPACE = ((0x01, 0x0C, 0x17), (0x06, 0x12, 0x1E), (0x0C, 0x1E, 0x32))  # dark-space stops
 INK_DIM = (0x9A, 0xA6, 0xBC)
@@ -61,10 +78,12 @@ def _dilate(d, pts, s, off, radius, fill):
 
 
 def mark_masks(size, pad=PAD):
-    """(orange A, blue ring, rare purple star) alpha masks, `size`x`size`, art inset by `pad` units."""
+    """(orange A, gradient ring) alpha masks, `size`x`size`, art inset by `pad` units."""
     span, S = 100.0 + 2 * pad, size * SS
     s = S / span
-    off = (pad * s, pad * s)
+    # Align x=50, y=50 to pixel-index centre (S - 1) / 2 so Pillow's ImageDraw primitives
+    # are centred on the exact mirror axis rather than shifted +0.5 supersampled px right.
+    off = (pad * s - 0.5, pad * s - 0.5)
 
     ring = Image.new("L", (S, S), 0)
     rd = ImageDraw.Draw(ring)
@@ -73,28 +92,47 @@ def mark_masks(size, pad=PAD):
         rr = r * s
         rd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=v)
     _dilate(rd, A_OUTER, s, off, MOAT / 2, 0)
-    _dilate(rd, STAR_PTS, s, off, MOAT / 2, 0)
 
     a = Image.new("L", (S, S), 0)
     ad = ImageDraw.Draw(a)
     ad.polygon([(x * s + off[0], y * s + off[1]) for x, y in A_OUTER], fill=255)
     ad.polygon([(x * s + off[0], y * s + off[1]) for x, y in A_COUNTER], fill=0)
 
-    star = Image.new("L", (S, S), 0)
-    sd = ImageDraw.Draw(star)
-    sd.polygon([(x * s + off[0], y * s + off[1]) for x, y in STAR_PTS], fill=255)
+    # Neutralise 1-px scanline/endpoint rasterisation asymmetry in Pillow's ImageDraw
+    # (which at SS=8 becomes a ~32 alpha delta after downsampling) before LANCZOS resize.
+    flip = Image.Transpose.FLIP_LEFT_RIGHT
+    a = Image.blend(a, a.transpose(flip), 0.5)
+    ring = Image.blend(ring, ring.transpose(flip), 0.5)
 
     L = Image.Resampling.LANCZOS
-    return a.resize((size, size), L), ring.resize((size, size), L), star.resize((size, size), L)
+    return a.resize((size, size), L), ring.resize((size, size), L)
+
+
+def _ring_gradient_rgba(size, pad=PAD):
+    """Smooth left-to-right linear gradient from PURPLE (#A642FF) at the ring's left rim
+    to BLUE (#42A6FF) at the ring's right rim, matching svg_mark()'s linearGradient."""
+    span = 100.0 + 2 * pad
+    s = size / span
+    x1 = (pad + RING_X1) * s
+    x2 = (pad + RING_X2) * s
+    denom = max(1e-9, x2 - x1)
+    strip = Image.new("RGB", (size, 1))
+    px = strip.load()
+    for x in range(size):
+        # Sample pixel centre (x + 0.5) so left and right halves are exact mirrors.
+        t = max(0.0, min(1.0, ((x + 0.5) - x1) / denom))
+        px[x, 0] = tuple(round(p + (b - p) * t) for p, b in zip(PURPLE, BLUE))
+    return strip.resize((size, size), Image.Resampling.NEAREST).convert("RGBA")
 
 
 def mark_rgba(size, pad=PAD):
     """The mark on a fully transparent canvas — this IS the background-removed logo."""
-    a, ring, star = mark_masks(size, pad)
-    lo = Image.new("RGBA", (size, size), BLUE + (255,)); lo.putalpha(ring)
-    hi = Image.new("RGBA", (size, size), GOLD + (255,)); hi.putalpha(a)
-    st = Image.new("RGBA", (size, size), PURPLE + (255,)); st.putalpha(star)
-    return Image.alpha_composite(Image.alpha_composite(lo, hi), st)
+    a, ring = mark_masks(size, pad)
+    lo = _ring_gradient_rgba(size, pad)
+    lo.putalpha(ring)
+    hi = Image.new("RGBA", (size, size), GOLD + (255,))
+    hi.putalpha(a)
+    return Image.alpha_composite(lo, hi)
 
 
 def space_bg(w, h):
@@ -247,19 +285,21 @@ def draw_lockup(im, face, cap_px, cx, top):
 # ═══════════════════════════════════════════════════════════════════════════
 def svg_mark():
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-9 -9 118 118" fill="none" role="img" aria-label="ArtaQuest">
-  <!-- ArtaQuest brand mark (Orbit v2) — Solar Orange "A" ({HEX(GOLD)}) cutting through an Azure Blue
-       ring ({HEX(BLUE)}), accented by a Rare Purple orbital star node ({HEX(PURPLE)}).
-       NO BACKGROUND: transparent moat where the A and orbital star cross the ring. -->
+  <!-- ArtaQuest brand mark — mirror-symmetric Solar Orange "A" ({HEX(GOLD)}) cutting through a
+       smooth Rare Purple ({HEX(PURPLE)}) to Azure Blue ({HEX(BLUE)}) gradient ring.
+       NO BACKGROUND: transparent moat where the A crosses the ring. -->
   <defs>
+    <linearGradient id="aq-ring-grad" gradientUnits="userSpaceOnUse" x1="{RING_X1:g}" y1="50" x2="{RING_X2:g}" y2="50">
+      <stop offset="0%" stop-color="{HEX(PURPLE)}"/>
+      <stop offset="100%" stop-color="{HEX(BLUE)}"/>
+    </linearGradient>
     <mask id="aq-moat">
       <rect x="-9" y="-9" width="118" height="118" fill="#fff"/>
       <path d="{A_OUTER_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
-      <path d="{STAR_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
     </mask>
   </defs>
-  <circle cx="50" cy="50" r="{RING_R:g}" fill="none" stroke="{HEX(BLUE)}" style="stroke:{HEX(BLUE)}" stroke-width="{RING_W:g}" mask="url(#aq-moat)"/>
+  <circle cx="50" cy="50" r="{RING_R:g}" fill="none" stroke="url(#aq-ring-grad)" style="stroke:url(#aq-ring-grad)" stroke-width="{RING_W:g}" mask="url(#aq-moat)"/>
   <path fill="{HEX(GOLD)}" style="fill:{HEX(GOLD)}" fill-rule="evenodd" d="{A_OUTER_D}{A_COUNTER_D}"/>
-  <path fill="{HEX(PURPLE)}" style="fill:{HEX(PURPLE)}" d="{STAR_D}"/>
 </svg>
 '''
 
@@ -308,19 +348,21 @@ def svg_lockup(face):
     mx = PAD + (m["width"] - m["mark"]) / 2               # mark box left edge
     g = f'translate({mx:.2f} {PAD:g}) scale({ms:.6f}) translate({PAD:g} {PAD:g})'
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.2f} {H:.2f}" width="{W:.0f}" height="{H:.0f}" fill="none" role="img" aria-label="ArtaQuest">
-  <!-- ArtaQuest lockup (Orbit v2) — the A-in-ring mark STACKED over the wordmark.
-       NO BACKGROUND anywhere. Solar Orange {HEX(GOLD)} + Azure Blue {HEX(BLUE)} + Rare Purple {HEX(PURPLE)}. -->
+  <!-- ArtaQuest lockup — mirror-symmetric A-in-ring mark STACKED over the wordmark.
+       NO BACKGROUND anywhere. Solar Orange {HEX(GOLD)} + Rare Purple {HEX(PURPLE)} to Azure Blue {HEX(BLUE)} ring. -->
   <defs>
+    <linearGradient id="aql-ring-grad" gradientUnits="userSpaceOnUse" x1="{RING_X1:g}" y1="50" x2="{RING_X2:g}" y2="50">
+      <stop offset="0%" stop-color="{HEX(PURPLE)}"/>
+      <stop offset="100%" stop-color="{HEX(BLUE)}"/>
+    </linearGradient>
     <mask id="aql-moat">
       <rect x="0" y="0" width="{W:.2f}" height="{H:.2f}" fill="#fff"/>
       <path transform="{g}" d="{A_OUTER_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
-      <path transform="{g}" d="{STAR_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
     </mask>
   </defs>
   <g transform="{g}">
-    <circle cx="50" cy="50" r="{RING_R:g}" fill="none" stroke="{HEX(BLUE)}" style="stroke:{HEX(BLUE)}" stroke-width="{RING_W:g}" mask="url(#aql-moat)"/>
+    <circle cx="50" cy="50" r="{RING_R:g}" fill="none" stroke="url(#aql-ring-grad)" style="stroke:url(#aql-ring-grad)" stroke-width="{RING_W:g}" mask="url(#aql-moat)"/>
     <path fill="{HEX(GOLD)}" style="fill:{HEX(GOLD)}" fill-rule="evenodd" d="{A_OUTER_D}{A_COUNTER_D}"/>
-    <path fill="{HEX(PURPLE)}" style="fill:{HEX(PURPLE)}" d="{STAR_D}"/>
   </g>
   {_word_paths(face, cap, PAD + (m["width"] - w["width"]) / 2, PAD + m["baseline"])}
 </svg>
@@ -373,6 +415,8 @@ def card(w, h, eb, med, cap, cy=None, orbit=1.0, domain=True):
 
 # ═══════════════════════════════════════════════════════════════════════════
 def main():
+    if Image is None or TTFont is None:
+        sys.exit("brand-kit.py requires Pillow and fontTools to regenerate PNG/font assets.")
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--cache", default=os.path.join(here, ".brand-cache"),
@@ -411,7 +455,8 @@ def main():
         open(path, "w").write(s)
         print("  %-58s %7d B" % (os.path.relpath(path, a.out), os.path.getsize(path)))
 
-    print("logo — background removed, canonical pair %s + %s" % (HEX(GOLD), HEX(BLUE)))
+    print("logo — symmetric, background removed, ring %s -> %s, centre %s"
+          % (HEX(PURPLE), HEX(BLUE), HEX(GOLD)))
     txt(svg_mark(), os.path.join(brand, "artaquest-mark.svg"))
     txt(svg_wordmark(eb), os.path.join(brand, "artaquest-wordmark.svg"))
     txt(svg_lockup(eb), os.path.join(brand, "artaquest-lockup.svg"))

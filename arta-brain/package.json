@@ -2,7 +2,7 @@
   "name": "arta-brain",
   "version": "2.0.0",
   "private": true,
-  "description": "Arta's brain: pulls public @arta mentions from ArtaQuest, answers them on the operator's flat-rate chat subscription, files bug reports as GitHub issues.",
+  "description": "Arta's brain: pulls public @arta mentions from ArtaQuest, answers them via rotating Gemini API keys, and files bug reports as GitHub issues.",
   "main": "dist/src/main.js",
   "type": "commonjs",
   "engines": {
@@ -12,11 +12,9 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test \"dist/test/*.test.js\"",
     "start": "node dist/src/main.js run",
-    "check": "node dist/src/main.js check",
-    "smoke": "npm run build && node --test \"dist/smoke/*.test.js\""
+    "check": "node dist/src/main.js check"
   },
   "dependencies": {
-    "playwright": "~1.64.0",
     "sharp": "^0.34.5"
   },
   "devDependencies": {
