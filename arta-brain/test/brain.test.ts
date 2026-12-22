@@ -9,7 +9,6 @@ import { parseDecision, promptText, systemPrompt } from "../src/prompt";
 import { clip, redact, similarity } from "../src/text";
 import { handleMention } from "../src/worker";
 import { WpClient } from "../src/wp";
-import { launchOptions } from "../src/browser";
 import { loadConfig } from "../src/config";
 import { existsSync } from "node:fs";
 import { prepareAttachments } from "../src/attachments";
@@ -142,8 +141,8 @@ test("issue body is public-only and carries the fingerprint", () => {
   assert.doesNotMatch(b, /7946/);
 });
 
-test("busy or signed-out engine: the mention goes back to the queue, no attempt spent, nothing paid", async () => {
-  for (const err of [new EngineBusy(Date.now() + 1000), new EngineDown("signed out")]) {
+test("busy or down engine: the mention goes back to the queue, no attempt spent, no placeholder reply", async () => {
+  for (const err of [new EngineBusy(Date.now() + 1000), new EngineDown("no keys configured")]) {
     const net = fakeNet({ llm: () => err });
     await assert.rejects(handleMention(11, deps(net), 3, 3));
     const st = net.calls.find((c) => c.url.endsWith("/status"))?.body as { status: string; note: string };
@@ -208,7 +207,7 @@ test("daemon: a usage limit pauses Arta and tells the site when it is back", asy
 
 test("daemon: a mention that keeps failing is given up after 3 attempts, then skipped", async () => {
   let now = 1_800_000_000_000;
-  const net = fakeNet({ pending: [mention({ id: 21 })], llm: () => new Error("page changed") });
+  const net = fakeNet({ pending: [mention({ id: 21 })], llm: () => new Error("api error") });
   const d = new Daemon(deps(net), new Pacer({ minGapSec: 45, perHour: 30, perDay: 300 }), () => now);
   for (let i = 0; i < 5; i++) { await d.tick(); now += 60_000; }
   assert.equal(net.prompts.length, 3);
@@ -236,19 +235,6 @@ test("daemon: a dry-run answer is remembered across a restart; the live run then
   assert.equal(net.prompts.length, 2, "the live run answers it");
   assert.equal(net.calls.filter((c) => c.url.endsWith("/arta/reply")).length, 1);
   require("node:fs").rmSync(file, { force: true });
-});
-
-test("browser launch: Playwright Chromium on Linux; installed Chrome with the real Keychain on a Mac", () => {
-  const linux = launchOptions(loadConfig({ HOME: "/h" }), true, "linux");
-  assert.equal(linux.channel, undefined);
-  assert.equal(linux.ignoreDefaultArgs, undefined);
-  assert.deepEqual(linux.args, ["--disable-dev-shm-usage"]);
-  const mac = launchOptions(loadConfig({ HOME: "/h", ARTA_BROWSER_CHANNEL: "chrome", ARTA_HEADLESS: "0" }), false, "darwin");
-  assert.equal(mac.channel, "chrome");
-  assert.equal(mac.headless, false);
-  assert.deepEqual(mac.ignoreDefaultArgs, ["--use-mock-keychain"], "keeps the sign-in made in plain Chrome readable");
-  assert.equal(loadConfig({ ARTA_SEL_NEW_CHAT: "#new" }).sel.newChat, "#new");
-  assert.equal(loadConfig({ ARTA_PROFILE_DIR: "/x/chrome-profile" }).profileDir, "/x/chrome-profile");
 });
 
 const att = (over: Partial<import("../src/types").Attachment>) => ({ name: "plot.png", mime: "image/png", bytes: 0, url: "https://cdn.test/plot.png", from: "parent" as const, post_id: 4, skip: "" as const, ...over });
@@ -326,19 +312,22 @@ test("outgoing(): no text files ever, only images, caps hold, text clipped", () 
 
 test("dry run with files posts nothing and logs what would be attached", async () => {
   const logs: string[] = [];
-  const net = fakeNet({ llm: { text: JSON.stringify({ kind: "answer", reply: "Here.", details: "full" }), files: [{ name: "g-1.png", mime: "image/png", bytes: solidPng(8, 8, [1, 2, 3]) }], mode: "Expert" } });
+  const net = fakeNet({ llm: { text: JSON.stringify({ kind: "answer", reply: "Here.", details: "full" }), files: [{ name: "g-1.png", mime: "image/png", bytes: solidPng(8, 8, [1, 2, 3]) }], mode: "gemini-3.5-flash-lite" } });
   const out = await handleMention(11, { cfg: cfg({ dryRun: true }), wp: new WpClient(cfg(), net.f), engine: net.engine, gh: null, log: (s) => logs.push(s) });
   assert.equal(out, "dry-run");
   assert.equal(net.calls.filter((c) => c.url.endsWith("/arta/reply")).length, 0);
-  assert.match(logs.join("\n"), /mode=Expert reply="Here\." files=\[g-1\.png \(image\/png, \d+ B\)\]/);
+  assert.match(logs.join("\n"), /mode=gemini-3\.5-flash-lite reply="Here\." files=\[g-1\.png \(image\/png, \d+ B\)\]/);
 });
 
-test("config: top-effort defaults, sniffing, and the generated PNG", () => {
+test("config: Gemini defaults, key loading, sniffing, and the generated PNG", () => {
   const c = loadConfig({});
-  assert.deepEqual(c.modeLabels, ["Heavy", "Expert", "Thinking", "Auto"]);
-  assert.equal(c.answerTimeoutSec, 600);
-  assert.deepEqual(loadConfig({ ARTA_MODE_LABELS: "Expert, Auto" }).modeLabels, ["Expert", "Auto"]);
-  assert.match("You've reached your Heavy usage limit", new RegExp(c.sel.limitText, "i"));
+  assert.equal(c.geminiModel, "gemini-3.5-flash-lite");
+  assert.equal(c.answerTimeoutSec, 120);
+  assert.equal(loadConfig({ GEMINI_MODEL: "gemini-2.5-flash" }).geminiModel, "gemini-2.5-flash");
+  assert.deepEqual(
+    loadConfig({ GEMINI_API_KEY_1: "dummy-k1", GEMINI_API_KEY_2: "REPLACE_ME", GEMINI_API_KEY_3: "dummy-k3" }).geminiKeys,
+    ["dummy-k1", "dummy-k3"],
+  );
   assert.equal(sniffMime(solidPng(2, 2, [1, 2, 3])), "image/png");
   assert.equal(sniffMime(new TextEncoder().encode("<svg/>")), "");
 });
