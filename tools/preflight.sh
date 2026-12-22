@@ -508,6 +508,7 @@ run_web_unit_test "cast live"      src/lib/cast-live.test.ts
 run_web_unit_test "about founder"  src/pages/about-founder.test.ts
 run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
 run_web_unit_test "neon activity"  src/lib/neon-activity-utils.test.ts
+run_web_unit_test "profile cover"  src/pages/profile-cover.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
