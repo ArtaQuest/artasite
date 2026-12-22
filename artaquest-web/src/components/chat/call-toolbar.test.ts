@@ -455,4 +455,18 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(roomThreadSrc, /scrollIntoView\(\{\s*block:\s*"nearest"\s*\}\)/);
     assert.match(roomThreadSrc, /min-h-\[44px\]/);
   });
+
+  it("wires RoomCall mobile-stage layout, draggable self-view PiP, mobile overflow sheet, inspectLocalTracks recovery, and Tile resume", () => {
+    assert.match(roomCallSrc, /resolveCallLayout\(view,\s*wide\)/);
+    assert.match(roomCallSrc, /pickActiveSpeaker\(/);
+    assert.match(roomCallSrc, /clampPipPosition\(/);
+    assert.match(roomCallSrc, /snapPipCorner\(/);
+    assert.match(roomCallSrc, /pipCornerCoords\(/);
+    assert.match(roomCallSrc, /onPointerCancel=\{cancelPipDrag\}/);
+    assert.match(roomCallSrc, /Move preview corner/);
+    assert.match(roomCallSrc, /inspectLocalTracks\(local\)/);
+    assert.match(roomCallSrc, /aria-label="Mobile call controls"/);
+    assert.match(roomCallSrc, /window\.addEventListener\("pageshow",\s*play\)/);
+    assert.match(roomCallSrc, /window\.addEventListener\("orientationchange",\s*play\)/);
+  });
 });

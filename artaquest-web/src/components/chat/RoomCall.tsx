@@ -14,17 +14,25 @@ import {
   DARK_SURFACE_CLASS,
   NOISE_FILTER_OPTIONS,
   audioButtonLabel,
+  clampPipPosition,
   findRoomComposer,
   handleCallEscape,
+  inspectLocalTracks,
   isNoiseFilterActive,
   participantsButtonLabel,
+  pickActiveSpeaker,
+  pipCornerCoords,
+  resolveCallLayout,
   shouldShowPaceMeters,
+  snapPipCorner,
   toggleBoardView,
   toggleMenu,
   toggleStageView,
   videoButtonLabel,
   type CallMenu,
   type CallView,
+  type PipCorner,
+  type PipPosition,
 } from "./call-toolbar";
 import { Whiteboard, type Ping, type Stroke } from "./Whiteboard";
 import { EpisodeRecorder } from "../cast/EpisodeRecorder";
@@ -80,6 +88,8 @@ const CHEER_MS = 3500;
 
 const FOCUSABLE_SEL =
   'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+const PIP_CORNERS: readonly PipCorner[] = ["bottom-right", "bottom-left", "top-left", "top-right"];
 
 /** How many remote cameras this device should DECODE at once. */
 function decodeBudget(peers: number, mode: CallMode, sending: Exclude<CallMode, "auto">, wide: boolean): number {
@@ -282,6 +292,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [openMenu, setOpenMenu] = useState<CallMenu>("");
   const [paceOpen, setPaceOpen] = useState(false);
   const [gaugesOpen, setGaugesOpen] = useState(true);
+  const [pipCorner, setPipCorner] = useState<PipCorner>("bottom-right");
+  const [pipPos, setPipPos] = useState<PipPosition | null>(null);
+  const [pipDragging, setPipDragging] = useState(false);
+  const [, setTrackTick] = useState(0);
+  const mobileStageRef = useRef<HTMLDivElement | null>(null);
+  const pipRef = useRef<HTMLDivElement | null>(null);
+  const pipDragRef = useRef<{ pointerId: number; dx: number; dy: number } | null>(null);
   const callSectionRef = useRef<HTMLElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -1021,13 +1038,54 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     closePopover(true);
   }
 
+  // Re-inspect local track liveness if the OS revokes a track on mobile screen lock / backgrounding.
+  useEffect(() => {
+    if (!local) return;
+    const checkTracks = () => {
+      setTrackTick((n) => n + 1);
+      const status = inspectLocalTracks(local);
+      if (status.audioEnded && micOnRef.current) {
+        setMicOn(false);
+        say("Your microphone was interrupted — tap Audio to reconnect.");
+      }
+      if (status.videoEnded) {
+        setCamOn((wasOn) => {
+          if (wasOn) say("Your camera was interrupted — tap Video to turn it back on.");
+          return false;
+        });
+      }
+    };
+    const tracks = local.getTracks();
+    tracks.forEach((t) => t.addEventListener("ended", checkTracks));
+    const onVis = () => {
+      if (document.visibilityState === "visible") checkTracks();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pageshow", checkTracks);
+    return () => {
+      tracks.forEach((t) => t.removeEventListener("ended", checkTracks));
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pageshow", checkTracks);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local]);
+
+  const localTracks = inspectLocalTracks(local);
+
   function setMic(on: boolean) {
     setStreamMicEnabled(media.current, on);
     setMicOn(on);
   }
-  function toggleMic() { setMic(!micOn); }
+  function toggleMic() {
+    if (!micOn && localTracks.audioEnded) {
+      void switchDevice("mic", committedMicRef.current || devicePrefs().mic || "");
+      setMic(true);
+      return;
+    }
+    setMic(!micOn);
+  }
 
-  const hasCam = !!local?.getVideoTracks().length;
+  const hasCam = localTracks.hasLiveVideo;
   function toggleCam() {
     if (!hasCam) {
       if (mode === "audio") applyMode("auto"); else void addCamera();
@@ -1115,7 +1173,14 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     tiles.map((p) => ({ uid: p.uid, stream: p.stream })),
     tiles.length >= 2 || (tiles.length === 1 && budget === 0),
   );
-  const stageUid = pins[0] || sharer || speaker || tiles[0]?.uid || 0;
+  const layoutMode = resolveCallLayout(view, wide);
+  const stageUid = pickActiveSpeaker({
+    pins,
+    sharer,
+    speaker,
+    peerUids: tiles.map((p) => p.uid),
+    me,
+  });
   const shown = new Set<number>();
   const cap = Math.min(Math.max(budget, pins.length), tiles.length);
   for (const uid of [...pins, ...(stageUid ? [stageUid] : []), ...(speaker ? [speaker] : []), ...tiles.map((p) => p.uid)]) {
@@ -1168,7 +1233,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   };
   const myTile = (
     <Tile key="me" stream={local} label="You" muted mirror={!sharing} name={nameOf(me)?.name || "You"} hand={myHand} micOff={!micOn}
-      video={!!local?.getVideoTracks().length} note="Sound only" cheer={cheers[me]?.emoji} cheerAt={cheers[me]?.at} sharing={sharing}
+      video={hasCam} note="Sound only" cheer={cheers[me]?.emoji} cheerAt={cheers[me]?.at} sharing={sharing}
       big={stageUid === me} />
   );
 
@@ -1198,7 +1263,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const box = useBox(gridRef);
-  const fit = focus && view === "grid" ? fitColumns(total, box.w, box.h) : null;
+  const fit = focus && layoutMode === "desktop-grid" ? fitColumns(total, box.w, box.h) : null;
   const fitStyle = fit && fit.tileW > 0
     ? { gridTemplateColumns: `repeat(${fit.cols}, ${Math.floor(fit.tileW)}px)`, justifyContent: "center", alignContent: "center" } as React.CSSProperties
     : undefined;
@@ -1209,6 +1274,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
 
   const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
   const tbBtn = `inline-flex min-h-[44px] min-w-[48px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-ink transition-colors sm:min-h-[48px] sm:min-w-[56px] sm:px-2.5 sm:py-1.5 ${focusRing}`;
+  const tbSecondaryBtn = `hidden sm:inline-flex min-h-[44px] min-w-[48px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-ink transition-colors sm:min-h-[48px] sm:min-w-[56px] sm:px-2.5 sm:py-1.5 ${focusRing}`;
   const tbIdle = "hover:bg-white/10 text-ink/90";
   const tbActive = "bg-white/15 text-white";
   const tbAlert = "bg-red-500/20 text-red-300 hover:bg-red-500/30";
@@ -1218,6 +1284,109 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const menuShell = `fixed inset-x-2 ${mobilePopBottom} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:start-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`;
 
   const stagePeer = stageUid === me ? null : peers[stageUid];
+  const showMobilePip = layoutMode === "mobile-stage" && stageUid !== me;
+
+  // Keep draggable mobile self-view PiP anchored to its snapped corner across resizes and rotations.
+  useEffect(() => {
+    if (!showMobilePip) return;
+    const syncCorner = () => {
+      if (pipDragRef.current) return;
+      const stage = mobileStageRef.current;
+      const pip = pipRef.current;
+      if (!stage || !pip) return;
+      const sr = stage.getBoundingClientRect();
+      const pr = pip.getBoundingClientRect();
+      if (sr.width <= 0 || sr.height <= 0 || pr.width <= 0 || pr.height <= 0) return;
+      setPipPos(pipCornerCoords(pipCorner, sr.width, sr.height, pr.width, pr.height));
+    };
+    syncCorner();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncCorner) : null;
+    if (ro && mobileStageRef.current) ro.observe(mobileStageRef.current);
+    window.addEventListener("orientationchange", syncCorner);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("orientationchange", syncCorner);
+    };
+  }, [showMobilePip, pipCorner, focus]);
+
+  function onPipPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    const stage = mobileStageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    const curX = pr.left - sr.left;
+    const curY = pr.top - sr.top;
+    pipDragRef.current = { pointerId: e.pointerId, dx: e.clientX - sr.left - curX, dy: e.clientY - sr.top - curY };
+    setPipDragging(true);
+    setPipPos(clampPipPosition({ x: curX, y: curY }, sr.width, sr.height, pr.width, pr.height));
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+  }
+
+  function onPipPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const stage = mobileStageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    const next = clampPipPosition(
+      { x: e.clientX - sr.left - drag.dx, y: e.clientY - sr.top - drag.dy },
+      sr.width,
+      sr.height,
+      pr.width,
+      pr.height,
+    );
+    setPipPos(next);
+  }
+
+  function endPipDrag(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    pipDragRef.current = null;
+    setPipDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch { /* fine */ }
+    const stage = mobileStageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    const cur = clampPipPosition(
+      { x: e.clientX - sr.left - drag.dx, y: e.clientY - sr.top - drag.dy },
+      sr.width,
+      sr.height,
+      pr.width,
+      pr.height,
+    );
+    const corner = snapPipCorner(cur, sr.width, sr.height, pr.width, pr.height);
+    setPipCorner(corner);
+    setPipPos(pipCornerCoords(corner, sr.width, sr.height, pr.width, pr.height));
+  }
+
+  function cancelPipDrag(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    pipDragRef.current = null;
+    setPipDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch { /* fine */ }
+    const stage = mobileStageRef.current;
+    const pip = pipRef.current;
+    if (!stage || !pip) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = pip.getBoundingClientRect();
+    if (sr.width <= 0 || sr.height <= 0 || pr.width <= 0 || pr.height <= 0) return;
+    setPipPos(pipCornerCoords(pipCorner, sr.width, sr.height, pr.width, pr.height));
+  }
+
+  function cyclePipCorner() {
+    setPipCorner((cur) => PIP_CORNERS[(PIP_CORNERS.indexOf(cur) + 1) % PIP_CORNERS.length]);
+  }
+
   const stageEl = (
     <div className={`flex min-h-0 w-full flex-1 flex-col gap-1.5 overflow-y-auto p-1.5`}>
       <div className={`min-h-0 w-full ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
@@ -1229,6 +1398,48 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
         {stageUid !== me && <div className="w-28 shrink-0 sm:w-40">{myTile}</div>}
         {tiles.filter((p) => p.uid !== stageUid).map((p) => <div key={p.uid} className="w-28 shrink-0 sm:w-40">{tileFor(p, false)}</div>)}
       </div>
+    </div>
+  );
+
+  const mobileStageEl = (
+    <div className="flex min-h-0 w-full flex-1 flex-col gap-1.5 overflow-y-auto p-1.5">
+      <div ref={mobileStageRef} className={`relative min-h-0 w-full ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
+        <div className={focus ? "max-h-full w-full" : "w-full"} style={focus && box.h ? { maxWidth: Math.floor((box.h - 120) * 16 / 9) } : undefined}>
+          {stageUid === me ? myTile : stagePeer ? tileFor(stagePeer, true) : myTile}
+        </div>
+        {showMobilePip && (
+          <div
+            ref={pipRef}
+            role="region"
+            aria-label="Your camera preview — drag to move"
+            onPointerDown={onPipPointerDown}
+            onPointerMove={onPipPointerMove}
+            onPointerUp={endPipDrag}
+            onPointerCancel={cancelPipDrag}
+            style={pipPos ? { left: pipPos.x, top: pipPos.y } : undefined}
+            className={`absolute z-20 w-28 touch-none select-none overflow-hidden rounded-xl border border-white/20 bg-[#161619] shadow-lg ${
+              pipPos ? "" : "bottom-2 end-2"
+            } ${pipDragging ? "cursor-grabbing ring-2 ring-yang" : "cursor-grab"}`}
+          >
+            {myTile}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); cyclePipCorner(); }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="sr-only focus:not-sr-only focus:absolute focus:inset-x-1 focus:top-1 focus:z-10 focus:rounded-md focus:bg-black/85 focus:px-2 focus:py-1 focus:text-[11px] focus:font-semibold focus:text-white"
+            >
+              Move preview corner
+            </button>
+          </div>
+        )}
+      </div>
+      {tiles.length > 1 && (
+        <div className="flex shrink-0 snap-x snap-mandatory gap-1.5 overflow-x-auto pb-0.5" aria-label="Other participants">
+          {tiles.filter((p) => p.uid !== stageUid).map((p) => (
+            <div key={p.uid} className="w-28 shrink-0 snap-start">{tileFor(p, false)}</div>
+          ))}
+        </div>
+      )}
     </div>
   );
 
@@ -1341,16 +1552,17 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           </div>
         )}
         {view === "stage" && stageEl}
+        {layoutMode === "mobile-stage" && mobileStageEl}
         {/* HIDDEN, NEVER UNMOUNTED — preserves remote audio playback while whiteboard/stage is active. */}
         <div
           ref={gridRef}
           className={`grid grid-flow-row-dense w-full gap-1.5 p-1.5 ${
-            view !== "grid" ? "hidden" : focus ? "min-h-0 flex-1 overflow-y-auto" : "max-h-[54dvh] min-h-0 flex-1 overflow-y-auto"
+            layoutMode !== "desktop-grid" ? "hidden" : focus ? "min-h-0 flex-1 overflow-y-auto" : "max-h-[54dvh] min-h-0 flex-1 overflow-y-auto"
           } ${fitStyle ? "" : gridCols}`}
           style={fitStyle}
         >
-          {view === "grid" && myTile}
-          {view === "grid" && tiles.map((p) => tileFor(p, p.uid === speaker && tiles.length >= 2 && !fit))}
+          {layoutMode === "desktop-grid" && myTile}
+          {layoutMode === "desktop-grid" && tiles.map((p) => tileFor(p, p.uid === speaker && tiles.length >= 2 && !fit))}
         </div>
 
         {focus && view === "board" && (
@@ -1567,12 +1779,12 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Participants</span>
             </button>
 
-            {/* 💬 Chat */}
+            {/* 💬 Chat (desktop primary; grouped into More overflow sheet on mobile < 640px) */}
             <button
               type="button"
               onClick={openChat}
               aria-label="Open chat"
-              className={`${tbBtn} ${tbIdle}`}
+              className={`${tbSecondaryBtn} ${tbIdle}`}
             >
               <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">💬</span>
               <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Chat</span>
@@ -1585,7 +1797,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               aria-label="Reactions"
               aria-expanded={openMenu === "react"}
               aria-haspopup="dialog"
-              className={`${tbBtn} ${openMenu === "react" || myHand ? tbActive : tbIdle}`}
+              className={`${tbSecondaryBtn} ${openMenu === "react" || myHand ? tbActive : tbIdle}`}
             >
               <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">❤️</span>
               <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">React</span>
@@ -1597,7 +1809,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               onClick={() => setView((v) => toggleBoardView(v))}
               aria-label="Toggle whiteboard"
               aria-pressed={view === "board"}
-              className={`${tbBtn} ${view === "board" ? tbActive : tbIdle}`}
+              className={`${tbSecondaryBtn} ${view === "board" ? tbActive : tbIdle}`}
             >
               <span className="text-[18px] leading-none sm:text-[20px]" aria-hidden="true">🧑‍🏫</span>
               <span className="whitespace-nowrap text-[10.5px] font-medium leading-tight sm:text-[11px]">Whiteboard</span>
@@ -1609,7 +1821,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               onClick={() => setView((v) => toggleStageView(v))}
               aria-label={sharer ? "Toggle shared screen view" : "Toggle speaker view"}
               aria-pressed={view === "stage"}
-              className={`${tbBtn} ${view === "stage" ? tbActive : tbIdle}`}
+              className={`${tbSecondaryBtn} ${view === "stage" ? tbActive : tbIdle}`}
             >
               <span className="inline-flex items-center gap-1 text-[18px] leading-none sm:text-[20px]">
                 <span aria-hidden="true">🔊</span>
@@ -1791,10 +2003,54 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           <div
             ref={popoverRef}
             tabIndex={-1}
-            className={`fixed inset-x-2 ${mobilePopBottom} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:end-3 sm:z-30 sm:mb-2 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`}
+            className={`fixed inset-x-2 ${mobilePopBottom} z-[100] max-h-[65dvh] overflow-y-auto rounded-2xl border border-white/15 bg-[#1b1b1f]/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-ink shadow-2xl backdrop-blur-md focus:outline-none sm:absolute sm:inset-x-auto sm:bottom-full sm:end-3 sm:z-30 sm:mb-2 sm:pb-3 ${desktopPopH} sm:w-[360px] [@media(max-height:500px)]:max-h-[75dvh]`}
             role="dialog"
             aria-label="More call controls"
           >
+            <div className="mb-2 grid grid-cols-2 gap-1.5 border-b border-white/10 pb-2.5 sm:hidden" role="group" aria-label="Mobile call controls">
+              <button
+                type="button"
+                onClick={openChat}
+                aria-label="Open chat"
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl bg-white/[0.06] px-3 text-start text-[12.5px] font-semibold text-white transition-colors hover:bg-white/10 ${focusRing}`}
+              >
+                <span aria-hidden="true">💬</span>
+                <span>Chat</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpenMenu("react")}
+                aria-label="Reactions"
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
+                  myHand ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">❤️</span>
+                <span>Reactions</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setView((v) => toggleBoardView(v)); closePopover(true); }}
+                aria-pressed={view === "board"}
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
+                  view === "board" ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">🧑‍🏫</span>
+                <span>Whiteboard</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setView((v) => toggleStageView(v)); closePopover(true); }}
+                aria-pressed={view === "stage"}
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
+                  view === "stage" ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
+                } ${focusRing}`}
+              >
+                <span aria-hidden="true">🔊</span>
+                <span>{view === "stage" ? "Grid view" : "Speaker view"}</span>
+              </button>
+            </div>
             <div className="grid grid-cols-1 gap-1.5 min-[360px]:grid-cols-2">
               <button
                 type="button"
@@ -2084,7 +2340,21 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
     const el: HTMLMediaElement | null = video ? vid.current : aud.current;
     if (!el) return;
     el.srcObject = stream;
-    if (stream) el.play().catch(() => undefined);
+    const play = () => {
+      if (el.srcObject) el.play().catch(() => undefined);
+    };
+    if (stream) play();
+    const onVis = () => {
+      if (document.visibilityState === "visible") play();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pageshow", play);
+    window.addEventListener("orientationchange", play);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pageshow", play);
+      window.removeEventListener("orientationchange", play);
+    };
   }, [stream, video]);
   useEffect(() => { onVideo?.(video ? vid.current : null); return () => onVideo?.(null); }, [video, onVideo]);
   useEffect(() => {
