@@ -349,6 +349,7 @@ export default function Profile() {
   const [bannerBusy, setBannerBusy] = useState(false);
   const [bannerMsg, setBannerMsg] = useState("");
   const [failedCoverSrc, setFailedCoverSrc] = useState<string | null>(null);
+  useEffect(() => setFailedCoverSrc(null), [slug]);
   const onBannerPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = ""; // the same file may be picked again after a failure
@@ -357,8 +358,10 @@ export default function Profile() {
     try {
       const url = await fileToImage(f, 1600, 0.85);
       const r = await VerifyApi.setBanner(url);
-      if (r?.ok && r.banner) setP((prev) => (prev ? { ...prev, banner: r.banner } : prev));
-      else setBannerMsg(r?.message || "Couldn't save that picture — try a JPG or PNG under 5 MB.");
+      if (r?.ok && r.banner) {
+        setFailedCoverSrc(null);
+        setP((prev) => (prev ? { ...prev, banner: r.banner } : prev));
+      } else setBannerMsg(r?.message || "Couldn't save that picture — try a JPG or PNG under 5 MB.");
     } catch {
       setBannerMsg("Couldn't read that image.");
     } finally {
@@ -370,8 +373,10 @@ export default function Profile() {
     setBannerBusy(true); setBannerMsg("");
     try {
       const r = await VerifyApi.removeBanner();
-      if (r?.ok) setP((prev) => (prev ? { ...prev, banner: "" } : prev));
-      else setBannerMsg(r?.message || "Couldn't remove the cover — try again.");
+      if (r?.ok) {
+        setFailedCoverSrc(null);
+        setP((prev) => (prev ? { ...prev, banner: "" } : prev));
+      } else setBannerMsg(r?.message || "Couldn't remove the cover — try again.");
     } catch {
       setBannerMsg("Couldn't remove the cover — try again.");
     } finally {

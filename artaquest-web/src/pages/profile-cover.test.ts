@@ -65,7 +65,14 @@ describe("Profile cover helpers", () => {
     assert.match(PROFILE_COVER_SKELETON_CLASS, /\bw-full\b/);
   });
 
-  it("wires Profile.tsx to the bundled default cover, CSS gradient fallback, and custom-only remove button", () => {
+  it("ships a valid JPEG default banner asset within size budget", () => {
+    const asset = readFileSync(new URL(`../../public/${DEFAULT_PROFILE_BANNER_FILENAME}`, import.meta.url));
+    assert.ok(asset.length > 0 && asset.length <= 1024 * 1024, `expected JPEG size <= 1 MiB, got ${asset.length}`);
+    assert.equal(asset[0], 0xff);
+    assert.equal(asset[1], 0xd8);
+  });
+
+  it("wires Profile.tsx to the bundled default cover, CSS gradient fallback, custom-only remove button, and failedCoverSrc resets", () => {
     const src = readFileSync(new URL("./Profile.tsx", import.meta.url), "utf8");
     assert.equal(src.includes("aq-banner-138324856-1797690870.jpg"), false);
     assert.equal(src.includes("138324856"), false);
@@ -74,5 +81,8 @@ describe("Profile cover helpers", () => {
     assert.equal(src.includes("bg-gradient-to-r from-yang/80 to-yin/80"), true);
     assert.match(src, /<img[\s\S]{0,200}src=\{cover\.src\}[\s\S]{0,200}alt=""[\s\S]{0,200}decoding="async"[\s\S]{0,200}object-cover/);
     assert.equal(src.includes("cover.showRemoveButton"), true);
+    assert.match(src, /useEffect\(\(\)\s*=>\s*setFailedCoverSrc\(null\),\s*\[slug\]\)/);
+    assert.match(src, /onBannerPick[\s\S]{0,500}setFailedCoverSrc\(null\)/);
+    assert.match(src, /removeBanner[\s\S]{0,500}setFailedCoverSrc\(null\)/);
   });
 });
