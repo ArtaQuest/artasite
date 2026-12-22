@@ -81,7 +81,9 @@ def mark_masks(size, pad=PAD):
     """(orange A, gradient ring) alpha masks, `size`x`size`, art inset by `pad` units."""
     span, S = 100.0 + 2 * pad, size * SS
     s = S / span
-    off = (pad * s, pad * s)
+    # Align x=50, y=50 to pixel-index centre (S - 1) / 2 so Pillow's ImageDraw primitives
+    # are centred on the exact mirror axis rather than shifted +0.5 supersampled px right.
+    off = (pad * s - 0.5, pad * s - 0.5)
 
     ring = Image.new("L", (S, S), 0)
     rd = ImageDraw.Draw(ring)
@@ -95,6 +97,12 @@ def mark_masks(size, pad=PAD):
     ad = ImageDraw.Draw(a)
     ad.polygon([(x * s + off[0], y * s + off[1]) for x, y in A_OUTER], fill=255)
     ad.polygon([(x * s + off[0], y * s + off[1]) for x, y in A_COUNTER], fill=0)
+
+    # Neutralise 1-px scanline/endpoint rasterisation asymmetry in Pillow's ImageDraw
+    # (which at SS=8 becomes a ~32 alpha delta after downsampling) before LANCZOS resize.
+    flip = Image.Transpose.FLIP_LEFT_RIGHT
+    a = Image.blend(a, a.transpose(flip), 0.5)
+    ring = Image.blend(ring, ring.transpose(flip), 0.5)
 
     L = Image.Resampling.LANCZOS
     return a.resize((size, size), L), ring.resize((size, size), L)
