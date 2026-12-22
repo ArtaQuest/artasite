@@ -790,11 +790,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     }
   }
 
-  async function switchDevice(kind: "cam" | "mic", deviceId: string) {
+  async function switchDevice(kind: "cam" | "mic", deviceId: string): Promise<boolean> {
     const s = media.current;
     if (kind === "cam") {
       rememberDevices({ cam: deviceId });
-      if (!s) return;
+      if (!s) return false;
       try {
         const track = await openDevice(kind, deviceId, modeRef.current, { onEdgeFallback: handleEdgeFallback });
         track.enabled = camOn;
@@ -807,19 +807,20 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           for (const c of calls.current.values()) { c.replaceVideo(track); tellCall(c, modeRef.current); }
         }
         setLocal(new MediaStream(s.getTracks()));
+        return true;
       } catch (e) {
         setErr(mediaErrorMessage(e));
       }
-      return;
+      return false;
     }
-    if (!s) return;
+    if (!s) return false;
     const reqId = ++micSwitchSeq.current;
     setMicChoice(deviceId);
     try {
       const track = await openDevice("mic", deviceId, modeRef.current, { onEdgeFallback: handleEdgeFallback });
       if (reqId !== micSwitchSeq.current || torn.current) {
         void releaseAudioTrack(track);
-        return;
+        return false;
       }
       if (getEdgeHandle(track)?.getMetrics().activeMode !== "native-fallback") setEdgeFallback(null);
       replaceStreamAudioTrack(s, track);
@@ -828,11 +829,13 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       committedMicRef.current = deviceId;
       rememberDevices({ mic: deviceId });
       setLocal(new MediaStream(s.getTracks()));
+      return true;
     } catch (e) {
       if (reqId === micSwitchSeq.current) {
         setMicChoice(committedMicRef.current);
         setErr(mediaErrorMessage(e));
       }
+      return false;
     }
   }
 
@@ -1067,19 +1070,20 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pageshow", checkTracks);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [local]);
 
   const localTracks = inspectLocalTracks(local);
 
   function setMic(on: boolean) {
+    micOnRef.current = on;
     setStreamMicEnabled(media.current, on);
     setMicOn(on);
   }
   function toggleMic() {
     if (!micOn && localTracks.audioEnded) {
-      void switchDevice("mic", committedMicRef.current || devicePrefs().mic || "");
-      setMic(true);
+      void switchDevice("mic", committedMicRef.current || devicePrefs().mic || "").then((ok) => {
+        if (ok) setMic(true);
+      });
       return;
     }
     setMic(!micOn);
@@ -1401,6 +1405,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     </div>
   );
 
+  const stripPeers = tiles.filter((p) => p.uid !== stageUid);
   const mobileStageEl = (
     <div className="flex min-h-0 w-full flex-1 flex-col gap-1.5 overflow-y-auto p-1.5">
       <div ref={mobileStageRef} className={`relative min-h-0 w-full ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
@@ -1433,9 +1438,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
           </div>
         )}
       </div>
-      {tiles.length > 1 && (
+      {stripPeers.length > 0 && (
         <div className="flex shrink-0 snap-x snap-mandatory gap-1.5 overflow-x-auto pb-0.5" aria-label="Other participants">
-          {tiles.filter((p) => p.uid !== stageUid).map((p) => (
+          {stripPeers.map((p) => (
             <div key={p.uid} className="w-28 shrink-0 snap-start">{tileFor(p, false)}</div>
           ))}
         </div>
@@ -2038,17 +2043,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
               >
                 <span aria-hidden="true">🧑‍🏫</span>
                 <span>Whiteboard</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => { setView((v) => toggleStageView(v)); closePopover(true); }}
-                aria-pressed={view === "stage"}
-                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-start text-[12.5px] font-semibold transition-colors ${
-                  view === "stage" ? "bg-yang text-on-accent" : "bg-white/[0.06] text-white hover:bg-white/10"
-                } ${focusRing}`}
-              >
-                <span aria-hidden="true">🔊</span>
-                <span>{view === "stage" ? "Grid view" : "Speaker view"}</span>
               </button>
             </div>
             <div className="grid grid-cols-1 gap-1.5 min-[360px]:grid-cols-2">

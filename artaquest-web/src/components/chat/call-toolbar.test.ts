@@ -469,4 +469,13 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(roomCallSrc, /window\.addEventListener\("pageshow",\s*play\)/);
     assert.match(roomCallSrc, /window\.addEventListener\("orientationchange",\s*play\)/);
   });
+
+  it("guards RoomCall mic recovery on switchDevice resolution and keeps mobile participant strip mounted for non-stage peers", () => {
+    assert.match(roomCallSrc, /async function switchDevice\(kind: "cam" \| "mic", deviceId: string\): Promise<boolean>/);
+    const toggleMicMatch = roomCallSrc.match(/function toggleMic\(\) \{[\s\S]*?\n {2}\}/);
+    assert.ok(toggleMicMatch, "toggleMic must exist in RoomCall.tsx");
+    assert.match(toggleMicMatch[0], /switchDevice\("mic",[\s\S]*?\)\.then\(\(ok\) => \{[\s\S]*?if \(ok\) setMic\(true\);/);
+    assert.match(roomCallSrc, /const stripPeers = tiles\.filter\(\(p\) => p\.uid !== stageUid\);/);
+    assert.match(roomCallSrc, /\{stripPeers\.length > 0 && \(\s*<div[^>]*aria-label="Other participants"/);
+  });
 });
