@@ -77,24 +77,24 @@ function EventLine({ it, lead, busy, err, onVote }: {
   return (
     <>
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-[14px] leading-snug text-ink-2">
+        <p className="min-w-0 text-[14px] leading-snug text-ink-2">
           {lead}{VERB[it.type] || "shared"}{" "}
           <a href={localePath(it.url)} className="font-semibold text-ink transition-colors hover:text-yang">{it.title}</a>
           {it.context && <span className="text-ink-3"> · {it.context}</span>}
         </p>
-        <span className="shrink-0 text-[12px] text-ink-3">{relAgo(it.at)}</span>
+        <span className="shrink-0 text-[12px] tabular-nums text-ink-3">{relAgo(it.at)}</span>
       </div>
       {it.excerpt && (
-        <p className="mt-1.5 line-clamp-3 border-s-2 border-line bg-veil/5 py-1 ps-3 pe-2 text-[13px] leading-relaxed text-ink-2">{displayMentions(it.excerpt)}</p>
+        <p className="mt-2 line-clamp-3 rounded-e-lg border-s-2 border-yang/40 bg-veil/[0.04] py-1.5 ps-3 pe-2.5 text-[13px] leading-relaxed text-ink-2">{displayMentions(it.excerpt)}</p>
       )}
       {it.target && (
-        <div className="mt-1.5">
+        <div className="mt-2">
           <VoteControl layout="pill" noteAlign="start" votes={it.target.score} myVote={it.target.my_vote} mine={it.target.mine}
             busy={busy} onVote={(dir) => onVote(it.target as FeedTarget, dir)}
             votersTarget={{ kind: it.target.kind, id: it.target.id }} />
         </div>
       )}
-      {err && <p role="alert" className="mt-1.5 rounded-card border border-yin-ink/30 bg-yin/5 px-3 py-1.5 text-[12px] text-yin-ink">{err}</p>}
+      {err && <p role="alert" className="mt-2 rounded-xl border border-rose-400/30 bg-rose-400/10 px-3 py-1.5 text-[12px] text-rose-300">{err}</p>}
     </>
   );
 }
@@ -115,7 +115,7 @@ function GroupRow({ g, voteBusy, voteErr, onVote }: {
     onVote,
   });
   return (
-    <div className="flex items-start gap-3 px-4 py-3">
+    <div className="flex items-start gap-3 px-4 py-3.5 transition-colors hover:bg-veil/[0.025]">
       <div className="relative shrink-0">
         {profile
           ? <a href={profile} aria-label={actor.name}><Avatar src={actor.avatar} name={actor.name} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
@@ -129,11 +129,14 @@ function GroupRow({ g, voteBusy, voteErr, onVote }: {
           <EventLine {...lineProps(items[0])} lead={<>{name}{" "}</>} />
         ) : (
           <>
-            <p className="text-[14px] leading-snug text-ink-2">{name} <span className="text-ink-3">· {items.length} actions</span></p>
-            <div className="mt-2 flex flex-col gap-2.5">
+            <p className="flex flex-wrap items-center gap-1.5 text-[14px] leading-snug text-ink-2">
+              {name}
+              <span className="inline-flex items-center rounded-pill bg-veil/[0.06] px-2 py-0.5 text-[11.5px] font-medium text-ink-3">{items.length} actions</span>
+            </p>
+            <div className="mt-2.5 flex flex-col gap-3">
               {items.map((it, i) => (
-                <div key={`${it.type}-${it.at}-${i}`} className="flex items-start gap-2">
-                  <Glyph type={it.type} className="mt-px shrink-0" />
+                <div key={`${it.type}-${it.at}-${i}`} className="flex items-start gap-2.5">
+                  <Glyph type={it.type} className="mt-0.5 shrink-0" />
                   <div className="min-w-0 flex-1"><EventLine {...lineProps(it)} /></div>
                 </div>
               ))}
@@ -234,10 +237,10 @@ function CourseRail() {
   if (items.length === 0) return null;
   return (
     <RailCard title="Courses to explore" action={railLink("/courses/", "Browse all →")}>
-      <ul className="flex flex-col gap-3">
+      <ul className="flex flex-col gap-1.5">
         {items.map((c) => (
           <li key={c.id}>
-            <a href={localePath(`/courses/${c.slug}`)} className="group flex items-center gap-3">
+            <a href={localePath(`/courses/${c.slug}`)} className="group -mx-1.5 flex items-center gap-3 rounded-xl p-1.5 transition-colors hover:bg-veil/[0.04]">
               {c.image
                 ? <span className="h-10 w-16 shrink-0 rounded-field bg-cover bg-center ring-1 ring-line" style={{ backgroundImage: `url("${c.image}")` }} aria-hidden />
                 : <span className="h-10 w-16 shrink-0 rounded-field bg-gradient-to-br from-yin/40 to-space-3 ring-1 ring-line" aria-hidden />}
@@ -353,12 +356,12 @@ export default function FollowFeed() {
     <Card className="px-5 py-6 text-[14px] text-ink-3">Nothing new from the people you follow yet — check back soon.</Card>
   ) : (
     <>
-      <div className="mb-3 flex flex-wrap gap-2">
+      <div className="mb-3.5 flex flex-wrap gap-1.5 sm:gap-2">
         {FILTERS.map((f) => (
           <Chip key={f.key} active={filter === f.key} onClick={() => setFilter(f.key)}>{f.label}</Chip>
         ))}
       </div>
-      <Card className="divide-y divide-line">
+      <Card className="divide-y divide-line overflow-hidden">
         {groups.length === 0 ? (
           <p className="px-5 py-6 text-[14px] text-ink-3">Nothing here yet — try another filter, or load more below.</p>
         ) : (
