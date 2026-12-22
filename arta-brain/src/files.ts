@@ -3,11 +3,11 @@ import { deflateSync } from "node:zlib";
 /**
  * Small, dependency-free file helpers shared by the attachment paths:
  *   - sniffMime: what the bytes ARE (the site checks again, this only avoids sending junk);
- *   - solidPng: a tiny generated PNG for calibrate and the tests;
+ *   - solidPng: a tiny generated PNG for tests;
  *   - safeName: a file name that is safe on any disk and in a multipart header.
  */
 
-/** The types the chat page reads and the site accepts on a reply — the intersection, nothing else. */
+/** The types the Gemini API accepts and the site allows on a reply — the intersection, nothing else. */
 export const FILE_TYPES: Record<string, string> = {
   "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
   "application/pdf": "pdf", "text/plain": "txt", "text/markdown": "md", "text/csv": "csv", "application/json": "json",
