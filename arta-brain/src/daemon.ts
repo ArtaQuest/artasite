@@ -9,9 +9,9 @@ export const MAX_ATTEMPTS = 3;
 
 /**
  * The loop that is Arta: poll the site's queue, answer at most one mention per tick, at the pace
- * the Pacer allows. Everything the subscription cannot take right now stays queued on the site —
- * no paid fallback exists. The poll doubles as the heartbeat the site shows (`arta/status`), so the
- * daemon keeps polling (at least once a minute) even while paused.
+ * the Pacer allows. When every API key is in cooldown or pace caps are reached, mentions stay
+ * queued on the site with no placeholder reply. The poll doubles as the heartbeat the site shows
+ * (`arta/status`), so the daemon keeps polling (at least once a minute) even while paused.
  */
 export class Daemon {
   private attempts = new Map<number, number>();
@@ -69,7 +69,7 @@ export class Daemon {
       this.d.log(`mention ${m.id}: ${out}`);
     } catch (e) {
       if (e instanceof EngineBusy) {
-        this.pacer.pause(e.until, "chat usage limit");
+        this.pacer.pause(e.until, "API quota limit");
         this.d.log(`paused until ${new Date(e.until).toISOString()}: ${e.message}`);
       } else if (e instanceof EngineDown) {
         this.pacer.pause(this.now() + cfg.downPauseSec * 1000, `down: ${e.reason}`);
