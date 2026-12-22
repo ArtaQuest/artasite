@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Unit tests for the ArtaQuest brand-kit mark generator (issue #288).
+
+Verifies the owner spec with Python stdlib only (plus optional Pillow pixel checks
+when Pillow is installed):
+  1. Vertical mirror symmetry about x = 50 for every vertex in A_OUTER, A_COUNTER,
+     and every path emitted by svg_mark() (no off-axis star node).
+  2. Smooth horizontal linearGradient on the ring from Rare Purple (#A642FF) on the
+     left rim to Azure Blue (#42A6FF) on the right rim, using gradientUnits="userSpaceOnUse".
+  3. Solid flat Solar Orange (#FFA642) fill for the centre A, with no background rect.
+  4. Byte-for-byte parity between svg_mark() and the on-disk mark/favicon SVGs, plus
+     geometry/gradient sync checks for updated inline SPA marks.
+"""
+import importlib.util
+import os
+import re
+import unittest
+import xml.etree.ElementTree as ET
+
+SVG_NS = "http://www.w3.org/2000/svg"
+HERE = os.path.dirname(os.path.abspath(__file__))
+THEME_DIR = os.path.dirname(HERE)
+REPO_ROOT = os.path.abspath(os.path.join(THEME_DIR, "..", "..", ".."))
+
+
+def _load_brand_kit():
+    path = os.path.join(HERE, "brand-kit.py")
+    spec = importlib.util.spec_from_file_location("aq_brand_kit", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _parse_polygon_subpaths(d):
+    """Parse M/L/Z SVG path data into a list of closed polygons [(x, y), ...]."""
+    subpaths = []
+    cur = []
+    tokens = re.findall(r"[MLZmlz]|-?\d+(?:\.\d+)?", d)
+    i = 0
+    cmd = None
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in "MLZmlz":
+            cmd = tok
+            i += 1
+            if cmd in "Zz":
+                if cur:
+                    subpaths.append(cur)
+                    cur = []
+            continue
+        if cmd not in ("M", "L"):
+            raise AssertionError(f"Unexpected SVG path command {cmd!r} in {d!r}")
+        x = float(tokens[i])
+        y = float(tokens[i + 1])
+        cur.append((x, y))
+        i += 2
+        if cmd == "M":
+            cmd = "L"
+    if cur:
+        subpaths.append(cur)
+    return subpaths
+
+
+def _is_mirror_symmetric(pts, axis=50.0, tol=1e-6):
+    for x, y in pts:
+        mx = 2.0 * axis - x
+        if not any(abs(ox - mx) <= tol and abs(oy - y) <= tol for ox, oy in pts):
+            return False
+    return True
+
+
+class _MockFace:
+    """Minimal Face stand-in so svg_lockup() can be tested without fontTools."""
+    upem = 1000.0
+    cap = 700.0
+
+    def advance(self, _ch):
+        return 600.0
+
+    def run_width(self, text, size, tracking):
+        adv = sum(self.advance(c) for c in text) / self.upem * size
+        return adv + tracking * size * max(0, len(text) - 1)
+
+    def ink(self, _text):
+        return (0.72, 0.12)
+
+    def svg_path(self, _ch):
+        return "M0 0L500 0L500 700L0 700Z"
+
+
+class BrandKitMarkTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bk = _load_brand_kit()
+
+    def test_geometry_constants_are_mirror_symmetric(self):
+        self.assertTrue(_is_mirror_symmetric(self.bk.A_OUTER, axis=50.0))
+        self.assertTrue(_is_mirror_symmetric(self.bk.A_COUNTER, axis=50.0))
+        self.assertAlmostEqual(self.bk.RING_X1 + self.bk.RING_X2, 100.0, places=6)
+        self.assertAlmostEqual(
+            self.bk.RING_X1,
+            round(50.0 - (self.bk.RING_R + self.bk.RING_W / 2.0), 2),
+            places=6,
+        )
+        self.assertFalse(hasattr(self.bk, "STAR_D"), "off-axis star node must be removed")
+        self.assertFalse(hasattr(self.bk, "STAR_PTS"), "off-axis star node must be removed")
+
+    def test_svg_mark_ring_gradient_and_solid_orange_centre(self):
+        root = ET.fromstring(self.bk.svg_mark())
+        self.assertEqual(root.tag, f"{{{SVG_NS}}}svg")
+        self.assertEqual(root.attrib.get("viewBox"), "-9 -9 118 118")
+        self.assertEqual(root.attrib.get("fill"), "none")
+
+        # No background rect as a direct child of <svg>.
+        direct_rects = [el for el in root if el.tag == f"{{{SVG_NS}}}rect"]
+        self.assertEqual(direct_rects, [], "mark must carry no background")
+
+        # Linear gradient: userSpaceOnUse, symmetric horizontal span, purple -> blue.
+        grads = root.findall(f".//{{{SVG_NS}}}linearGradient")
+        self.assertEqual(len(grads), 1)
+        grad = grads[0]
+        self.assertEqual(grad.attrib.get("id"), "aq-ring-grad")
+        self.assertEqual(grad.attrib.get("gradientUnits"), "userSpaceOnUse")
+        x1, x2 = float(grad.attrib["x1"]), float(grad.attrib["x2"])
+        y1, y2 = float(grad.attrib["y1"]), float(grad.attrib["y2"])
+        self.assertLess(x1, x2)
+        self.assertAlmostEqual(x1 + x2, 100.0, places=6)
+        self.assertAlmostEqual(y1, y2, places=6)
+
+        stops = grad.findall(f"{{{SVG_NS}}}stop")
+        self.assertEqual(len(stops), 2)
+        self.assertEqual(stops[0].attrib.get("offset"), "0%")
+        self.assertEqual(stops[0].attrib.get("stop-color", "").upper(), "#A642FF")
+        self.assertEqual(stops[1].attrib.get("offset"), "100%")
+        self.assertEqual(stops[1].attrib.get("stop-color", "").upper(), "#42A6FF")
+
+        # Mask: transparent moat around the symmetric A only (no star moat).
+        masks = root.findall(f".//{{{SVG_NS}}}mask")
+        self.assertEqual(len(masks), 1)
+        mask_paths = masks[0].findall(f"{{{SVG_NS}}}path")
+        self.assertEqual(len(mask_paths), 1)
+        for poly in _parse_polygon_subpaths(mask_paths[0].attrib["d"]):
+            self.assertTrue(_is_mirror_symmetric(poly, axis=50.0))
+
+        # Ring: single continuous centred circle stroking with the linearGradient.
+        circles = [el for el in root if el.tag == f"{{{SVG_NS}}}circle"]
+        self.assertEqual(len(circles), 1)
+        ring = circles[0]
+        self.assertAlmostEqual(float(ring.attrib["cx"]), 50.0, places=6)
+        self.assertAlmostEqual(float(ring.attrib["cy"]), 50.0, places=6)
+        self.assertEqual(ring.attrib.get("stroke"), "url(#aq-ring-grad)")
+        self.assertIn("stroke:url(#aq-ring-grad)", ring.attrib.get("style", ""))
+        self.assertEqual(ring.attrib.get("mask"), "url(#aq-moat)")
+
+        # Centre A: single direct <path>, solid #FFA642 fill, symmetric outer + counter.
+        direct_paths = [el for el in root if el.tag == f"{{{SVG_NS}}}path"]
+        self.assertEqual(len(direct_paths), 1, "expected only the symmetric A path")
+        a_el = direct_paths[0]
+        self.assertEqual(a_el.attrib.get("fill", "").upper(), "#FFA642")
+        self.assertNotIn("url(", a_el.attrib.get("fill", ""))
+        self.assertIn("FILL:#FFA642", a_el.attrib.get("style", "").upper())
+        self.assertEqual(a_el.attrib.get("fill-rule"), "evenodd")
+        subpaths = _parse_polygon_subpaths(a_el.attrib["d"])
+        self.assertEqual(len(subpaths), 2)
+        for poly in subpaths:
+            self.assertTrue(_is_mirror_symmetric(poly, axis=50.0))
+
+    def test_svg_lockup_uses_aql_ring_grad_and_solid_orange_centre(self):
+        root = ET.fromstring(self.bk.svg_lockup(_MockFace()))
+        grads = root.findall(f".//{{{SVG_NS}}}linearGradient")
+        self.assertEqual(len(grads), 1)
+        grad = grads[0]
+        self.assertEqual(grad.attrib.get("id"), "aql-ring-grad")
+        self.assertEqual(grad.attrib.get("gradientUnits"), "userSpaceOnUse")
+        stops = grad.findall(f"{{{SVG_NS}}}stop")
+        self.assertEqual(len(stops), 2)
+        self.assertEqual(stops[0].attrib.get("stop-color", "").upper(), "#A642FF")
+        self.assertEqual(stops[1].attrib.get("stop-color", "").upper(), "#42A6FF")
+
+        circles = root.findall(f".//{{{SVG_NS}}}circle")
+        self.assertEqual(len(circles), 1)
+        self.assertEqual(circles[0].attrib.get("stroke"), "url(#aql-ring-grad)")
+        self.assertIn("stroke:url(#aql-ring-grad)", circles[0].attrib.get("style", ""))
+
+    def test_on_disk_mark_svgs_match_generator(self):
+        expected = self.bk.svg_mark()
+        targets = (
+            os.path.join(THEME_DIR, "assets", "brand", "artaquest-mark.svg"),
+            os.path.join(THEME_DIR, "assets", "favicon.svg"),
+            os.path.join(REPO_ROOT, "artaquest-web", "public", "favicon.svg"),
+        )
+        for path in targets:
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
+                with open(path, "r", encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), expected)
+
+    def test_inline_spa_marks_match_symmetric_spec(self):
+        a_full = self.bk.A_OUTER_D + self.bk.A_COUNTER_D
+        targets = (
+            (
+                os.path.join(REPO_ROOT, "artaquest-web", "index.html"),
+                "aqbRingGrad",
+            ),
+            (
+                os.path.join(REPO_ROOT, "artaquest-web", "src", "components", "cast", "CastPreview.tsx"),
+                "aq-cast-ring-grad",
+            ),
+        )
+        for path, grad_id in targets:
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
+                with open(path, "r", encoding="utf-8") as fh:
+                    src = fh.read()
+                self.assertIn(self.bk.A_OUTER_D, src)
+                self.assertIn(a_full, src)
+                self.assertIn(f'id="{grad_id}"', src)
+                self.assertIn('gradientUnits="userSpaceOnUse"', src)
+                self.assertIn(f'x1="{self.bk.RING_X1:g}"', src)
+                self.assertIn(f'x2="{self.bk.RING_X2:g}"', src)
+                self.assertIn(f'stroke="url(#{grad_id})"', src)
+                self.assertIn("#A642FF", src.upper())
+                self.assertIn("#42A6FF", src.upper())
+                self.assertIn("#FFA642", src.upper())
+                self.assertNotIn("M43.33", src, "old asymmetric A path must be removed")
+                self.assertNotIn("79.42", src, "old off-axis star path must be removed")
+
+    def test_raster_mark_symmetry_and_colours_if_pillow_available(self):
+        if self.bk.Image is None:
+            self.skipTest("Pillow not installed in this environment")
+        size = 128
+        im = self.bk.mark_rgba(size)
+        px = im.load()
+
+        # Corners stay fully transparent (no background).
+        for cx, cy in ((0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)):
+            self.assertEqual(px[cx, cy][3], 0)
+
+        # Alpha silhouette is mirror-symmetric across the vertical centreline.
+        max_alpha_diff = 0
+        for y in range(size):
+            for x in range(size // 2):
+                diff = abs(px[x, y][3] - px[size - 1 - x, y][3])
+                if diff > max_alpha_diff:
+                    max_alpha_diff = diff
+        self.assertLessEqual(max_alpha_diff, 2)
+
+        # Left rim of ring (y=50, x=8.4) is purple; right rim (y=50, x=91.6) is blue.
+        span = 100.0 + 2 * self.bk.PAD
+        s = size / span
+        mid_y = int(round((self.bk.PAD + 50.0) * s))
+        left_x = int(round((self.bk.PAD + (50.0 - self.bk.RING_R)) * s))
+        right_x = size - 1 - left_x
+        lr, lg, lb, la = px[left_x, mid_y]
+        rr, rg, rb, ra = px[right_x, mid_y]
+        self.assertGreater(la, 240)
+        self.assertGreater(ra, 240)
+        self.assertGreater(lr, 145)
+        self.assertLess(lg, 90)
+        self.assertGreater(lb, 240)
+        self.assertLess(rr, 90)
+        self.assertGreater(rg, 145)
+        self.assertGreater(rb, 240)
+
+        # Crossbar centre (x=50, y=64.5) is solid Solar Orange #FFA642.
+        bar_x = size // 2
+        bar_y = int(round((self.bk.PAD + 64.5) * s))
+        self.assertEqual(px[bar_x, bar_y], (255, 166, 66, 255))
+
+
+if __name__ == "__main__":
+    unittest.main()
