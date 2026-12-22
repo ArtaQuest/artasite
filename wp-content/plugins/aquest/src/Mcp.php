@@ -518,7 +518,11 @@ final class Mcp {
 		if ( $err || ! in_array( $tools[ $name ][0], [ 'neon_send', 'neon_reply' ], true ) ) {
 			self::audit( self::$letter, $name, $err ? 'error' : 'ok' );
 		}
-		return self::result( $out, $err, $name );
+		$res = self::result( $out, $err, $name );
+		if ( class_exists( '\\AQ\\NeonActivity' ) ) {
+			NeonActivity::record( self::$letter, $name, ! $err, $args, (string) ( $res['content'][0]['text'] ?? '' ) );
+		}
+		return $res;
 	}
 
 	private static function truncation_hint( $tool ) {
