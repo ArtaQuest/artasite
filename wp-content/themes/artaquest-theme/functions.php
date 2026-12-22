@@ -234,22 +234,21 @@ function aq_brand_svg( $height = 32 ) {
     $height  = (int) $height;
     $gold    = '#FFA642';   // --color-yang (Orbit v2 Solar Orange)
     $blue    = '#42A6FF';   // --color-yin  (Orbit v2 Azure Blue)
-    $purple  = '#A642FF';   // --color-rare (Orbit v2 Rare Purple orbital star node)
-    $a_outer = 'M43.33 21.21L56.52 21.21L90.61 96.67L78.18 96.67L66.52 70.3L33.48 70.3L22.73 96.67L9.09 96.67Z';
+    $purple  = '#A642FF';   // --color-rare (Orbit v2 Rare Purple — ring left rim)
+    $a_outer = 'M43.4 21.21L56.6 21.21L90.75 96.67L77.75 96.67L66.52 70.3L33.48 70.3L22.25 96.67L9.25 96.67Z';
     $a_full  = $a_outer . 'M50 34.55L38.57 59.3L61.43 59.3Z';   // + triangular counter
-    $star    = 'M79.42 12.38L81.92 18.08L87.62 20.58L81.92 23.08L79.42 28.78L76.92 23.08L71.22 20.58L76.92 18.08Z';
     return sprintf(
         '<svg class="aq-brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" '
         . 'width="%1$d" height="%1$d" role="img" aria-label="%2$s" focusable="false" fill="none">'
-        . '<defs><mask id="aq-brand-ring-cut">'
+        . '<defs><linearGradient id="aq-brand-ring-grad" gradientUnits="userSpaceOnUse" x1="2.57" y1="50" x2="97.43" y2="50">'
+        . '<stop offset="0%" stop-color="%7$s"/><stop offset="100%" stop-color="%3$s"/></linearGradient>'
+        . '<mask id="aq-brand-ring-cut">'
         . '<rect width="100" height="100" fill="white"/>'
         . '<path d="%5$s" fill="black" stroke="black" stroke-width="7" stroke-linejoin="round"/>'
-        . '<path d="%7$s" fill="black" stroke="black" stroke-width="7" stroke-linejoin="round"/>'
         . '</mask></defs>'
         // Colours go in as inline style so SVG attribute sentinel remaps never swap in reading inks.
-        . '<circle cx="50" cy="50" r="41.6" fill="none" style="stroke:%3$s" stroke-width="11.66" mask="url(#aq-brand-ring-cut)"/>'
+        . '<circle cx="50" cy="50" r="41.6" fill="none" stroke="url(#aq-brand-ring-grad)" style="stroke:url(#aq-brand-ring-grad)" stroke-width="11.66" mask="url(#aq-brand-ring-cut)"/>'
         . '<path style="fill:%4$s" fill-rule="evenodd" d="%6$s"/>'
-        . '<path style="fill:%8$s" d="%7$s"/>'
         . '</svg>',
         $height,
         esc_attr( get_bloginfo( 'name' ) ),
@@ -257,7 +256,6 @@ function aq_brand_svg( $height = 32 ) {
         $gold,
         $a_outer,
         $a_full,
-        $star,
         $purple
     );
 }

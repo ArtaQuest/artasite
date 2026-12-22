@@ -781,9 +781,12 @@ export function drawThumbnail(ctx: CanvasRenderingContext2D, spec: EpisodeSpec, 
   const s = size / 118;
   ctx.save();
   ctx.translate(mx, my); ctx.scale(s, s); ctx.translate(9, 9);
-  const A = new Path2D("M43.33 21.21L56.52 21.21L90.61 96.67L78.18 96.67L66.52 70.3L33.48 70.3L22.73 96.67L9.09 96.67Z");
+  const A = new Path2D("M43.4 21.21L56.6 21.21L90.75 96.67L77.75 96.67L66.52 70.3L33.48 70.3L22.25 96.67L9.25 96.67Z");
   const Ahole = new Path2D("M50 34.55L38.57 59.3L61.43 59.3Z");
-  ctx.lineWidth = 11.66; ctx.strokeStyle = BLUE;
+  const ringGrad = ctx.createLinearGradient(2.57, 50, 97.43, 50);
+  ringGrad.addColorStop(0, C.rare);
+  ringGrad.addColorStop(1, BLUE);
+  ctx.lineWidth = 11.66; ctx.strokeStyle = ringGrad;
   ctx.beginPath(); ctx.arc(50, 50, 41.6, 0, Math.PI * 2); ctx.stroke();
   // the moat: the A's outline, 7 wide, in the ground colour, cuts the ring
   ctx.lineWidth = 7; ctx.lineJoin = "round"; ctx.strokeStyle = SPACE; ctx.stroke(A);

@@ -877,27 +877,29 @@ export function RichText({ html, className, srcLang }: { html: string; className
 }
 
 /* ───────────────────────── LogoMark (brand A-in-ring) ───────────────────────── */
-/** The ArtaQuest brand mark: a solid orange "A" (the Why) cutting through a blue ring
- *  (the How), accented by a rare-purple orbital star node on the upper-right arc. The ring
- *  is notched wherever the A or the star crosses it (a transparent moat). */
+/** The ArtaQuest brand mark: a mirror-symmetric solid orange "A" (the Why) cutting through
+ *  a smooth purple-to-blue gradient ring (the How), notched by a transparent moat where
+ *  the A crosses the ring. */
 export function LogoMark({ className }: { className?: string; iconSize?: number }) {
   const id = useId();
-  const aOuter = "M43.33 21.21L56.52 21.21L90.61 96.67L78.18 96.67L66.52 70.3L33.48 70.3L22.73 96.67L9.09 96.67Z";
-  const starNode = "M79.42 12.38L81.92 18.08L87.62 20.58L81.92 23.08L79.42 28.78L76.92 23.08L71.22 20.58L76.92 18.08Z";
+  const gradId = `${id}-ring`;
+  const aOuter = "M43.4 21.21L56.6 21.21L90.75 96.67L77.75 96.67L66.52 70.3L33.48 70.3L22.25 96.67L9.25 96.67Z";
   return (
     <svg className={cx("h-8 w-8 shrink-0", className)} viewBox="0 0 100 100" fill="none" role="img" aria-label="ArtaQuest" xmlns="http://www.w3.org/2000/svg">
       <defs>
+        <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="2.57" y1="50" x2="97.43" y2="50">
+          <stop offset="0%" stopColor="#A642FF" style={{ stopColor: "var(--color-rare)" }} />
+          <stop offset="100%" stopColor="#42A6FF" style={{ stopColor: "var(--color-yin)" }} />
+        </linearGradient>
         <mask id={id}>
           <rect width="100" height="100" fill="#fff" />
           <path d={aOuter} fill="#000" stroke="#000" strokeWidth="7" strokeLinejoin="round" />
-          <path d={starNode} fill="#000" stroke="#000" strokeWidth="7" strokeLinejoin="round" />
         </mask>
       </defs>
       {/* Orbit v2 canonical tokens (--color-yang #FFA642, --color-yin #42A6FF, --color-rare #A642FF)
           applied via inline style so SVG attribute sentinel remaps never swap in reading inks. */}
-      <circle cx="50" cy="50" r="41.6" fill="none" style={{ stroke: "var(--color-yin)" }} strokeWidth="11.66" mask={`url(#${id})`} />
+      <circle cx="50" cy="50" r="41.6" fill="none" stroke={`url(#${gradId})`} style={{ stroke: `url(#${gradId})` }} strokeWidth="11.66" mask={`url(#${id})`} />
       <path style={{ fill: "var(--color-yang)" }} fillRule="evenodd" d={`${aOuter}M50 34.55L38.57 59.3L61.43 59.3Z`} />
-      <path style={{ fill: "var(--color-rare)" }} d={starNode} />
     </svg>
   );
 }
