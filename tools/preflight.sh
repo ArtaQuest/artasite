@@ -412,6 +412,7 @@ run_aq_php_test "Founder — live /about/ byline payload and cache"     test-fou
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
+run_aq_php_test "McpCreateIssue — gh_create_issue schema, validation" test-mcp-create-issue.php
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
