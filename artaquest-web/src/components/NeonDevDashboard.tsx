@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchNeonActivity } from "../lib/neon-activity";
 import {
   NEON_LETTERS,
@@ -199,21 +199,31 @@ export function NeonDevDashboard() {
   const [data, setData] = useState<NeonActivitySnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const reqIdRef = useRef(0);
 
   const load = useCallback(async (r: NeonRange) => {
+    const reqId = ++reqIdRef.current;
     setBusy(true);
     setErr("");
     try {
-      setData(await fetchNeonActivity(r));
+      const next = await fetchNeonActivity(r);
+      if (reqId !== reqIdRef.current) return;
+      setData(next);
     } catch (e) {
+      if (reqId !== reqIdRef.current) return;
       setErr(e instanceof Error ? e.message : "Could not load Neon activity telemetry.");
     } finally {
-      setBusy(false);
+      if (reqId === reqIdRef.current) {
+        setBusy(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     load(range);
+    return () => {
+      reqIdRef.current += 1;
+    };
   }, [load, range]);
 
   const hasActivity = (data?.totals.calls ?? 0) > 0;

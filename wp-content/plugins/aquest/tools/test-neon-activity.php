@@ -157,6 +157,45 @@ namespace {
 	$res_admin = NeonActivity::dashboard( [ 'range' => '7d' ] );
 	$check( 200 === $res_admin->get_status() && '7d' === ( $res_admin->get_data()['range'] ?? '' ), 'cookie-authenticated admin receives 200 with 7d payload' );
 
+	// 7. Fail-safe DB path: NeonActivity::record() returns false and never throws on DB failure
+	$saved_store         = NeonActivity::$store;
+	NeonActivity::$store = null;
+
+	// 7a. $wpdb->query() returns false
+	$GLOBALS['wpdb'] = new class {
+		public $prefix     = 'wp_';
+		public $suppressed = false;
+		public function suppress_errors( $suppress = true ) {
+			$prev             = $this->suppressed;
+			$this->suppressed = (bool) $suppress;
+			return $prev;
+		}
+		public function prepare( $query, ...$args ) { return $query; }
+		public function query( $sql ) { return false; }
+	};
+	$res_db_false = NeonActivity::record( 'B', 'gh_ci', true, [ 'ref' => 'main' ], '{"ok":true}', $now );
+	$check( false === $res_db_false, 'record() returns false when $wpdb->query() returns false' );
+	$check( false === $GLOBALS['wpdb']->suppressed, 'record() restores $wpdb->suppress_errors() after false return' );
+
+	// 7b. $wpdb->query() throws an exception
+	$GLOBALS['wpdb'] = new class {
+		public $prefix     = 'wp_';
+		public $suppressed = false;
+		public function suppress_errors( $suppress = true ) {
+			$prev             = $this->suppressed;
+			$this->suppressed = (bool) $suppress;
+			return $prev;
+		}
+		public function prepare( $query, ...$args ) { return $query; }
+		public function query( $sql ) { throw new \RuntimeException( 'DB connection lost' ); }
+	};
+	$res_db_throw = NeonActivity::record( 'B', 'gh_ci', true, [ 'ref' => 'main' ], '{"ok":true}', $now );
+	$check( false === $res_db_throw, 'record() swallows DB exception and returns false (fail-safe)' );
+	$check( false === $GLOBALS['wpdb']->suppressed, 'record() restores $wpdb->suppress_errors() after DB exception' );
+
+	unset( $GLOBALS['wpdb'] );
+	NeonActivity::$store = $saved_store;
+
 	printf( "\n%s  %d/%d assertions\n", 0 === $fails ? 'PASS' : 'FAIL', $n - $fails, $n );
 	exit( 0 === $fails ? 0 : 1 );
 }
