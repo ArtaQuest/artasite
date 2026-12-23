@@ -4,6 +4,7 @@ import { uiLocale, localePath, currentUser, getDashboard, type Dashboard } from 
 import { signOut } from "../lib/auth";
 import { CoinMark } from "../lib/currency";
 import { nameClass } from "../lib/fmt";
+import { resolveProfileName } from "../lib/profile-names";
 import { Avatar, FlagBadge, IconButton } from "./ui";
 import { Notifications as NotifyApi, type Notification } from "../lib/api";
 import { displayMentions } from "../lib/mentions";
@@ -117,7 +118,7 @@ export function UserMenu() {
   // Seed identity from the server-injected window.AQ_USER so the avatar + name are
   // correct on first paint, before the dashboard round-trip resolves (no letter flash).
   const me = currentUser();
-  const name = d?.user.name || me?.name || "Account";
+  const name = resolveProfileName(d?.user ?? me, undefined, "Account") || "Account";
   const avatar = d?.user.avatar || me?.avatar;
   const slug = d?.user.slug || me?.slug;
   const country = d?.user.country || me?.country; // stated nationality → avatar flag (a claim; the blue check is the verification signal)
@@ -130,8 +131,10 @@ export function UserMenu() {
   const headerBox = "flex min-w-0 flex-1 items-center gap-3 rounded-card border border-line px-3 py-2";
   const headerInner = (
     <>
-      <Avatar src={avatar} name={name} country={country} className="h-8 w-8 text-[13px] text-ink ring-1 ring-yin-ink/50" />
-      <span className={`min-w-0 font-bold text-ink ${nameClass(name, 17)}`}>{name}</span>
+      <span data-ay-skip="1" className="inline-flex shrink-0">
+        <Avatar src={avatar} name={name} country={country} className="h-8 w-8 text-[13px] text-ink ring-1 ring-yin-ink/50" />
+      </span>
+      <span data-ay-skip="1" className={`min-w-0 font-bold text-ink ${nameClass(name, 17)}`}>{name}</span>
     </>
   );
 

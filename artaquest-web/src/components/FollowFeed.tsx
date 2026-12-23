@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, Courses, Economy, Learn, Social, type CourseCard, type FeedItem, type FeedTarget, type LeaderRow } from "../lib/api";
 import { nameClass } from "../lib/fmt";
+import { resolveProfileName } from "../lib/profile-names";
 import { currentUser, localePath, relAgo } from "../lib/wp";
 import { Avatar, Button, Card, Chip, FlagBadge, LoadMoreButton, SectionHeader, VoteControl, cx } from "./ui";
 import { BlueCheck } from "./BlueCheck";
@@ -99,15 +100,18 @@ function EventLine({ it, lead, busy, err, onVote }: {
   );
 }
 
+type ActorWithNames = FeedItem["actor"] & { name_ltr?: string; name_rtl?: string };
+
 function GroupRow({ g, voteBusy, voteErr, onVote }: {
   g: Group; voteBusy: string | null; voteErr: { key: string; msg: string } | null; onVote: (t: FeedTarget, dir: 1 | -1) => void;
 }) {
   const { actor, items } = g;
+  const actorName = resolveProfileName(actor as ActorWithNames);
   const single = items.length === 1;
   const profile = actor.slug ? localePath(`/u/${actor.slug}/`) : "";
   const name = profile
-    ? <a href={profile} data-ay-skip="1" className="font-semibold text-ink transition-colors hover:text-yang">{actor.name}{actor.verified && <BlueCheck size={15} className="ms-1" />}</a>
-    : <span data-ay-skip="1" className="font-semibold text-ink">{actor.name}{actor.verified && <BlueCheck size={15} className="ms-1" />}</span>;
+    ? <a href={profile} data-ay-skip="1" className="font-semibold text-ink transition-colors hover:text-yang">{actorName}{actor.verified && <BlueCheck size={15} className="ms-1" />}</a>
+    : <span data-ay-skip="1" className="font-semibold text-ink">{actorName}{actor.verified && <BlueCheck size={15} className="ms-1" />}</span>;
   const lineProps = (it: FeedItem) => ({
     it,
     busy: !!it.target && voteBusy === targetKey(it.target),
@@ -118,8 +122,8 @@ function GroupRow({ g, voteBusy, voteErr, onVote }: {
     <div className="flex items-start gap-3 px-4 py-3.5 transition-colors hover:bg-veil/[0.025]">
       <div className="relative shrink-0">
         {profile
-          ? <a href={profile} aria-label={actor.name}><Avatar src={actor.avatar} name={actor.name} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
-          : <Avatar src={actor.avatar} name={actor.name} className="h-9 w-9 text-sm ring-1 ring-line" />}
+          ? <a href={profile} aria-label={actorName} data-ay-skip="1"><Avatar src={actor.avatar} name={actorName} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
+          : <span data-ay-skip="1" className="inline-flex"><Avatar src={actor.avatar} name={actorName} className="h-9 w-9 text-sm ring-1 ring-line" /></span>}
         {/* Nationality flag bottom-LEFT — the bottom-right corner belongs to the event glyph. */}
         <FlagBadge country={actor.country} className="-left-1 right-auto w-4" />
         {single && <Glyph type={items[0].type} solid className="absolute -bottom-1 -right-1" />}
@@ -203,15 +207,16 @@ function PeerRail({ followedIds, onFollowed }: { followedIds: number[]; onFollow
         {rows.map((p) => {
           const done = followedHere.includes(p.id);
           const profile = p.slug ? localePath(`/u/${p.slug}/`) : "";
+          const peerName = resolveProfileName(p as LeaderRow & { name_ltr?: string; name_rtl?: string });
           return (
             <li key={p.id} className="flex items-center gap-2.5">
               {profile
-                ? <a href={profile} aria-label={p.name}><Avatar src={p.avatar} name={p.name} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
-                : <Avatar src={p.avatar} name={p.name} className="h-9 w-9 text-sm ring-1 ring-line" />}
+                ? <a href={profile} aria-label={peerName} data-ay-skip="1"><Avatar src={p.avatar} name={peerName} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
+                : <span data-ay-skip="1" className="inline-flex"><Avatar src={p.avatar} name={peerName} className="h-9 w-9 text-sm ring-1 ring-line" /></span>}
               <div className="min-w-0 flex-1">
                 {profile
-                  ? <a href={profile} data-ay-skip="1" className={`block font-semibold text-ink transition-colors hover:text-yang ${nameClass(p.name)}`}>{p.name}</a>
-                  : <span data-ay-skip="1" className={`block font-semibold text-ink ${nameClass(p.name)}`}>{p.name}</span>}
+                  ? <a href={profile} data-ay-skip="1" className={`block font-semibold text-ink transition-colors hover:text-yang ${nameClass(peerName)}`}>{peerName}</a>
+                  : <span data-ay-skip="1" className={`block font-semibold text-ink ${nameClass(peerName)}`}>{peerName}</span>}
                 <p className="truncate text-[12px] text-ink-3">{p.tier} · {p.points.toLocaleString()} points</p>
               </div>
               {done
