@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "node ../tools/gen-contrast-ramp.mjs --check && node scripts/gen-topic-art-index.mjs && node scripts/check-chart-layout.mjs && node scripts/check-alumni-format.mjs && node scripts/check-artacast-frame.mjs && tsc -b && node scripts/copy-espeak.mjs && node scripts/fetch-rnnoise-wasm.mjs && vite build && node scripts/gen-precache.mjs",
     "lint": "eslint .",
-    "test": "node --test src/features/golive/neonCStats.test.ts src/lib/webrtc.opus.test.ts src/lib/webrtc.agc.test.ts src/lib/webrtc.latency.test.ts src/pages/ArtaCast.hostView.test.ts src/pages/about-hero.test.ts src/pages/about-founder.test.ts src/lib/webrtc.abr.test.ts src/lib/edge-audio.test.ts src/lib/rnnoise-worklet.test.ts src/lib/raw-audio-sender.test.ts src/lib/raw-audio-leg.test.ts src/lib/device-select.test.ts src/lib/wpm-stats.test.ts src/components/chat/call-toolbar.test.ts src/lib/cast-live.test.ts src/lib/frame-clock.test.ts src/lib/submit-guard.test.ts src/lib/neon-activity-utils.test.ts src/pages/profile-cover.test.ts src/features/lyric-video/lyric-video.test.ts src/pages/profile-ad.test.ts src/lib/profile-names.test.ts",
+    "test": "node --test src/features/golive/neonCStats.test.ts src/lib/webrtc.opus.test.ts src/lib/webrtc.agc.test.ts src/lib/webrtc.latency.test.ts src/pages/ArtaCast.hostView.test.ts src/pages/about-hero.test.ts src/pages/about-founder.test.ts src/lib/webrtc.abr.test.ts src/lib/edge-audio.test.ts src/lib/rnnoise-worklet.test.ts src/lib/raw-audio-sender.test.ts src/lib/raw-audio-leg.test.ts src/lib/device-select.test.ts src/lib/wpm-stats.test.ts src/components/chat/call-toolbar.test.ts src/lib/cast-live.test.ts src/lib/frame-clock.test.ts src/lib/submit-guard.test.ts src/lib/neon-activity-utils.test.ts src/pages/profile-cover.test.ts src/features/lyric-video/lyric-video.test.ts src/pages/profile-ad.test.ts src/lib/profile-names.test.ts src/lib/feed-hide.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -18,7 +18,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "d3-geo": "^3.1.1",
-    "katex": "^0.16.47",
+    "katex": "^1.6.47",
     "kokoro-js": "^1.2.1",
     "pdfjs-dist": "^6.1.200",
     "phonemizer": "^1.2.1",
