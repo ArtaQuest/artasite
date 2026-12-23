@@ -6,8 +6,9 @@
  *  - Public routes (config, track, render_spec, stt) work for anonymous/non-admin callers
  *  - Admin-only official publish routes (publish_status, publish) enforce 401/403/200 and Rest::ROUTES 'admin' auth
  *  - Axis Color System, 9-track album sequence, 64-point lightning traces, and lyricY = 88 default
- *  - STT rate limit (429), audio size cap (413), MIME validation (400), Gemini key rotation & 429 failover,
- *    BYOK support, and zero secret leakage in responses/errors
+ *  - STT & render-spec rate limits (429), audio & data: URI size caps (413), per-line & total array lyrics caps,
+ *    title/artist length caps, MIME validation (400), Gemini key rotation & 429 failover, BYOK support,
+ *    and zero secret leakage in responses/errors
  *  - Zero unreleased lyrics bundled (runtime lyrics required for render_spec)
  *
  * Run: php wp-content/plugins/aquest/tools/test-lyric-video.php
@@ -95,11 +96,13 @@ $req = function ( $params = [] ) {
 // Default test seams: no real secrets, no throttling, fixed clock.
 $test_secrets = [];
 $test_throttled = false;
+$last_throttle_bucket = '';
 $test_now = 1700000000;
 LyricVideo::$secrets_fn = function ( $name ) use ( &$test_secrets ) {
 	return $test_secrets[ $name ] ?? '';
 };
-LyricVideo::$throttle_fn = function () use ( &$test_throttled ) {
+LyricVideo::$throttle_fn = function ( $bucket ) use ( &$test_throttled, &$last_throttle_bucket ) {
+	$last_throttle_bucket = $bucket;
 	return $test_throttled;
 };
 LyricVideo::$clock_fn = function () use ( &$test_now ) {
@@ -142,7 +145,7 @@ $check( ! empty( $t6['ok'] ) && $t6['track']['archetype'] === 'War Breaker', 'GE
 $t0 = LyricVideo::track( $req( [ 'id' => 99 ] ) );
 $check( $t0 instanceof \WP_REST_Response && $t0->get_status() === 404, 'GET invalid track returns 404' );
 
-// ── 3. Public render-spec (runtime lyrics required, deterministic output) ────
+// ── 3. Public render-spec (runtime lyrics, throttling, length caps) ──────────
 $empty_spec = LyricVideo::render_spec( $req( [ 'track_id' => 6 ] ) );
 $check( $empty_spec instanceof \WP_REST_Response && $empty_spec->get_status() === 400, 'render-spec requires runtime lyrics (no bundled lyrics)' );
 
@@ -159,6 +162,36 @@ $check( count( $spec['lyrics'] ) === 3 && $spec['lyrics'][1]['chorus'] === true 
 $check( strpos( $spec['srt'], '-->' ) !== false && strpos( $spec['lrc'], '[00:' ) !== false, 'render-spec emits SRT and LRC' );
 $check( count( $spec['release'] ) === 8, 'render-spec emits 8-platform release kit' );
 
+// render-spec throttling.
+$test_throttled = true;
+$last_throttle_bucket = '';
+$rl_spec = LyricVideo::render_spec( $req( [ 'track_id' => 6, 'lyrics' => 'Hello', 'duration' => 10 ] ) );
+$check( $rl_spec instanceof \WP_REST_Response && $rl_spec->get_status() === 429 && $last_throttle_bucket === 'lyric_video_render_spec', 'render-spec enforces rate limit with 429 on lyric_video_render_spec bucket' );
+$test_throttled = false;
+
+// Oversized array lines/lyrics + title/artist length caps.
+$big_lines = [];
+for ( $i = 0; $i < 60; $i++ ) {
+	$big_lines[] = [ 'time' => $i * 0.5, 'text' => str_repeat( 'X', 800 ) ];
+}
+$capped_spec = LyricVideo::render_spec( $req( [
+	'track_id' => 6,
+	'lyrics'   => $big_lines,
+	'duration' => 60,
+	'title'    => str_repeat( 'T', 500 ),
+	'artist'   => str_repeat( 'A', 500 ),
+] ) );
+$total_len = 0;
+$max_line_len = 0;
+foreach ( $capped_spec['lyrics'] as $l ) {
+	$len = strlen( $l['text'] );
+	$total_len += $len;
+	if ( $len > $max_line_len ) { $max_line_len = $len; }
+}
+$check( ! empty( $capped_spec['ok'] ) && $max_line_len <= LyricVideo::MAX_LINE_CHARS, 'normalize_lines enforces per-line character limit on array lyrics' );
+$check( $total_len <= LyricVideo::MAX_LYRICS_CHARS, 'normalize_lines enforces total MAX_LYRICS_CHARS limit on array lyrics' );
+$check( strlen( $capped_spec['title'] ) === LyricVideo::MAX_TITLE_CHARS && strlen( $capped_spec['artist'] ) === LyricVideo::MAX_ARTIST_CHARS, 'render-spec enforces length caps on title and artist' );
+
 // ── 4. Public STT guardrails, key rotation, 429 failover, no secret leak ─────
 $even = LyricVideo::stt( $req( [ 'mode' => 'even', 'lyrics' => "First line\nSecond line", 'duration' => 20 ] ) );
 $check( ! empty( $even['ok'] ) && $even['mode'] === 'even' && count( $even['lyrics'] ) === 2, 'public STT mode=even works without API key' );
@@ -168,6 +201,9 @@ $check( $bad_mime instanceof \WP_REST_Response && $bad_mime->get_status() === 40
 
 $oversize = LyricVideo::stt( $req( [ 'audio_base64' => str_repeat( 'A', 17000000 ), 'audio_mime' => 'audio/mpeg' ] ) );
 $check( $oversize instanceof \WP_REST_Response && $oversize->get_status() === 413, 'STT rejects oversized audio with 413' );
+
+$oversize_data_uri = LyricVideo::stt( $req( [ 'audio_base64' => 'data:audio/mpeg;base64,' . str_repeat( 'A', 17000000 ), 'audio_mime' => 'audio/mpeg' ] ) );
+$check( $oversize_data_uri instanceof \WP_REST_Response && $oversize_data_uri->get_status() === 413, 'STT rejects oversized data: URI with 413 before regex' );
 
 $test_throttled = true;
 $rl = LyricVideo::stt( $req( [ 'mode' => 'even', 'lyrics' => 'Hello', 'duration' => 10 ] ) );

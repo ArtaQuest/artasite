@@ -17,14 +17,19 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  */
 final class LyricVideo {
 
-	const DEFAULT_MODEL      = 'gemini-3.5-flash-lite';
-	const DEFAULT_LYRIC_Y    = 88;
-	const MAX_AUDIO_BYTES    = 12582912; // 12 MiB decoded audio cap
-	const MAX_LYRICS_CHARS   = 20000;
-	const MAX_LYRIC_LINES    = 400;
-	const STT_RATE_LIMIT     = 20;       // requests per hour per user/IP
-	const STT_RATE_WINDOW    = 3600;
-	const KEY_COOLDOWN_S     = 60;
+	const DEFAULT_MODEL           = 'gemini-3.5-flash-lite';
+	const DEFAULT_LYRIC_Y         = 88;
+	const MAX_AUDIO_BYTES         = 12582912; // 12 MiB decoded audio cap
+	const MAX_LYRICS_CHARS        = 20000;
+	const MAX_LINE_CHARS          = 500;
+	const MAX_LYRIC_LINES         = 400;
+	const MAX_TITLE_CHARS         = 200;
+	const MAX_ARTIST_CHARS        = 120;
+	const STT_RATE_LIMIT          = 20;       // requests per hour per user/IP
+	const STT_RATE_WINDOW         = 3600;
+	const RENDER_SPEC_RATE_LIMIT  = 60;       // requests per hour per user/IP
+	const RENDER_SPEC_RATE_WINDOW = 3600;
+	const KEY_COOLDOWN_S          = 60;
 
 	const ALLOWED_AUDIO_MIMES = [
 		'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav',
@@ -286,6 +291,12 @@ final class LyricVideo {
 		if ( $audio_b64 === '' ) {
 			return Rest::err( 'missing_audio', 'audio_base64 is required for Gemini speech-to-text mode (or pass mode="even" / mode="timestamps").', 400 );
 		}
+		// Fast length pre-check BEFORE regex/decoding so oversized data URIs are rejected
+		// with 413 without copying the full string in regex memory.
+		$max_b64_len = (int) ceil( self::MAX_AUDIO_BYTES * 4 / 3 ) + 64;
+		if ( strlen( $audio_b64 ) > $max_b64_len + 128 ) {
+			return Rest::err( 'audio_too_large', 'Audio exceeds the 12 MB limit.', 413 );
+		}
 		// Strip optional data URI prefix.
 		if ( preg_match( '/^data:([^;]+);base64,(.*)$/s', $audio_b64, $m ) ) {
 			$audio_mime = strtolower( trim( $m[1] ) );
@@ -294,8 +305,6 @@ final class LyricVideo {
 			}
 			$audio_b64 = trim( $m[2] );
 		}
-		// Fast base64 length pre-check before decoding.
-		$max_b64_len = (int) ceil( self::MAX_AUDIO_BYTES * 4 / 3 ) + 64;
 		if ( strlen( $audio_b64 ) > $max_b64_len ) {
 			return Rest::err( 'audio_too_large', 'Audio exceeds the 12 MB limit.', 413 );
 		}
@@ -356,6 +365,10 @@ final class LyricVideo {
 	 * YouTube chapters, and 8-platform release kit metadata).
 	 */
 	public static function render_spec( $req ) {
+		if ( self::is_throttled( 'lyric_video_render_spec', self::RENDER_SPEC_RATE_LIMIT, self::RENDER_SPEC_RATE_WINDOW ) ) {
+			return Rest::err( 'rate_limited', 'Render spec rate limit exceeded. Try again later.', 429 );
+		}
+
 		$track_id = (int) Rest::p( $req, 'track_id', 6 );
 		$desc     = self::track_descriptor( $track_id );
 		if ( ! $desc ) {
@@ -391,8 +404,14 @@ final class LyricVideo {
 
 		$title  = trim( (string) Rest::p( $req, 'title', '' ) );
 		if ( $title === '' ) { $title = $desc['defaultTitle']; }
+		if ( strlen( $title ) > self::MAX_TITLE_CHARS ) {
+			$title = substr( $title, 0, self::MAX_TITLE_CHARS );
+		}
 		$artist = trim( (string) Rest::p( $req, 'artist', 'ArtaQuest' ) );
 		if ( $artist === '' ) { $artist = 'ArtaQuest'; }
+		if ( strlen( $artist ) > self::MAX_ARTIST_CHARS ) {
+			$artist = substr( $artist, 0, self::MAX_ARTIST_CHARS );
+		}
 
 		[ $width, $height ] = self::canvas_dimensions( $aspect, $resolution );
 
@@ -476,6 +495,9 @@ final class LyricVideo {
 		$title = trim( (string) Rest::p( $req, 'title', '' ) );
 		if ( $title === '' ) {
 			return Rest::err( 'missing_title', 'title is required for official publish.', 400 );
+		}
+		if ( strlen( $title ) > self::MAX_TITLE_CHARS ) {
+			$title = substr( $title, 0, self::MAX_TITLE_CHARS );
 		}
 
 		$st = self::publish_status( $req );
@@ -712,12 +734,25 @@ final class LyricVideo {
 
 	public static function normalize_lines( $lines, $duration ) {
 		if ( ! is_array( $lines ) ) { return []; }
-		$out = [];
-		$i   = 1;
+		$out         = [];
+		$i           = 1;
+		$total_chars = 0;
 		foreach ( $lines as $item ) {
 			if ( ! is_array( $item ) ) { continue; }
 			$text = trim( (string) ( $item['text'] ?? '' ) );
 			if ( $text === '' ) { continue; }
+			if ( strlen( $text ) > self::MAX_LINE_CHARS ) {
+				$text = trim( substr( $text, 0, self::MAX_LINE_CHARS ) );
+				if ( $text === '' ) { continue; }
+			}
+			$remaining = self::MAX_LYRICS_CHARS - $total_chars;
+			if ( $remaining <= 0 ) { break; }
+			if ( strlen( $text ) > $remaining ) {
+				$text = trim( substr( $text, 0, $remaining ) );
+				if ( $text === '' ) { break; }
+			}
+			$total_chars += strlen( $text );
+
 			$time = (float) ( $item['time'] ?? 0 );
 			if ( ! is_finite( $time ) || $time < 0 ) { $time = 0.0; }
 			$time  = min( $duration, round( $time, 2 ) );
