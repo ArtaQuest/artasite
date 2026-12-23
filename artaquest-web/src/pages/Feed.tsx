@@ -12,11 +12,14 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { watchMath } from "../lib/math";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  createPost, deletePost, editPost, getPost, heartNotebook, heartPost, listPosts, listReplies, replyToPost,
+  createPost, deletePost, editPost, getPost, heartNotebook, heartPost, isOperator, listPosts, listReplies, replyToPost,
   myNotebooks, liteRunUrl,
   type Challenge, type FeedPostT, type LibraryItem,
   type NbKind, type NotebookCard,
   normalizeNbKind } from "../lib/api";
+import { applyHiddenState, canTogglePostHidden, nextHiddenState } from "../lib/feed-hide";
+import { isPostHidden, setPostHidden } from "../lib/feed-hide-api";
+import { HiddenPostBanner, PostCornerMenu } from "../components/FeedHideControl";
 import { isArta, mentionsArta, pillState, useArtaWatch } from "../lib/arta";
 import { ArtaAvatar, ArtaHint, ArtaStatusPill, MentionText, MentionTextarea } from "../components/arta";
 import { assetItem, NB_KIND_META, teaserSrc, TeaserVideo, useAqTheme, useCalmFlag } from "../components/nbview";
@@ -389,36 +392,6 @@ function NbContinue() {
   );
 }
 
-/** X's "⋯" corner menu on your own posts — Edit/Delete used to sit inline in the action row,
- *  which no other feed does; X users reach for the corner. Dependency-free popover: a fixed
- *  full-screen catch layer closes it on any outside tap. */
-function OwnMenu({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
-  const [open, setOpen] = useState(false);
-  const item = "px-4 py-2.5 text-start text-[14px] font-semibold text-ink transition-colors hover:bg-veil/[0.06]";
-  return (
-    <span className="relative ms-auto shrink-0">
-      <button type="button" aria-label="More options" aria-haspopup="menu" aria-expanded={open}
-        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-        className="-my-1.5 grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-veil/[0.06] hover:text-ink">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden>
-          <circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" />
-        </svg>
-      </button>
-      {open ? (
-        <>
-          <span className="fixed inset-0 z-10" onClick={(e) => { e.stopPropagation(); setOpen(false); }} aria-hidden />
-          <span role="menu" className="absolute end-0 top-8 z-20 flex w-40 flex-col overflow-hidden rounded-xl border border-line bg-space-1 py-1 shadow-lg shadow-black/40">
-            <button type="button" role="menuitem" className={item}
-              onClick={(e) => { e.stopPropagation(); setOpen(false); onEdit(); }}>Edit</button>
-            <button type="button" role="menuitem" className={item}
-              onClick={(e) => { e.stopPropagation(); setOpen(false); onDelete(); }}>Delete</button>
-          </span>
-        </>
-      ) : null}
-    </span>
-  );
-}
-
 /** One verb in a post's action row: a round icon that tints on hover/focus and darkens while pressed,
  *  its count beside it in tabular figures (0 included, so every row reads the same), with a touch-safe hit target. */
 function Act({ label, count, onClick, active, tone = "yin", pressed, expanded, title, children }: {
@@ -442,7 +415,7 @@ function Act({ label, count, onClick, active, tone = "yin", pressed, expanded, t
 
 const ICO = { viewBox: "0 0 24 24", width: 17, height: 17, fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
 
-function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: { post: FeedPostT; onDeleted?: (id: number) => void; hearted?: boolean; watchArta?: boolean; openReplies?: boolean; nested?: boolean }) {
+function FeedPost({ post, onDeleted, onHiddenChange, hearted, watchArta, openReplies, nested }: { post: FeedPostT; onDeleted?: (id: number) => void; onHiddenChange?: (id: number, hidden: boolean) => void; hearted?: boolean; watchArta?: boolean; openReplies?: boolean; nested?: boolean }) {
   const nb = post.nb;
   const bot = isArta(post.author);
   // Text posts carry their own conversation (replies are posts with a parent); a work keeps its
@@ -464,6 +437,11 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   const pill = pst && pst.kind !== "replied" ? <ArtaStatusPill state={pst} /> : null;
   const me = currentUser();
   const own = !!me?.slug && me.slug === post.author.slug;
+  const canHide = canTogglePostHidden(isOperator(), !!nested);
+  const [hidden, setHidden] = useState(() => isPostHidden(post));
+  useEffect(() => { setHidden(isPostHidden(post)); }, [post]);
+  const [hideBusy, setHideBusy] = useState(false);
+  const hideLock = useRef(createSubmitGuard());
   const [body, setBody] = useState(post.body);
   const [editing, setEditing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -484,6 +462,20 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   const [talk, setTalk] = useState(false);
   const [reposts, setReposts] = useState(post.reposts);
   const [reposted, setReposted] = useState(false);
+
+  const toggleHide = () => {
+    if (!canHide || hideBusy || !hideLock.current.tryAcquire()) return;
+    const nextHidden = nextHiddenState(hidden);
+    setHideBusy(true);
+    setWriteErr("");
+    setPostHidden(post.id, nextHidden)
+      .then((r) => {
+        setHidden(r.hidden);
+        onHiddenChange?.(post.id, r.hidden);
+      })
+      .catch((e) => setWriteErr(e instanceof Error && e.message ? e.message : "Couldn't update feed visibility."))
+      .finally(() => { hideLock.current.release(); setHideBusy(false); });
+  };
 
   const toggleHeart = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -532,17 +524,26 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
         </Link>
         <div className="min-w-0 flex-1" ref={bodyRef}>
           {/* X's byline: bold name, muted @handle, dot, relative time — then the ⋯ corner menu on
-              your own posts. The handle doubles as the profile link's visible address. */}
+              your own posts (and for operators on top-level posts). The handle doubles as the profile link's visible address. */}
           <div className="flex items-center gap-1.5 text-[14px] leading-snug">
             <Link to={`/u/${post.author.slug}`} className={`min-w-0 truncate font-bold text-ink hover:underline ${nameClass(post.author.name)}`}>{post.author.name}</Link>
             {post.author.verified ? <BlueCheck size={16} className="-ms-0.5 shrink-0" /> : null}
             <Link to={`/u/${post.author.slug}`} tabIndex={-1} className="hidden min-w-0 shrink-[2] truncate text-[13px] text-ink-3 sm:block"><bdi dir="ltr" data-ay-skip="1">@{post.author.slug}</bdi></Link>
             <span className="text-ink-3">·</span>
             <time className="shrink-0 text-[13px] tabular-nums text-ink-3" dateTime={new Date(post.created * 1000).toISOString()}>{timeAgo(post.created)}</time>
-            {own ? (
-              <OwnMenu onEdit={() => setEditing(true)} onDelete={() => setAskDelete(true)} />
+            {own || canHide ? (
+              <PostCornerMenu
+                own={own}
+                canHide={canHide}
+                hidden={hidden}
+                hideBusy={hideBusy}
+                onEdit={() => setEditing(true)}
+                onDelete={() => setAskDelete(true)}
+                onToggleHide={toggleHide}
+              />
             ) : null}
           </div>
+          {canHide && hidden ? <HiddenPostBanner busy={hideBusy} onShow={toggleHide} /> : null}
           <ConfirmDialog
             open={askDelete}
             danger
@@ -965,7 +966,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
  * post it answers above it, then the post with its replies open.
  */
 function PostFocus({ id }: { id: number }) {
-  const [data, setData] = useState<(FeedPostT & { parent: FeedPostT | null; mine?: number[] }) | null>(null);
+  const [data, setData] = useState<(FeedPostT & { parent: FeedPostT | null; mine?: number[]; hidden?: boolean }) | null>(null);
   const [gone, setGone] = useState(false);
   useEffect(() => {
     setData(null); setGone(false);
@@ -986,7 +987,13 @@ function PostFocus({ id }: { id: number }) {
           <p className="px-4 pb-1.5 text-[12.5px] text-ink-3 sm:px-5">Replying to <Link to={`/u/${data.parent.author.slug}`} className="text-yin-ink hover:underline">@{data.parent.author.slug}</Link></p>
         </div>
       ) : null}
-      <FeedPost key={data.id} post={data} hearted={mine.has(data.id)} openReplies />
+      <FeedPost
+        key={data.id}
+        post={data}
+        hearted={mine.has(data.id)}
+        openReplies
+        onHiddenChange={(_id, nextHidden) => setData((cur) => (cur ? { ...cur, hidden: nextHidden } : cur))}
+      />
     </section>
   );
 }
@@ -1128,7 +1135,13 @@ export default function Feed({ initialKind, embedded = false }: { initialKind?: 
             <div className="divide-y divide-line">
               {items.map((p, i) => (
                 <Fragment key={p.id}>
-                  <FeedPost post={p} hearted={hearted.has(p.id)} watchArta={watching.has(p.id)} onDeleted={(id) => setItems((cur) => cur.filter((x) => x.id !== id))} />
+                  <FeedPost
+                    post={p}
+                    hearted={hearted.has(p.id)}
+                    watchArta={watching.has(p.id)}
+                    onDeleted={(id) => setItems((cur) => cur.filter((x) => x.id !== id))}
+                    onHiddenChange={(id, nextHidden) => setItems((cur) => applyHiddenState(cur, id, nextHidden))}
+                  />
                   {/* Phones get the same modules the rail carries on lg+, injected inline — and in the
                       SAME ORDER, which is why the instruments card rides with Who-to-follow down here
                       rather than with the trends block above. "The bottom card" has to mean the same
