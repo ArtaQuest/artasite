@@ -38,9 +38,16 @@ final class FeedHide {
 		add_filter( 'rest_post_dispatch', [ self::class, 'annotate_hidden' ], 10, 3 );
 	}
 
+	/** Check whether `aq_posts.hidden` exists in the current database. */
+	private static function has_hidden_column( $wpdb, $table ) {
+		$cols = $wpdb->get_results( "SHOW COLUMNS FROM {$table} LIKE 'hidden'", ARRAY_A );
+		return is_array( $cols ) && count( $cols ) > 0;
+	}
+
 	/**
 	 * Non-destructively ensure `aq_posts.hidden` (DEFAULT 0) and its composite index exist.
-	 * Existing rows default to 0 (visible). Option-gated after first run so requests pay zero DDL cost.
+	 * Existing rows default to 0 (visible). Compatible with both MySQL and SQLite emulation,
+	 * and only caches SCHEMA_OPTION after re-verifying the `hidden` column actually exists.
 	 */
 	public static function ensure_column() {
 		if ( function_exists( 'get_option' ) && get_option( self::SCHEMA_OPTION ) === self::SCHEMA_VERSION ) {
@@ -54,13 +61,20 @@ final class FeedHide {
 			return;
 		}
 		$table = Data::t( 'aq_posts' );
-		$cols  = $wpdb->get_results( "SHOW COLUMNS FROM {$table} LIKE 'hidden'", ARRAY_A );
-		$has   = is_array( $cols ) && count( $cols ) > 0;
+		$has   = self::has_hidden_column( $wpdb, $table );
 		if ( ! $has ) {
+			$prev = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
 			$wpdb->query( "ALTER TABLE {$table} ADD COLUMN hidden TINYINT UNSIGNED NOT NULL DEFAULT 0" );
-			$wpdb->query( "ALTER TABLE {$table} ADD INDEX feed_vis (parent_id, hidden, id)" );
+			$has = self::has_hidden_column( $wpdb, $table );
+			if ( $has ) {
+				// Standard SQL `CREATE INDEX` works on both MySQL and SQLite (unlike MySQL-only `ALTER TABLE ... ADD INDEX`).
+				$wpdb->query( "CREATE INDEX feed_vis ON {$table} (parent_id, hidden, id)" );
+			}
+			if ( method_exists( $wpdb, 'suppress_errors' ) ) {
+				$wpdb->suppress_errors( $prev );
+			}
 		}
-		if ( function_exists( 'update_option' ) ) {
+		if ( $has && function_exists( 'update_option' ) ) {
 			update_option( self::SCHEMA_OPTION, self::SCHEMA_VERSION, true );
 		}
 	}
@@ -170,9 +184,10 @@ final class FeedHide {
 	}
 
 	/**
-	 * Rewrite main-feed SELECT queries on aq_posts (`WHERE parent_id = 0`) to exclude hidden rows
-	 * (`WHERE parent_id = 0 AND hidden = 0`). Leaves direct post reads (`WHERE id = %d`) and reply
-	 * queries (`WHERE parent_id = %d` where %d > 0) completely untouched.
+	 * Rewrite main-feed SELECT queries on aq_posts (`WHERE parent_id = 0` or Data::page()'s
+	 * parenthesized `WHERE (parent_id = 0...)`) to exclude hidden rows (`parent_id = 0 AND hidden = 0`).
+	 * Leaves direct post reads (`WHERE id = %d`) and reply queries (`WHERE parent_id = %d` where %d > 0)
+	 * completely untouched.
 	 */
 	public static function filter_feed_query( $sql ) {
 		if ( ! self::$filtering_feed || ! is_string( $sql ) ) {
@@ -185,8 +200,8 @@ final class FeedHide {
 			return $sql;
 		}
 		$out = preg_replace(
-			'/\bWHERE\s+parent_id\s*=\s*0(?=\s|$)/i',
-			'WHERE ' . self::VISIBLE_WHERE,
+			'/\bWHERE\s*(\(\s*)?parent_id\s*=\s*0(?=\s|\)|$)/i',
+			'WHERE $1' . self::VISIBLE_WHERE,
 			$sql,
 			1
 		);
@@ -217,7 +232,7 @@ final class FeedHide {
 		if ( ! is_array( $data ) ) {
 			return $response;
 		}
-		$ids = [];
+		$ids     = [];
 		$collect = static function ( $item ) use ( &$ids ) {
 			if ( ! is_array( $item ) || ! isset( $item['id'] ) ) {
 				return;
@@ -246,6 +261,7 @@ final class FeedHide {
 		if ( ! $ids ) {
 			return $response;
 		}
+		self::ensure_column();
 		$id_list = array_values( $ids );
 		$ph      = implode( ',', array_fill( 0, count( $id_list ), '%d' ) );
 		$rows    = Data::all( 'SELECT id, hidden FROM ' . Data::t( 'aq_posts' ) . " WHERE id IN ({$ph})", $id_list );
@@ -299,8 +315,9 @@ final class FeedHide {
 	/**
 	 * POST posts/{id}/hide { hidden: 0|1 } (or { action: "hide"|"unhide" }).
 	 *
-	 * Reversibly hides or unhides a post from the main feed while leaving direct post links,
-	 * replies, and author records intact.
+	 * Reversibly hides or unhides a top-level post from the main feed while leaving direct post
+	 * links, replies, and author records intact. Replies (`parent_id > 0`) are not listed on the
+	 * main feed and are rejected with 400.
 	 */
 	public static function post_hide( $req ) {
 		$denied = self::auth_error();
@@ -315,6 +332,9 @@ final class FeedHide {
 		$p = Data::one( 'SELECT * FROM ' . Data::t( 'aq_posts' ) . ' WHERE id = %d', [ $id ] );
 		if ( ! $p ) {
 			return Rest::err( 'not_found', 'No such post', 404 );
+		}
+		if ( (int) ( $p['parent_id'] ?? 0 ) > 0 ) {
+			return Rest::err( 'bad_input', 'Replies cannot be hidden from the main feed.', 400 );
 		}
 		$hidden = self::parse_hidden_param( $req );
 		if ( ! is_int( $hidden ) ) {

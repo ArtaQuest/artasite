@@ -10,11 +10,17 @@ import { buildHidePayload, FEED_HIDE_ENDPOINT } from "./feed-hide";
 
 const BASE = "/wp-json/aq/v1";
 
-export type PostHideResult = Partial<FeedPostT> & {
+export type FeedPostWithHidden = FeedPostT & { hidden?: boolean };
+
+export type PostHideResult = Partial<FeedPostWithHidden> & {
   ok: boolean;
   id: number;
   hidden: boolean;
 };
+
+export function isPostHidden(post: FeedPostT | null | undefined): boolean {
+  return Boolean((post as FeedPostWithHidden | null | undefined)?.hidden);
+}
 
 export async function setPostHidden(id: number, hidden: boolean): Promise<PostHideResult> {
   const path = FEED_HIDE_ENDPOINT(id);
