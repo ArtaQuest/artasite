@@ -15,24 +15,51 @@ describe("About founder byline helpers", () => {
       {
         found: true,
         name: "Arash Ashrafnejad",
+        name_ltr: "Arash Ashrafnejad",
+        name_rtl: "",
         avatar: "https://artaquest.com/wp-content/uploads/artaceo.webp",
         url: "/u/artaceo/",
       },
       BUNDLED_AVATAR,
+      false,
+      "en",
     );
     assert.deepEqual(byline, {
       name: "Arash Ashrafnejad",
+      nameLtr: "Arash Ashrafnejad",
+      nameRtl: "",
       avatar: "https://artaquest.com/wp-content/uploads/artaceo.webp",
       url: "/u/artaceo/",
       isLive: true,
     });
   });
 
+  it("picks RTL name on RTL languages and falls back to LTR unchanged when RTL is empty", () => {
+    const withRtl = {
+      found: true,
+      name: "Arash",
+      name_ltr: "Arash Ashrafnejad",
+      name_rtl: "آرش اشرف‌نژاد",
+      avatar: "https://artaquest.com/wp-content/uploads/artaceo.webp",
+      url: "/u/artaceo/",
+    };
+    assert.equal(resolveFounderByline(withRtl, BUNDLED_AVATAR, false, "en").name, "Arash Ashrafnejad");
+    assert.equal(resolveFounderByline(withRtl, BUNDLED_AVATAR, false, "fr").name, "Arash Ashrafnejad");
+    assert.equal(resolveFounderByline(withRtl, BUNDLED_AVATAR, false, "fa").name, "آرش اشرف‌نژاد");
+    assert.equal(resolveFounderByline(withRtl, BUNDLED_AVATAR, false, "ar").name, "آرش اشرف‌نژاد");
+
+    const ltrOnly = { ...withRtl, name_rtl: "" };
+    assert.equal(resolveFounderByline(ltrOnly, BUNDLED_AVATAR, false, "fa").name, "Arash Ashrafnejad");
+    assert.equal(resolveFounderByline(ltrOnly, BUNDLED_AVATAR, false, "ar").name, "Arash Ashrafnejad");
+  });
+
   it("falls back to bundled avatar and default copy when user is missing or payload is null", () => {
     for (const input of [null, undefined, { found: false, name: "", avatar: "", url: "" }]) {
-      const byline = resolveFounderByline(input, BUNDLED_AVATAR);
+      const byline = resolveFounderByline(input, BUNDLED_AVATAR, false, "en");
       assert.deepEqual(byline, {
         name: FOUNDER_BYLINE_FALLBACK.name,
+        nameLtr: FOUNDER_BYLINE_FALLBACK.name,
+        nameRtl: "",
         avatar: BUNDLED_AVATAR,
         url: FOUNDER_BYLINE_FALLBACK.url,
         isLive: false,
@@ -50,9 +77,12 @@ describe("About founder byline helpers", () => {
       },
       BUNDLED_AVATAR,
       true,
+      "en",
     );
     assert.deepEqual(byline, {
       name: "Arash Live",
+      nameLtr: "Arash Live",
+      nameRtl: "",
       avatar: BUNDLED_AVATAR,
       url: "/u/artaceo/",
       isLive: true,
@@ -79,9 +109,13 @@ describe("About founder byline helpers", () => {
         url: "https://evil.example/phish",
       },
       BUNDLED_AVATAR,
+      false,
+      "en",
     );
     assert.deepEqual(byline, {
       name: FOUNDER_BYLINE_FALLBACK.name,
+      nameLtr: FOUNDER_BYLINE_FALLBACK.name,
+      nameRtl: "",
       avatar: BUNDLED_AVATAR,
       url: FOUNDER_BYLINE_FALLBACK.url,
       isLive: true,

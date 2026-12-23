@@ -261,13 +261,27 @@ final class Social {
 		return [ 'up' => $up, 'down' => $down, 'more' => $more ];
 	}
 
+	/** Resolve LTR/RTL profile names for a member card (fallback when account is missing). */
+	private static function name_pair( $uid, $u, $fallback = '' ) {
+		if ( $u && class_exists( '\\AQ\\ProfileNames' ) ) {
+			return ProfileNames::pair( (int) $uid, $u );
+		}
+		return [
+			'name_ltr' => $u ? (string) ( $u->display_name ?? $fallback ) : (string) $fallback,
+			'name_rtl' => '',
+		];
+	}
+
 	/** A member card for the vote-transparency roster — the standard public card shape every list here
 	 *  emits, plus the vote time. A deleted account keeps its vote row but ships slug '' (rendered
 	 *  unlinked) and the fallback name. */
 	private static function voter_card( $uid, $at ) {
-		$u = get_userdata( $uid );
+		$u     = get_userdata( $uid );
+		$names = self::name_pair( $uid, $u, 'Quester' );
 		return [
 			'name'     => $u ? $u->display_name : 'Quester',
+			'name_ltr' => $names['name_ltr'],
+			'name_rtl' => $names['name_rtl'],
 			'slug'     => $u ? $u->user_nicename : '',
 			'avatar'   => $u ? Verify::avatar_url( $uid, 48 ) : '',
 			'verified' => $u ? Verify::has_badge( $uid ) : false,
@@ -321,10 +335,13 @@ final class Social {
 		// a deleted account keeps its row but ships slug '' so the client renders it unlinked.
 		$items = [];
 		foreach ( $rows as $r ) {
-			$mid = (int) $r[ $show ];
-			$m   = get_userdata( $mid );
+			$mid   = (int) $r[ $show ];
+			$m     = get_userdata( $mid );
+			$names = self::name_pair( $mid, $m, 'Quester' );
 			$items[] = [
 				'name'     => $m ? $m->display_name : 'Quester',
+				'name_ltr' => $names['name_ltr'],
+				'name_rtl' => $names['name_rtl'],
 				'slug'     => $m ? $m->user_nicename : '',
 				'avatar'   => $m ? Verify::avatar_url( $mid, 96 ) : '',
 				'verified' => $m ? Verify::has_badge( $mid ) : false,
@@ -392,9 +409,12 @@ final class Social {
 		foreach ( $rows as $u ) {
 			$uid = (int) $u->ID;
 			if ( get_user_meta( $uid, '_aq_is_bot', true ) ) { continue; }
+			$names = self::name_pair( $uid, $u );
 			$items[] = [
 				'id'        => $uid,
 				'name'      => (string) $u->display_name,
+				'name_ltr'  => $names['name_ltr'],
+				'name_rtl'  => $names['name_rtl'],
 				'slug'      => (string) $u->user_nicename,
 				'avatar'    => Verify::avatar_url( $uid, 96 ),
 				'verified'  => Verify::has_badge( $uid ),
@@ -427,9 +447,12 @@ final class Social {
 			$mid = (int) $r['author_id'];
 			$m   = get_userdata( $mid );
 			if ( ! $m || get_user_meta( $mid, '_aq_is_bot', true ) ) { continue; }
+			$names = self::name_pair( $mid, $m );
 			$items[] = [
 				'id'        => $mid,
 				'name'      => $m->display_name,
+				'name_ltr'  => $names['name_ltr'],
+				'name_rtl'  => $names['name_rtl'],
 				'slug'      => $m->user_nicename,
 				'avatar'    => Verify::avatar_url( $mid, 96 ),
 				'verified'  => Verify::has_badge( $mid ),
@@ -619,11 +642,14 @@ final class Social {
 		// served from the user cache; the page holds ≤ $limit distinct actors.
 		$umap = [];
 		foreach ( array_keys( $actors ) as $aid ) {
-			$u = get_userdata( $aid );
+			$u     = get_userdata( $aid );
+			$names = self::name_pair( $aid, $u, 'Quester' );
 			$umap[ $aid ] = [
-				'name'    => $u ? $u->display_name : 'Quester',
-				'slug'    => $u ? $u->user_nicename : '',
-				'avatar'  => Verify::avatar_url( $aid, 96 ),
+				'name'     => $u ? $u->display_name : 'Quester',
+				'name_ltr' => $names['name_ltr'],
+				'name_rtl' => $names['name_rtl'],
+				'slug'     => $u ? $u->user_nicename : '',
+				'avatar'   => Verify::avatar_url( $aid, 96 ),
 				'verified' => $u ? Verify::has_badge( $aid ) : false,
 			];
 		}
@@ -781,6 +807,9 @@ final class Social {
 			'comments_per_day' => round( ( $rates[ (int) $c['id'] ] ?? 0 ) / 100, 1 ),
 		];
 
+		$ad    = ProfileAd::get( $id );
+		$names = self::name_pair( $id, $u );
+
 		return [
 			'id'         => $id,
 			'name'       => $u->display_name,
@@ -793,6 +822,8 @@ final class Social {
 			'avatar'     => Verify::avatar_url( $id, 320 ),
 			'palm'       => Verify::palm_url( $id ),         // opt-in palm "back photo" → the avatar flips to it (ticket #94)
 			'banner'     => Verify::banner_url( $id ),       // the picture behind the header; '' → the gold→blue band
+			'ad_label'   => $ad['label'],                    // optional profile ad button label (issue #336)
+			'ad_url'     => $ad['url'],                      // optional profile ad button http(s) URL (issue #336)
 			// EMAIL IS NOT A RESEARCH ARTEFACT — it is this platform's account identifier. Sign-in is
 			// an emailed one-time code (Auth::harden disables password login entirely), so the address
 			// IS half of every member's credential, and it is collected mandatorily. It was emitted
@@ -835,6 +866,8 @@ final class Social {
 			'verified_via' => Verify::badge_via( $id ),         // 'id' | 'team' | '' — for the badge's explainer
 			'bot'        => class_exists( '\\AQ\\Arta' ) && Arta::is_arta( $id ), // Arta: the assistant profile (no wallet, diary or DMs)
 			'full_name'  => Verify::full_name( $id ),           // public (radical transparency)
+			'name_ltr'   => $names['name_ltr'],                 // untranslated LTR profile name (issue #338)
+			'name_rtl'   => $names['name_rtl'],                 // untranslated RTL profile name; '' -> falls back to LTR (issue #338)
 			// PUBLIC, and the exact date. Operator 2026-08-15, reaffirming 2026-07-27 ("the DATE only —
 			// no derived age") and 2026-05-22 ("data (except passwords) is public, including
 			// birthdays"). Between 08-14 and 08-15 this was gated to the member themselves and the
@@ -1106,46 +1139,56 @@ final class Social {
 	}
 	/** The thread list-card shape. Public so the unified Search::all returns identical rows. */
 	public static function thread_card( $t ) {
-		$u = get_userdata( (int) $t['author_id'] );
+		$aid   = (int) $t['author_id'];
+		$u     = get_userdata( $aid );
+		$names = self::name_pair( $aid, $u, 'Quester' );
 		return [
-			'id'       => (int) $t['id'],
-			'title'    => $t['title'],
-			'topic'    => $t['topic'],
-			'lang'     => $t['lang'],
-			'author'   => $u ? $u->display_name : 'Quester',
-			'slug'     => $u ? $u->user_nicename : '',
-			'avatar'   => Verify::avatar_url( (int) $t['author_id'], 48 ),
-			'verified' => $u ? Verify::has_badge( (int) $t['author_id'] ) : false, // the blue check beside the name
-			'mine'     => (int) $t['author_id'] === Rest::uid(), // strict authorship (drives the no-self-vote state)
-			'edited'   => ! empty( $t['edited'] ),
-			'comments' => (int) $t['comment_count'],
-			'score'    => (int) $t['vote_score'],
-			'at'       => (int) $t['created'],
+			'id'         => (int) $t['id'],
+			'title'      => $t['title'],
+			'topic'      => $t['topic'],
+			'lang'       => $t['lang'],
+			'author'     => $u ? $u->display_name : 'Quester',
+			'author_ltr' => $names['name_ltr'],
+			'author_rtl' => $names['name_rtl'],
+			'slug'       => $u ? $u->user_nicename : '',
+			'avatar'     => Verify::avatar_url( $aid, 48 ),
+			'verified'   => $u ? Verify::has_badge( $aid ) : false, // the blue check beside the name
+			'mine'       => $aid === Rest::uid(), // strict authorship (drives the no-self-vote state)
+			'edited'     => ! empty( $t['edited'] ),
+			'comments'   => (int) $t['comment_count'],
+			'score'      => (int) $t['vote_score'],
+			'at'         => (int) $t['created'],
 		];
 	}
 	private static function comment_card( $c, $myvotes = [] ) {
 		$deleted = (int) $c['author_id'] === 0; // soft-deleted (author zeroed, body blanked) — placeholder row
-		$u = $deleted ? null : get_userdata( (int) $c['author_id'] );
+		$aid     = (int) $c['author_id'];
+		$u       = $deleted ? null : get_userdata( $aid );
+		$names   = $deleted
+			? [ 'name_ltr' => '[deleted]', 'name_rtl' => '' ]
+			: self::name_pair( $aid, $u, 'Quester' );
 		return [
-			'id'      => (int) $c['id'],
-			'parent'  => (int) ( $c['parent_id'] ?? 0 ),
-			'body'    => $deleted ? '' : $c['body'],
-			'lang'    => $c['lang'],
-			'author'  => $deleted ? '[deleted]' : ( $u ? $u->display_name : 'Quester' ),
-			'slug'    => $u ? $u->user_nicename : '',
-			'avatar'  => $deleted ? '' : Verify::avatar_url( (int) $c['author_id'], 48 ),
-			'verified' => ! $deleted && $u ? Verify::has_badge( (int) $c['author_id'] ) : false, // the blue check beside the name
-			'mine'    => ! $deleted && (int) $c['author_id'] === Rest::uid(), // strict authorship
-			'score'   => (int) $c['votes'],
-			'replies' => (int) ( $c['reply_count'] ?? 0 ),
-			'edited'  => ! empty( $c['edited'] ),
-			'deleted' => $deleted,
+			'id'         => (int) $c['id'],
+			'parent'     => (int) ( $c['parent_id'] ?? 0 ),
+			'body'       => $deleted ? '' : $c['body'],
+			'lang'       => $c['lang'],
+			'author'     => $deleted ? '[deleted]' : ( $u ? $u->display_name : 'Quester' ),
+			'author_ltr' => $names['name_ltr'],
+			'author_rtl' => $names['name_rtl'],
+			'slug'       => $u ? $u->user_nicename : '',
+			'avatar'     => $deleted ? '' : Verify::avatar_url( $aid, 48 ),
+			'verified'   => ! $deleted && $u ? Verify::has_badge( $aid ) : false, // the blue check beside the name
+			'mine'       => ! $deleted && $aid === Rest::uid(), // strict authorship
+			'score'      => (int) $c['votes'],
+			'replies'    => (int) ( $c['reply_count'] ?? 0 ),
+			'edited'     => ! empty( $c['edited'] ),
+			'deleted'    => $deleted,
 			// ArtaMod's verdict. Without this the flag is stored and never seen: CommentThread.tsx
 			// renders the "Set aside · ArtaMod" pill on exactly this field, so omitting it made the
 			// whole check invisible on the discussion boards even once it started running.
-			'flagged' => ! empty( $c['flagged'] ),
-			'my_vote' => $myvotes[ (int) $c['id'] ] ?? 0,
-			'at'      => (int) $c['created'],
+			'flagged'    => ! empty( $c['flagged'] ),
+			'my_vote'    => $myvotes[ (int) $c['id'] ] ?? 0,
+			'at'         => (int) $c['created'],
 		];
 	}
 	private static function lang( $req ) {

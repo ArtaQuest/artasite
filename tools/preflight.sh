@@ -417,6 +417,8 @@ run_aq_php_test "McpCreateIssue — gh_create_issue schema, validation" test-mcp
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
+run_aq_php_test "ProfileAd — member ad button, founder default, auth" test-profile-ad.php
+run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-profile-names.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
 run_aq_php_test "RoomsMobileCall — TURN 443, stale cleanup, compact poll" test-rooms-mobile-call.php
@@ -513,6 +515,8 @@ run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
 run_web_unit_test "neon activity"  src/lib/neon-activity-utils.test.ts
 run_web_unit_test "profile cover"  src/pages/profile-cover.test.ts
 run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
+run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
+run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"

@@ -6,6 +6,8 @@ export type BoardComment = {
   id: string;
   parentId: string | null;
   author: string;
+  authorLtr?: string;       // untranslated LTR profile name (issue #338)
+  authorRtl?: string;       // untranslated RTL profile name; '' -> falls back to LTR (issue #338)
   authorSlug?: string;      // section comments link the author to /u/<slug>; thread comments don't
   avatar?: string;
   verified?: boolean;       // the blue check beside the name (Verify::has_badge)

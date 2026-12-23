@@ -29,6 +29,8 @@ import {
   PROFILE_COVER_SKELETON_CLASS,
   resolveProfileCover,
 } from "./profile-cover";
+import { PROFILE_AD_REL, resolveProfileAd } from "./profile-ad";
+import { resolveProfileName } from "../lib/profile-names";
 
 /** The feed API filters by author (GET /notebooks?author=<slug>); the shared params type
  *  doesn't declare `author` yet, so widen it locally rather than touching api.ts (other
@@ -154,7 +156,7 @@ function FollowPanel({ slug, dir, count, onClose }: {
           className="grid h-8 w-8 place-items-center rounded-full text-[17px] text-ink-3 transition-colors hover:bg-veil/10 hover:text-ink">×</button>
       </div>
       {state === "loading" && <StatusNote className="py-6">Loading…</StatusNote>}
-      {state === "error" && <StatusNote error className="py-6">Couldn't load this list — please try again.</StatusNote>}
+      {state === "error" && <StatusNote error className="py-6">Couldn&apos;t load this list — please try again.</StatusNote>}
       {state === "ready" && rows.length === 0 && (
         <StatusNote className="py-6">{dir === "followers" ? "No followers yet." : "Not following anyone yet."}</StatusNote>
       )}
@@ -166,11 +168,14 @@ function FollowPanel({ slug, dir, count, onClose }: {
           1100 and below. */}
       <ul className="mt-1 grid list-none grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-x-4">
         {rows.map((r, i) => {
+          const rowName = resolveProfileName(r);
           const body = (
             <>
-              <Avatar src={r.avatar} name={r.name} className="h-10 w-10 text-[15px]" />
+              <span data-ay-skip="1" className="inline-flex shrink-0">
+                <Avatar src={r.avatar} name={rowName} className="h-10 w-10 text-[15px]" />
+              </span>
               <span className="min-w-0 flex-1">
-                <span className={cx("block font-semibold text-ink", nameClass(r.name, 15))}>{r.name}{r.verified && <BlueCheck size={15} className="ms-1" />}</span>
+                <span data-ay-skip="1" className={cx("block font-semibold text-ink", nameClass(rowName, 15))}>{rowName}{r.verified && <BlueCheck size={15} className="ms-1" />}</span>
                 {r.at > 0 && <span className="block text-[12px] text-ink-3">Followed {relAgo(r.at)}</span>}
               </span>
             </>
@@ -194,6 +199,12 @@ function FollowPanel({ slug, dir, count, onClose }: {
 
 // ── the page ──────────────────────────────────────────────────────────────────
 
+type SendMsg =
+  | { kind: "already" }
+  | { kind: "sent"; amount: number }
+  | { kind: "error"; text: string }
+  | null;
+
 /**
  * Send coins to this member.
  *
@@ -211,7 +222,7 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [msg, setMsg] = useState<SendMsg>(null);
   const [done, setDone] = useState(false);
   const nonce = useRef<string>("");
 
@@ -223,19 +234,19 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
     // One nonce per attempt: minted on the first try and REUSED by any retry of the same attempt.
     if (!nonce.current) nonce.current = (crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(36).slice(2));
     setBusy(true);
-    setMsg("");
+    setMsg(null);
     try {
       const r = await sendCoins(slug, n, nonce.current, note.trim() || undefined);
       nonce.current = ""; // this attempt is settled; a further send is a new one
       setDone(true);
-      setMsg(r.code === "already" ? `Already sent to ${name}` : `Sent ₳${r.amount} to ${name}`);
+      setMsg(r.code === "already" ? { kind: "already" } : { kind: "sent", amount: r.amount });
       onSent(r.balance);
       setAmount("");
       setNote("");
     } catch (e) {
       // The server's own words — "Not enough coins for that", "The most you can send at once is
       // ₳5000" — are the useful ones. The nonce is KEPT so a retry is the same attempt.
-      setMsg(e instanceof Error && e.message ? e.message : "Could not send — try again");
+      setMsg({ kind: "error", text: e instanceof Error && e.message ? e.message : "Could not send — try again" });
     } finally {
       setBusy(false);
     }
@@ -243,24 +254,28 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
 
   if (!open) {
     return (
-      <Button type="button" variant="outline" onClick={() => { setOpen(true); setDone(false); setMsg(""); }}
-        aria-label={`Send coins to ${name}`}
+      <Button type="button" variant="outline" onClick={() => { setOpen(true); setDone(false); setMsg(null); }}
         className={compact
           ? "h-9 w-9 bg-space-2 px-0 text-[13.5px] sm:h-10 sm:w-auto sm:px-4 sm:text-[14px]"
           : "h-9 bg-space-2 px-3.5 text-[13.5px] font-semibold sm:h-10 sm:px-5 sm:text-[14px]"}
-        title={`Send coins to ${name}`}>
+        title="Send coins">
         {compact ? (
           <>
             <span className="sm:hidden" aria-hidden><CoinMark size={18} /></span>
-            <span className="hidden sm:inline">Send coins</span>
+            <span className="sr-only sm:not-sr-only">Send coins</span>
+            <span className="sr-only"> to <span data-ay-skip="1">{name}</span></span>
           </>
-        ) : "Send coins"}
+        ) : (
+          <>
+            Send coins<span className="sr-only"> to <span data-ay-skip="1">{name}</span></span>
+          </>
+        )}
       </Button>
     );
   }
   return (
     <div className="w-full rounded-card border border-line bg-space-1 p-3 sm:w-[320px]">
-      <p className="text-[13px] font-semibold text-ink">Send coins to {name}</p>
+      <p className="text-[13px] font-semibold text-ink">Send coins to <span data-ay-skip="1">{name}</span></p>
       <div className="mt-2 flex gap-2">
         <Input value={amount} onChange={(e) => { setAmount(e.target.value.replace(/[^0-9]/g, "")); setDone(false); }}
           inputMode="numeric" placeholder="₳ amount" aria-label="Amount in coins" className="bg-space-2 px-3" />
@@ -270,9 +285,15 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
       <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={160} placeholder="Note (optional)"
         aria-label="Note to include" className="mt-2 bg-space-2 px-3" />
       {msg && (
-        <p role="status" className={`mt-2 text-[12.5px] ${done ? "text-yang" : "text-rose-300"}`}>{msg}</p>
+        <p role="status" className={`mt-2 text-[12.5px] ${done ? "text-yang" : "text-rose-300"}`}>
+          {msg.kind === "already"
+            ? <>Already sent to <span data-ay-skip="1">{name}</span></>
+            : msg.kind === "sent"
+              ? <>Sent <span data-ay-skip="1">₳{msg.amount}</span> to <span data-ay-skip="1">{name}</span></>
+              : msg.text}
+        </p>
       )}
-      <button type="button" onClick={() => { setOpen(false); setMsg(""); }}
+      <button type="button" onClick={() => { setOpen(false); setMsg(null); }}
         className="mt-2 text-[12.5px] font-semibold text-ink-3 transition-colors hover:text-yang">Close</button>
     </div>
   );
@@ -309,8 +330,18 @@ export default function Profile() {
     attempt(0);
     return () => { live = false; };
   }, [slug]);
-  // Dynamic-route title (RouteTitle skips /u/:slug so this owns it).
-  useEffect(() => { const n = p?.fullName?.trim() || p?.name; if (n) document.title = `${n} – ArtaQuest`; }, [p?.fullName, p?.name]);
+
+  const displayName = p ? resolveProfileName(p) : "";
+
+  // Dynamic-route title (RouteTitle skips /u/:slug so this owns it). Mark <title> as untranslated
+  // while on a profile route so the client translation engine never rewrites a member's name.
+  useEffect(() => {
+    document.documentElement.setAttribute("data-ay-skip-title", "1");
+    return () => { document.documentElement.removeAttribute("data-ay-skip-title"); };
+  }, []);
+  useEffect(() => {
+    if (displayName) document.title = `${displayName} – ArtaQuest`;
+  }, [displayName]);
 
   // The member's published posts — newest first, keyset "Load more".
   const [items, setItems] = useState<NotebookCard[]>([]);
@@ -391,7 +422,7 @@ export default function Profile() {
       <main className="mx-auto w-full max-w-5xl py-10">
         {/* Our own server-escaped markup (aq_app_seo_html), captured before React mounted. */}
         {ssr ? <div className="aq-ssr-fallback space-y-3 text-ink-2" dangerouslySetInnerHTML={{ __html: ssr }} /> : null}
-        <StatusNote className="py-6">This profile couldn't be loaded just now — please refresh.</StatusNote>
+        <StatusNote className="py-6">This profile couldn&apos;t be loaded just now — please refresh.</StatusNote>
       </main>
     );
   }
@@ -448,6 +479,24 @@ export default function Profile() {
       </svg>
       <span className="hidden sm:inline">{bookLabel}</span>
     </Button>
+  ) : null;
+
+  // Per-member optional ad button (issue #336) — shown only when both label and a valid http(s) URL
+  // exist. Truncated within max-w-full so long labels never cause horizontal overflow on mobile.
+  const profileAd = p ? resolveProfileAd(p.adLabel, p.adUrl) : null;
+  const adButton = profileAd ? (
+    <a
+      href={profileAd.url}
+      target="_blank"
+      rel={PROFILE_AD_REL}
+      title={profileAd.label}
+      className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-pill border border-yang/60 bg-space-2 px-3.5 text-[13px] font-semibold text-yang-ink transition-colors hover:border-yang hover:bg-yang hover:text-on-accent sm:h-10 sm:px-4 sm:text-[13.5px]"
+    >
+      <span className="truncate">{profileAd.label}</span>
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">
+        <path d="M7 17 17 7M9 7h8v8" />
+      </svg>
+    </a>
   ) : null;
 
   const cover = resolveProfileCover(p?.banner, import.meta.env.BASE_URL || "/");
@@ -527,8 +576,10 @@ export default function Profile() {
                 gradient (mt ≈ overhang) so Book/Follow never straddle the cover edge (operator
                 2026-10-08 defect on live mobile). From `sm` they sit on the avatar baseline again. */}
             <div className="relative z-10 -mt-8 flex items-start justify-between gap-3 sm:-mt-11 sm:gap-4">
-              <Avatar priority src={p.avatar} name={p.name} palm={p.palm || undefined}
-                className="h-16 w-16 shrink-0 bg-space-2 text-[22px] ring-[3px] ring-space-2 sm:h-[6.5rem] sm:w-[6.5rem] sm:text-[1.75rem] sm:ring-[3px]" />
+              <span data-ay-skip="1" className="inline-flex shrink-0">
+                <Avatar priority src={p.avatar} name={displayName} palm={p.palm || undefined}
+                  className="h-16 w-16 shrink-0 bg-space-2 text-[22px] ring-[3px] ring-space-2 sm:h-[6.5rem] sm:w-[6.5rem] sm:text-[1.75rem] sm:ring-[3px]" />
+              </span>
               {/* ACTIONS + COUNTS — Book first. mt clears the cover overhang on EVERY breakpoint so a
                   wrapping action row can never climb back into the gradient (1024 defect). */}
               <div className="mt-10 flex min-w-0 flex-col items-end gap-1 sm:mt-[3.25rem] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-x-3 sm:gap-y-1.5">
@@ -546,9 +597,10 @@ export default function Profile() {
                     <b className="font-bold text-ink tabular-nums">{followers.toLocaleString()}</b> {followers === 1 ? "Follower" : "Followers"}
                   </button>
                 </div>
-                <div className="order-1 flex flex-wrap items-center justify-end gap-2 sm:order-2">
+                <div className="order-1 flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 sm:order-2">
                   {isOwn ? (
                     <>
+                      {adButton}
                       {bookButton}
                       <a href={localePath("/user-account/?settings=1")}
                         className="inline-flex h-9 items-center rounded-pill border border-line bg-space-2 px-3.5 text-[13px] font-semibold text-ink-2 transition-colors hover:border-yang hover:text-ink sm:h-10 sm:px-4 sm:text-[13.5px]">
@@ -557,6 +609,7 @@ export default function Profile() {
                     </>
                   ) : isLoggedIn() ? (
                     <>
+                      {adButton}
                       {bookButton}
                       <Button type="button" onClick={toggleFollow} disabled={followBusy}
                         variant={following ? "outline" : "primaryYin"}
@@ -568,11 +621,12 @@ export default function Profile() {
                       <span className="hidden sm:contents">
                         <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
                           className="h-10 bg-space-2 px-4 text-[14px]" title="Send a message">Message</Button>
-                        <SendCoins slug={p.slug} name={p.fullName?.trim() || p.name} onSent={() => undefined} />
+                        <SendCoins slug={p.slug} name={displayName} onSent={() => undefined} />
                       </span>
                     </>
                   ) : (
                     <>
+                      {adButton}
                       {bookButton}
                       <Button href={loginHref} variant="primaryYin" className="h-9 px-4 text-[13.5px] font-semibold sm:h-10 sm:px-5 sm:text-[14px]">Follow</Button>
                     </>
@@ -587,27 +641,27 @@ export default function Profile() {
               <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 sm:hidden">
                 <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
                   className="h-9 bg-space-2 px-3.5 text-[13.5px] font-semibold" title="Send a message">Message</Button>
-                <SendCoins slug={p.slug} name={p.fullName?.trim() || p.name} onSent={() => undefined} />
+                <SendCoins slug={p.slug} name={displayName} onSent={() => undefined} />
               </div>
             ) : null}
 
             {/* NAME + badge — tier/coins dropped (operator 2026-10-08: "drop the Quester and coins"). */}
             <div className="mt-2.5 min-w-0 sm:mt-3">
               <h1 className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[20px] font-extrabold leading-[1.15] tracking-tight sm:text-[24px]">
-                <span className="min-w-0 wrap-anywhere">{p.fullName?.trim() || p.name}</span>
+                <span className="min-w-0 wrap-anywhere" data-ay-skip="1">{displayName}</span>
                 {p.verified && <BlueCheckButton size={18} via={p.verifiedVia} own={isOwn} className="translate-y-px sm:scale-105" />}
               </h1>
               <p className="mt-0.5 text-[14px] leading-snug text-ink-3 wrap-anywhere sm:text-[14.5px]">
-                <span className="break-all">@{p.slug}</span>
-                {p.fullName?.trim() && p.fullName.trim() !== p.name && p.name !== p.slug && (
-                  <span> · goes by {p.name}</span>
+                <span className="break-all" data-ay-skip="1">@{p.slug}</span>
+                {displayName && displayName !== p.name && p.name !== p.slug && (
+                  <span> · goes by <span data-ay-skip="1">{p.name}</span></span>
                 )}
               </p>
             </div>
 
             {/* SOCIALS — left-aligned under the handle, always four + "+N". */}
             {networks.length > 0 && (
-              <SocialLinks socials={networks} name={p.fullName?.trim() || p.name} className="mt-2" />
+              <SocialLinks socials={networks} name={displayName} className="mt-2" />
             )}
 
             {p.bio && <p className="mt-2.5 max-w-2xl whitespace-pre-wrap text-[14px] leading-snug text-ink wrap-anywhere sm:mt-3 sm:text-[15px] sm:leading-[1.45]">{p.bio}</p>}
@@ -693,7 +747,7 @@ export default function Profile() {
             {Array.from({ length: 8 }, (_, i) => <CardSkeleton key={i} />)}
           </ul>
         ) : postsState === "error" ? (
-          <StatusNote error>Couldn't load these posts — please refresh and try again.</StatusNote>
+          <StatusNote error>Couldn&apos;t load these posts — please refresh and try again.</StatusNote>
         ) : items.length ? (
           <>
             <ul className="grid list-none grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3 sm:gap-4">
@@ -706,7 +760,7 @@ export default function Profile() {
             title="No posts yet"
             body={isOwn
               ? "Publish your first notebook from the Studio — every post here proves itself by running offline, start to finish."
-              : `${p?.name || "This member"} hasn't published a post yet — every post is a reproducible notebook, so the first one takes a little longer.`}
+              : <>{displayName ? <span data-ay-skip="1">{displayName}</span> : "This member"} hasn&apos;t published a post yet — every post is a reproducible notebook, so the first one takes a little longer.</>}
             action={isOwn ? <Button href={localePath("/studio")}>Create a post</Button> : undefined}
           />
         )}

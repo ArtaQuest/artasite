@@ -18,7 +18,7 @@ on white, and on a photograph. The only files with a canvas are the ones where a
 forces one: the avatar (cropped to a circle over a page colour we don't control), the
 banners, and `favicon-180.png` (apple-touch icons are opaque by convention).
 
-**Orbit v2 palette.** Solar Orange `(255, 166, 66)` / `#FFA642` and Azure Blue `(66, 166, 255)` / `#42A6FF` are the two main primaries. Rare Purple `(166, 66, 255)` / `#A642FF` is the ring's left rim in the brand mark (blending smoothly left-to-right into `#42A6FF` on the right rim, around the solid `#FFA642` symmetric A), by owner decision (#288), so the old <=5% rare-accent budget does not apply to the mark itself; elsewhere in the UI, purple remains reserved for awards, prize pools, and milestones.
+**Orbit v2 palette.** Solar Orange `(255, 166, 66)` / `#FFA642` and Azure Blue `(66, 166, 255)` / `#42A6FF` are the two main primaries. Rare Purple `(166, 66, 255)` / `#A642FF` blends smoothly left-to-right into `#42A6FF` across both the brand mark's ring (around the solid `#FFA642` symmetric A, owner decision #288) and the `"Quest"` half of the wordmark (beside solid `#FFA642` `"Arta"`, owner decision #339), so the old <=5% rare-accent budget and the old flat-blue wordmark note do not apply to the mark or wordmark themselves; elsewhere in the UI, purple remains reserved for awards, prize pools, and milestones.
 
 ## Files
 
@@ -26,7 +26,7 @@ banners, and `favicon-180.png` (apple-touch icons are opaque by convention).
 |------|-----|
 | `artaquest-mark.svg` | **The logo.** Mirror-symmetric A-in-ring (purple-to-blue gradient ring, solid orange A), transparent, self-contained. Start here. |
 | `artaquest-mark-1024.png` | Raster of the same, transparent, for tools that can't take SVG |
-| `artaquest-wordmark.svg` | "ArtaQuest" alone, glyphs outlined (no webfont needed) |
+| `artaquest-wordmark.svg` | "ArtaQuest" alone — solid gold "Arta" + purple-to-blue gradient "Quest", glyphs outlined (no webfont needed) |
 | `artaquest-lockup.svg` | Mark **stacked over** the wordmark |
 | `artaquest-lockup-1024.png` | Raster of the lockup, transparent |
 | `social-avatar-1024.png` | Profile picture — X, LinkedIn, YouTube, GitHub, Instagram, Discord |

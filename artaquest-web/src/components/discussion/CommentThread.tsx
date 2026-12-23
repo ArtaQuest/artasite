@@ -2,6 +2,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { Avatar, Button, RichText, VoteControl, cx } from "../ui";
 import { BlueCheck } from "../BlueCheck";
 import { nameClass } from "../../lib/fmt";
+import { resolveProfileName } from "../../lib/profile-names";
 import { Composer } from "../Composer";
 import { VerifyApi } from "../../lib/verify";
 import { DobWheel } from "../DobWheel";
@@ -107,7 +108,7 @@ function WriteGate({ writeState, caps, submitLabel, placeholder, autoFocus, onSu
   if (writeState.kind === "needs-enrol") {
     return (
       <div className="rounded-card border border-yin-ink/30 bg-yin/5 px-4 py-3.5">
-        <p className="text-[14px] text-ink-2">Watching is free; <span className="font-semibold text-ink">enrol to reply and vote</span> in this course's discussion.</p>
+        <p className="text-[14px] text-ink-2">Watching is free; <span className="font-semibold text-ink">enrol to reply and vote</span> in this course&apos;s discussion.</p>
         <Button href={writeState.courseUrl} variant="primaryYin" className="mt-2.5 h-10 px-4 text-[14px]">Enrol to join · {writeState.priceLabel}</Button>
       </div>
     );
@@ -140,6 +141,9 @@ function CommentNode(p: NodeProps) {
   const [delBusy, setDelBusy] = useState(false);
   const [loadingKids, setLoadingKids] = useState(false);
   const kids = p.childrenOf(c.id);
+  const authorName = c.deleted
+    ? c.author
+    : resolveProfileName({ nameLtr: c.authorLtr, nameRtl: c.authorRtl, name: c.author, slug: c.authorSlug });
   // Hovering any vote arrow reveals who up/down-voted this reply (ticket #90) — keyed by the same
   // comment id the vote posts to (both section + public comments are aq_votes target_type 'comment').
   const vid = parseInt(c.id.replace(/\D/g, ""), 10) || 0;
@@ -164,13 +168,15 @@ function CommentNode(p: NodeProps) {
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-3">
             <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-ink-3">
-              <Avatar src={c.avatar} name={c.author} country={c.country} className="h-6 w-6 text-[11px]" />
+              <span data-ay-skip="1" className="inline-flex shrink-0">
+                <Avatar src={c.avatar} name={authorName} country={c.country} className="h-6 w-6 text-[11px]" />
+              </span>
               {caps.showAuthorLink && c.authorSlug
-                ? <a href={`/u/${c.authorSlug}/`} data-ay-skip="1" className="font-semibold text-ink-2 hover:text-yang">{c.author}{c.verified && <BlueCheck size={14} className="ms-1" />}</a>
-                : <span data-ay-skip="1" className={cx("font-semibold", c.deleted ? "italic text-ink-3" : "text-ink-2")}>{c.author}{c.verified && !c.deleted && <BlueCheck size={14} className="ms-1" />}</span>}
+                ? <a href={`/u/${c.authorSlug}/`} data-ay-skip="1" className="font-semibold text-ink-2 hover:text-yang">{authorName}{c.verified && <BlueCheck size={14} className="ms-1" />}</a>
+                : <span data-ay-skip="1" className={cx("font-semibold", c.deleted ? "italic text-ink-3" : "text-ink-2")}>{authorName}{c.verified && !c.deleted && <BlueCheck size={14} className="ms-1" />}</span>}
               {c.timeLabel && !c.deleted && <><span aria-hidden>·</span><span>{c.timeLabel}</span></>}
               {c.edited && !c.deleted && <span className="text-ink-3">· edited</span>}
-              {c.bot && <span className="rounded-pill bg-yin/15 px-2 py-0.5 text-[11px] font-semibold text-yin-ink">Arta</span>}
+              {c.bot && <span className="rounded-pill bg-yin/15 px-2 py-0.5 text-[11px] font-semibold text-yin-ink" data-ay-skip="1">Arta</span>}
               {!!c.anchor && c.anchor > 0 && (
                 <span title="This reply references a moment in the video" className="rounded-pill bg-yang/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-yang">
                   ▶ {Math.floor(c.anchor / 60)}:{String(c.anchor % 60).padStart(2, "0")}
@@ -234,7 +240,7 @@ function CommentNode(p: NodeProps) {
 
           {replying && (
             <div className="mt-2">
-              <WriteGate writeState={{ kind: "open" }} caps={caps} submitLabel="Reply" autoFocus placeholder={`Reply to ${c.author}…`}
+              <WriteGate writeState={{ kind: "open" }} caps={caps} submitLabel="Reply" autoFocus placeholder="Write a reply…"
                 onSubmit={async (b) => { await p.onReply(c.id, b); setReplying(false); }} onCancel={() => setReplying(false)} />
             </div>
           )}

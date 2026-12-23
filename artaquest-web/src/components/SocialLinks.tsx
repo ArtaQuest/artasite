@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { SOCIAL_ICONS } from "../lib/social-icons";
 import { displayHandle, type Social } from "../lib/socials";
@@ -46,7 +46,7 @@ export function SocialLinks({ socials, name, className }: { socials: Social[]; n
 
   return (
     <div className={cx("min-w-0", className)}>
-      <h2 className="sr-only">{`${name} elsewhere`}</h2>
+      <h2 className="sr-only"><span data-ay-skip="1">{name}</span> elsewhere</h2>
       <div className="-m-[3px] flex h-[38px] flex-nowrap items-center gap-2 overflow-visible p-[3px]" role="list" aria-label="Social profiles">
         {shown.map((s) => (
           <div role="listitem" key={s.key} className="shrink-0"><Mark s={s} /></div>
@@ -76,11 +76,11 @@ export function SocialLinks({ socials, name, className }: { socials: Social[]; n
 function Mark({ s }: { s: Social }) {
   const label = `${s.label}: ${displayHandle(s)}`;
   return s.url ? (
-    <a href={s.url} target="_blank" rel="me nofollow ugc noopener noreferrer" aria-label={label} title={label} className={cellCls}>
+    <a href={s.url} target="_blank" rel="me nofollow ugc noopener noreferrer" aria-label={label} title={label} data-ay-skip="1" className={cellCls}>
       <SocialIcon k={s.key} size={16} />
     </a>
   ) : (
-    <span role="img" aria-label={label} title={label} className={staticCls}>
+    <span role="img" aria-label={label} title={label} data-ay-skip="1" className={staticCls}>
       <SocialIcon k={s.key} size={16} />
     </span>
   );
@@ -98,6 +98,7 @@ function MorePanel({ items, total, name, anchor, onClose }: {
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const dialogLabelId = useId();
   const [isWide, setIsWide] = useState(wide);
   const [pos, setPos] = useState<CSSProperties>({});
 
@@ -173,7 +174,7 @@ function MorePanel({ items, total, name, anchor, onClose }: {
           <li key={s.key}>
             {s.url ? (
               <a href={s.url} target="_blank" rel="me nofollow ugc noopener noreferrer" className={row}
-                aria-label={`${s.label}: ${handle}`}>{inner}</a>
+                aria-label={`${s.label}: ${handle}`} data-ay-skip="1">{inner}</a>
             ) : (
               <div className={rowStatic}>{inner}</div>
             )}
@@ -186,9 +187,10 @@ function MorePanel({ items, total, name, anchor, onClose }: {
   const title = `${items.length} more profile${items.length === 1 ? "" : "s"}`;
   if (isWide) {
     return createPortal(
-      <div ref={panelRef} role="dialog" aria-label={`${name} — ${title}`}
+      <div ref={panelRef} role="dialog" aria-labelledby={dialogLabelId}
         style={pos}
         className="fixed z-[100] flex flex-col overflow-hidden rounded-2xl border border-line bg-space-1 shadow-[0_24px_48px_-12px_rgba(2,8,20,0.55)]">
+        <span id={dialogLabelId} className="sr-only"><span data-ay-skip="1">{name}</span> — {title}</span>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
             <p className="truncate text-[13.5px] font-semibold text-ink">{title}</p>
@@ -206,8 +208,9 @@ function MorePanel({ items, total, name, anchor, onClose }: {
   }
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-end bg-space-0/70 backdrop-blur-[2px]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-label={`${name} — ${title}`}
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={dialogLabelId}
         className="flex max-h-[80vh] w-full flex-col rounded-t-[1.5rem] border border-b-0 border-line bg-space-1 shadow-2xl">
+        <span id={dialogLabelId} className="sr-only"><span data-ay-skip="1">{name}</span> — {title}</span>
         <div aria-hidden className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-veil/25" />
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-2.5">
           <div className="min-w-0">
