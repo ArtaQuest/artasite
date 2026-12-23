@@ -258,6 +258,10 @@ final class Health {
 			// ArtaSite MCP server: verifies per-Neon SHA-256 tokens (MCP_NEON_TOKEN_HASHES) inside
 			// Mcp::rest_post() via Bearer/X-AQ-MCP header or path segment; sessionless by construction.
 			'Mcp::rest_post',
+			// Lyric Video Producer (#323): public rate/size-limited STT and deterministic render-spec
+			// for the Studio UI and programmatic notebooks; official social publish stays admin-only.
+			'LyricVideo::stt',
+			'LyricVideo::render_spec',
 		];
 		$open   = [];
 		foreach ( $routes as [ $method, $path, $handler, $auth ] ) {

@@ -64,3 +64,6 @@ jobs:
         env:
           AQ_PHP_BIN: php
         run: bash tools/preflight.sh ${{ steps.range.outputs.base }}
+
+      - name: Brand kit tests
+        run: python3 -m unittest wp-content/themes/artaquest-theme/tools/test_brand_kit.py
