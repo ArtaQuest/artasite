@@ -437,11 +437,12 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(preJoinSrc, /orientationchange/);
   });
 
-  it("keeps CallPanel draggable self-view PiP, track liveness inspection, cancel re-snap, keyboard corner toggle, and playback recovery wired without 100vh", () => {
+  it("keeps CallPanel draggable self-view PiP, track liveness inspection, cancel re-snap, keyboard corner toggle, incoming-call label, and playback recovery wired without 100vh", () => {
     assert.match(callPanelSrc, /inspectLocalTracks\(local\)/);
     assert.match(callPanelSrc, /onPointerCancel=\{cancelPipDrag\}/);
     assert.match(callPanelSrc, /role="region"/);
     assert.match(callPanelSrc, /Move preview corner/);
+    assert.match(callPanelSrc, /role="alert" aria-label="Incoming call"/);
     assert.match(callPanelSrc, /snapPipCorner/);
     assert.match(callPanelSrc, /clampPipPosition/);
     assert.match(callPanelSrc, /pipCornerCoords/);
@@ -481,13 +482,16 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(roomCallSrc, /\{stripPeers\.length > 0 && \(\s*<div[^>]*aria-label="Other participants"/);
   });
 
-  it("keeps mobile filmstrip thumbnail names readable below the video and clears ArtaChat and bottom nav safe-area", () => {
+  it("keeps mobile filmstrip thumbnail names readable below the video, avoids stacked bottom padding, compacts short viewports, and preserves incoming call rings", () => {
     assert.match(callModeSrc, /import "\.\/room-call-mobile\.css";/);
     assert.match(mobileFilmstripCss, /@media \(max-width: 639\.98px\)/);
     assert.match(mobileFilmstripCss, /\[aria-label="Other participants"\] > div > \.group > span\[data-ay-skip="1"\]/);
     assert.match(mobileFilmstripCss, /position:\s*static;/);
     assert.match(mobileFilmstripCss, /padding-inline-end:\s*calc\(5\.5rem \+ env\(safe-area-inset-right, 0px\)\);/);
-    assert.match(mobileFilmstripCss, /padding-bottom:\s*calc\(3\.75rem \+ env\(safe-area-inset-bottom, 0px\)\);/);
-    assert.match(mobileFilmstripCss, /\.aq-bot-panel\.aq-dock-compact/);
+    assert.doesNotMatch(mobileFilmstripCss, /padding-bottom:\s*calc\(3\.75rem/);
+    assert.match(mobileFilmstripCss, /section\[aria-label="Room call"\]:not\(\.fixed\)\s*\{\s*padding-bottom:\s*calc\(3\.5rem \+ env\(safe-area-inset-bottom, 0px\)\);/);
+    assert.match(mobileFilmstripCss, /\.aq-bot-panel\.aq-dock-compact:not\(:has\(\[aria-label="Incoming call"\]\)\)/);
+    assert.match(mobileFilmstripCss, /@media \(max-width: 639\.98px\) and \(max-height: 700px\)/);
+    assert.match(mobileFilmstripCss, /@media \(max-width: 639\.98px\) and \(max-height: 600px\)/);
   });
 });

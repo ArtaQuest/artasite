@@ -527,7 +527,7 @@ export function IncomingCall({ name, avatar, onAnswer, onDismiss }: {
   name: string; avatar?: string; onAnswer: () => void; onDismiss: () => void;
 }) {
   return (
-    <div role="alert"
+    <div role="alert" aria-label="Incoming call"
       className="pointer-events-auto flex items-center gap-3 rounded-card border border-yang/60 bg-space-2 px-3 py-2.5 shadow-card">
       <span className="relative shrink-0" data-ay-skip="1">
         <Avatar src={avatar} name={name} className="h-10 w-10" />

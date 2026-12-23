@@ -2,15 +2,30 @@
  *
  * Keeps each filmstrip thumbnail's participant name in a dedicated footer bar
  * below the 16:9 media area so the top-right options button ("⋯") never overlaps
- * or truncates the name, and keeps the filmstrip clear of the floating ArtaChat
- * launcher and the fixed mobile bottom navigation bar (safe-area included).
+ * or truncates the name, keeps the filmstrip clear of the floating ArtaChat
+ * launcher and the fixed mobile bottom navigation bar at page load on short phones
+ * (320x568, 360x640, 375x667, 390x844), and preserves incoming 1:1 call rings.
  */
 @media (max-width: 639.98px) {
-  /* Filmstrip container: reserve trailing clearance for floating controls and
-     bottom clearance for the fixed mobile bottom nav + home indicator. */
+  /* On phones, hide the page hero above an active embedded room call (matching how
+     Messages hides PageHero for open DM threads) and trim the top padding seam so
+     the call stage + filmstrip start near the top and clear the fixed bottom nav
+     at initial page load without scrolling. */
+  main:has(section[aria-label="Room call"]:not(.fixed)) {
+    padding-top: 0.5rem;
+  }
+
+  div:has(> div section[aria-label="Room call"]:not(.fixed)) > div:first-child:has(h1):not(:has(section[aria-label="Room call"])),
+  div:has(> section[aria-label="Room call"]:not(.fixed)) > div:first-child:has(h1):not(:has(section[aria-label="Room call"])) {
+    display: none;
+  }
+
+  /* Filmstrip container: keep trailing clearance for floating controls, and keep
+     bottom padding minimal so it does not stack with the call section's bottom-nav
+     clearance inside the max-h-[54dvh] stage wrapper. */
   section[aria-label="Room call"] [aria-label="Other participants"] {
     padding-inline-end: calc(5.5rem + env(safe-area-inset-right, 0px));
-    padding-bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 0.25rem;
     scroll-padding-inline-end: calc(5.5rem + env(safe-area-inset-right, 0px));
   }
 
@@ -21,7 +36,7 @@
     scroll-padding-inline-end: env(safe-area-inset-right, 0px);
   }
 
-  /* Embedded (non-focus) call section clears the fixed bottom nav + safe-area. */
+  /* Single container owning bottom-nav clearance for embedded (non-focus) room calls. */
   section[aria-label="Room call"]:not(.fixed) {
     padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
   }
@@ -101,10 +116,34 @@
   }
 }
 
-/* On short phones (e.g. 360x640), cap the main stage tile height slightly when the
-   filmstrip is present so the filmstrip stays visible above the bottom nav. */
+/* On short phones (e.g. 360x640, 375x667), cap the main stage tile and tighten filmstrip
+   tiles so both the main speaker and filmstrip names stay fully visible above the bottom nav. */
 @media (max-width: 639.98px) and (max-height: 700px) {
   section[aria-label="Room call"]:not(.fixed) div:has(> [aria-label="Other participants"]) > div:first-child > div:first-child > .group {
-    max-height: 26dvh;
+    max-height: 23dvh;
+  }
+
+  section[aria-label="Room call"]:not(.fixed) [aria-label="Other participants"] > div {
+    width: 8.5rem;
+  }
+
+  section[aria-label="Room call"]:not(.fixed) [aria-label="Other participants"] > div > .group {
+    min-height: 6rem;
+  }
+}
+
+/* On very short phones (e.g. 320x568), compact the stacked stage further so the filmstrip
+   thumbnails and their names clear the fixed bottom nav at initial page load. */
+@media (max-width: 639.98px) and (max-height: 600px) {
+  section[aria-label="Room call"]:not(.fixed) div:has(> [aria-label="Other participants"]) > div:first-child > div:first-child > .group {
+    max-height: 20dvh;
+  }
+
+  section[aria-label="Room call"]:not(.fixed) [aria-label="Other participants"] > div {
+    width: 8rem;
+  }
+
+  section[aria-label="Room call"]:not(.fixed) [aria-label="Other participants"] > div > .group {
+    min-height: 5.5rem;
   }
 }
