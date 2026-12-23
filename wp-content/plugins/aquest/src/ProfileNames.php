@@ -27,6 +27,9 @@ final class ProfileNames {
 
 	/** Sanitise and length-cap a profile name (plain single-line text, <= MAX_LEN chars). */
 	public static function clean( $raw ) {
+		if ( ! is_scalar( $raw ) || is_bool( $raw ) ) {
+			return '';
+		}
 		$s = function_exists( 'sanitize_text_field' )
 			? sanitize_text_field( (string) $raw )
 			: trim( (string) preg_replace( '/\s+/u', ' ', strip_tags( (string) $raw ) ) );
@@ -105,6 +108,9 @@ final class ProfileNames {
 
 	/** Whether a language code (or BCP-47 tag such as fa-IR / ar_EG) is in the RTL set. */
 	public static function is_rtl_lang( $lang ) {
+		if ( ! is_scalar( $lang ) || is_bool( $lang ) ) {
+			return false;
+		}
 		$s     = strtolower( trim( (string) $lang ) );
 		$parts = preg_split( '/[-_]/', $s );
 		$base  = is_array( $parts ) ? (string) ( $parts[0] ?? '' ) : $s;
@@ -136,6 +142,34 @@ final class ProfileNames {
 	}
 
 	/**
+	 * Validate incoming LTR/RTL name parameters before any profile write occurs.
+	 *
+	 * Returns:
+	 *   - null when both parameters were omitted (leave existing meta untouched),
+	 *   - ['ltr' => string|null, 'rtl' => string|null] when valid ('' clears that key),
+	 *   - WP_Error when a non-null input is non-scalar (e.g. JSON array/object/bool).
+	 */
+	public static function prepare_update( $ltr_in = null, $rtl_in = null ) {
+		if ( null === $ltr_in && null === $rtl_in ) {
+			return null;
+		}
+		if ( null !== $ltr_in && ( ! is_scalar( $ltr_in ) || is_bool( $ltr_in ) ) ) {
+			return class_exists( '\\AQ\\Rest' )
+				? Rest::err( 'bad_profile_name', 'LTR profile name must be plain text.', 400 )
+				: new \WP_Error( 'bad_profile_name', 'LTR profile name must be plain text.', [ 'status' => 400 ] );
+		}
+		if ( null !== $rtl_in && ( ! is_scalar( $rtl_in ) || is_bool( $rtl_in ) ) ) {
+			return class_exists( '\\AQ\\Rest' )
+				? Rest::err( 'bad_profile_name', 'RTL profile name must be plain text.', 400 )
+				: new \WP_Error( 'bad_profile_name', 'RTL profile name must be plain text.', [ 'status' => 400 ] );
+		}
+		return [
+			'ltr' => null !== $ltr_in ? self::clean( $ltr_in ) : null,
+			'rtl' => null !== $rtl_in ? self::clean( $rtl_in ) : null,
+		];
+	}
+
+	/**
 	 * Persist optional LTR and/or RTL name updates for $uid.
 	 *
 	 * Omitting a parameter (null) leaves that meta key untouched; passing '' clears it so
@@ -153,18 +187,20 @@ final class ProfileNames {
 				? Rest::err( 'forbidden', 'You can only edit your own profile names.', 403 )
 				: new \WP_Error( 'forbidden', 'You can only edit your own profile names.', [ 'status' => 403 ] );
 		}
-		if ( null !== $ltr_in ) {
-			$ltr = self::clean( $ltr_in );
-			if ( '' !== $ltr ) {
-				update_user_meta( $uid, self::LTR_META, $ltr );
+		$prep = self::prepare_update( $ltr_in, $rtl_in );
+		if ( $prep instanceof \WP_Error ) {
+			return $prep;
+		}
+		if ( is_array( $prep ) && null !== $prep['ltr'] ) {
+			if ( '' !== $prep['ltr'] ) {
+				update_user_meta( $uid, self::LTR_META, $prep['ltr'] );
 			} else {
 				delete_user_meta( $uid, self::LTR_META );
 			}
 		}
-		if ( null !== $rtl_in ) {
-			$rtl = self::clean( $rtl_in );
-			if ( '' !== $rtl ) {
-				update_user_meta( $uid, self::RTL_META, $rtl );
+		if ( is_array( $prep ) && null !== $prep['rtl'] ) {
+			if ( '' !== $prep['rtl'] ) {
+				update_user_meta( $uid, self::RTL_META, $prep['rtl'] );
 			} else {
 				delete_user_meta( $uid, self::RTL_META );
 			}

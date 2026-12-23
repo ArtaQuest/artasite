@@ -116,7 +116,12 @@ final class Founder {
 	public static function payload() {
 		if ( function_exists( 'get_transient' ) ) {
 			$cached = get_transient( self::CACHE_KEY );
-			if ( is_array( $cached ) && array_key_exists( 'found', $cached ) ) {
+			if (
+				is_array( $cached )
+				&& array_key_exists( 'found', $cached )
+				&& array_key_exists( 'name_ltr', $cached )
+				&& array_key_exists( 'name_rtl', $cached )
+			) {
 				return $cached;
 			}
 		}
