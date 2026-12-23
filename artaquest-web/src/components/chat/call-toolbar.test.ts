@@ -482,9 +482,11 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(roomCallSrc, /\{stripPeers\.length > 0 && \(\s*<div[^>]*aria-label="Other participants"/);
   });
 
-  it("keeps mobile filmstrip thumbnail names readable below the video, avoids stacked bottom padding, compacts short viewports, and preserves incoming call rings", () => {
+  it("keeps mobile filmstrip thumbnail names readable below the video, hides meeting/page header during active embedded calls, avoids stacked bottom padding, compacts short viewports, and preserves incoming call rings", () => {
     assert.match(callModeSrc, /import "\.\/room-call-mobile\.css";/);
     assert.match(mobileFilmstripCss, /@media \(max-width: 639\.98px\)/);
+    assert.match(mobileFilmstripCss, /#aq-frame:has\(section\[aria-label="Room call"\]:not\(\.fixed\)\)/);
+    assert.match(mobileFilmstripCss, /main:has\(section\[aria-label="Room call"\]:not\(\.fixed\)\) > header:has\(h1\)/);
     assert.match(mobileFilmstripCss, /\[aria-label="Other participants"\] > div > \.group > span\[data-ay-skip="1"\]/);
     assert.match(mobileFilmstripCss, /position:\s*static;/);
     assert.match(mobileFilmstripCss, /padding-inline-end:\s*calc\(5\.5rem \+ env\(safe-area-inset-right, 0px\)\);/);

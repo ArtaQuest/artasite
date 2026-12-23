@@ -7,14 +7,15 @@
  * (320x568, 360x640, 375x667, 390x844), and preserves incoming 1:1 call rings.
  */
 @media (max-width: 639.98px) {
-  /* On phones, hide the page hero above an active embedded room call (matching how
-     Messages hides PageHero for open DM threads) and trim the top padding seam so
-     the call stage + filmstrip start near the top and clear the fixed bottom nav
-     at initial page load without scrolling. */
-  main:has(section[aria-label="Room call"]:not(.fixed)) {
+  /* On phones, trim the shell frame top padding and hide the page/meeting header
+     above an active embedded room call (matching how Messages hides PageHero for
+     open DM threads) so the call stage + filmstrip start near the top and clear
+     the fixed bottom nav at initial page load without scrolling. */
+  #aq-frame:has(section[aria-label="Room call"]:not(.fixed)) {
     padding-top: 0.5rem;
   }
 
+  main:has(section[aria-label="Room call"]:not(.fixed)) > header:has(h1),
   div:has(> div section[aria-label="Room call"]:not(.fixed)) > div:first-child:has(h1):not(:has(section[aria-label="Room call"])),
   div:has(> section[aria-label="Room call"]:not(.fixed)) > div:first-child:has(h1):not(:has(section[aria-label="Room call"])) {
     display: none;
