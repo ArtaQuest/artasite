@@ -12,6 +12,7 @@ Everything it writes is listed in assets/brand/README.md.
 """
 import argparse
 import os
+import re
 import sys
 
 try:
@@ -50,9 +51,9 @@ PAD = 9.0                     # clear space around the 100-unit box, in the same
 BOX = 100.0 + 2 * PAD         # 118 — matches the favicon viewBox "-9 -9 118 118"
 
 # — colour: Orbit v2 palette
-GOLD = (255, 166, 66)    # #FFA642 (Yang / Solar Orange — solid centre A)
-BLUE = (66, 166, 255)    # #42A6FF (Yin / Azure Blue — ring right rim)
-PURPLE = (166, 66, 255)  # #A642FF (Rare Purple — ring left rim)
+GOLD = (255, 166, 66)    # #FFA642 (Yang / Solar Orange — solid centre A and "Arta")
+BLUE = (66, 166, 255)    # #42A6FF (Yin / Azure Blue — ring right rim and "Quest" right)
+PURPLE = (166, 66, 255)  # #A642FF (Rare Purple — ring left rim and "Quest" left)
 HEX = lambda c: "#%02X%02X%02X" % c
 SPACE = ((0x01, 0x0C, 0x17), (0x06, 0x12, 0x1E), (0x0C, 0x1E, 0x32))  # dark-space stops
 INK_DIM = (0x9A, 0xA6, 0xBC)
@@ -108,21 +109,24 @@ def mark_masks(size, pad=PAD):
     return a.resize((size, size), L), ring.resize((size, size), L)
 
 
+def _horiz_gradient_rgba(width, height, x1, x2, left_rgb=PURPLE, right_rgb=BLUE):
+    """Smooth left-to-right linear gradient from left_rgb at x1 to right_rgb at x2."""
+    denom = max(1e-9, x2 - x1)
+    strip = Image.new("RGB", (width, 1))
+    px = strip.load()
+    for x in range(width):
+        # Sample pixel centre (x + 0.5) so symmetric spans stay exact mirrors.
+        t = max(0.0, min(1.0, ((x + 0.5) - x1) / denom))
+        px[x, 0] = tuple(round(a + (b - a) * t) for a, b in zip(left_rgb, right_rgb))
+    return strip.resize((width, height), Image.Resampling.NEAREST).convert("RGBA")
+
+
 def _ring_gradient_rgba(size, pad=PAD):
     """Smooth left-to-right linear gradient from PURPLE (#A642FF) at the ring's left rim
     to BLUE (#42A6FF) at the ring's right rim, matching svg_mark()'s linearGradient."""
     span = 100.0 + 2 * pad
     s = size / span
-    x1 = (pad + RING_X1) * s
-    x2 = (pad + RING_X2) * s
-    denom = max(1e-9, x2 - x1)
-    strip = Image.new("RGB", (size, 1))
-    px = strip.load()
-    for x in range(size):
-        # Sample pixel centre (x + 0.5) so left and right halves are exact mirrors.
-        t = max(0.0, min(1.0, ((x + 0.5) - x1) / denom))
-        px[x, 0] = tuple(round(p + (b - p) * t) for p, b in zip(PURPLE, BLUE))
-    return strip.resize((size, size), Image.Resampling.NEAREST).convert("RGBA")
+    return _horiz_gradient_rgba(size, size, (pad + RING_X1) * s, (pad + RING_X2) * s)
 
 
 def mark_rgba(size, pad=PAD):
@@ -235,7 +239,7 @@ class Face:
         return pen.getCommands()
 
 
-# ── the wordmark: "Arta" (gold) + "Quest" (blue), matching <Logo/> in ui.tsx ─
+# ── the wordmark: "Arta" (gold) + "Quest" (purple -> blue gradient), matching <Logo/> in ui.tsx ─
 TRACK = -0.025          # Tailwind `tracking-tight`
 # The lockup is STACKED, not side-by-side: the mark IS a letter A, so setting it beside
 # the wordmark reads "A ArtaQuest". The live shell never puts them adjacent either — the
@@ -259,7 +263,15 @@ def draw_wordmark(im, face, cap_px, left, baseline):
     size = cap_px * face.upem / face.cap
     x = face.draw(d, (left, baseline), "Arta", size, GOLD + (255,), TRACK)
     x += TRACK * size                           # the inter-run track
-    return face.draw(d, (x, baseline), "Quest", size, BLUE + (255,), TRACK)
+    quest_x1 = x
+    quest_x2 = quest_x1 + face.run_width("Quest", size, TRACK)
+    mask = Image.new("L", im.size, 0)
+    md = ImageDraw.Draw(mask)
+    end_x = face.draw(md, (quest_x1, baseline), "Quest", size, 255, TRACK)
+    grad = _horiz_gradient_rgba(im.width, im.height, quest_x1, quest_x2, PURPLE, BLUE)
+    grad.putalpha(mask)
+    im.alpha_composite(grad)
+    return end_x
 
 
 def lockup_metrics(face, cap_px):
@@ -283,6 +295,62 @@ def draw_lockup(im, face, cap_px, cx, top):
 # ═══════════════════════════════════════════════════════════════════════════
 # SVG emitters
 # ═══════════════════════════════════════════════════════════════════════════
+def _transform_svg_path(d, tx, ty, sx, sy):
+    """Apply translate(tx, ty) scale(sx, sy) to an absolute SVG path (M/L/H/V/Q/C/Z).
+
+    Baking the per-glyph transform into root-space coordinates keeps every glyph in the
+    <svg> user coordinate system so a single userSpaceOnUse <linearGradient> spans the
+    entire "Quest" run continuously from Q (#A642FF) to t (#42A6FF) without resetting
+    per glyph.
+    """
+    tokens = re.findall(r"[A-Za-z]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", d)
+    out = []
+    i = 0
+    cmd = None
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.isalpha():
+            cmd = tok
+            i += 1
+            if cmd == "Z":
+                out.append("Z")
+            elif cmd not in ("M", "L", "H", "V", "Q", "C"):
+                raise ValueError(f"Unsupported SVG path command {cmd!r} in {d!r}")
+            continue
+        if cmd in ("M", "L"):
+            x, y = float(tokens[i]), float(tokens[i + 1])
+            out.append(f"{cmd}{x * sx + tx:.2f} {y * sy + ty:.2f}")
+            i += 2
+            if cmd == "M":
+                cmd = "L"
+        elif cmd == "H":
+            x = float(tokens[i])
+            out.append(f"H{x * sx + tx:.2f}")
+            i += 1
+        elif cmd == "V":
+            y = float(tokens[i])
+            out.append(f"V{y * sy + ty:.2f}")
+            i += 1
+        elif cmd == "Q":
+            x1, y1, x2, y2 = (float(tokens[i + k]) for k in range(4))
+            out.append(
+                f"Q{x1 * sx + tx:.2f} {y1 * sy + ty:.2f} "
+                f"{x2 * sx + tx:.2f} {y2 * sy + ty:.2f}"
+            )
+            i += 4
+        elif cmd == "C":
+            x1, y1, x2, y2, x3, y3 = (float(tokens[i + k]) for k in range(6))
+            out.append(
+                f"C{x1 * sx + tx:.2f} {y1 * sy + ty:.2f} "
+                f"{x2 * sx + tx:.2f} {y2 * sy + ty:.2f} "
+                f"{x3 * sx + tx:.2f} {y3 * sy + ty:.2f}"
+            )
+            i += 6
+        else:
+            raise ValueError(f"Unexpected numeric token {tok!r} before command in {d!r}")
+    return "".join(out)
+
+
 def svg_mark():
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-9 -9 118 118" fill="none" role="img" aria-label="ArtaQuest">
   <!-- ArtaQuest brand mark — mirror-symmetric Solar Orange "A" ({HEX(GOLD)}) cutting through a
@@ -304,36 +372,61 @@ def svg_mark():
 '''
 
 
-def _word_paths(face, cap, x0, baseline):
-    """The wordmark as OUTLINED <path>s — no font dependency, no <text>."""
+def _word_paths(face, cap, x0, baseline, quest_grad_id="aqw-quest-grad"):
+    """Return (quest_gradient_xml, outlined_groups_xml) — no font dependency, no <text>."""
     size = cap * face.upem / face.cap
     scale = size / face.upem
-    x, runs = x0, []
-    for text, colour in (("Arta", GOLD), ("Quest", BLUE)):
-        ds = []
-        for ch in text:
-            p = face.svg_path(ch)
-            if p:
-                ds.append(f'<path transform="translate({x:.2f} {baseline:.2f}) '
-                          f'scale({scale:.6f} {-scale:.6f})" d="{p}"/>')
-            x += face.advance(ch) / face.upem * size + TRACK * size
-        # fill= AND style= : the attribute is the plain value, the inline style makes the
-        # run immune to index.css's sentinel remap if the file is ever inlined into a page.
-        runs.append(f'<g fill="{HEX(colour)}" style="fill:{HEX(colour)}">' + "".join(ds) + "</g>")
-        x += TRACK * size
-    return "\n  ".join(runs)
+    x = x0
+
+    arta_ds = []
+    for ch in "Arta":
+        p = face.svg_path(ch)
+        if p:
+            arta_ds.append(f'<path transform="translate({x:.2f} {baseline:.2f}) '
+                           f'scale({scale:.6f} {-scale:.6f})" d="{p}"/>')
+        x += face.advance(ch) / face.upem * size + TRACK * size
+    x += TRACK * size
+
+    quest_x1 = x
+    quest_x2 = quest_x1 + face.run_width("Quest", size, TRACK)
+    quest_ds = []
+    for ch in "Quest":
+        p = face.svg_path(ch)
+        if p:
+            d_root = _transform_svg_path(p, x, baseline, scale, -scale)
+            quest_ds.append(f'<path d="{d_root}"/>')
+        x += face.advance(ch) / face.upem * size + TRACK * size
+
+    grad_xml = (
+        f'<linearGradient id="{quest_grad_id}" gradientUnits="userSpaceOnUse" '
+        f'x1="{quest_x1:.2f}" y1="{baseline:.2f}" x2="{quest_x2:.2f}" y2="{baseline:.2f}">\n'
+        f'      <stop offset="0%" stop-color="{HEX(PURPLE)}"/>\n'
+        f'      <stop offset="100%" stop-color="{HEX(BLUE)}"/>\n'
+        f'    </linearGradient>'
+    )
+    # fill= AND style= : the attribute is the plain value, the inline style makes the
+    # run immune to index.css's sentinel remap if the file is ever inlined into a page.
+    runs = [
+        f'<g fill="{HEX(GOLD)}" style="fill:{HEX(GOLD)}">' + "".join(arta_ds) + "</g>",
+        f'<g fill="url(#{quest_grad_id})" style="fill:url(#{quest_grad_id})">' + "".join(quest_ds) + "</g>",
+    ]
+    return grad_xml, "\n  ".join(runs)
 
 
 def svg_wordmark(face):
     cap = 100.0
     w = word_metrics(face, cap)
     W, H = w["width"] + 2 * PAD, w["height"] + 2 * PAD
+    quest_grad, word_groups = _word_paths(face, cap, PAD, PAD + w["above"], "aqw-quest-grad")
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.2f} {H:.2f}" width="{W:.0f}" height="{H:.0f}" role="img" aria-label="ArtaQuest">
-  <!-- ArtaQuest wordmark — "Arta" gold (the Why) + "Quest" blue (the How), Montserrat
-       ExtraBold, tracking -0.025em, glyphs OUTLINED so no webfont is required.
-       NO BACKGROUND. Gold {HEX(GOLD)} + blue {HEX(BLUE)} = white per channel (hard invariant):
-       the two halves ARE the identity, so never recolour one of them on its own. -->
-  {_word_paths(face, cap, PAD, PAD + w["above"])}
+  <!-- ArtaQuest wordmark — "Arta" solid Solar Orange ({HEX(GOLD)}) + "Quest" smooth
+       Rare Purple ({HEX(PURPLE)}) to Azure Blue ({HEX(BLUE)}) gradient (owner decision #339,
+       matching the #288 ring gradient), Montserrat ExtraBold, tracking -0.025em,
+       glyphs OUTLINED so no webfont is required. NO BACKGROUND. -->
+  <defs>
+    {quest_grad}
+  </defs>
+  {word_groups}
 </svg>
 '''
 
@@ -347,14 +440,19 @@ def svg_lockup(face):
     ms = m["mark"] / BOX                                  # mark art scale into the lockup
     mx = PAD + (m["width"] - m["mark"]) / 2               # mark box left edge
     g = f'translate({mx:.2f} {PAD:g}) scale({ms:.6f}) translate({PAD:g} {PAD:g})'
+    quest_grad, word_groups = _word_paths(
+        face, cap, PAD + (m["width"] - w["width"]) / 2, PAD + m["baseline"], "aql-quest-grad"
+    )
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.2f} {H:.2f}" width="{W:.0f}" height="{H:.0f}" fill="none" role="img" aria-label="ArtaQuest">
   <!-- ArtaQuest lockup — mirror-symmetric A-in-ring mark STACKED over the wordmark.
-       NO BACKGROUND anywhere. Solar Orange {HEX(GOLD)} + Rare Purple {HEX(PURPLE)} to Azure Blue {HEX(BLUE)} ring. -->
+       NO BACKGROUND anywhere. Solar Orange {HEX(GOLD)} ("A" and "Arta") + Rare Purple {HEX(PURPLE)}
+       to Azure Blue {HEX(BLUE)} gradient (ring #288 and "Quest" #339). -->
   <defs>
     <linearGradient id="aql-ring-grad" gradientUnits="userSpaceOnUse" x1="{RING_X1:g}" y1="50" x2="{RING_X2:g}" y2="50">
       <stop offset="0%" stop-color="{HEX(PURPLE)}"/>
       <stop offset="100%" stop-color="{HEX(BLUE)}"/>
     </linearGradient>
+    {quest_grad}
     <mask id="aql-moat">
       <rect x="0" y="0" width="{W:.2f}" height="{H:.2f}" fill="#fff"/>
       <path transform="{g}" d="{A_OUTER_D}" fill="#000" stroke="#000" stroke-width="{MOAT:g}" stroke-linejoin="round"/>
@@ -364,7 +462,7 @@ def svg_lockup(face):
     <circle cx="50" cy="50" r="{RING_R:g}" fill="none" stroke="url(#aql-ring-grad)" style="stroke:url(#aql-ring-grad)" stroke-width="{RING_W:g}" mask="url(#aql-moat)"/>
     <path fill="{HEX(GOLD)}" style="fill:{HEX(GOLD)}" fill-rule="evenodd" d="{A_OUTER_D}{A_COUNTER_D}"/>
   </g>
-  {_word_paths(face, cap, PAD + (m["width"] - w["width"]) / 2, PAD + m["baseline"])}
+  {word_groups}
 </svg>
 '''
 
@@ -455,7 +553,7 @@ def main():
         open(path, "w").write(s)
         print("  %-58s %7d B" % (os.path.relpath(path, a.out), os.path.getsize(path)))
 
-    print("logo — symmetric, background removed, ring %s -> %s, centre %s"
+    print("logo — symmetric, background removed, ring & Quest %s -> %s, A & Arta %s"
           % (HEX(PURPLE), HEX(BLUE), HEX(GOLD)))
     txt(svg_mark(), os.path.join(brand, "artaquest-mark.svg"))
     txt(svg_wordmark(eb), os.path.join(brand, "artaquest-wordmark.svg"))
