@@ -29,6 +29,13 @@ class TestLyricVideoClient(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.fetch_track(0)
 
+    def test_rejects_non_http_base_url_and_request_schemes(self):
+        for bad in ("file:///etc/passwd", "ftp://example.test/api", "javascript:alert(1)", "/relative/path"):
+            with self.assertRaises(ValueError):
+                lvc.LyricVideoClient(bad)
+            with self.assertRaises(ValueError):
+                lvc._default_request(bad)
+
     def test_auto_timestamp_and_render_spec(self):
         captured = []
 
@@ -73,6 +80,24 @@ class TestLyricVideoClient(unittest.TestCase):
         vf = cmd[cmd.index("-vf") + 1]
         self.assertIn("MarginV=129", vf)
         self.assertIn("scale=1920:1080", vf)
+
+    def test_build_ffmpeg_command_escapes_srt_and_guards_leading_dash(self):
+        spec = {
+            "track": {"palette": {"centerColor": "#ffa642"}},
+            "video": {"width": 1920, "height": 1080, "fps": 60, "duration": 36.0, "lyric_y": 88},
+        }
+        cmd = lvc.build_ffmpeg_command(
+            spec,
+            "-evil-audio.mp3",
+            "-evil-out.mp4",
+            "dir/cap,semi;br[0].srt",
+            artwork_path="-evil-art.png",
+        )
+        self.assertIn("./-evil-art.png", cmd)
+        self.assertIn("./-evil-audio.mp3", cmd)
+        self.assertEqual(cmd[-1], "./-evil-out.mp4")
+        vf = cmd[cmd.index("-vf") + 1]
+        self.assertIn("dir/cap\\,semi\\;br\\[0\\].srt", vf)
 
 
 if __name__ == "__main__":
