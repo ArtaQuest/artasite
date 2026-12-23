@@ -29,6 +29,7 @@ import {
   PROFILE_COVER_SKELETON_CLASS,
   resolveProfileCover,
 } from "./profile-cover";
+import { PROFILE_AD_REL, resolveProfileAd } from "./profile-ad";
 
 /** The feed API filters by author (GET /notebooks?author=<slug>); the shared params type
  *  doesn't declare `author` yet, so widen it locally rather than touching api.ts (other
@@ -450,6 +451,24 @@ export default function Profile() {
     </Button>
   ) : null;
 
+  // Per-member optional ad button (issue #336) — shown only when both label and a valid http(s) URL
+  // exist. Truncated within max-w-full so long labels never cause horizontal overflow on mobile.
+  const profileAd = p ? resolveProfileAd(p.adLabel, p.adUrl) : null;
+  const adButton = profileAd ? (
+    <a
+      href={profileAd.url}
+      target="_blank"
+      rel={PROFILE_AD_REL}
+      title={profileAd.label}
+      className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-pill border border-yang/60 bg-space-2 px-3.5 text-[13px] font-semibold text-yang-ink transition-colors hover:border-yang hover:bg-yang hover:text-on-accent sm:h-10 sm:px-4 sm:text-[13.5px]"
+    >
+      <span className="truncate">{profileAd.label}</span>
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">
+        <path d="M7 17 17 7M9 7h8v8" />
+      </svg>
+    </a>
+  ) : null;
+
   const cover = resolveProfileCover(p?.banner, import.meta.env.BASE_URL || "/");
   const showCoverImg = !!cover.src && failedCoverSrc !== cover.src;
 
@@ -546,9 +565,10 @@ export default function Profile() {
                     <b className="font-bold text-ink tabular-nums">{followers.toLocaleString()}</b> {followers === 1 ? "Follower" : "Followers"}
                   </button>
                 </div>
-                <div className="order-1 flex flex-wrap items-center justify-end gap-2 sm:order-2">
+                <div className="order-1 flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 sm:order-2">
                   {isOwn ? (
                     <>
+                      {adButton}
                       {bookButton}
                       <a href={localePath("/user-account/?settings=1")}
                         className="inline-flex h-9 items-center rounded-pill border border-line bg-space-2 px-3.5 text-[13px] font-semibold text-ink-2 transition-colors hover:border-yang hover:text-ink sm:h-10 sm:px-4 sm:text-[13.5px]">
@@ -557,6 +577,7 @@ export default function Profile() {
                     </>
                   ) : isLoggedIn() ? (
                     <>
+                      {adButton}
                       {bookButton}
                       <Button type="button" onClick={toggleFollow} disabled={followBusy}
                         variant={following ? "outline" : "primaryYin"}
@@ -573,6 +594,7 @@ export default function Profile() {
                     </>
                   ) : (
                     <>
+                      {adButton}
                       {bookButton}
                       <Button href={loginHref} variant="primaryYin" className="h-9 px-4 text-[13.5px] font-semibold sm:h-10 sm:px-5 sm:text-[14px]">Follow</Button>
                     </>

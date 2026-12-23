@@ -781,6 +781,8 @@ final class Social {
 			'comments_per_day' => round( ( $rates[ (int) $c['id'] ] ?? 0 ) / 100, 1 ),
 		];
 
+		$ad = ProfileAd::get( $id );
+
 		return [
 			'id'         => $id,
 			'name'       => $u->display_name,
@@ -793,6 +795,8 @@ final class Social {
 			'avatar'     => Verify::avatar_url( $id, 320 ),
 			'palm'       => Verify::palm_url( $id ),         // opt-in palm "back photo" → the avatar flips to it (ticket #94)
 			'banner'     => Verify::banner_url( $id ),       // the picture behind the header; '' → the gold→blue band
+			'ad_label'   => $ad['label'],                    // optional profile ad button label (issue #336)
+			'ad_url'     => $ad['url'],                      // optional profile ad button http(s) URL (issue #336)
 			// EMAIL IS NOT A RESEARCH ARTEFACT — it is this platform's account identifier. Sign-in is
 			// an emailed one-time code (Auth::harden disables password login entirely), so the address
 			// IS half of every member's credential, and it is collected mandatorily. It was emitted

@@ -351,7 +351,7 @@ export type TrackPoints = {
 const ZERO_TRACKS: TrackPoints = { learn: 0, donate: 0, volunteer: 0, outreach: 0 };
 export type EnrolledCourse = { id?: number; value: string; url: string; resume?: string; image?: string; lessons?: number; pct?: number; cert?: boolean };
 export type Dashboard = {
-  user: { name: string; avatar: string; slug?: string; bio?: string; country?: string; palm?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; location?: string; category?: string; languages?: string[] };
+  user: { name: string; avatar: string; slug?: string; bio?: string; country?: string; palm?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; location?: string; category?: string; languages?: string[]; adLabel?: string; adUrl?: string };
   coins: number; points: number;
   tier: { label?: string; next: string | null; pct: number; remaining: number };
   stats: Stat[]; courses: EnrolledCourse[];
@@ -362,12 +362,12 @@ export async function getDashboard(): Promise<Dashboard | null> {
   try {
     const [d, me] = await Promise.all([
       get<{ courses: EnrolledCourse[]; points: number; coins: number }>(`${AQ}/dashboard`),
-      get<{ user: ({ name: string; slug: string; avatar: string; country?: string; palm?: string; tier: string; bio?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; location?: string; category?: string; languages?: string[]; completed?: number; works?: number; progress?: { label: string; next: string | null; pct: number; remaining: number } }) | null }>(`${AQ}/me`),
+      get<{ user: ({ name: string; slug: string; avatar: string; country?: string; palm?: string; tier: string; bio?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; location?: string; category?: string; languages?: string[]; ad_label?: string; ad_url?: string; completed?: number; works?: number; progress?: { label: string; next: string | null; pct: number; remaining: number } }) | null }>(`${AQ}/me`),
     ]);
     const u = me.user;
     const courses = d.courses || [];
     return {
-      user: { name: u?.name || "Quester", avatar: u?.avatar || "", slug: u?.slug, bio: u?.bio || "", country: u?.country || "", palm: u?.palm || "", links: u?.links, socials: Array.isArray(u?.socials) ? u.socials : [], linksOrder: Array.isArray(u?.links_order) ? u.links_order : [], location: u?.location || "", category: u?.category || "", languages: u?.languages ?? [] },
+      user: { name: u?.name || "Quester", avatar: u?.avatar || "", slug: u?.slug, bio: u?.bio || "", country: u?.country || "", palm: u?.palm || "", links: u?.links, socials: Array.isArray(u?.socials) ? u.socials : [], linksOrder: Array.isArray(u?.links_order) ? u.links_order : [], location: u?.location || "", category: u?.category || "", languages: u?.languages ?? [], adLabel: u?.ad_label || "", adUrl: u?.ad_url || "" },
       coins: d.coins, points: d.points,
       // Real rank-ring progress, computed server-side (Economy::tier_progress) — was hardcoded next:null/pct:0.
       tier: u?.progress ?? { label: u?.tier || "Quester", next: null, pct: 0, remaining: 0 },
@@ -405,7 +405,10 @@ export async function postProfileUpdate(
   /** The member's icon order — network keys, first shown first. `undefined` leaves it alone; [] goes
    *  back to the default network-size ranking. Sanitised server-side (Auth::clean_order). */
   linksOrder?: string[],
-): Promise<{ ok: boolean; name: string; bio: string; slug?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; category?: string; location?: string; languages?: string[]; message?: string }> {
+  /** Optional profile ad button label + http(s) URL (issue #336). `undefined` leaves it alone; "" clears it. */
+  adLabel?: string,
+  adUrl?: string,
+): Promise<{ ok: boolean; name: string; bio: string; slug?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; category?: string; location?: string; languages?: string[]; adLabel?: string; adUrl?: string; message?: string }> {
   try {
     const body: Record<string, unknown> = { name, bio };
     if (username) body.username = username; // only sent when the member actually changed their handle
@@ -417,8 +420,10 @@ export async function postProfileUpdate(
     if (location !== undefined) body.location = location;
     if (languages !== undefined) body.languages = languages;
     if (linksOrder !== undefined) body.links_order = linksOrder;
-    const r = await post<{ ok: boolean; name: string; bio: string; slug?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; category?: string; location?: string; languages?: string[] }>(`${AQ}/profile-update`, body);
-    return { ok: !!r.ok, name: r.name ?? name, bio: r.bio ?? bio, slug: r.slug, links: r.links, socials: r.socials, linksOrder: r.links_order, category: r.category, location: r.location, languages: r.languages };
+    if (adLabel !== undefined) body.ad_label = adLabel;
+    if (adUrl !== undefined) body.ad_url = adUrl;
+    const r = await post<{ ok: boolean; name: string; bio: string; slug?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; category?: string; location?: string; languages?: string[]; ad_label?: string; ad_url?: string }>(`${AQ}/profile-update`, body);
+    return { ok: !!r.ok, name: r.name ?? name, bio: r.bio ?? bio, slug: r.slug, links: r.links, socials: r.socials, linksOrder: r.links_order, category: r.category, location: r.location, languages: r.languages, adLabel: r.ad_label, adUrl: r.ad_url };
   } catch (e) {
     // Surface the server's reason (taken / reserved / invalid / rate-limited) so the form can show it.
     return { ok: false, name, bio, message: e instanceof Error ? e.message : undefined };
@@ -1019,6 +1024,8 @@ export type Profile = {
   season?: number; // the ONE season this member follows (1…12 cycle position; 0 = none on record)
   palm?: string; // opt-in palm "back photo" (ticket #94) → the avatar flips to it; '' if unset
   banner?: string; // the picture behind the profile header (member-set, 2026-08-18); '' → the gold→blue band
+  adLabel?: string; // optional profile ad button label (issue #336)
+  adUrl?: string; // optional profile ad button http(s) URL (issue #336)
   nationality?: string; // the same stated claim as `country`, for the labelled "Nationality" fact; '' if unset (shown unverified, like the birthday — the blue check is the verification signal)
   /** Self-declared, both. `location` is whatever the member typed and is NEVER inferred from an IP
    *  address (see AQ\Auth::location); `category` is what they do ("Education"), the briefcase item. */
@@ -1071,7 +1078,7 @@ export type ProfileCourse = { id: number; slug: string; title: string; image: st
 // status, and raw image ('' → the card falls back to the on-brand emblem, same as the Topics page).
 export type ProfileTopic = { key: string; name: string; category: string; status: string; image: string };
 type ProfileR = {
-  id: number; name: string; slug: string; avatar: string; palm?: string; banner?: string; country?: string; nationality?: string; email?: string; points: number; tier: string;
+  id: number; name: string; slug: string; avatar: string; palm?: string; banner?: string; ad_label?: string; ad_url?: string; country?: string; nationality?: string; email?: string; points: number; tier: string;
   /** Whole years, computed server-side (Verify::age) — an API convenience emitted BESIDE the exact
    *  `birthday` below, never instead of it. 0 = no valid date on record. */
   age?: number;
@@ -1131,7 +1138,7 @@ export async function getProfile(slug: string): Promise<Profile | null> {
   try {
     const pr = await get<ProfileR>(`${AQ}/profile?slug=${encodeURIComponent(slug)}`);
     return {
-      id: pr.id, name: pr.name, slug: pr.slug, avatar: pr.avatar, palm: pr.palm || "", banner: pr.banner || "", email: pr.email || "", bio: pr.bio || "", links: pr.links || undefined, socials: Array.isArray(pr.socials) ? pr.socials : [], lastSeen: pr.last_seen || 0,
+      id: pr.id, name: pr.name, slug: pr.slug, avatar: pr.avatar, palm: pr.palm || "", banner: pr.banner || "", adLabel: pr.ad_label || "", adUrl: pr.ad_url || "", email: pr.email || "", bio: pr.bio || "", links: pr.links || undefined, socials: Array.isArray(pr.socials) ? pr.socials : [], lastSeen: pr.last_seen || 0,
       // Public identity facts the endpoint has always emitted but the SPA used to drop on the floor.
       age: pr.age ?? 0, birthday: pr.birthday || "", fullName: pr.full_name || "", season: pr.season ?? 0, verified: !!pr.verified, verifiedVia: pr.verified_via || "", bot: !!pr.bot,
       // No nationality since 2026-10-08 (operator: "I want the nationality removed") — the server no
