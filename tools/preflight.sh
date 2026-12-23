@@ -412,12 +412,14 @@ run_aq_php_test "Founder — live /about/ byline payload and cache"     test-fou
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
+run_aq_php_test "LyricVideo — public generation API, STT pool, admin publish" test-lyric-video.php
 run_aq_php_test "McpCreateIssue — gh_create_issue schema, validation" test-mcp-create-issue.php
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "RoomsMobileCall — TURN 443, stale cleanup, compact poll" test-rooms-mobile-call.php
 run_aq_php_test "Search — envelope, throttle, domains, limits, cards" test-search.php
 run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
@@ -510,6 +512,7 @@ run_web_unit_test "about founder"  src/pages/about-founder.test.ts
 run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
 run_web_unit_test "neon activity"  src/lib/neon-activity-utils.test.ts
 run_web_unit_test "profile cover"  src/pages/profile-cover.test.ts
+run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
@@ -548,6 +551,11 @@ if [ -f tools/test_cast_ship_gate.py ]; then
   if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "ship-gate test failed"; mark; fi
 else fail "test_cast_ship_gate.py missing"; mark; fi
+if [ -f tools/test_lyric_video_client.py ]; then
+  out=$(python3 -m unittest tools/test_lyric_video_client.py 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "lyric video notebook client tests ok"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "test_lyric_video_client.py failed"; mark; fi
+else fail "test_lyric_video_client.py missing"; mark; fi
 if [ -f tools/artacast-e2e/test_run_e2e_harness.py ]; then
   out=$(python3 tools/artacast-e2e/test_run_e2e_harness.py 2>&1); rc=$?
   if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"

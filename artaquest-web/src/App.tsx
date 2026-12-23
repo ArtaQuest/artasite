@@ -72,6 +72,7 @@ const NotebookPage = lazy(() => import("./pages/NotebookPage"));
 // The JupyterBook page — every work read as a book through ArtaReader (operator 2026-07-29).
 const NotebookBook = lazy(() => import("./pages/NotebookBook"));
 const NotebookStudio = lazy(() => import("./pages/NotebookStudio"));
+const LyricVideoStudio = lazy(() => import("./pages/LyricVideoStudio"));
 const Lab = lazy(() => import("./pages/Lab")); // run + edit any notebook on-device (Pyodide)
 const Library = lazy(() => import("./pages/Library")); // every published file, attachable to any member's post
 
@@ -142,7 +143,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/artacast": "ArtaCast", "/artaoutreach": "Outreach",
   "/login": "Sign in", "/sponsors": "Sponsors",
   "/fearometer": "ArtaMod",
-  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/console": "Operator console",
+  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/studio/lyric-video": "Lyric Video Producer", "/console": "Operator console",
   // /topics is titled here because pages/Fields.tsx sets no title of its own; /lab is deliberately
   // absent — pages/Lab.tsx names the open notebook, and this would clobber it.
   "/topics": "Topics",
@@ -188,7 +189,7 @@ const STATIC_ROUTES = new Set([
   "/my-library", "/library", "/ceo",
   "/user-account", "/login", "/donate", "/messages", "/meet", "/calendar", "/book", "/artacast", "/artaoutreach",
   "/finances",
-  "/sponsors", "/offline", "/studio", "/studio/dev", "/console", "/fearometer",
+  "/sponsors", "/offline", "/studio", "/studio/dev", "/studio/lyric-video", "/console", "/fearometer",
   "/works", "/challenges", "/rankings", "/topics", "/lab",
   "/surveys", "/datasets", "/models", "/articles",
   "/2d-illustrations", "/3d-illustrations", "/2d-animations", "/3d-animations", "/2d-games", "/3d-games",
@@ -422,6 +423,8 @@ export default function App() {
           <Route path="/studio/" element={<NotebookStudio />} />
           <Route path="/studio/dev" element={<StudioDev />} />
           <Route path="/studio/dev/" element={<StudioDev />} />
+          <Route path="/studio/lyric-video" element={<LyricVideoStudio />} />
+          <Route path="/studio/lyric-video/" element={<LyricVideoStudio />} />
           <Route path="/studio/nb/:id" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/edit" element={<NotebookStudio />} />

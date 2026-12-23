@@ -812,6 +812,16 @@ final class Rest {
 		[ 'GET',    'arash/acceptance',                  'ArashAcceptance::acceptance',  'user' ],
 		[ 'GET',    'arash/acceptance/plot-data',         'ArashAcceptance::plot_data',   'user' ],
 		[ 'GET',    'arash/acceptance/events.csv',        'ArashAcceptance::events_csv',  'user' ],
+		// ── Lyric Video Producer (src/LyricVideo.php, #323) ──────────────────
+		// Video generation, track metadata, lightning traces, render-spec and rate/size-limited STT
+		// are open to everyone (UI + programmatic notebook API). Only direct publishing to
+		// ArtaQuest's official social accounts stays strictly admin-gated (manage_options).
+		[ 'GET',    'studio/lyric-video/config',                 'LyricVideo::config',         'public' ],
+		[ 'GET',    'studio/lyric-video/tracks/(?P<id>[1-9])',   'LyricVideo::track',          'public' ],
+		[ 'POST',   'studio/lyric-video/stt',                    'LyricVideo::stt',            'public' ],
+		[ 'POST',   'studio/lyric-video/render-spec',            'LyricVideo::render_spec',    'public' ],
+		[ 'GET',    'studio/lyric-video/publish/status',         'LyricVideo::publish_status', 'admin'  ],
+		[ 'POST',   'studio/lyric-video/publish',                'LyricVideo::publish',        'admin'  ],
 	];
 
 	public static function register() {
