@@ -113,7 +113,7 @@ function makeEl(
   return el;
 }
 
-describe("Profile LTR/RTL name resolution (#338)", () => {
+describe("Profile LTR/RTL name resolution (#338, #343)", () => {
   it("matches the exact 10-language I18n::RTL set and handles BCP-47 tags", () => {
     assert.deepEqual([...RTL_LANGS], ["ar", "he", "fa", "ur", "ps", "sd", "ckb", "dv", "ug", "yi"]);
     for (const rtl of ["ar", "he", "fa", "ur", "ps", "sd", "ckb", "dv", "ug", "yi", "fa-IR", "ar_EG", "HE"]) {
@@ -215,13 +215,14 @@ describe("Profile LTR/RTL name resolution (#338)", () => {
     }
   });
 
-  it("wires Profile.tsx, Account.tsx, About.tsx, CommentThread.tsx, FollowFeed.tsx, and i18n.ts", () => {
+  it("wires Profile.tsx, Account.tsx, About.tsx, CommentThread.tsx, FollowFeed.tsx, Feed.tsx, nbview.tsx, NotebookPage.tsx, Rankings.tsx, RailCards.tsx, and i18n.ts", () => {
     const profileSrc = readFileSync(new URL("../pages/Profile.tsx", import.meta.url), "utf8");
     assert.equal(profileSrc.includes("resolveProfileName"), true);
+    assert.equal(profileSrc.includes("profileNameDir"), true);
     assert.equal(profileSrc.includes('data-ay-skip="1"'), true);
     assert.equal(profileSrc.includes("data-ay-skip-title"), true);
-    assert.match(profileSrc, /<h1[\s\S]{0,260}data-ay-skip="1"[\s\S]{0,40}\{displayName\}/);
-    // Ensure PR #337 ad button remains intact alongside #338.
+    assert.match(profileSrc, /<h1[\s\S]{0,260}data-ay-skip="1"[\s\S]{0,60}\{displayName\}/);
+    // Ensure PR #337 ad button remains intact alongside #338/#343.
     assert.equal(profileSrc.includes("resolveProfileAd"), true);
 
     const accountSrc = readFileSync(new URL("../pages/Account.tsx", import.meta.url), "utf8");
@@ -231,15 +232,38 @@ describe("Profile LTR/RTL name resolution (#338)", () => {
 
     const aboutSrc = readFileSync(new URL("../pages/About.tsx", import.meta.url), "utf8");
     assert.match(aboutSrc, /<h1\s+data-ay-skip="1"/);
+    assert.equal(aboutSrc.includes("profileNameDir"), true);
     assert.match(aboutSrc, /data-ay-skip="1"[^>]*>\{byline\.name\}/);
 
     const commentSrc = readFileSync(new URL("../components/discussion/CommentThread.tsx", import.meta.url), "utf8");
     assert.equal(commentSrc.includes("resolveProfileName"), true);
     assert.equal(commentSrc.includes('data-ay-skip="1"'), true);
 
-    const feedSrc = readFileSync(new URL("../components/FollowFeed.tsx", import.meta.url), "utf8");
+    const followFeedSrc = readFileSync(new URL("../components/FollowFeed.tsx", import.meta.url), "utf8");
+    assert.equal(followFeedSrc.includes("resolveProfileName"), true);
+    assert.equal(followFeedSrc.includes('data-ay-skip="1"'), true);
+
+    const feedSrc = readFileSync(new URL("../pages/Feed.tsx", import.meta.url), "utf8");
     assert.equal(feedSrc.includes("resolveProfileName"), true);
-    assert.equal(feedSrc.includes('data-ay-skip="1"'), true);
+    assert.equal(feedSrc.includes("profileNameDir"), true);
+    assert.equal(feedSrc.includes("authorName"), true);
+    assert.equal(feedSrc.includes("repostAuthorName"), true);
+
+    const nbviewSrc = readFileSync(new URL("../components/nbview.tsx", import.meta.url), "utf8");
+    assert.equal(nbviewSrc.includes("resolveProfileName"), true);
+    assert.equal(nbviewSrc.includes("profileNameDir"), true);
+
+    const nbPageSrc = readFileSync(new URL("../pages/NotebookPage.tsx", import.meta.url), "utf8");
+    assert.equal(nbPageSrc.includes("resolveProfileName"), true);
+    assert.equal(nbPageSrc.includes("profileNameDir"), true);
+
+    const rankingsSrc = readFileSync(new URL("../pages/Rankings.tsx", import.meta.url), "utf8");
+    assert.equal(rankingsSrc.includes("resolveProfileName"), true);
+    assert.equal(rankingsSrc.includes("profileNameDir"), true);
+
+    const railSrc = readFileSync(new URL("../components/RailCards.tsx", import.meta.url), "utf8");
+    assert.equal(railSrc.includes("resolveProfileName"), true);
+    assert.equal(railSrc.includes("profileNameDir"), true);
 
     const i18nSrc = readFileSync(new URL("./i18n.ts", import.meta.url), "utf8");
     assert.match(i18nSrc, /if\s*\(\s*!skipEl\(\s*m\.target as Element\s*\)\s*\)\s*swapAttrs/);
