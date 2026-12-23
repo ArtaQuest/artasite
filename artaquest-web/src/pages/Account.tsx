@@ -13,6 +13,7 @@ import { availableLangs } from "../lib/i18n";
 import CitySelect from "../components/CitySelect";
 import { cityLabel } from "../lib/api";
 import { nameClass } from "../lib/fmt";
+import { AD_LABEL_MAX, AD_URL_MAX, validateProfileAdDraft } from "./profile-ad";
 
 /** code → LangMeta, built once: the picker and the chips both resolve names, and availableLangs()
  *  rebuilds an array of 132 on every call. */
@@ -31,7 +32,7 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 }
 
 // Inline profile editor — replaces the old /wp-admin/profile.php link (no WP UI).
-function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (name: string, bio: string, slug?: string) => void }) {
+function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (name: string, bio: string, slug?: string, ad?: { adLabel?: string; adUrl?: string }) => void }) {
   const [name, setName] = useState(user.name);
   const [bio, setBio] = useState(user.bio || "");
   // Held as its own state per network, so a member editing one field cannot disturb another and a
@@ -68,15 +69,22 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
   const [category, setCategory] = useState(user.category || "");
   const [location, setLocation] = useState(user.location || "");
   const [langs, setLangs] = useState<string[]>(() => user.languages ?? []);
+  const [adLabel, setAdLabel] = useState(user.adLabel || "");
+  const [adUrl, setAdUrl] = useState(user.adUrl || "");
+  const [savedAdLabel, setSavedAdLabel] = useState(user.adLabel || "");
+  const [savedAdUrl, setSavedAdUrl] = useState(user.adUrl || "");
   const [username, setUsername] = useState(user.slug || "");
   const [check, setCheck] = useState<UsernameCheck | null>(null); // live availability of a NEW handle
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const usernameChanged = username !== (user.slug || "") && username !== "";
   const linksDirty = [WEBSITE_FIELD, ...SOCIAL_FIELDS].some(({ key: k }) => (links[k] || "").trim() !== (initialLinks[k] || ""));
+  const adDirty = adLabel.trim() !== savedAdLabel || adUrl.trim() !== savedAdUrl;
+  const adDraftError = adDirty ? validateProfileAdDraft(adLabel, adUrl) : null;
   const dirty = name.trim() !== user.name || bio !== (user.bio || "") || usernameChanged || linksDirty || orderDirty
     || category !== (user.category || "") || location !== (user.location || "")
-    || langs.join(",") !== (user.languages ?? []).join(",");
+    || langs.join(",") !== (user.languages ?? []).join(",")
+    || adDirty;
 
   // Debounced live availability check — only while the handle differs from the current one.
   useEffect(() => {
@@ -90,13 +98,16 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
   async function save() {
     if (!name.trim() || saving) return;
     if (usernameChanged && check && !check.available) return; // known-bad handle — keep editing
+    if (adDraftError) { setMsg(adDraftError); return; }
     setSaving(true);
     setMsg("");
     try {
       // The order is sent only when the member changed it — and as [] when it is the default ranking,
       // so nobody is pinned to a custom order they never chose.
       const r = await postProfileUpdate(name.trim(), bio, usernameChanged ? username : undefined, links, category.trim(), location.trim(), langs,
-        orderDirty ? (isDefaultOrder ? [] : liveOrder) : undefined);
+        orderDirty ? (isDefaultOrder ? [] : liveOrder) : undefined,
+        adDirty ? adLabel.trim() : undefined,
+        adDirty ? adUrl.trim() : undefined);
       if (!r.ok) { setMsg(r.message || "Could not save — try again"); return; }
       // Adopt the NORMALISED handles: a pasted URL comes back as the handle it names, "artafather"
       // on Bluesky comes back as artafather.bsky.social — the form shows what the profile will show.
@@ -106,9 +117,11 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
       if (r.category !== undefined) setCategory(r.category);
       if (r.location !== undefined) setLocation(r.location);
       if (r.languages !== undefined) setLangs(r.languages);
+      if (r.adLabel !== undefined) { setAdLabel(r.adLabel); setSavedAdLabel(r.adLabel); }
+      if (r.adUrl !== undefined) { setAdUrl(r.adUrl); setSavedAdUrl(r.adUrl); }
       // Adopt what the server actually stored (a simultaneous claim can suffix the handle).
       if (r.slug) setUsername(r.slug);
-      onSaved(r.name, r.bio, r.slug);
+      onSaved(r.name, r.bio, r.slug, r.adLabel !== undefined || r.adUrl !== undefined ? { adLabel: r.adLabel, adUrl: r.adUrl } : undefined);
       setMsg("Saved");
     } catch {
       setMsg("Could not save — try again");
@@ -192,6 +205,36 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
             </label>
           </div>
         </Field>
+
+        {/* PROFILE AD BUTTON (issue #336) — optional CTA shown in the profile header beside Book/Follow.
+            Plain container (not <Field>) so the two inner <label> controls aren't nested. */}
+        <div className="flex flex-col gap-1.5 text-[13px] font-semibold text-ink-2">
+          <span>Ad button <span className="font-normal text-ink-3">(optional)</span></span>
+          <span className="text-[12.5px] font-normal text-ink-3">
+            Public — shown as a button in your profile header. Opens in a new tab. Leave both blank to hide it.
+          </span>
+          <div className="mt-1 grid gap-2 sm:grid-cols-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[12.5px] font-normal text-ink-3">Button label</span>
+              <Input value={adLabel} onChange={(e) => setAdLabel(e.target.value.slice(0, AD_LABEL_MAX))}
+                maxLength={AD_LABEL_MAX} placeholder="e.g. Coaching, Book a call" enterKeyHint="next"
+                className="h-11 bg-space-1 px-3.5 text-[16px] sm:text-[14px]" />
+              <span className={`self-end text-[11.5px] font-normal tabular-nums ${adLabel.length >= AD_LABEL_MAX - 4 ? "text-yang-ink" : "text-ink-3"}`}>
+                {adLabel.length}/{AD_LABEL_MAX}
+              </span>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[12.5px] font-normal text-ink-3">Button URL</span>
+              <Input value={adUrl} onChange={(e) => setAdUrl(e.target.value.slice(0, AD_URL_MAX))}
+                type="url" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="url"
+                maxLength={AD_URL_MAX} placeholder="https://example.com"
+                className="h-11 bg-space-1 px-3.5 text-[16px] sm:text-[14px]" />
+            </label>
+          </div>
+          {adDraftError && (
+            <span role="status" className="text-[12px] font-normal text-rose-300">{adDraftError}</span>
+          )}
+        </div>
 
         {/* LANGUAGES SPOKEN. Deliberately NOT inside <Field>: Field renders a <label>, and the chips
             below are buttons — a button inside a label swallows the click into the labelled control.
@@ -330,7 +373,7 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
           )}
         </div>
         <div className="flex items-center gap-3">
-          <Button type="button" onClick={save} disabled={!dirty || !name.trim() || saving || (usernameChanged && !!check && !check.available)} className="h-10 px-6 text-[14px] disabled:opacity-40">
+          <Button type="button" onClick={save} disabled={!dirty || !name.trim() || saving || (usernameChanged && !!check && !check.available) || !!adDraftError} className="h-10 px-6 text-[14px] disabled:opacity-40">
             {saving ? "Saving…" : "Save changes"}
           </Button>
           {msg && <span role="status" className={`text-[13px] ${msg === "Saved" ? "text-yang" : "text-rose-300"}`}>{msg}</span>}
@@ -1828,7 +1871,7 @@ export default function Account() {
           Save disables, since it's no longer dirty) — auto-closing swallowed the only feedback a bio
           edit gets. The updated d.user flows back so the header reflects a new name immediately; the
           user closes the editor via the header toggle when done. */}
-      {editing && <SettingsForm user={d.user} onSaved={(name, bio, slug) => setD({ ...d, user: { ...d.user, name, bio, slug: slug || d.user.slug } })} />}
+      {editing && <SettingsForm user={d.user} onSaved={(name, bio, slug, ad) => setD({ ...d, user: { ...d.user, name, bio, slug: slug || d.user.slug, ...(ad?.adLabel !== undefined ? { adLabel: ad.adLabel } : {}), ...(ad?.adUrl !== undefined ? { adUrl: ad.adUrl } : {}) } })} />}
 
       {/* `lg:` fires at the 1024px viewport — the exact width at which the shell ADDS its 330px
           right column, so the tiles tripled their track count in the same pixel the column lost a
