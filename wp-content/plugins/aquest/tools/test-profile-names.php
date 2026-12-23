@@ -1,14 +1,17 @@
 <?php
 /**
- * Standalone unit tests for AQ\ProfileNames and its Auth::me / Auth::profile_update /
- * Social::profile wiring (two names per profile, founder LTR seed, direction selection,
- * RTL fallback, auth guard, non-scalar safety, sanitisation/length cap) (#338).
+ * Standalone unit tests for AQ\ProfileNames, AQ\ProfileNamesSurfaces, and their
+ * Auth::me / Auth::profile_update / Social::profile / Learn / REST surface wiring
+ * (two names per profile, founder LTR seed, direction selection, RTL fallback,
+ * auth guard, non-scalar safety, sanitisation/length cap, feed/notebook/rankings/
+ * leaderboard/search/title enrichment) (#338, #343).
  *
  *   php wp-content/plugins/aquest/tools/test-profile-names.php   (exit 0 pass, 1 fail)
  */
 namespace AQ {
 	if ( ! class_exists( '\\AQ\\Rest', false ) ) {
 		final class Rest {
+			const NS = 'aq/v1';
 			public static $uid = 0;
 			public static function uid() { return (int) self::$uid; }
 			public static function p( $req, $key, $default = null ) {
@@ -37,9 +40,9 @@ namespace AQ {
 			public static function points_by_track( $uid ) { return [ 'learn' => 10, 'donate' => 0, 'volunteer' => 0, 'outreach' => 0 ]; }
 		}
 	}
-	if ( ! class_exists( '\\AQ\\Learn', false ) ) {
-		final class Learn {
-			public static function completed_count( $uid ) { return 0; }
+	if ( ! class_exists( '\\AQ\\Assistant', false ) ) {
+		final class Assistant {
+			public static function bot_user_id() { return 0; }
 		}
 	}
 	if ( ! class_exists( '\\AQ\\Notebook', false ) ) {
@@ -62,6 +65,8 @@ namespace AQ {
 	}
 	if ( ! class_exists( '\\AQ\\I18n', false ) ) {
 		final class I18n {
+			public static $lang = 'en';
+			public static function current() { return self::$lang; }
 			public static function language_code( $c ) { return $c === 'en' ? 'en' : ''; }
 		}
 	}
@@ -82,10 +87,12 @@ namespace {
 	if ( ! defined( 'DAY_IN_SECONDS' ) ) { define( 'DAY_IN_SECONDS', 86400 ); }
 	if ( ! defined( 'HOUR_IN_SECONDS' ) ) { define( 'HOUR_IN_SECONDS', 3600 ); }
 
-	$GLOBALS['T_OPTIONS'] = [];
-	$GLOBALS['T_USERS']   = [];
-	$GLOBALS['T_META']    = [];
-	$GLOBALS['T_ADMINS']  = [];
+	$GLOBALS['T_OPTIONS']   = [];
+	$GLOBALS['T_USERS']     = [];
+	$GLOBALS['T_META']      = [];
+	$GLOBALS['T_ADMINS']    = [];
+	$GLOBALS['T_QUERY_VAR'] = [];
+	$GLOBALS['T_FEED_POST'] = null;
 
 	if ( ! class_exists( '\\WP_Error', false ) ) {
 		class WP_Error {
@@ -105,6 +112,12 @@ namespace {
 	function is_wp_error( $thing ) { return $thing instanceof \WP_Error; }
 	function get_option( $name, $default = false ) {
 		return array_key_exists( $name, $GLOBALS['T_OPTIONS'] ) ? $GLOBALS['T_OPTIONS'][ $name ] : $default;
+	}
+	function get_query_var( $key, $default = '' ) {
+		return array_key_exists( $key, $GLOBALS['T_QUERY_VAR'] ) ? $GLOBALS['T_QUERY_VAR'][ $key ] : $default;
+	}
+	function aq_app_current_feed_post() {
+		return $GLOBALS['T_FEED_POST'];
 	}
 	function sanitize_title( $s ) {
 		return strtolower( trim( preg_replace( '/[^a-zA-Z0-9_-]+/', '-', (string) $s ), '-' ) );
@@ -176,10 +189,29 @@ namespace {
 		return 'manage_options' === $cap && ! empty( $GLOBALS['T_ADMINS'][ (int) $uid ] );
 	}
 
+	class AQ_Test_Rest_Request {
+		private $route;
+		public function __construct( $route ) { $this->route = $route; }
+		public function get_route() { return $this->route; }
+	}
+	class AQ_Test_Rest_Response {
+		private $data;
+		private $status;
+		public function __construct( $data, $status = 200 ) {
+			$this->data   = $data;
+			$this->status = $status;
+		}
+		public function get_data() { return $this->data; }
+		public function set_data( $data ) { $this->data = $data; }
+		public function get_status() { return $this->status; }
+	}
+
 	require_once dirname( __DIR__ ) . '/src/Founder.php';
 	require_once dirname( __DIR__ ) . '/src/ProfileAd.php';
 	require_once dirname( __DIR__ ) . '/src/ProfileNames.php';
+	require_once dirname( __DIR__ ) . '/src/ProfileNamesSurfaces.php';
 	require_once dirname( __DIR__ ) . '/src/Auth.php';
+	require_once dirname( __DIR__ ) . '/src/Learn.php';
 
 	$passes = 0;
 	$fails  = 0;
@@ -194,12 +226,16 @@ namespace {
 	};
 
 	$reset = function () {
-		$GLOBALS['T_OPTIONS'] = [];
-		$GLOBALS['T_USERS']   = [];
-		$GLOBALS['T_META']    = [];
-		$GLOBALS['T_ADMINS']  = [];
-		\AQ\Rest::$uid        = 0;
-		\AQ\Notify::$pushes   = [];
+		$GLOBALS['T_OPTIONS']   = [];
+		$GLOBALS['T_USERS']     = [];
+		$GLOBALS['T_META']      = [];
+		$GLOBALS['T_ADMINS']    = [];
+		$GLOBALS['T_QUERY_VAR'] = [];
+		$GLOBALS['T_FEED_POST'] = null;
+		\AQ\Rest::$uid          = 0;
+		\AQ\I18n::$lang         = 'en';
+		\AQ\Notify::$pushes     = [];
+		\AQ\ProfileNamesSurfaces::reset_cache();
 	};
 
 	// ── 1. Legacy fallback chain (aq_full_name -> display_name -> user_nicename) ─
@@ -364,6 +400,182 @@ namespace {
 			&& false !== strpos( $social_src, "'name_ltr'" )
 			&& false !== strpos( $social_src, "'name_rtl'" ),
 		'Social::profile() exposes name_ltr and name_rtl in the public profile payload'
+	);
+
+	// ── 8. ProfileNamesSurfaces REST enrichment & title filtering (#343) ──────
+	$reset();
+	$GLOBALS['T_USERS'][1] = (object) [
+		'ID'              => 1,
+		'user_login'      => 'artaceo',
+		'user_nicename'   => 'artaceo',
+		'display_name'    => '𝙰𝚛𝚊𝚜𝚑',
+		'user_registered' => '2026-05-15 00:00:00',
+	];
+	$GLOBALS['T_USERS'][2] = (object) [
+		'ID'              => 2,
+		'user_login'      => 'sara',
+		'user_nicename'   => 'sara',
+		'display_name'    => 'Sara',
+		'user_registered' => '2026-06-01 00:00:00',
+	];
+	$GLOBALS['T_META'][2] = [
+		'aq_name_ltr' => 'Sara Ahmadi',
+		'aq_name_rtl' => 'سارا احمدی',
+	];
+
+	// Feed posts list: author, attached nb.author, media[].work.author, repost.author
+	$feed_resp = new AQ_Test_Rest_Response( [
+		'items' => [
+			[
+				'id'     => 101,
+				'author' => [ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑', 'slug' => 'artaceo' ],
+				'nb'     => [ 'id' => 55, 'author' => [ 'id' => 2, 'name' => 'Sara', 'slug' => 'sara' ] ],
+				'media'  => [ [ 'id' => 9, 'work' => [ 'id' => 55, 'author' => [ 'slug' => 'artaceo', 'name' => '𝙰𝚛𝚊𝚜𝚑' ] ] ] ],
+				'repost' => [ 'id' => 88, 'author' => [ 'id' => 2, 'name' => 'Sara', 'slug' => 'sara' ] ],
+			],
+		],
+	] );
+	$feed_out = \AQ\ProfileNamesSurfaces::enrich_rest_response( $feed_resp, null, new AQ_Test_Rest_Request( '/aq/v1/posts' ) )->get_data();
+	$p0 = $feed_out['items'][0];
+	$ok(
+		$p0['author']['name'] === '𝙰𝚛𝚊𝚜𝚑'
+			&& $p0['author']['name_ltr'] === 'Arash Ashrafnejad'
+			&& $p0['author']['name_rtl'] === '',
+		'GET /posts enriches @artaceo author with name_ltr=Arash Ashrafnejad while keeping name'
+	);
+	$ok(
+		$p0['nb']['author']['name_ltr'] === 'Sara Ahmadi'
+			&& $p0['nb']['author']['name_rtl'] === 'سارا احمدی',
+		'GET /posts enriches attached notebook author with LTR/RTL pair'
+	);
+	$ok(
+		$p0['media'][0]['work']['author']['name_ltr'] === 'Arash Ashrafnejad',
+		'GET /posts enriches media[].work.author via slug lookup'
+	);
+	$ok(
+		$p0['repost']['author']['name_ltr'] === 'Sara Ahmadi'
+			&& $p0['repost']['author']['name_rtl'] === 'سارا احمدی',
+		'GET /posts enriches repost author recursively'
+	);
+
+	// Notebook comments (nested replies)
+	$nbc_resp = new AQ_Test_Rest_Response( [
+		'items' => [
+			[
+				'id'      => 1,
+				'author'  => [ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑', 'slug' => 'artaceo' ],
+				'replies' => [
+					[ 'id' => 2, 'author' => [ 'id' => 2, 'name' => 'Sara', 'slug' => 'sara' ] ],
+				],
+			],
+		],
+	] );
+	$nbc_out = \AQ\ProfileNamesSurfaces::enrich_rest_response( $nbc_resp, null, new AQ_Test_Rest_Request( '/aq/v1/notebooks/55/comments' ) )->get_data();
+	$ok(
+		$nbc_out['items'][0]['author']['name_ltr'] === 'Arash Ashrafnejad'
+			&& $nbc_out['items'][0]['replies'][0]['author']['name_rtl'] === 'سارا احمدی',
+		'GET /notebooks/{id}/comments enriches top-level and nested reply authors'
+	);
+
+	// Challenge rankings (Rankings.tsx) + Economy leaderboard + suggest/follow
+	$ch_resp = new AQ_Test_Rest_Response( [
+		'id'    => 3,
+		'board' => [
+			[ 'rank' => 1, 'nb_id' => 55, 'author' => [ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑', 'slug' => 'artaceo' ] ],
+		],
+	] );
+	$ch_out = \AQ\ProfileNamesSurfaces::enrich_rest_response( $ch_resp, null, new AQ_Test_Rest_Request( '/aq/v1/challenges' ) )->get_data();
+	$ok(
+		$ch_out['board'][0]['author']['name_ltr'] === 'Arash Ashrafnejad'
+			&& $ch_out['board'][0]['author']['name'] === '𝙰𝚛𝚊𝚜𝚑',
+		'GET /challenges enriches board[].author for Rankings.tsx'
+	);
+
+	$lb_resp = new AQ_Test_Rest_Response( [
+		'items' => [
+			[ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑', 'slug' => 'artaceo', 'points' => 100 ],
+			[ 'id' => 2, 'name' => 'Sara', 'slug' => 'sara', 'points' => 90 ],
+		],
+	] );
+	$lb_out = \AQ\ProfileNamesSurfaces::enrich_rest_response( $lb_resp, null, new AQ_Test_Rest_Request( '/aq/v1/leaderboard' ) )->get_data();
+	$ok(
+		$lb_out['items'][0]['name_ltr'] === 'Arash Ashrafnejad'
+			&& $lb_out['items'][1]['name_rtl'] === 'سارا احمدی',
+		'GET /leaderboard enriches member cards with name_ltr and name_rtl'
+	);
+
+	$sf_resp = new AQ_Test_Rest_Response( [
+		'items' => [
+			[ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑', 'slug' => 'artaceo' ],
+		],
+	] );
+	$sf_out = \AQ\ProfileNamesSurfaces::enrich_rest_response( $sf_resp, null, new AQ_Test_Rest_Request( '/aq/v1/suggest/follow' ) )->get_data();
+	$ok(
+		$sf_out['items'][0]['name_ltr'] === 'Arash Ashrafnejad',
+		'GET /suggest/follow enriches WhoToFollow cards with name_ltr'
+	);
+
+	// 4xx error responses and non-aq/v1 routes are untouched
+	$err_resp = new AQ_Test_Rest_Response( [ 'author' => [ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑' ] ], 404 );
+	$err_out  = \AQ\ProfileNamesSurfaces::enrich_rest_response( $err_resp, null, new AQ_Test_Rest_Request( '/aq/v1/posts/999' ) )->get_data();
+	$ok( ! isset( $err_out['author']['name_ltr'] ), '4xx REST responses are not mutated' );
+
+	$other_resp = new AQ_Test_Rest_Response( [ 'items' => [ [ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑' ] ] ], 200 );
+	$other_out  = \AQ\ProfileNamesSurfaces::enrich_rest_response( $other_resp, null, new AQ_Test_Rest_Request( '/wp/v2/users' ) )->get_data();
+	$ok( ! isset( $other_out['items'][0]['name_ltr'] ), 'non-aq/v1 routes are not mutated' );
+
+	// Document title filter for profile & focused post in LTR and RTL languages
+	$GLOBALS['T_QUERY_VAR']['aq_profile'] = 'sara';
+	\AQ\I18n::$lang = 'fa';
+	$tp_rtl = \AQ\ProfileNamesSurfaces::filter_document_title_parts( [ 'title' => 'Sara' ] );
+	$ok( $tp_rtl['title'] === 'سارا احمدی', 'filter_document_title_parts() uses RTL name on /fa/ profile' );
+
+	\AQ\I18n::$lang = 'fr';
+	$tp_ltr = \AQ\ProfileNamesSurfaces::filter_document_title_parts( [ 'title' => 'Sara' ] );
+	$ok( $tp_ltr['title'] === 'Sara Ahmadi', 'filter_document_title_parts() uses LTR name on /fr/ profile' );
+
+	$GLOBALS['T_QUERY_VAR'] = [];
+	$GLOBALS['T_FEED_POST'] = [ 'id' => 101, 'author' => [ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑' ] ];
+	\AQ\I18n::$lang = 'es';
+	$tp_post = \AQ\ProfileNamesSurfaces::filter_document_title_parts( [ 'title' => '𝙰𝚛𝚊𝚜𝚑: “Hello world”' ] );
+	$ok( $tp_post['title'] === 'Arash Ashrafnejad: “Hello world”', 'filter_document_title_parts() replaces raw author prefix on focused post' );
+
+	// ── 9. Learn::shape_comment() & Learn::course_rankings() (#343) ───────────
+	$comment_row = [
+		'id'          => 11,
+		'parent_id'   => 0,
+		'author_id'   => 1,
+		'body'        => 'Great question',
+		'votes'       => 3,
+		'reply_count' => 0,
+		'flagged'     => 0,
+		'appealed'    => 0,
+		'anchor'      => 0,
+		'created'     => 1700000000,
+		'ref'         => '',
+	];
+	$shaped_founder = \AQ\Learn::shape_comment( $comment_row, 2, [] );
+	$ok(
+		$shaped_founder['author'] === '𝙰𝚛𝚊𝚜𝚑'
+			&& $shaped_founder['author_ltr'] === 'Arash Ashrafnejad'
+			&& $shaped_founder['author_rtl'] === '',
+		'Learn::shape_comment() adds author_ltr/author_rtl for @artaceo while keeping author'
+	);
+	$comment_row['author_id'] = 2;
+	$shaped_sara = \AQ\Learn::shape_comment( $comment_row, 1, [] );
+	$ok(
+		$shaped_sara['author_ltr'] === 'Sara Ahmadi'
+			&& $shaped_sara['author_rtl'] === 'سارا احمدی',
+		'Learn::shape_comment() adds saved LTR/RTL pair for regular member'
+	);
+
+	// ── 10. aquest.php eager-load & hooks wiring check ────────────────────────
+	$aquest_src = file_get_contents( dirname( __DIR__ ) . '/aquest.php' );
+	$ok(
+		is_string( $aquest_src )
+			&& false !== strpos( $aquest_src, "'ProfileNamesSurfaces'" )
+			&& false !== strpos( $aquest_src, 'AQ\\ProfileNamesSurfaces::hooks();' ),
+		'aquest.php eagerly loads and hooks AQ\\ProfileNamesSurfaces'
 	);
 
 	echo "\n" . ( $fails ? "FAIL ($fails)" : 'ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";

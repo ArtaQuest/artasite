@@ -5,10 +5,10 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
  * Propagate untranslated LTR/RTL profile names (`name_ltr` / `name_rtl`) across feed, notebook,
- * challenge rankings, leaderboard, and server-rendered document titles (issue #343).
+ * challenge rankings, leaderboard, follow suggestions, and server-rendered document titles (issue #343).
  *
  * Keeps existing `name` fields untouched for backwards compatibility and enriches REST payloads
- * emitted by Notebook, Economy, Challenges, Search, and Learn via `rest_post_dispatch`.
+ * emitted by Notebook, Economy, Challenges, Search, Social, and Learn via `rest_post_dispatch`.
  */
 final class ProfileNamesSurfaces {
 
@@ -209,7 +209,7 @@ final class ProfileNamesSurfaces {
 				$data    = self::enrich_notebook( $data );
 				$changed = true;
 			}
-		} elseif ( 'leaderboard' === $sub || preg_match( '#^courses/\d+/rankings$#', $sub ) ) {
+		} elseif ( 'leaderboard' === $sub || 'suggest/follow' === $sub || preg_match( '#^courses/\d+/rankings$#', $sub ) ) {
 			if ( isset( $data['items'] ) && is_array( $data['items'] ) ) {
 				$data['items'] = array_map( [ self::class, 'enrich_card' ], $data['items'] );
 				$changed       = true;
