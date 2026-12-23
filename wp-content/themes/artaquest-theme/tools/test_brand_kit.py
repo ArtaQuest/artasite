@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the ArtaQuest brand-kit mark generator (issue #288).
+"""Unit tests for the ArtaQuest brand-kit mark and wordmark generator (issues #288, #339).
 
 Verifies the owner spec with Python stdlib only (plus optional Pillow pixel checks
 when Pillow is installed):
@@ -7,8 +7,13 @@ when Pillow is installed):
      and every path emitted by svg_mark() (no off-axis star node).
   2. Smooth horizontal linearGradient on the ring from Rare Purple (#A642FF) on the
      left rim to Azure Blue (#42A6FF) on the right rim, using gradientUnits="userSpaceOnUse".
-  3. Solid flat Solar Orange (#FFA642) fill for the centre A, with no background rect.
-  4. Byte-for-byte parity between svg_mark() and the on-disk mark/favicon SVGs, plus
+  3. Solid flat Solar Orange (#FFA642) fill for the centre A and for "Arta", with no
+     background rect.
+  4. Smooth horizontal linearGradient on "Quest" from Rare Purple (#A642FF) to Azure
+     Blue (#42A6FF) using gradientUnits="userSpaceOnUse" across the whole "Quest" run
+     (root-space glyph paths with no per-glyph transform reset) in svg_wordmark() and
+     svg_lockup(), plus inline SPA boot-screen parity.
+  5. Byte-for-byte parity between svg_mark() and the on-disk mark/favicon SVGs, plus
      geometry/gradient sync checks for updated inline SPA marks.
 """
 import importlib.util
@@ -70,7 +75,7 @@ def _is_mirror_symmetric(pts, axis=50.0, tol=1e-6):
 
 
 class _MockFace:
-    """Minimal Face stand-in so svg_lockup() can be tested without fontTools."""
+    """Minimal Face stand-in so svg_wordmark()/svg_lockup() can be tested without fontTools."""
     upem = 1000.0
     cap = 700.0
 
@@ -104,6 +109,15 @@ class BrandKitMarkTest(unittest.TestCase):
         )
         self.assertFalse(hasattr(self.bk, "STAR_D"), "off-axis star node must be removed")
         self.assertFalse(hasattr(self.bk, "STAR_PTS"), "off-axis star node must be removed")
+
+    def test_transform_svg_path_applies_translate_and_scale(self):
+        d = "M-10 0 100 200H300V50Q10 20 30 40C1 2 3 4 5 6Z"
+        got = self.bk._transform_svg_path(d, 50.0, 100.0, 0.5, -0.5)
+        self.assertEqual(
+            got,
+            "M45.00 100.00L100.00 0.00H200.00V75.00"
+            "Q55.00 90.00 65.00 80.00C50.50 99.00 51.50 98.00 52.50 97.00Z",
+        )
 
     def test_svg_mark_ring_gradient_and_solid_orange_centre(self):
         root = ET.fromstring(self.bk.svg_mark())
@@ -165,14 +179,59 @@ class BrandKitMarkTest(unittest.TestCase):
         for poly in subpaths:
             self.assertTrue(_is_mirror_symmetric(poly, axis=50.0))
 
-    def test_svg_lockup_uses_aql_ring_grad_and_solid_orange_centre(self):
+    def _assert_quest_gradient_and_gold_arta(self, root, grad_id):
+        grads = {g.attrib.get("id"): g for g in root.findall(f".//{{{SVG_NS}}}linearGradient")}
+        self.assertIn(grad_id, grads)
+        qgrad = grads[grad_id]
+        self.assertEqual(qgrad.attrib.get("gradientUnits"), "userSpaceOnUse")
+        qx1, qx2 = float(qgrad.attrib["x1"]), float(qgrad.attrib["x2"])
+        qy1, qy2 = float(qgrad.attrib["y1"]), float(qgrad.attrib["y2"])
+        self.assertLess(qx1, qx2)
+        self.assertAlmostEqual(qy1, qy2, places=6)
+        stops = qgrad.findall(f"{{{SVG_NS}}}stop")
+        self.assertEqual(len(stops), 2)
+        self.assertEqual(stops[0].attrib.get("offset"), "0%")
+        self.assertEqual(stops[0].attrib.get("stop-color", "").upper(), "#A642FF")
+        self.assertEqual(stops[1].attrib.get("offset"), "100%")
+        self.assertEqual(stops[1].attrib.get("stop-color", "").upper(), "#42A6FF")
+
+        direct_groups = [el for el in root if el.tag == f"{{{SVG_NS}}}g"]
+        arta_g = [g for g in direct_groups if g.attrib.get("fill", "").upper() == "#FFA642"]
+        quest_g = [g for g in direct_groups if g.attrib.get("fill") == f"url(#{grad_id})"]
+        self.assertEqual(len(arta_g), 1, 'expected one solid #FFA642 "Arta" group')
+        self.assertEqual(len(quest_g), 1, f'expected one url(#{grad_id}) "Quest" group')
+        self.assertIn("FILL:#FFA642", arta_g[0].attrib.get("style", "").upper())
+        self.assertIn(f"fill:url(#{grad_id})", quest_g[0].attrib.get("style", ""))
+        self.assertEqual(len(arta_g[0].findall(f"{{{SVG_NS}}}path")), 4)
+
+        quest_paths = quest_g[0].findall(f"{{{SVG_NS}}}path")
+        self.assertEqual(len(quest_paths), 5)
+        all_xs = []
+        for p in quest_paths:
+            self.assertNotIn(
+                "transform",
+                p.attrib,
+                'Quest glyph paths must be in root user space so userSpaceOnUse spans Q..t',
+            )
+            for poly in _parse_polygon_subpaths(p.attrib["d"]):
+                all_xs.extend(pt[0] for pt in poly)
+        self.assertAlmostEqual(min(all_xs), qx1, delta=1.0)
+        self.assertLessEqual(max(all_xs), qx2 + 1.0)
+        self.assertGreater(max(all_xs) - min(all_xs), (qx2 - qx1) * 0.75)
+
+    def test_svg_wordmark_quest_gradient_and_solid_gold_arta(self):
+        root = ET.fromstring(self.bk.svg_wordmark(_MockFace()))
+        direct_rects = [el for el in root if el.tag == f"{{{SVG_NS}}}rect"]
+        self.assertEqual(direct_rects, [], "wordmark must carry no background")
+        self._assert_quest_gradient_and_gold_arta(root, "aqw-quest-grad")
+
+    def test_svg_lockup_uses_aql_ring_and_quest_grads_with_solid_orange(self):
         root = ET.fromstring(self.bk.svg_lockup(_MockFace()))
-        grads = root.findall(f".//{{{SVG_NS}}}linearGradient")
-        self.assertEqual(len(grads), 1)
-        grad = grads[0]
-        self.assertEqual(grad.attrib.get("id"), "aql-ring-grad")
-        self.assertEqual(grad.attrib.get("gradientUnits"), "userSpaceOnUse")
-        stops = grad.findall(f"{{{SVG_NS}}}stop")
+        grads = {g.attrib.get("id"): g for g in root.findall(f".//{{{SVG_NS}}}linearGradient")}
+        self.assertEqual(set(grads.keys()), {"aql-ring-grad", "aql-quest-grad"})
+        rgrad = grads["aql-ring-grad"]
+        self.assertEqual(rgrad.attrib.get("gradientUnits"), "userSpaceOnUse")
+        stops = rgrad.findall(f"{{{SVG_NS}}}stop")
         self.assertEqual(len(stops), 2)
         self.assertEqual(stops[0].attrib.get("stop-color", "").upper(), "#A642FF")
         self.assertEqual(stops[1].attrib.get("stop-color", "").upper(), "#42A6FF")
@@ -181,6 +240,8 @@ class BrandKitMarkTest(unittest.TestCase):
         self.assertEqual(len(circles), 1)
         self.assertEqual(circles[0].attrib.get("stroke"), "url(#aql-ring-grad)")
         self.assertIn("stroke:url(#aql-ring-grad)", circles[0].attrib.get("style", ""))
+
+        self._assert_quest_gradient_and_gold_arta(root, "aql-quest-grad")
 
     def test_on_disk_mark_svgs_match_generator(self):
         expected = self.bk.svg_mark()
@@ -194,7 +255,7 @@ class BrandKitMarkTest(unittest.TestCase):
                 with open(path, "r", encoding="utf-8") as fh:
                     self.assertEqual(fh.read(), expected)
 
-    def test_inline_spa_marks_match_symmetric_spec(self):
+    def test_inline_spa_marks_and_boot_wordmark_match_spec(self):
         a_full = self.bk.A_OUTER_D + self.bk.A_COUNTER_D
         targets = (
             (
@@ -223,7 +284,16 @@ class BrandKitMarkTest(unittest.TestCase):
                 self.assertNotIn("M43.33", src, "old asymmetric A path must be removed")
                 self.assertNotIn("79.42", src, "old off-axis star path must be removed")
 
-    def test_raster_mark_symmetry_and_colours_if_pillow_available(self):
+        # Boot screen wordmark in artaquest-web/index.html: gold "Arta" + purple->blue "Quest".
+        index_html = os.path.join(REPO_ROOT, "artaquest-web", "index.html")
+        with open(index_html, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn('<span style="color:#ffa642">Arta</span>', src)
+        self.assertIn("linear-gradient(90deg,#A642FF,#42A6FF)", src)
+        self.assertIn("background-clip:text", src)
+        self.assertNotIn('<span style="color:#42a6ff">Quest</span>', src)
+
+    def test_raster_mark_and_gradient_if_pillow_available(self):
         if self.bk.Image is None:
             self.skipTest("Pillow not installed in this environment")
         size = 128
@@ -264,6 +334,13 @@ class BrandKitMarkTest(unittest.TestCase):
         bar_x = size // 2
         bar_y = int(round((self.bk.PAD + 64.5) * s))
         self.assertEqual(px[bar_x, bar_y], (255, 166, 66, 255))
+
+        # Horizontal gradient helper used by both ring and "Quest" wordmark.
+        grad = self.bk._horiz_gradient_rgba(100, 10, 10.0, 90.0, self.bk.PURPLE, self.bk.BLUE)
+        gpx = grad.load()
+        self.assertEqual(gpx[0, 5], (166, 66, 255, 255))
+        self.assertEqual(gpx[50, 5][:3], (115, 117, 255))
+        self.assertEqual(gpx[99, 5], (66, 166, 255, 255))
 
 
 if __name__ == "__main__":
