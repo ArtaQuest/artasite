@@ -741,13 +741,15 @@ final class Social {
 		$mcount = (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_tracks' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] );
 		$tracks = $mcount ? Data::all(
 			'SELECT id, slug, title, summary, cover, seconds, play_count, created FROM ' . Data::t( 'aq_tracks' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// Animations this member has PUBLISHED via ArtaMotion (their own original explainers) — public. Each → /watch/<id>.
 		$acount = (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_animations' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] );
 		$anims  = $acount ? Data::all(
 			'SELECT id, slug, title, summary, poster, seconds, play_count, created FROM ' . Data::t( 'aq_animations' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// Films this member has PUBLISHED via ArtaFilm (their own AI text-to-video shorts) — public. Each → /film/<id>.
 		$ftable = $GLOBALS['wpdb']->prefix . 'aq_films';
@@ -755,7 +757,8 @@ final class Social {
 			? (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_films' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] ) : 0;
 		$films  = $fcount ? Data::all(
 			'SELECT id, slug, title, summary, poster, seconds, play_count, created FROM ' . Data::t( 'aq_films' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// Illustrations this member has PUBLISHED via ArtaIllustration (their own AI-refined artwork,
 		// book covers + plates) — public. Each → /illustration/<id>.
@@ -764,7 +767,8 @@ final class Social {
 			? (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_illustrations' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] ) : 0;
 		$illust = $icount ? Data::all(
 			'SELECT id, slug, title, summary, image_url, kind, rounds, view_count, created FROM ' . Data::t( 'aq_illustrations' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// The "/day" badge = the LIVE average of each course's videos' rolling comment rates
 		// (Courses::live_rates), NOT the stored rank_score: rank_score is frozen at 0 for 24h after any
@@ -781,6 +785,8 @@ final class Social {
 			'comments_per_day' => round( ( $rates[ (int) $c['id'] ] ?? 0 ) / 100, 1 ),
 		];
 
+		$ad = ProfileAd::get( $id );
+
 		return [
 			'id'         => $id,
 			'name'       => $u->display_name,
@@ -793,6 +799,8 @@ final class Social {
 			'avatar'     => Verify::avatar_url( $id, 320 ),
 			'palm'       => Verify::palm_url( $id ),         // opt-in palm "back photo" → the avatar flips to it (ticket #94)
 			'banner'     => Verify::banner_url( $id ),       // the picture behind the header; '' → the gold→blue band
+			'ad_label'   => $ad['label'],                    // optional profile ad button label (issue #336)
+			'ad_url'     => $ad['url'],                      // optional profile ad button http(s) URL (issue #336)
 			// EMAIL IS NOT A RESEARCH ARTEFACT — it is this platform's account identifier. Sign-in is
 			// an emailed one-time code (Auth::harden disables password login entirely), so the address
 			// IS half of every member's credential, and it is collected mandatorily. It was emitted
