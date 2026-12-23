@@ -12,11 +12,14 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { watchMath } from "../lib/math";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  createPost, deletePost, editPost, getPost, heartNotebook, heartPost, listPosts, listReplies, replyToPost,
+  createPost, deletePost, editPost, getPost, heartNotebook, heartPost, isOperator, listPosts, listReplies, replyToPost,
   myNotebooks, liteRunUrl,
   type Challenge, type FeedPostT, type LibraryItem,
   type NbKind, type NotebookCard,
   normalizeNbKind } from "../lib/api";
+import { applyHiddenState, canTogglePostHidden, nextHiddenState } from "../lib/feed-hide";
+import { isPostHidden, setPostHidden } from "../lib/feed-hide-api";
+import { HiddenPostBanner, PostCornerMenu } from "../components/FeedHideControl";
 import { isArta, mentionsArta, pillState, useArtaWatch } from "../lib/arta";
 import { ArtaAvatar, ArtaHint, ArtaStatusPill, MentionText, MentionTextarea } from "../components/arta";
 import { assetItem, NB_KIND_META, teaserSrc, TeaserVideo, useAqTheme, useCalmFlag } from "../components/nbview";
@@ -39,7 +42,6 @@ import { isLoggedIn } from "../lib/auth";
 import { currentUser, localePath } from "../lib/wp";
 import { displayMentions } from "../lib/mentions";
 import { createSubmitGuard } from "../lib/submit-guard";
-import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
 // ── little helpers ───────────────────────────────────────────────────────────
 
@@ -63,7 +65,6 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
   const [fresh, setFresh] = useState<Set<number>>(new Set());
   const sendLock = useRef(createSubmitGuard());
   const me = currentUser();
-  const meName = resolveProfileName(me, undefined, "You") || "You";
   // Replies that arrive after the first load (yours, or Arta's answer replacing its "replying…" row)
   // fade in rather than pop, so the pending status hands over to the real reply smoothly.
   const seen = useRef<Set<number> | null>(null);
@@ -115,9 +116,7 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
         <div className="group/compose flex flex-col gap-1">
           {/* X's inline composer: your avatar, an auto-growing field, Reply sitting on its baseline. */}
           <div className="flex items-start gap-2.5">
-            <span data-ay-skip="1" className="inline-flex shrink-0">
-              <Avatar name={meName} src={me?.avatar} className="mt-0.5 h-8 w-8 shrink-0 text-[12px]" />
-            </span>
+            <Avatar name={me?.name || "You"} src={me?.avatar} className="mt-0.5 h-8 w-8 shrink-0 text-[12px]" />
             <div className="flex min-w-0 flex-1 items-end gap-2 rounded-2xl border border-line bg-space-1 py-1 pe-1 ps-3 transition-colors focus-within:border-yin-ink focus-within:ring-2 focus-within:ring-yin/15">
               <MentionTextarea value={text} onValue={setText} onSubmit={send} rows={1} maxLength={CHAR_LIMIT + 60} maxGrow={160}
                 readOnly={busy} placeholder="Post your reply" aria-label="Write a reply" wrapClassName="min-w-0 flex-1"
@@ -236,24 +235,19 @@ export function PostMedia({ items }: { items: LibraryItem[] }) {
         })}
       </ul>
       <ul className="mt-1.5 flex flex-col gap-0.5">
-        {items.map((it) => {
-          if (!it.work) return null;
-          const workAuthor = resolveProfileName(it.work.author);
-          const workAuthorDir = profileNameDir(it.work.author);
-          return (
-            <li key={it.id} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-ink-3">
-              {one ? null : <span data-ay-skip="1" className="max-w-[9rem] shrink-0 truncate">{it.label}</span>}
-              <Link to={`/nb/${it.work.id}/${it.work.slug}`} onClick={(e) => e.stopPropagation()}
-                className="min-w-0 max-w-full truncate font-semibold text-ink-2 hover:underline">
-                <span data-ay-skip="1">{it.work.title}</span>
-              </Link>
-              <span>from</span>
-              <Link to={`/u/${it.work.author.slug}`} onClick={(e) => e.stopPropagation()} className="min-w-0 max-w-full break-words hover:underline">
-                <span data-ay-skip="1" dir={workAuthorDir}>{workAuthor}</span>
-              </Link>
-            </li>
-          );
-        })}
+        {items.map((it) => (it.work ? (
+          <li key={it.id} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-ink-3">
+            {one ? null : <span data-ay-skip="1" className="max-w-[9rem] shrink-0 truncate">{it.label}</span>}
+            <Link to={`/nb/${it.work.id}/${it.work.slug}`} onClick={(e) => e.stopPropagation()}
+              className="min-w-0 max-w-full truncate font-semibold text-ink-2 hover:underline">
+              <span data-ay-skip="1">{it.work.title}</span>
+            </Link>
+            <span>from</span>
+            <Link to={`/u/${it.work.author.slug}`} onClick={(e) => e.stopPropagation()} className="min-w-0 max-w-full break-words hover:underline">
+              <span data-ay-skip="1">{it.work.author.name}</span>
+            </Link>
+          </li>
+        ) : null))}
       </ul>
     </div>
   );
@@ -398,36 +392,6 @@ function NbContinue() {
   );
 }
 
-/** X's "⋯" corner menu on your own posts — Edit/Delete used to sit inline in the action row,
- *  which no other feed does; X users reach for the corner. Dependency-free popover: a fixed
- *  full-screen catch layer closes it on any outside tap. */
-function OwnMenu({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
-  const [open, setOpen] = useState(false);
-  const item = "px-4 py-2.5 text-start text-[14px] font-semibold text-ink transition-colors hover:bg-veil/[0.06]";
-  return (
-    <span className="relative ms-auto shrink-0">
-      <button type="button" aria-label="More options" aria-haspopup="menu" aria-expanded={open}
-        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-        className="-my-1.5 grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-veil/[0.06] hover:text-ink">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden>
-          <circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" />
-        </svg>
-      </button>
-      {open ? (
-        <>
-          <span className="fixed inset-0 z-10" onClick={(e) => { e.stopPropagation(); setOpen(false); }} aria-hidden />
-          <span role="menu" className="absolute end-0 top-8 z-20 flex w-40 flex-col overflow-hidden rounded-xl border border-line bg-space-1 py-1 shadow-lg shadow-black/40">
-            <button type="button" role="menuitem" className={item}
-              onClick={(e) => { e.stopPropagation(); setOpen(false); onEdit(); }}>Edit</button>
-            <button type="button" role="menuitem" className={item}
-              onClick={(e) => { e.stopPropagation(); setOpen(false); onDelete(); }}>Delete</button>
-          </span>
-        </>
-      ) : null}
-    </span>
-  );
-}
-
 /** One verb in a post's action row: a round icon that tints on hover/focus and darkens while pressed,
  *  its count beside it in tabular figures (0 included, so every row reads the same), with a touch-safe hit target. */
 function Act({ label, count, onClick, active, tone = "yin", pressed, expanded, title, children }: {
@@ -451,13 +415,9 @@ function Act({ label, count, onClick, active, tone = "yin", pressed, expanded, t
 
 const ICO = { viewBox: "0 0 24 24", width: 17, height: 17, fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
 
-function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: { post: FeedPostT; onDeleted?: (id: number) => void; hearted?: boolean; watchArta?: boolean; openReplies?: boolean; nested?: boolean }) {
+function FeedPost({ post, onDeleted, onHiddenChange, hearted, watchArta, openReplies, nested }: { post: FeedPostT; onDeleted?: (id: number) => void; onHiddenChange?: (id: number, hidden: boolean) => void; hearted?: boolean; watchArta?: boolean; openReplies?: boolean; nested?: boolean }) {
   const nb = post.nb;
   const bot = isArta(post.author);
-  const authorName = resolveProfileName(post.author);
-  const authorDir = profileNameDir(post.author);
-  const repostAuthorName = post.repost ? resolveProfileName(post.repost.author) : "";
-  const repostAuthorDir = post.repost ? profileNameDir(post.repost.author) : "ltr";
   // Text posts carry their own conversation (replies are posts with a parent); a work keeps its
   // notebook comment thread below.
   const [replyOpen, setReplyOpen] = useState(!!watchArta || !!openReplies || (!post.nb && (post.replies || 0) > 0 && mentionsArta(post.body)));
@@ -477,6 +437,11 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   const pill = pst && pst.kind !== "replied" ? <ArtaStatusPill state={pst} /> : null;
   const me = currentUser();
   const own = !!me?.slug && me.slug === post.author.slug;
+  const canHide = canTogglePostHidden(isOperator(), !!nested);
+  const [hidden, setHidden] = useState(() => isPostHidden(post));
+  useEffect(() => { setHidden(isPostHidden(post)); }, [post]);
+  const [hideBusy, setHideBusy] = useState(false);
+  const hideLock = useRef(createSubmitGuard());
   const [body, setBody] = useState(post.body);
   const [editing, setEditing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -497,6 +462,20 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
   const [talk, setTalk] = useState(false);
   const [reposts, setReposts] = useState(post.reposts);
   const [reposted, setReposted] = useState(false);
+
+  const toggleHide = () => {
+    if (!canHide || hideBusy || !hideLock.current.tryAcquire()) return;
+    const nextHidden = nextHiddenState(hidden);
+    setHideBusy(true);
+    setWriteErr("");
+    setPostHidden(post.id, nextHidden)
+      .then((r) => {
+        setHidden(r.hidden);
+        onHiddenChange?.(post.id, r.hidden);
+      })
+      .catch((e) => setWriteErr(e instanceof Error && e.message ? e.message : "Couldn't update feed visibility."))
+      .finally(() => { hideLock.current.release(); setHideBusy(false); });
+  };
 
   const toggleHeart = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -538,24 +517,33 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
         </span>
       ) : null}
       <div className={cx("flex", nested ? "gap-2.5 sm:gap-3" : "gap-3")}>
-        <Link to={`/u/${post.author.slug}`} className="shrink-0 self-start" aria-label={authorName} data-ay-skip="1" tabIndex={-1}>
+        <Link to={`/u/${post.author.slug}`} className="shrink-0 self-start" aria-label={post.author.name} tabIndex={-1}>
           {bot
             ? <ArtaAvatar className={nested ? "h-8 w-8 sm:h-9 sm:w-9" : "h-10 w-10"} />
-            : <Avatar name={authorName} src={post.author.avatar} className={nested ? "h-8 w-8 sm:h-9 sm:w-9" : "h-10 w-10"} />}
+            : <Avatar name={post.author.name} src={post.author.avatar} className={nested ? "h-8 w-8 sm:h-9 sm:w-9" : "h-10 w-10"} />}
         </Link>
         <div className="min-w-0 flex-1" ref={bodyRef}>
           {/* X's byline: bold name, muted @handle, dot, relative time — then the ⋯ corner menu on
-              your own posts. The handle doubles as the profile link's visible address. */}
+              your own posts (and for operators on top-level posts). The handle doubles as the profile link's visible address. */}
           <div className="flex items-center gap-1.5 text-[14px] leading-snug">
-            <Link to={`/u/${post.author.slug}`} data-ay-skip="1" dir={authorDir} className={`min-w-0 truncate font-bold text-ink hover:underline ${nameClass(authorName)}`}>{authorName}</Link>
+            <Link to={`/u/${post.author.slug}`} className={`min-w-0 truncate font-bold text-ink hover:underline ${nameClass(post.author.name)}`}>{post.author.name}</Link>
             {post.author.verified ? <BlueCheck size={16} className="-ms-0.5 shrink-0" /> : null}
             <Link to={`/u/${post.author.slug}`} tabIndex={-1} className="hidden min-w-0 shrink-[2] truncate text-[13px] text-ink-3 sm:block"><bdi dir="ltr" data-ay-skip="1">@{post.author.slug}</bdi></Link>
             <span className="text-ink-3">·</span>
             <time className="shrink-0 text-[13px] tabular-nums text-ink-3" dateTime={new Date(post.created * 1000).toISOString()}>{timeAgo(post.created)}</time>
-            {own ? (
-              <OwnMenu onEdit={() => setEditing(true)} onDelete={() => setAskDelete(true)} />
+            {own || canHide ? (
+              <PostCornerMenu
+                own={own}
+                canHide={canHide}
+                hidden={hidden}
+                hideBusy={hideBusy}
+                onEdit={() => setEditing(true)}
+                onDelete={() => setAskDelete(true)}
+                onToggleHide={toggleHide}
+              />
             ) : null}
           </div>
+          {canHide && hidden ? <HiddenPostBanner busy={hideBusy} onShow={toggleHide} /> : null}
           <ConfirmDialog
             open={askDelete}
             danger
@@ -607,10 +595,8 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
             {post.repost ? (
               <div className="mt-2.5 rounded-2xl border border-line bg-space-2/50 px-3.5 py-3">
                 <p className="flex items-center gap-1.5 text-[13px]">
-                  <span data-ay-skip="1" className="inline-flex shrink-0">
-                    <Avatar name={repostAuthorName} src={post.repost.author.avatar} className="h-5 w-5 text-[9px]" />
-                  </span>
-                  <span data-ay-skip="1" dir={repostAuthorDir} className="truncate font-bold text-ink">{repostAuthorName}</span>
+                  <Avatar name={post.repost.author.name} src={post.repost.author.avatar} className="h-5 w-5 text-[9px]" />
+                  <span className="truncate font-bold text-ink">{post.repost.author.name}</span>
                   {post.repost.author.verified ? <BlueCheck size={14} className="-ms-0.5 shrink-0" /> : null}
                   <span className="shrink-0 tabular-nums text-ink-3">· {timeAgo(post.repost.created)}</span>
                 </p>
@@ -663,7 +649,7 @@ function FeedPost({ post, onDeleted, hearted, watchArta, openReplies, nested }: 
               <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="inline-flex items-center">
                 <SharePanel
                   compact
-                  title={`${authorName} on ArtaQuest`}
+                  title={`${post.author.name} on ArtaQuest`}
                   url={`${location.origin}/works/?post=${post.id}`}
                   message={shareText(body)}
                   cardId={post.id}
@@ -763,7 +749,6 @@ let quoteIntent: ((p: FeedPostT) => void) | null = null; // FeedPost → Compose
 function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => void; initialText?: string }) {
   const nav = useNavigate();
   const me = currentUser();
-  const meName = resolveProfileName(me);
   const [text, setText] = useState(initialText);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(!!initialText);
@@ -837,9 +822,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
   return (
     <div className="border-b border-line bg-space-2/30 px-4 py-3.5 transition-colors focus-within:bg-space-2/50 sm:px-5">
       <div className="flex gap-3">
-        <span data-ay-skip="1" className="inline-flex shrink-0">
-          <Avatar name={meName} src={me?.avatar} className="h-10 w-10 shrink-0" />
-        </span>
+        <Avatar name={me?.name} src={me?.avatar} className="h-10 w-10 shrink-0" />
         <div className="min-w-0 flex-1">
           <MentionTextarea textareaRef={box} value={text} onValue={setText} onSubmit={() => post()} onFocus={() => setOpen(true)}
             readOnly={busy} rows={open ? 3 : 1} maxLength={CHAR_LIMIT + 60} placeholder={quote ? "Say something about this…" : "What's happening?"}
@@ -848,7 +831,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
           {quote ? (
             <div className="mb-2.5 flex items-start justify-between gap-2 rounded-xl border border-line bg-space-2/80 px-3 py-2 text-[13px] text-ink-3">
               <p className="min-w-0 line-clamp-2">
-                Quoting <span data-ay-skip="1" dir={profileNameDir(quote.author)} className="font-semibold text-ink-2">{resolveProfileName(quote.author)}</span>: {displayMentions(quote.body) || quote.nb?.title}
+                Quoting <span className="font-semibold text-ink-2">{quote.author.name}</span>: {displayMentions(quote.body) || quote.nb?.title}
               </p>
               <button type="button" disabled={busy} onClick={() => setQuote(null)}
                 className="shrink-0 rounded-pill px-2 py-0.5 text-[12px] font-semibold text-ink-3 transition-colors hover:bg-veil/[0.07] hover:text-ink disabled:opacity-40">
@@ -983,7 +966,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
  * post it answers above it, then the post with its replies open.
  */
 function PostFocus({ id }: { id: number }) {
-  const [data, setData] = useState<(FeedPostT & { parent: FeedPostT | null; mine?: number[] }) | null>(null);
+  const [data, setData] = useState<(FeedPostT & { parent: FeedPostT | null; mine?: number[]; hidden?: boolean }) | null>(null);
   const [gone, setGone] = useState(false);
   useEffect(() => {
     setData(null); setGone(false);
@@ -1001,10 +984,16 @@ function PostFocus({ id }: { id: number }) {
       {data.parent ? (
         <div className="opacity-85">
           <FeedPost post={data.parent} hearted={mine.has(data.parent.id)} />
-          <p className="px-4 pb-1.5 text-[12.5px] text-ink-3 sm:px-5">Replying to <Link to={`/u/${data.parent.author.slug}`} data-ay-skip="1" className="text-yin-ink hover:underline">@{data.parent.author.slug}</Link></p>
+          <p className="px-4 pb-1.5 text-[12.5px] text-ink-3 sm:px-5">Replying to <Link to={`/u/${data.parent.author.slug}`} className="text-yin-ink hover:underline">@{data.parent.author.slug}</Link></p>
         </div>
       ) : null}
-      <FeedPost key={data.id} post={data} hearted={mine.has(data.id)} openReplies />
+      <FeedPost
+        key={data.id}
+        post={data}
+        hearted={mine.has(data.id)}
+        openReplies
+        onHiddenChange={(_id, nextHidden) => setData((cur) => (cur ? { ...cur, hidden: nextHidden } : cur))}
+      />
     </section>
   );
 }
@@ -1146,7 +1135,13 @@ export default function Feed({ initialKind, embedded = false }: { initialKind?: 
             <div className="divide-y divide-line">
               {items.map((p, i) => (
                 <Fragment key={p.id}>
-                  <FeedPost post={p} hearted={hearted.has(p.id)} watchArta={watching.has(p.id)} onDeleted={(id) => setItems((cur) => cur.filter((x) => x.id !== id))} />
+                  <FeedPost
+                    post={p}
+                    hearted={hearted.has(p.id)}
+                    watchArta={watching.has(p.id)}
+                    onDeleted={(id) => setItems((cur) => cur.filter((x) => x.id !== id))}
+                    onHiddenChange={(id, nextHidden) => setItems((cur) => applyHiddenState(cur, id, nextHidden))}
+                  />
                   {/* Phones get the same modules the rail carries on lg+, injected inline — and in the
                       SAME ORDER, which is why the instruments card rides with Who-to-follow down here
                       rather than with the trends block above. "The bottom card" has to mean the same
