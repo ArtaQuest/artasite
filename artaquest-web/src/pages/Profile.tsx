@@ -30,7 +30,7 @@ import {
   resolveProfileCover,
 } from "./profile-cover";
 import { PROFILE_AD_REL, resolveProfileAd } from "./profile-ad";
-import { resolveProfileName } from "../lib/profile-names";
+import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
 /** The feed API filters by author (GET /notebooks?author=<slug>); the shared params type
  *  doesn't declare `author` yet, so widen it locally rather than touching api.ts (other
@@ -169,13 +169,14 @@ function FollowPanel({ slug, dir, count, onClose }: {
       <ul className="mt-1 grid list-none grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-x-4">
         {rows.map((r, i) => {
           const rowName = resolveProfileName(r);
+          const rowDir = profileNameDir(r);
           const body = (
             <>
               <span data-ay-skip="1" className="inline-flex shrink-0">
                 <Avatar src={r.avatar} name={rowName} className="h-10 w-10 text-[15px]" />
               </span>
               <span className="min-w-0 flex-1">
-                <span data-ay-skip="1" className={cx("block font-semibold text-ink", nameClass(rowName, 15))}>{rowName}{r.verified && <BlueCheck size={15} className="ms-1" />}</span>
+                <span data-ay-skip="1" dir={rowDir} className={cx("block font-semibold text-ink", nameClass(rowName, 15))}>{rowName}{r.verified && <BlueCheck size={15} className="ms-1" />}</span>
                 {r.at > 0 && <span className="block text-[12px] text-ink-3">Followed {relAgo(r.at)}</span>}
               </span>
             </>
@@ -332,6 +333,7 @@ export default function Profile() {
   }, [slug]);
 
   const displayName = p ? resolveProfileName(p) : "";
+  const displayDir = p ? profileNameDir(p) : "ltr";
 
   // Dynamic-route title (RouteTitle skips /u/:slug so this owns it). Mark <title> as untranslated
   // while on a profile route so the client translation engine never rewrites a member's name.
@@ -648,7 +650,7 @@ export default function Profile() {
             {/* NAME + badge — tier/coins dropped (operator 2026-10-08: "drop the Quester and coins"). */}
             <div className="mt-2.5 min-w-0 sm:mt-3">
               <h1 className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[20px] font-extrabold leading-[1.15] tracking-tight sm:text-[24px]">
-                <span className="min-w-0 wrap-anywhere" data-ay-skip="1">{displayName}</span>
+                <span className="min-w-0 wrap-anywhere" data-ay-skip="1" dir={displayDir}>{displayName}</span>
                 {p.verified && <BlueCheckButton size={18} via={p.verifiedVia} own={isOwn} className="translate-y-px sm:scale-105" />}
               </h1>
               <p className="mt-0.5 text-[14px] leading-snug text-ink-3 wrap-anywhere sm:text-[14.5px]">
@@ -760,7 +762,7 @@ export default function Profile() {
             title="No posts yet"
             body={isOwn
               ? "Publish your first notebook from the Studio — every post here proves itself by running offline, start to finish."
-              : <>{displayName ? <span data-ay-skip="1">{displayName}</span> : "This member"} hasn&apos;t published a post yet — every post is a reproducible notebook, so the first one takes a little longer.</>}
+              : <>{displayName ? <span data-ay-skip="1" dir={displayDir}>{displayName}</span> : "This member"} hasn&apos;t published a post yet — every post is a reproducible notebook, so the first one takes a little longer.</>}
             action={isOwn ? <Button href={localePath("/studio")}>Create a post</Button> : undefined}
           />
         )}
