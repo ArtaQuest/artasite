@@ -358,6 +358,8 @@ describe("call UI layout and gauge regression guards", () => {
   const roomThreadSrc = readFileSync(new URL("./RoomThread.tsx", import.meta.url), "utf8");
   const whiteboardSrc = readFileSync(new URL("./Whiteboard.tsx", import.meta.url), "utf8");
   const neonCMetersSrc = readFileSync(new URL("../../features/golive/NeonCMeters.tsx", import.meta.url), "utf8");
+  const callModeSrc = readFileSync(new URL("./callmode.ts", import.meta.url), "utf8");
+  const mobileFilmstripCss = readFileSync(new URL("./room-call-mobile.css", import.meta.url), "utf8");
 
   it("renders the call status header in its own non-overlapping row above the stage", () => {
     assert.match(roomCallSrc, /aria-label="Call status"/);
@@ -477,5 +479,15 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(toggleMicMatch[0], /switchDevice\("mic",[\s\S]*?\)\.then\(\(ok\) => \{[\s\S]*?if \(ok\) setMic\(true\);/);
     assert.match(roomCallSrc, /const stripPeers = tiles\.filter\(\(p\) => p\.uid !== stageUid\);/);
     assert.match(roomCallSrc, /\{stripPeers\.length > 0 && \(\s*<div[^>]*aria-label="Other participants"/);
+  });
+
+  it("keeps mobile filmstrip thumbnail names readable below the video and clears ArtaChat and bottom nav safe-area", () => {
+    assert.match(callModeSrc, /import "\.\/room-call-mobile\.css";/);
+    assert.match(mobileFilmstripCss, /@media \(max-width: 639\.98px\)/);
+    assert.match(mobileFilmstripCss, /\[aria-label="Other participants"\] > div > \.group > span\[data-ay-skip="1"\]/);
+    assert.match(mobileFilmstripCss, /position:\s*static;/);
+    assert.match(mobileFilmstripCss, /padding-inline-end:\s*calc\(5\.5rem \+ env\(safe-area-inset-right, 0px\)\);/);
+    assert.match(mobileFilmstripCss, /padding-bottom:\s*calc\(3\.75rem \+ env\(safe-area-inset-bottom, 0px\)\);/);
+    assert.match(mobileFilmstripCss, /\.aq-bot-panel\.aq-dock-compact/);
   });
 });
