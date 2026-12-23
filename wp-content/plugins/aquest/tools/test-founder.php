@@ -141,12 +141,12 @@ namespace {
 	$reset();
 	$missing = \AQ\Founder::payload();
 	$ok(
-		$missing === [ 'found' => false, 'name' => '', 'avatar' => '', 'url' => '' ],
+		$missing === [ 'found' => false, 'name' => '', 'name_ltr' => '', 'name_rtl' => '', 'avatar' => '', 'url' => '' ],
 		'payload() returns clean fallback shape when artaceo user is missing'
 	);
 	$ok(
-		array_keys( $missing ) === [ 'found', 'name', 'avatar', 'url' ],
-		'missing-user payload exposes only the 4 public keys'
+		array_keys( $missing ) === [ 'found', 'name', 'name_ltr', 'name_rtl', 'avatar', 'url' ],
+		'missing-user payload exposes only the 6 public keys'
 	);
 
 	// ── 4. Live resolution by user_nicename + 2x avatar size + no private fields
@@ -165,19 +165,21 @@ namespace {
 	$p = \AQ\Founder::payload();
 	$ok(
 		$p === [
-			'found'  => true,
-			'name'   => 'Arash Ashrafnejad',
-			'avatar' => 'https://artaquest.com/wp-content/uploads/aq-avatar-7.webp',
-			'url'    => '/u/artaceo/',
+			'found'    => true,
+			'name'     => 'Arash Ashrafnejad',
+			'name_ltr' => 'Arash Ashrafnejad',
+			'name_rtl' => '',
+			'avatar'   => 'https://artaquest.com/wp-content/uploads/aq-avatar-7.webp',
+			'url'      => '/u/artaceo/',
 		],
-		'payload() resolves live avatar, display_name, and /u/<nicename>/ for artaceo'
+		'payload() resolves live avatar, display_name, name_ltr/name_rtl, and /u/<nicename>/ for artaceo'
 	);
 	$ok(
 		\AQ\Verify::$calls === [ [ 7, 96 ] ],
 		'payload() requests Verify::avatar_url at 96px (2x 48px)'
 	);
 	$ok(
-		array_keys( $p ) === [ 'found', 'name', 'avatar', 'url' ]
+		array_keys( $p ) === [ 'found', 'name', 'name_ltr', 'name_rtl', 'avatar', 'url' ]
 			&& ! array_key_exists( 'email', $p )
 			&& ! array_key_exists( 'user_email', $p )
 			&& ! array_key_exists( 'user_login', $p )
@@ -187,7 +189,7 @@ namespace {
 		'payload() never exposes email, login, password hash, or private fields'
 	);
 
-	// ── 5. Cache hit, then invalidation on profile_update & avatar meta ───────
+	// ── 5. Cache hit, then invalidation on profile_update & avatar/name meta ──
 	\AQ\Verify::$calls = [];
 	$p_cached = \AQ\Founder::payload();
 	$ok( $p_cached === $p && count( \AQ\Verify::$calls ) === 0, 'second payload() call is served from transient cache' );
@@ -207,7 +209,15 @@ namespace {
 	\AQ\Founder::on_meta( 2, 7, 'session_tokens' );
 	$ok( array_key_exists( \AQ\Founder::CACHE_KEY, $GLOBALS['T_TRANSIENTS'] ), 'unrelated meta key on founder does not invalidate cache' );
 
+	// LTR/RTL name meta updates on founder invalidate the cache.
+	\AQ\Founder::on_meta( 21, 7, 'aq_name_ltr' );
+	$ok( ! array_key_exists( \AQ\Founder::CACHE_KEY, $GLOBALS['T_TRANSIENTS'] ), 'aq_name_ltr meta update invalidates transient cache' );
+	\AQ\Founder::payload();
+	\AQ\Founder::on_meta( 22, 7, 'aq_name_rtl' );
+	$ok( ! array_key_exists( \AQ\Founder::CACHE_KEY, $GLOBALS['T_TRANSIENTS'] ), 'aq_name_rtl meta update invalidates transient cache' );
+
 	// Founder profile update (including slug change) invalidates cache and login fallback still finds user.
+	\AQ\Founder::payload();
 	$old = clone $GLOBALS['T_USERS'][7];
 	$GLOBALS['T_USERS'][7]->display_name  = 'Arash A.';
 	$GLOBALS['T_USERS'][7]->user_nicename = 'arash-live';
