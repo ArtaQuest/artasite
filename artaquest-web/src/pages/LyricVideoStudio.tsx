@@ -37,6 +37,24 @@ import { renderLyricFrame } from "../features/lyric-video/renderer";
 
 type Step = 1 | 2 | 3;
 
+const MAX_LYRICS_FILE_BYTES = 200 * 1024; // 200 KiB local text/LRC/JSON import cap
+
+function pickSupportedRecorderMime(): string {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return "";
+  }
+  const candidates = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+    "video/mp4",
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return "";
+}
+
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -94,9 +112,14 @@ export default function LyricVideoStudio() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const bgImgRef = useRef<HTMLImageElement | null>(null);
+  const artworkUrlRef = useRef<string>("");
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const canvasStreamRef = useRef<MediaStream | null>(null);
   const freqDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const mountedRef = useRef<boolean>(true);
 
   const track = TREE_CHARACTERS[trackId] ?? TREE_CHARACTERS[6];
   const releaseKit = useMemo(
@@ -121,12 +144,40 @@ export default function LyricVideoStudio() {
     return () => { alive = false; };
   }, []);
 
-  // Cleanup object URL on unmount or audio replacement.
+  // Cleanup audio object URL on unmount or audio replacement.
   useEffect(() => {
     return () => {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
     };
   }, [audioUrl]);
+
+  // Cleanup recorder, capture tracks, artwork object URL, and AudioContext on unmount.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          /* ignore stop error on teardown */
+        }
+      }
+      recorderRef.current = null;
+      canvasStreamRef.current?.getTracks().forEach((t) => t.stop());
+      canvasStreamRef.current = null;
+      if (artworkUrlRef.current) {
+        URL.revokeObjectURL(artworkUrlRef.current);
+        artworkUrlRef.current = "";
+      }
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => { /* ignore */ });
+        audioCtxRef.current = null;
+        analyserRef.current = null;
+        audioDestRef.current = null;
+      }
+    };
+  }, []);
 
   // Continuous canvas render loop.
   useEffect(() => {
@@ -166,6 +217,22 @@ export default function LyricVideoStudio() {
     return () => cancelAnimationFrame(raf);
   }, [aspect, resolution, isPlaying, currentTime, trackId, lyrics, lyricY]);
 
+  const ensureAudioGraph = useCallback((el: HTMLAudioElement) => {
+    if (audioCtxRef.current || typeof AudioContext === "undefined") return;
+    const ac = new AudioContext();
+    const src = ac.createMediaElementSource(el);
+    const analyser = ac.createAnalyser();
+    analyser.fftSize = 256;
+    const dest = ac.createMediaStreamDestination();
+    src.connect(analyser);
+    analyser.connect(ac.destination);
+    analyser.connect(dest);
+    audioCtxRef.current = ac;
+    analyserRef.current = analyser;
+    audioDestRef.current = dest;
+    freqDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+  }, []);
+
   const selectTrack = useCallback((cid: number) => {
     setTrackId(cid);
     setSongTitle(getDefaultTrackTitle(cid));
@@ -185,11 +252,24 @@ export default function LyricVideoStudio() {
   const onArtworkUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (artworkUrlRef.current) {
+      URL.revokeObjectURL(artworkUrlRef.current);
+      artworkUrlRef.current = "";
+    }
     const url = URL.createObjectURL(file);
+    artworkUrlRef.current = url;
     const img = new Image();
     img.onload = () => {
       bgImgRef.current = img;
+      URL.revokeObjectURL(url);
+      if (artworkUrlRef.current === url) artworkUrlRef.current = "";
+      setErrorMsg("");
       setStatusMsg(`Loaded artwork: ${file.name}`);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (artworkUrlRef.current === url) artworkUrlRef.current = "";
+      setErrorMsg(`Could not load artwork image: ${file.name}`);
     };
     img.src = url;
   };
@@ -197,13 +277,21 @@ export default function LyricVideoStudio() {
   const onLyricsFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_LYRICS_FILE_BYTES) {
+      setErrorMsg("Lyrics file exceeds the 200 KB import limit.");
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const txt = String(reader.result || "");
       setRawLyrics(txt);
       const parsed = parseLyricsInput(txt, duration);
       setLyrics(parsed);
+      setErrorMsg("");
       setStatusMsg(`Imported ${parsed.length} lyric lines from ${file.name}.`);
+    };
+    reader.onerror = () => {
+      setErrorMsg(`Could not read lyrics file: ${file.name}`);
     };
     reader.readAsText(file);
   };
@@ -249,24 +337,24 @@ export default function LyricVideoStudio() {
   };
 
   const togglePlay = async () => {
+    setErrorMsg("");
     const el = audioRef.current;
     if (!el || !audioUrl) {
       setIsPlaying((p) => !p);
       return;
     }
     if (el.paused) {
-      if (!analyserRef.current && typeof AudioContext !== "undefined") {
-        const ac = new AudioContext();
-        const src = ac.createMediaElementSource(el);
-        const analyser = ac.createAnalyser();
-        analyser.fftSize = 256;
-        src.connect(analyser);
-        analyser.connect(ac.destination);
-        analyserRef.current = analyser;
-        freqDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      try {
+        ensureAudioGraph(el);
+        if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+          await audioCtxRef.current.resume();
+        }
+        await el.play();
+        setIsPlaying(true);
+      } catch (err) {
+        setIsPlaying(false);
+        setErrorMsg(err instanceof Error ? `Audio playback failed: ${err.message}` : "Audio playback failed.");
       }
-      await el.play();
-      setIsPlaying(true);
     } else {
       el.pause();
       setIsPlaying(false);
@@ -274,10 +362,15 @@ export default function LyricVideoStudio() {
   };
 
   const toggleRecordVideo = () => {
+    setErrorMsg("");
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (isRecording && recorderRef.current) {
-      recorderRef.current.stop();
+      try {
+        recorderRef.current.stop();
+      } catch {
+        /* ignore */
+      }
       setIsRecording(false);
       return;
     }
@@ -285,20 +378,72 @@ export default function LyricVideoStudio() {
       setErrorMsg("MediaRecorder is not supported in this browser.");
       return;
     }
-    const stream = canvas.captureStream(30);
+
+    const canvasStream = canvas.captureStream(30);
+    canvasStreamRef.current = canvasStream;
+
+    // Mix uploaded audio into the recorded stream when available.
+    if (audioRef.current && audioUrl) {
+      try {
+        ensureAudioGraph(audioRef.current);
+      } catch {
+        /* continue recording video even if Web Audio graph fails */
+      }
+    }
+    const audioTracks = audioDestRef.current ? audioDestRef.current.stream.getAudioTracks() : [];
+    const combinedStream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
+
+    const mimeType = pickSupportedRecorderMime();
     const chunks: BlobPart[] = [];
-    const rec = new MediaRecorder(stream, { mimeType: "video/webm" });
-    rec.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
-    rec.onstop = () => {
-      const blob = new Blob(chunks, { type: "video/webm" });
-      const slug = songTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artaquest-lyric-video";
-      triggerDownload(blob, `${slug}.webm`);
-      setStatusMsg(`Exported ${slug}.webm`);
+    let rec: MediaRecorder;
+    try {
+      rec = mimeType ? new MediaRecorder(combinedStream, { mimeType }) : new MediaRecorder(combinedStream);
+    } catch (err) {
+      canvasStream.getTracks().forEach((t) => t.stop());
+      canvasStreamRef.current = null;
+      setErrorMsg(
+        err instanceof Error
+          ? `Video recording is not supported in this browser (${err.message}).`
+          : "Video recording is not supported in this browser.",
+      );
+      return;
+    }
+
+    const outMime = rec.mimeType || mimeType || "video/webm";
+    const ext = outMime.includes("mp4") ? "mp4" : "webm";
+
+    rec.ondataavailable = (ev) => {
+      if (ev.data.size > 0) chunks.push(ev.data);
     };
-    recorderRef.current = rec;
-    rec.start();
-    setIsRecording(true);
-    setStatusMsg("Recording WebM video from live canvas...");
+    rec.onerror = () => {
+      canvasStream.getTracks().forEach((t) => t.stop());
+      if (canvasStreamRef.current === canvasStream) canvasStreamRef.current = null;
+      if (mountedRef.current) {
+        setIsRecording(false);
+        setErrorMsg("Recording interrupted by browser media encoder.");
+      }
+    };
+    rec.onstop = () => {
+      canvasStream.getTracks().forEach((t) => t.stop());
+      if (canvasStreamRef.current === canvasStream) canvasStreamRef.current = null;
+      if (!mountedRef.current || chunks.length === 0) return;
+      const blob = new Blob(chunks, { type: outMime });
+      const slug = songTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artaquest-lyric-video";
+      triggerDownload(blob, `${slug}.${ext}`);
+      setStatusMsg(`Exported ${slug}.${ext}`);
+    };
+
+    try {
+      recorderRef.current = rec;
+      rec.start();
+      setIsRecording(true);
+      setStatusMsg(`Recording ${ext.toUpperCase()} video from live canvas${audioTracks.length ? " (with audio)" : ""}...`);
+    } catch (err) {
+      canvasStream.getTracks().forEach((t) => t.stop());
+      canvasStreamRef.current = null;
+      recorderRef.current = null;
+      setErrorMsg(err instanceof Error ? `Could not start recording: ${err.message}` : "Could not start recording.");
+    }
   };
 
   const exportReleaseBundle = async () => {
@@ -449,7 +594,7 @@ export default function LyricVideoStudio() {
                 isRecording ? "border-red-400 bg-red-500/20 text-red-200" : "border-line bg-space-3 text-ink"
               }`}
             >
-              {isRecording ? "Stop & Save WebM" : "Record WebM"}
+              {isRecording ? "Stop & Save Video" : "Record Video"}
             </button>
           </div>
         </section>
