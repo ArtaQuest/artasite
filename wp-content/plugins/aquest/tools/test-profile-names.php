@@ -9,6 +9,12 @@
  *   php wp-content/plugins/aquest/tools/test-profile-names.php   (exit 0 pass, 1 fail)
  */
 namespace AQ {
+	if ( ! class_exists( '\\AQ\\Data', false ) ) {
+		final class Data {
+			public static function t( $name ) { return 'wp_' . $name; }
+			public static function col( $sql, $args = [] ) { return 0; }
+		}
+	}
 	if ( ! class_exists( '\\AQ\\Rest', false ) ) {
 		final class Rest {
 			const NS = 'aq/v1';
