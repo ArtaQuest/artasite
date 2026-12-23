@@ -130,8 +130,8 @@ export default function About() {
             <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-2">
               About ArtaQuest
             </p>
-            <h1 className="text-[clamp(1.85rem,3.4vw+1rem,3rem)] font-extrabold leading-[1.1] tracking-tight text-ink">
-              Arash Ashrafnejad
+            <h1 data-ay-skip="1" className="text-[clamp(1.85rem,3.4vw+1rem,3rem)] font-extrabold leading-[1.1] tracking-tight text-ink">
+              {byline.name}
             </h1>
             <p className="max-w-xl text-[17px] font-medium leading-relaxed text-ink-2">
               An open, independent notebook platform for science and education built so anyone can check work and think for themselves.
@@ -204,7 +204,8 @@ export default function About() {
         <div className="flex items-center gap-4">
           <a
             href={localePath(byline.url)}
-            aria-label={`${byline.name} — profile`}
+            aria-label={byline.name}
+            data-ay-skip="1"
             className="block shrink-0 rounded-full border-2 border-yang/70 p-0.5 transition-colors hover:border-yang focus-visible:border-yang focus-visible:outline-none"
           >
             <img
@@ -223,7 +224,7 @@ export default function About() {
           <div>
             <H2 id="founder">From the founder</H2>
             <p className="text-[13px] text-ink-2">
-              <a href={localePath(byline.url)} className="hover:text-yin-ink hover:underline">{byline.name}</a> · Founder, ArtaQuest Foundation
+              <a href={localePath(byline.url)} data-ay-skip="1" className="hover:text-yin-ink hover:underline">{byline.name}</a> · Founder, ArtaQuest Foundation
             </p>
           </div>
         </div>
