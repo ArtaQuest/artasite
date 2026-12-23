@@ -9,6 +9,7 @@ import { NB_KIND_META } from "../components/nbview";
 import { Avatar, Button, Chip, cx, EmptyState, HeartGlyph, PageHero } from "../components/ui";
 import { isLoggedIn } from "../lib/auth";
 import { nameClass } from "../lib/fmt";
+import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
 function closesIn(ts: number) {
   const s = Math.max(0, ts - Math.floor(Date.now() / 1000));
@@ -50,26 +51,32 @@ export default function Rankings() {
                 <span className="text-[13px] text-ink-3">{NB_KIND_META[board.kind]?.label} · {board.topic} · closes in {closesIn(board.deadline)} · winner takes all</span>
               </div>
               <ol className="flex list-none flex-col gap-2 p-0">
-                {(board.board || []).map((e) => (
-                  <li key={e.nb_id}>
-                    <Link to={`/nb/${e.nb_id}/${e.slug}`}
-                      className={cx("flex items-center gap-3 rounded-2xl border px-4 py-3 transition-colors hover:border-yin-ink",
-                        e.rank === 1 ? "border-yang/60 bg-yang/[0.07]" : "border-line bg-space-2")}>
-                      <span className={cx("w-8 shrink-0 text-center text-lg font-extrabold", e.rank === 1 ? "text-yang" : "text-ink-3")}>{e.rank}</span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[15px] font-semibold text-ink">{e.title}</p>
-                        <p className="mt-0.5 flex items-center gap-2 text-[12px] text-ink-3">
-                          <Avatar name={e.author.name} src={e.author.avatar} className="h-[18px] w-[18px] text-[8px]" />
-                          <span className={cx("min-w-0", nameClass(e.author.name, 12))}>{e.author.name}</span>
-                        </p>
-                      </div>
-                      <span className="inline-flex shrink-0 items-center gap-1.5 text-sm text-ink-2"><HeartGlyph size={14} /> {e.hearts}</span>
-                      <span className={cx("w-16 shrink-0 text-end text-sm font-extrabold", e.rank === 1 ? "text-yang-ink" : "text-ink-3")}>
-                        {e.rank === 1 ? `₳${board.pool}` : "—"}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                {(board.board || []).map((e) => {
+                  const authorName = resolveProfileName(e.author);
+                  const authorDir = profileNameDir(e.author);
+                  return (
+                    <li key={e.nb_id}>
+                      <Link to={`/nb/${e.nb_id}/${e.slug}`}
+                        className={cx("flex items-center gap-3 rounded-2xl border px-4 py-3 transition-colors hover:border-yin-ink",
+                          e.rank === 1 ? "border-yang/60 bg-yang/[0.07]" : "border-line bg-space-2")}>
+                        <span className={cx("w-8 shrink-0 text-center text-lg font-extrabold", e.rank === 1 ? "text-yang" : "text-ink-3")}>{e.rank}</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[15px] font-semibold text-ink">{e.title}</p>
+                          <p className="mt-0.5 flex items-center gap-2 text-[12px] text-ink-3">
+                            <span data-ay-skip="1" className="inline-flex shrink-0">
+                              <Avatar name={authorName} src={e.author.avatar} className="h-[18px] w-[18px] text-[8px]" />
+                            </span>
+                            <span data-ay-skip="1" dir={authorDir} className={cx("min-w-0", nameClass(authorName, 12))}>{authorName}</span>
+                          </p>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-sm text-ink-2"><HeartGlyph size={14} /> {e.hearts}</span>
+                        <span className={cx("w-16 shrink-0 text-end text-sm font-extrabold", e.rank === 1 ? "text-yang-ink" : "text-ink-3")}>
+                          {e.rank === 1 ? `₳${board.pool}` : "—"}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
               </ol>
             </section>
           ) : <div className="h-40 animate-pulse rounded-2xl bg-veil/[0.06]" aria-hidden />}

@@ -241,26 +241,29 @@ final class Learn {
 	}
 
 	public static function shape_comment( $r, $uid, $myvotes = [] ) {
-		$u = get_userdata( (int) $r['author_id'] );
+		$u    = get_userdata( (int) $r['author_id'] );
+		$pair = $u ? ProfileNames::pair( (int) $u->ID, $u ) : [ 'name_ltr' => '', 'name_rtl' => '' ];
 		return [
-			'id'      => (int) $r['id'],
-			'parent'  => (int) $r['parent_id'],
-			'body'    => (string) $r['body'],
-			'votes'   => (int) $r['votes'],                       // net score (up − down)
-			'my_vote' => $myvotes[ (int) $r['id'] ] ?? 0,         // 1 | 0 | -1
-			'replies' => (int) $r['reply_count'],
-			'flagged' => ! empty( $r['flagged'] ),                // ArtaMod: set aside from the competition
-			'appealed' => ! empty( $r['appealed'] ),              // the one ArtaMod appeal was used
-			'anchor'  => (int) ( $r['anchor'] ?? 0 ),             // seconds into the video (0 = unanchored)
-			'bot'     => (int) $r['author_id'] === Assistant::bot_user_id(), // Arta's own reply
-			'mine'    => (int) $r['author_id'] === $uid,
-			'author'  => $u ? $u->display_name : 'Quester',
-			'slug'    => $u ? $u->user_nicename : '',
-			'avatar'  => Verify::avatar_url( (int) $r['author_id'], 48 ),
-			'at'      => (int) $r['created'],
+			'id'         => (int) $r['id'],
+			'parent'     => (int) $r['parent_id'],
+			'body'       => (string) $r['body'],
+			'votes'      => (int) $r['votes'],                       // net score (up − down)
+			'my_vote'    => $myvotes[ (int) $r['id'] ] ?? 0,         // 1 | 0 | -1
+			'replies'    => (int) $r['reply_count'],
+			'flagged'    => ! empty( $r['flagged'] ),                // ArtaMod: set aside from the competition
+			'appealed'   => ! empty( $r['appealed'] ),              // the one ArtaMod appeal was used
+			'anchor'     => (int) ( $r['anchor'] ?? 0 ),             // seconds into the video (0 = unanchored)
+			'bot'        => (int) $r['author_id'] === Assistant::bot_user_id(), // Arta's own reply
+			'mine'       => (int) $r['author_id'] === $uid,
+			'author'     => $u ? $u->display_name : 'Quester',
+			'author_ltr' => $pair['name_ltr'],
+			'author_rtl' => $pair['name_rtl'],
+			'slug'       => $u ? $u->user_nicename : '',
+			'avatar'     => Verify::avatar_url( (int) $r['author_id'], 48 ),
+			'at'         => (int) $r['created'],
 			// A referenced YouTube top comment on an Arta seed (author name + pic + live likes) →
 			// the board renders a "from YouTube" card. null on every ordinary comment.
-			'ref'     => ( ! empty( $r['ref'] ) && is_array( $j = json_decode( (string) $r['ref'], true ) ) ) ? $j : null,
+			'ref'        => ( ! empty( $r['ref'] ) && is_array( $j = json_decode( (string) $r['ref'], true ) ) ) ? $j : null,
 		];
 	}
 
@@ -636,9 +639,11 @@ final class Learn {
 				$u = get_userdata( (int) $r['user_id'] );
 				if ( ! $u ) { continue; }
 				$rank = (int) $r['place'];
+				$pair = ProfileNames::pair( (int) $u->ID, $u );
 				$items[] = [
 					'rank' => $rank, 'medal' => $medals[ $rank ] ?? '',
-					'name' => $u->display_name, 'slug' => $u->user_nicename, 'avatar' => Verify::avatar_url( $u->ID, 96 ),
+					'name' => $u->display_name, 'name_ltr' => $pair['name_ltr'], 'name_rtl' => $pair['name_rtl'],
+					'slug' => $u->user_nicename, 'avatar' => Verify::avatar_url( $u->ID, 96 ),
 					'votes' => (int) $r['votes'], 'questions' => 0,
 					'certified' => true, 'prize' => (int) $r['prize'], 'reward' => (int) $r['prize'], // archived = final, prizes settled
 				];
@@ -659,10 +664,13 @@ final class Learn {
 			if ( ! $u ) { continue; }
 			if ( $row['votes'] === 0 && $row['rank'] > 50 ) { break; } // bound the board
 			$rank = $row['rank'];
+			$pair = ProfileNames::pair( (int) $u->ID, $u );
 			$out[] = [
 				'rank'      => $rank,
 				'medal'     => $medals[ $rank ] ?? '',
 				'name'      => $u->display_name,
+				'name_ltr'  => $pair['name_ltr'],
+				'name_rtl'  => $pair['name_rtl'],
 				'slug'      => $u->user_nicename,
 				'avatar'    => Verify::avatar_url( $u->ID, 96 ),
 				'votes'     => $row['votes'],

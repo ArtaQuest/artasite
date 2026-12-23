@@ -26,6 +26,7 @@ import { watchMath } from "../lib/math";
 import { Avatar, Chip, cx, HeartGlyph } from "./ui";
 import { BlueCheck } from "./BlueCheck";
 import { nameClass } from "../lib/fmt";
+import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 import { LibraryMedia } from "./library";
 
 export { NB_KIND_META } from "./nb-kind-meta";
@@ -50,7 +51,7 @@ export type NbCell = { cell_type: "markdown" | "code" | "raw"; source: string | 
 
 const joinSrc = (s: string | string[] | undefined) => (Array.isArray(s) ? s.join("") : String(s ?? ""));
 // eslint-disable-next-line no-control-regex -- the ESC byte is the point: this strips ANSI colour codes from a cell's stdout
-const stripAnsi = (s: string) => s.replace(/\[[0-9;]*m/g, "");
+const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, "");
 
 export function parseNb(ipynb: string): NbCell[] {
   try {
@@ -477,6 +478,8 @@ export function NbCard({ nb, to, badge }: { nb: NotebookCard; to?: string; badge
   const src = teaserSrc(nb, theme);
   const [teaserOk, setTeaserOk] = useState(true); // VP9-alpha unsupported / file gone → legacy thumb
   const teaser = src && teaserOk;
+  const authorName = resolveProfileName(nb.author);
+  const authorDir = profileNameDir(nb.author);
   return (
     <li className="list-none">
       <Link to={to || `/nb/${nb.id}/${nb.slug}`} className="group flex h-full flex-col overflow-hidden rounded-card border border-line bg-space-2 transition-colors hover:border-yin-ink">
@@ -514,8 +517,10 @@ export function NbCard({ nb, to, badge }: { nb: NotebookCard; to?: string; badge
           <h3 className="line-clamp-2 text-sm font-semibold text-ink">{nb.title}</h3>
           {nb.abstract ? <p className="line-clamp-2 text-xs leading-relaxed text-ink-3">{nb.abstract}</p> : null}
           <div className="mt-auto flex items-center gap-2 pt-1 text-xs text-ink-3">
-            <Avatar name={nb.author.name} src={nb.author.avatar} className="h-[18px] w-[18px] text-[9px]" />
-            <span className={cx("min-w-0", nameClass(nb.author.name, 12))}>{nb.author.name}{nb.author.verified && <BlueCheck size={13} className="ms-1" />}</span>
+            <span data-ay-skip="1" className="inline-flex shrink-0">
+              <Avatar name={authorName} src={nb.author.avatar} className="h-[18px] w-[18px] text-[9px]" />
+            </span>
+            <span data-ay-skip="1" dir={authorDir} className={cx("min-w-0", nameClass(authorName, 12))}>{authorName}{nb.author.verified && <BlueCheck size={13} className="ms-1" />}</span>
             <span className="ml-auto inline-flex items-center gap-1"><HeartGlyph size={13} /> {nb.hearts}</span>
           </div>
         </div>

@@ -9,6 +9,7 @@ import { isLorem, loremCourse } from "../lib/lorem";
 import { Coins } from "../lib/currency";
 import { Avatar, Button, MetricChip, StatusNote, Tabs, cx } from "../components/ui";
 import { nameClass } from "../lib/fmt";
+import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 import { SYSTEMS, loadTypologies, typologiesReady } from "../lib/typologies";
 import { type TypologySystem } from "../lib/typology-meta";
 import { SharePanel } from "../components/SharePanel";
@@ -168,13 +169,18 @@ function CourseRankingsPanel({ courseId }: { courseId: number }) {
               </tr>
             </thead>
             <tbody>
-              {r.items.map((it) => (
+              {r.items.map((it) => {
+                const rowName = resolveProfileName(it as typeof it & { name_ltr?: string; name_rtl?: string });
+                const rowDir = profileNameDir(it as typeof it & { name_ltr?: string; name_rtl?: string });
+                return (
                 <tr key={it.rank} className="border-b border-line/70">
                   <td className="py-3 pl-gutter pe-1 text-center align-middle"><Medal kind={it.medal} rank={it.rank} /></td>
                   <td className="py-3 align-middle">
                     <a href={localePath(`/u/${it.slug}/`)} className="group flex min-w-0 items-center gap-2.5">
-                      <Avatar src={it.avatar} name={it.name} country={it.country} className="h-7 w-7 text-[12px]" />
-                      <span className={cx("min-w-0 font-semibold text-ink group-hover:text-yang", nameClass(it.name, 14))}>{it.name}</span>
+                      <span data-ay-skip="1" className="inline-flex shrink-0">
+                        <Avatar src={it.avatar} name={rowName} country={it.country} className="h-7 w-7 text-[12px]" />
+                      </span>
+                      <span data-ay-skip="1" dir={rowDir} className={cx("min-w-0 font-semibold text-ink group-hover:text-yang", nameClass(rowName, 14))}>{rowName}</span>
                       {it.certified && <span title="Certified — eligible to collect" className="shrink-0 rounded-pill bg-yin/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-yin-ink">cert</span>}
                     </a>
                   </td>
@@ -189,7 +195,8 @@ function CourseRankingsPanel({ courseId }: { courseId: number }) {
                       : <span className="text-ink-3">—</span>}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

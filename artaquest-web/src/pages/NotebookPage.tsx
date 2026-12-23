@@ -32,6 +32,7 @@ import { Checklist } from "../components/checklist";
 import { isLoggedIn } from "../lib/auth";
 import { uiLocale, currentUser } from "../lib/wp";
 import { MentionText } from "../components/arta";
+import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
 
 
@@ -120,7 +121,9 @@ function Credit({ nb }: { nb: NotebookFull }) {
   // Fall back to the Kaggle HANDLE when the metadata carried no display name: a work with sparse
   // Kaggle metadata must not silently read as the submitter's own.
   const who = (kg.author || "").trim() || kg.owner;
-  const same = who.toLowerCase() === nb.author.name.trim().toLowerCase();
+  const submitterName = resolveProfileName(nb.author);
+  const submitterDir = profileNameDir(nb.author);
+  const same = who.toLowerCase() === submitterName.trim().toLowerCase() || who.toLowerCase() === nb.author.name.trim().toLowerCase();
   if (same) return null;
   return (
     <p className="rounded-card border border-yin-ink/40 bg-yin/5 px-4 py-3 text-[13px] leading-relaxed text-ink-2">
@@ -129,7 +132,7 @@ function Credit({ nb }: { nb: NotebookFull }) {
         <span data-ay-skip="1">{who}</span>
       </a>{" "}
       on Kaggle. Brought to ArtaQuest by{" "}
-      <span className="font-semibold text-ink"><span data-ay-skip="1">{nb.author.name}</span></span>. The citation credits the notebook's author.
+      <span className="font-semibold text-ink"><span data-ay-skip="1" dir={submitterDir}>{submitterName}</span></span>. The citation credits the notebook's author.
     </p>
   );
 }
@@ -196,6 +199,8 @@ function CommentRow({ c, nbId, mine, onReply, onDeleted, depth }: { c: NbComment
   // nothing visible, so the member pressed the same button again and again against the same wall.
   const [writeErr, setWriteErr] = useState("");
   const own = !!currentUser()?.slug && currentUser()!.slug === c.author.slug;
+  const authorName = resolveProfileName(c.author);
+  const authorDir = profileNameDir(c.author);
   const heart = () => {
     if (!isLoggedIn()) { window.location.href = "/login/"; return; }
     const v = hearted ? 0 : 1;
@@ -204,12 +209,12 @@ function CommentRow({ c, nbId, mine, onReply, onDeleted, depth }: { c: NbComment
   };
   return (
     <div className={cx("flex gap-2.5", depth > 0 && "ms-9")}>
-      <Link to={`/u/${c.author.slug}`} className="shrink-0 self-start">
-        <Avatar name={c.author.name} src={c.author.avatar} className="h-8 w-8 text-[11px]" />
+      <Link to={`/u/${c.author.slug}`} aria-label={authorName} data-ay-skip="1" className="shrink-0 self-start">
+        <Avatar name={authorName} src={c.author.avatar} className="h-8 w-8 text-[11px]" />
       </Link>
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2 text-[13px]">
-          <Link to={`/u/${c.author.slug}`} className="font-bold text-ink hover:underline">{c.author.name}{c.author.verified && <BlueCheck size={15} className="ms-1" />}</Link>
+          <Link to={`/u/${c.author.slug}`} data-ay-skip="1" dir={authorDir} className="font-bold text-ink hover:underline">{authorName}{c.author.verified && <BlueCheck size={15} className="ms-1" />}</Link>
           <span className="text-ink-3">{timeAgo(c.created)}</span>
         </p>
         {editing ? (
@@ -300,7 +305,7 @@ export function PostThread({ id, count }: { id: number; count: number }) {
         <div className="flex flex-col gap-2 rounded-2xl border border-line bg-space-2 p-3">
           {replyTo ? (
             <p className="flex items-center gap-2 text-[12px] text-ink-3">
-              Replying to <span className="font-semibold text-ink-2">{replyTo.author.name}</span>
+              Replying to <span data-ay-skip="1" dir={profileNameDir(replyTo.author)} className="font-semibold text-ink-2">{resolveProfileName(replyTo.author)}</span>
               <button type="button" onClick={() => setReplyTo(null)} className="text-yin-ink hover:underline">cancel</button>
             </p>
           ) : null}
@@ -376,9 +381,11 @@ export default function NotebookPage() {
   // Ownership: the same test the comment rows use. Admins also pass server-side (Notebook::can_edit),
   // but the affordance is shown to the author — an admin edits from the Console, not by surprise.
   const own = !!currentUser()?.slug && currentUser()!.slug === nb.author.slug;
+  const authorName = resolveProfileName(nb.author);
+  const authorDir = profileNameDir(nb.author);
 
   const kgWho = ((nb.kaggle?.author || "").trim() || nb.kaggle?.owner || "").toLowerCase();
-  const credited = kgWho !== "" && kgWho !== nb.author.name.trim().toLowerCase();
+  const credited = kgWho !== "" && kgWho !== authorName.trim().toLowerCase() && kgWho !== nb.author.name.trim().toLowerCase();
 
   const toggleHeart = () => {
     if (!isLoggedIn()) { window.location.href = "/login/"; return; }
@@ -420,7 +427,7 @@ export default function NotebookPage() {
               <DeleteWork own={own} id={nb.id} doi={nb.doi_link} />
             </div>
             <p className="text-[12px] text-ink-3">
-              <span data-ay-skip="1">{nb.kaggle?.author || nb.author.name}</span> · published <span data-ay-skip="1">{new Date((nb.published_at || nb.created) * 1000).toLocaleDateString(uiLocale(), { year: "numeric", month: "long", day: "numeric" })}</span>
+              <span data-ay-skip="1" dir={nb.kaggle?.author ? undefined : authorDir}>{nb.kaggle?.author || authorName}</span> · published <span data-ay-skip="1">{new Date((nb.published_at || nb.created) * 1000).toLocaleDateString(uiLocale(), { year: "numeric", month: "long", day: "numeric" })}</span>
               {nb.doi_link ? <> · <a href={nb.doi_link} className="inline-block py-1 text-yin-ink hover:underline">{nb.doi_link.replace(/^https?:\/\//, "")}</a></> : null}
             </p>
           </>
@@ -436,8 +443,10 @@ export default function NotebookPage() {
         )}
         <div className="flex flex-wrap items-center gap-3">
           <Link to={`/u/${nb.author.slug}`} className="inline-flex items-center gap-2 text-sm text-ink-2 hover:text-ink">
-            <Avatar name={nb.author.name} src={nb.author.avatar} className="h-6 w-6 text-[10px]" />
-            {nb.author.name}
+            <span data-ay-skip="1" className="inline-flex shrink-0">
+              <Avatar name={authorName} src={nb.author.avatar} className="h-6 w-6 text-[10px]" />
+            </span>
+            <span data-ay-skip="1" dir={authorDir}>{authorName}</span>
             {nb.author.verified && <BlueCheck size={15} className="-ms-1" />}
           </Link>
           {credited ? <span className="text-[12px] text-ink-3">submitted this</span> : null}
@@ -514,5 +523,3 @@ export default function NotebookPage() {
     </div>
   );
 }
-
-
