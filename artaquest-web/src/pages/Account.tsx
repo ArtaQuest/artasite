@@ -14,6 +14,7 @@ import CitySelect from "../components/CitySelect";
 import { cityLabel } from "../lib/api";
 import { nameClass } from "../lib/fmt";
 import { AD_LABEL_MAX, AD_URL_MAX, validateProfileAdDraft } from "./profile-ad";
+import { PROFILE_NAME_MAX, resolveProfileName } from "../lib/profile-names";
 
 /** code → LangMeta, built once: the picker and the chips both resolve names, and availableLangs()
  *  rebuilds an array of 132 on every call. */
@@ -32,8 +33,12 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 }
 
 // Inline profile editor — replaces the old /wp-admin/profile.php link (no WP UI).
-function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (name: string, bio: string, slug?: string, ad?: { adLabel?: string; adUrl?: string }) => void }) {
+function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (name: string, bio: string, slug?: string, ad?: { adLabel?: string; adUrl?: string }, names?: { nameLtr?: string; nameRtl?: string }) => void }) {
   const [name, setName] = useState(user.name);
+  const [nameLtr, setNameLtr] = useState(user.nameLtr || "");
+  const [nameRtl, setNameRtl] = useState(user.nameRtl || "");
+  const [savedNameLtr, setSavedNameLtr] = useState(user.nameLtr || "");
+  const [savedNameRtl, setSavedNameRtl] = useState(user.nameRtl || "");
   const [bio, setBio] = useState(user.bio || "");
   // Held as its own state per network, so a member editing one field cannot disturb another and a
   // rejected value stays on screen to be corrected rather than being thrown away. Seeded from the
@@ -80,11 +85,13 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
   const usernameChanged = username !== (user.slug || "") && username !== "";
   const linksDirty = [WEBSITE_FIELD, ...SOCIAL_FIELDS].some(({ key: k }) => (links[k] || "").trim() !== (initialLinks[k] || ""));
   const adDirty = adLabel.trim() !== savedAdLabel || adUrl.trim() !== savedAdUrl;
+  const namesDirty = nameLtr.trim() !== savedNameLtr || nameRtl.trim() !== savedNameRtl;
   const adDraftError = adDirty ? validateProfileAdDraft(adLabel, adUrl) : null;
   const dirty = name.trim() !== user.name || bio !== (user.bio || "") || usernameChanged || linksDirty || orderDirty
     || category !== (user.category || "") || location !== (user.location || "")
     || langs.join(",") !== (user.languages ?? []).join(",")
-    || adDirty;
+    || adDirty
+    || namesDirty;
 
   // Debounced live availability check — only while the handle differs from the current one.
   useEffect(() => {
@@ -107,7 +114,9 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
       const r = await postProfileUpdate(name.trim(), bio, usernameChanged ? username : undefined, links, category.trim(), location.trim(), langs,
         orderDirty ? (isDefaultOrder ? [] : liveOrder) : undefined,
         adDirty ? adLabel.trim() : undefined,
-        adDirty ? adUrl.trim() : undefined);
+        adDirty ? adUrl.trim() : undefined,
+        namesDirty ? nameLtr.trim() : undefined,
+        namesDirty ? nameRtl.trim() : undefined);
       if (!r.ok) { setMsg(r.message || "Could not save — try again"); return; }
       // Adopt the NORMALISED handles: a pasted URL comes back as the handle it names, "artafather"
       // on Bluesky comes back as artafather.bsky.social — the form shows what the profile will show.
@@ -119,9 +128,17 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
       if (r.languages !== undefined) setLangs(r.languages);
       if (r.adLabel !== undefined) { setAdLabel(r.adLabel); setSavedAdLabel(r.adLabel); }
       if (r.adUrl !== undefined) { setAdUrl(r.adUrl); setSavedAdUrl(r.adUrl); }
+      if (r.nameLtr !== undefined) { setNameLtr(r.nameLtr); setSavedNameLtr(r.nameLtr); }
+      if (r.nameRtl !== undefined) { setNameRtl(r.nameRtl); setSavedNameRtl(r.nameRtl); }
       // Adopt what the server actually stored (a simultaneous claim can suffix the handle).
       if (r.slug) setUsername(r.slug);
-      onSaved(r.name, r.bio, r.slug, r.adLabel !== undefined || r.adUrl !== undefined ? { adLabel: r.adLabel, adUrl: r.adUrl } : undefined);
+      onSaved(
+        r.name,
+        r.bio,
+        r.slug,
+        r.adLabel !== undefined || r.adUrl !== undefined ? { adLabel: r.adLabel, adUrl: r.adUrl } : undefined,
+        r.nameLtr !== undefined || r.nameRtl !== undefined ? { nameLtr: r.nameLtr, nameRtl: r.nameRtl } : undefined,
+      );
       setMsg("Saved");
     } catch {
       setMsg("Could not save — try again");
@@ -137,6 +154,38 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
         <Field label="Display name">
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className="bg-space-1 px-3.5" />
         </Field>
+        {/* PROFILE NAMES BY DIRECTION (issue #338) — one LTR name and one RTL name, never translated.
+            Plain container (not <Field>) so the two inner <label> controls aren't nested. */}
+        <div className="flex flex-col gap-1.5 text-[13px] font-semibold text-ink-2">
+          <span>Profile names <span className="font-normal text-ink-3">(never translated)</span></span>
+          <span className="text-[12.5px] font-normal text-ink-3">
+            Public — shown unchanged on every left-to-right or right-to-left language. Leave the RTL name blank to use your LTR name everywhere.
+          </span>
+          <div className="mt-1 grid gap-2 sm:grid-cols-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[12.5px] font-normal text-ink-3">LTR name</span>
+              <Input
+                value={nameLtr}
+                onChange={(e) => setNameLtr(e.target.value.slice(0, PROFILE_NAME_MAX))}
+                maxLength={PROFILE_NAME_MAX}
+                dir="ltr"
+                placeholder={user.fullName || user.name || "Your name in LTR languages"}
+                className="h-11 bg-space-1 px-3.5 text-[16px] sm:text-[14px]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[12.5px] font-normal text-ink-3">RTL name (optional)</span>
+              <Input
+                value={nameRtl}
+                onChange={(e) => setNameRtl(e.target.value.slice(0, PROFILE_NAME_MAX))}
+                maxLength={PROFILE_NAME_MAX}
+                dir="rtl"
+                placeholder="Optional RTL spelling"
+                className="h-11 bg-space-1 px-3.5 text-[16px] sm:text-[14px]"
+              />
+            </label>
+          </div>
+        </div>
         <Field label="Username">
           <div className="flex items-center gap-2">
             <span className="text-[15px] font-semibold text-ink-3" aria-hidden>@</span>
@@ -440,7 +489,7 @@ function SessionManager() {
   return (
     <section>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h2 className="text-[20px] font-bold tracking-tight">Security · where you're signed in</h2>
+        <h2 className="text-[20px] font-bold tracking-tight">Security · where you&apos;re signed in</h2>
         {others > 0 && (
           <Button variant="outline" onClick={revokeOthers} disabled={busy === "others"} className="h-9 px-3 text-[13px] hover:text-rose-300">
             {busy === "others" ? "Signing out…" : `Sign out all other devices (${others})`}
@@ -448,10 +497,10 @@ function SessionManager() {
         )}
       </div>
       <p className="mt-1 text-[13px] text-ink-3">
-        Each active sign-in is listed below with its approximate location, device, and time. See something you don't recognise? Sign it out — and request a fresh code next time you sign in.
+        Each active sign-in is listed below with its approximate location, device, and time. See something you don&apos;t recognise? Sign it out — and request a fresh code next time you sign in.
       </p>
 
-      {err && <ErrorNote className="mt-4">We couldn't load your sessions. Please reload the page.</ErrorNote>}
+      {err && <ErrorNote className="mt-4">We couldn&apos;t load your sessions. Please reload the page.</ErrorNote>}
       {!items && !err && <StatusNote className="py-4 text-start">Loading sessions…</StatusNote>}
 
       {items && items.length > 0 && (
@@ -711,7 +760,7 @@ function UsageManager() {
           </Card>
 
           {days && days.length === 0 && info.recent.length > 0 && (
-            <p className="mt-4 text-[13px] text-ink-3">Your first daily statement is emailed once today's usage settles.</p>
+            <p className="mt-4 text-[13px] text-ink-3">Your first daily statement is emailed once today&apos;s usage settles.</p>
           )}
           {days && days.length > 0 && (
             <div className="mt-4">
@@ -813,8 +862,8 @@ function ShellManager() {
       </div>
       <p className="mt-1 text-[13px] text-ink-3">
         You have your own Linux account — a sandbox with a shell, Python, Node, git and the open internet. It is the
-        same sandbox the platform's tools run in. Your
-        files persist on a file share; 2 GB of space. The machine around them, this database and everyone else's files
+        same sandbox the platform&apos;s tools run in. Your
+        files persist on a file share; 2 GB of space. The machine around them, this database and everyone else&apos;s files
         are out of reach from it, and there are no ArtaQuest credentials inside.
       </p>
 
@@ -886,7 +935,7 @@ function ShellManager() {
               published at /data/, so a private key pasted here would be published too. */}
           <p className="mt-2 text-[12.5px] text-ink-3">
             Paste the <b className="text-ink">public</b> half only — the file ending <code data-ay-skip="1">.pub</code>. Never a private key:
-            ArtaQuest's whole database is public, so anything you put here is public too.
+            ArtaQuest&apos;s whole database is public, so anything you put here is public too.
           </p>
           {addErr && <ErrorNote className="mt-3">{addErr}</ErrorNote>}
           <Button onClick={add} disabled={busy === "add" || !key.trim()} className="mt-4 h-9 px-4 text-[13px]">
@@ -1080,7 +1129,7 @@ function PurgeContent() {
 
   return (
     <Card as="section" className="flex flex-col gap-3 p-5">
-      <h2 className="text-[15px] font-bold text-ink">Delete everything you've made</h2>
+      <h2 className="text-[15px] font-bold text-ink">Delete everything you&apos;ve made</h2>
       <p className="text-[13px] leading-relaxed text-ink-3">
         Destroy all your works, posts, replies, books and uploads — permanently, including the files themselves — and keep your account. Your identity, follows, conversations, meetings and wallet are untouched.
       </p>
@@ -1098,11 +1147,11 @@ function PurgeContent() {
                 <div className="rounded-card border border-line bg-space-1 p-4 text-[13px] leading-relaxed text-ink-2">
                   <p className="mb-1"><strong className="text-ink">{fp.works_published + fp.works_drafts}</strong> works · <strong className="text-ink">{fp.posts}</strong> posts · <strong className="text-ink">{fp.comments}</strong> replies · <strong className="text-ink">{fp.files}</strong> files</p>
                   {fp.works_with_doi > 0 && (
-                    <p className="text-[12.5px] text-ink-3">{fp.works_with_doi} minted a DOI: each stays a valid link that will say the work was deleted by its author, and Zenodo's archived copy is outside our control.</p>
+                    <p className="text-[12.5px] text-ink-3">{fp.works_with_doi} minted a DOI: each stays a valid link that will say the work was deleted by its author, and Zenodo&apos;s archived copy is outside our control.</p>
                   )}
                 </div>
               ) : null}
-              <p className="text-[14px] text-ink-2">We'll email a confirmation code, which you enter with the word <strong className="text-ink">DELETE</strong>.</p>
+              <p className="text-[14px] text-ink-2">We&apos;ll email a confirmation code, which you enter with the word <strong className="text-ink">DELETE</strong>.</p>
               <div className="flex flex-wrap items-center gap-3">
                 <Button onClick={() => void sendCode()} disabled={busy} className="h-10 px-5 text-[14px]">{busy ? "Sending…" : "Email me a confirmation code"}</Button>
                 <Button variant="ghost" onClick={() => { setOpen(false); setErr(""); }} disabled={busy} className="h-10 px-4 text-[14px]">Cancel</Button>
@@ -1185,7 +1234,7 @@ function DeleteAccount() {
     <Card as="section" className="flex flex-col gap-3 border-rose-400/25 p-5">
       <h2 className="text-[15px] font-bold text-rose-300">Delete account</h2>
       <p className="text-[13px] leading-relaxed text-ink-3">
-        Permanently erase you from ArtaQuest — your identity and everything you made here: works and their published files, posts, replies, hearts, uploads, your side of every conversation, meetings, keys and tokens. The whole database is public, so this removes you from it for good. It can't be undone.
+        Permanently erase you from ArtaQuest — your identity and everything you made here: works and their published files, posts, replies, hearts, uploads, your side of every conversation, meetings, keys and tokens. The whole database is public, so this removes you from it for good. It can&apos;t be undone.
       </p>
 
       {!open ? (
@@ -1218,7 +1267,7 @@ function DeleteAccount() {
                   )}
                   {fp.challenges_founded > 0 && (
                     <p className="mt-2 text-[12.5px] text-ink-3">
-                      A challenge you founded that already holds other members' entry fees is kept, without your name on it — the pool is their money and settles on its own deadline.
+                      A challenge you founded that already holds other members&apos; entry fees is kept, without your name on it — the pool is their money and settles on its own deadline.
                     </p>
                   )}
                   <p className="mt-2 text-[12.5px] text-ink-3">
@@ -1227,7 +1276,7 @@ function DeleteAccount() {
                 </div>
               ) : null}
               <p className="text-[14px] text-ink-2">
-                To be sure it's really you, we'll email a confirmation code to your address. You'll enter it together with the word <strong className="text-ink">DELETE</strong> to finish.
+                To be sure it&apos;s really you, we&apos;ll email a confirmation code to your address. You&apos;ll enter it together with the word <strong className="text-ink">DELETE</strong> to finish.
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <Button onClick={() => void sendCode()} disabled={busy} className="h-10 px-5 text-[14px]">
@@ -1544,13 +1593,13 @@ function KaggleIdentity() {
     <section>
       <h2 className="text-[20px] font-bold tracking-tight">Your Kaggle handle</h2>
       <p className="mt-1 text-[13px] text-ink-3">
-        Publishing a work mints a permanent DOI crediting the notebook's Kaggle author, so we only accept
+        Publishing a work mints a permanent DOI crediting the notebook&apos;s Kaggle author, so we only accept
         notebooks from an account you have proved is yours. Type your Kaggle username, copy the one-time
-        string, paste it into any public notebook of yours on Kaggle, then paste that notebook's URL back
+        string, paste it into any public notebook of yours on Kaggle, then paste that notebook&apos;s URL back
         here. We read the notebook with no login at all, exactly as any stranger can.
       </p>
 
-      {loadErr && <ErrorNote className="mt-4">We couldn't load your handles. Please reload the page.</ErrorNote>}
+      {loadErr && <ErrorNote className="mt-4">We couldn&apos;t load your handles. Please reload the page.</ErrorNote>}
       {!items && !loadErr && <StatusNote className="py-4 text-start">Loading handles…</StatusNote>}
       {done && <StatusNote className="mt-3 py-2 text-start text-yang-ink">{done}</StatusNote>}
 
@@ -1828,12 +1877,16 @@ export default function Account() {
       : <StatusNote className="py-16">Loading…</StatusNote>;
   }
 
+  const displayName = resolveProfileName(d.user);
+
   return (
     <div className="flex flex-col gap-8">
       <header className="flex flex-col items-start gap-5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex min-w-0 grow shrink basis-0 items-center gap-4 sm:basis-auto">
           <div className="relative shrink-0">
-            <Avatar src={d.user.avatar} name={d.user.name} palm={d.user.palm} className="h-16 w-16 ring-2 ring-line" />
+            <span data-ay-skip="1" className="inline-flex">
+              <Avatar src={d.user.avatar} name={displayName} palm={d.user.palm} className="h-16 w-16 ring-2 ring-line" />
+            </span>
             <button type="button" data-goal="change-photo" onClick={() => photoRef.current?.click()} disabled={photoBusy}
               aria-label="Change profile picture" title="Change profile picture"
               className="absolute -bottom-1 -right-1 grid h-7 w-7 place-items-center rounded-full border border-line bg-space-2 text-ink-2 shadow-md transition-colors hover:border-yang/50 hover:text-yang disabled:opacity-50">
@@ -1844,7 +1897,7 @@ export default function Account() {
             <input ref={photoRef} type="file" accept="image/*" className="hidden" onChange={(e) => changePhoto(e.target.files?.[0] || null)} />
           </div>
           <div className="min-w-0">
-            <h1 className="text-[26px] font-bold leading-tight tracking-tight wrap-anywhere">{d.user.name}</h1>
+            <h1 data-ay-skip="1" className="text-[26px] font-bold leading-tight tracking-tight wrap-anywhere">{displayName}</h1>
             {photoErr && <p className="mt-0.5 text-[12px] text-yin-ink">{photoErr}</p>}
             <div className="mt-1 flex items-center gap-2">
               {d.tier.next
@@ -1871,7 +1924,7 @@ export default function Account() {
           Save disables, since it's no longer dirty) — auto-closing swallowed the only feedback a bio
           edit gets. The updated d.user flows back so the header reflects a new name immediately; the
           user closes the editor via the header toggle when done. */}
-      {editing && <SettingsForm user={d.user} onSaved={(name, bio, slug, ad) => setD({ ...d, user: { ...d.user, name, bio, slug: slug || d.user.slug, ...(ad?.adLabel !== undefined ? { adLabel: ad.adLabel } : {}), ...(ad?.adUrl !== undefined ? { adUrl: ad.adUrl } : {}) } })} />}
+      {editing && <SettingsForm user={d.user} onSaved={(name, bio, slug, ad, names) => setD({ ...d, user: { ...d.user, name, bio, slug: slug || d.user.slug, ...(ad?.adLabel !== undefined ? { adLabel: ad.adLabel } : {}), ...(ad?.adUrl !== undefined ? { adUrl: ad.adUrl } : {}), ...(names?.nameLtr !== undefined ? { nameLtr: names.nameLtr } : {}), ...(names?.nameRtl !== undefined ? { nameRtl: names.nameRtl } : {}) } })} />}
 
       {/* `lg:` fires at the 1024px viewport — the exact width at which the shell ADDS its 330px
           right column, so the tiles tripled their track count in the same pixel the column lost a
