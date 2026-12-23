@@ -15,6 +15,9 @@ final class ProfileNamesSurfaces {
 	/** @var array<int,array{name_ltr:string,name_rtl:string}> per-request memo by uid */
 	private static $pair_cache = [];
 
+	/** @var array<string,array{name_ltr:string,name_rtl:string}|null> per-request memo by slug (including misses) */
+	private static $slug_cache = [];
+
 	/** Wire REST payload enrichment and locale-aware server document titles. */
 	public static function hooks() {
 		if ( ! function_exists( 'add_filter' ) ) {
@@ -24,9 +27,10 @@ final class ProfileNamesSurfaces {
 		add_filter( 'document_title_parts', [ self::class, 'filter_document_title_parts' ], 20 );
 	}
 
-	/** Clear the per-request pair cache (used by unit tests). */
+	/** Clear the per-request pair and slug caches (used by unit tests). */
 	public static function reset_cache() {
 		self::$pair_cache = [];
+		self::$slug_cache = [];
 	}
 
 	/** Resolve the current active UI language code. */
@@ -40,31 +44,49 @@ final class ProfileNamesSurfaces {
 		return 'en';
 	}
 
-	/** Resolve and memoise ProfileNames::pair() by user id or fallback slug. */
+	/** Resolve and memoise ProfileNames::pair() by user id or fallback slug (caching misses too). */
 	public static function pair_for( $uid, $slug = '' ) {
-		$uid = (int) $uid;
+		$uid      = (int) $uid;
+		$slug_key = strtolower( trim( (string) $slug ) );
 		if ( $uid > 0 && isset( self::$pair_cache[ $uid ] ) ) {
 			return self::$pair_cache[ $uid ];
 		}
+		if ( $uid <= 0 && '' !== $slug_key && array_key_exists( $slug_key, self::$slug_cache ) ) {
+			return self::$slug_cache[ $slug_key ];
+		}
 		$u = ( $uid > 0 && function_exists( 'get_userdata' ) ) ? get_userdata( $uid ) : null;
-		if ( ! is_object( $u ) && '' !== (string) $slug && function_exists( 'get_user_by' ) ) {
-			$s = (string) $slug;
-			$u = get_user_by( 'slug', $s );
-			if ( ! is_object( $u ) ) {
-				$u = get_user_by( 'login', $s );
+		if ( ! is_object( $u ) && '' !== $slug_key ) {
+			if ( array_key_exists( $slug_key, self::$slug_cache ) ) {
+				return self::$slug_cache[ $slug_key ];
+			}
+			if ( function_exists( 'get_user_by' ) ) {
+				$s = trim( (string) $slug );
+				$u = get_user_by( 'slug', $s );
+				if ( ! is_object( $u ) ) {
+					$u = get_user_by( 'login', $s );
+				}
 			}
 		}
 		if ( is_object( $u ) && isset( $u->ID ) ) {
 			$uid = (int) $u->ID;
 		}
 		if ( $uid <= 0 ) {
+			if ( '' !== $slug_key ) {
+				self::$slug_cache[ $slug_key ] = null;
+			}
 			return null;
 		}
 		if ( isset( self::$pair_cache[ $uid ] ) ) {
+			if ( '' !== $slug_key ) {
+				self::$slug_cache[ $slug_key ] = self::$pair_cache[ $uid ];
+			}
 			return self::$pair_cache[ $uid ];
 		}
 		$pair = ProfileNames::pair( $uid, is_object( $u ) ? $u : null );
 		self::$pair_cache[ $uid ] = $pair;
+		if ( '' !== $slug_key ) {
+			self::$slug_cache[ $slug_key ] = $pair;
+		}
 		return $pair;
 	}
 
@@ -200,6 +222,9 @@ final class ProfileNamesSurfaces {
 			if ( isset( $data['items'] ) && is_array( $data['items'] ) ) {
 				$data['items'] = array_map( [ self::class, 'enrich_comment' ], $data['items'] );
 				$changed       = true;
+			} elseif ( isset( $data['author'] ) && is_array( $data['author'] ) ) {
+				$data    = self::enrich_comment( $data );
+				$changed = true;
 			}
 		} elseif ( 'notebooks' === $sub || 0 === strpos( $sub, 'notebooks/' ) || 'my/notebooks' === $sub || preg_match( '#^author/[^/]+/notebooks$#', $sub ) ) {
 			if ( isset( $data['items'] ) && is_array( $data['items'] ) ) {

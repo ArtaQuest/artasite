@@ -93,12 +93,13 @@ namespace {
 	if ( ! defined( 'DAY_IN_SECONDS' ) ) { define( 'DAY_IN_SECONDS', 86400 ); }
 	if ( ! defined( 'HOUR_IN_SECONDS' ) ) { define( 'HOUR_IN_SECONDS', 3600 ); }
 
-	$GLOBALS['T_OPTIONS']   = [];
-	$GLOBALS['T_USERS']     = [];
-	$GLOBALS['T_META']      = [];
-	$GLOBALS['T_ADMINS']    = [];
-	$GLOBALS['T_QUERY_VAR'] = [];
-	$GLOBALS['T_FEED_POST'] = null;
+	$GLOBALS['T_OPTIONS']      = [];
+	$GLOBALS['T_USERS']        = [];
+	$GLOBALS['T_META']         = [];
+	$GLOBALS['T_ADMINS']       = [];
+	$GLOBALS['T_QUERY_VAR']    = [];
+	$GLOBALS['T_FEED_POST']    = null;
+	$GLOBALS['T_USER_BY_CALLS'] = 0;
 
 	if ( ! class_exists( '\\WP_Error', false ) ) {
 		class WP_Error {
@@ -150,6 +151,7 @@ namespace {
 		return $GLOBALS['T_USERS'][ \AQ\Rest::$uid ] ?? (object) [ 'ID' => 0, 'display_name' => '', 'user_nicename' => '', 'user_registered' => '' ];
 	}
 	function get_user_by( $field, $value ) {
+		$GLOBALS['T_USER_BY_CALLS']++;
 		$needle = strtolower( (string) $value );
 		foreach ( $GLOBALS['T_USERS'] as $u ) {
 			if ( 'slug' === $field && strtolower( (string) $u->user_nicename ) === $needle ) { return $u; }
@@ -232,15 +234,16 @@ namespace {
 	};
 
 	$reset = function () {
-		$GLOBALS['T_OPTIONS']   = [];
-		$GLOBALS['T_USERS']     = [];
-		$GLOBALS['T_META']      = [];
-		$GLOBALS['T_ADMINS']    = [];
-		$GLOBALS['T_QUERY_VAR'] = [];
-		$GLOBALS['T_FEED_POST'] = null;
-		\AQ\Rest::$uid          = 0;
-		\AQ\I18n::$lang         = 'en';
-		\AQ\Notify::$pushes     = [];
+		$GLOBALS['T_OPTIONS']       = [];
+		$GLOBALS['T_USERS']         = [];
+		$GLOBALS['T_META']          = [];
+		$GLOBALS['T_ADMINS']        = [];
+		$GLOBALS['T_QUERY_VAR']     = [];
+		$GLOBALS['T_FEED_POST']     = null;
+		$GLOBALS['T_USER_BY_CALLS'] = 0;
+		\AQ\Rest::$uid              = 0;
+		\AQ\I18n::$lang             = 'en';
+		\AQ\Notify::$pushes         = [];
 		\AQ\ProfileNamesSurfaces::reset_cache();
 	};
 
@@ -464,7 +467,17 @@ namespace {
 		'GET /posts enriches repost author recursively'
 	);
 
-	// Notebook comments (nested replies)
+	// Slug miss memoisation: repeated unknown slug does not re-query get_user_by()
+	$before_calls = $GLOBALS['T_USER_BY_CALLS'];
+	$miss1 = \AQ\ProfileNamesSurfaces::pair_for( 0, 'deleted-user' );
+	$after_first = $GLOBALS['T_USER_BY_CALLS'];
+	$miss2 = \AQ\ProfileNamesSurfaces::pair_for( 0, 'deleted-user' );
+	$ok(
+		null === $miss1 && null === $miss2 && $after_first > $before_calls && $GLOBALS['T_USER_BY_CALLS'] === $after_first,
+		'pair_for() memoises slug misses so unknown slugs do not re-query get_user_by()'
+	);
+
+	// Notebook comments (nested replies + single-comment POST response)
 	$nbc_resp = new AQ_Test_Rest_Response( [
 		'items' => [
 			[
@@ -481,6 +494,16 @@ namespace {
 		$nbc_out['items'][0]['author']['name_ltr'] === 'Arash Ashrafnejad'
 			&& $nbc_out['items'][0]['replies'][0]['author']['name_rtl'] === 'سارا احمدی',
 		'GET /notebooks/{id}/comments enriches top-level and nested reply authors'
+	);
+
+	$nbc_single = new AQ_Test_Rest_Response( [
+		'id'     => 3,
+		'author' => [ 'id' => 1, 'name' => '𝙰𝚛𝚊𝚜𝚑', 'slug' => 'artaceo' ],
+	] );
+	$nbc_single_out = \AQ\ProfileNamesSurfaces::enrich_rest_response( $nbc_single, null, new AQ_Test_Rest_Request( '/aq/v1/notebooks/55/comments' ) )->get_data();
+	$ok(
+		$nbc_single_out['author']['name_ltr'] === 'Arash Ashrafnejad',
+		'POST /notebooks/{id}/comments single-comment response is enriched with name_ltr'
 	);
 
 	// Challenge rankings (Rankings.tsx) + Economy leaderboard + suggest/follow
@@ -575,13 +598,23 @@ namespace {
 		'Learn::shape_comment() adds saved LTR/RTL pair for regular member'
 	);
 
+	$learn_src = file_get_contents( dirname( __DIR__ ) . '/src/Learn.php' );
+	$ok(
+		is_string( $learn_src )
+			&& substr_count( $learn_src, "'name_ltr'" ) >= 2
+			&& substr_count( $learn_src, "'name_rtl'" ) >= 2,
+		'Learn::course_rankings() exposes name_ltr and name_rtl on archived and live boards'
+	);
+
 	// ── 10. aquest.php eager-load & hooks wiring check ────────────────────────
 	$aquest_src = file_get_contents( dirname( __DIR__ ) . '/aquest.php' );
 	$ok(
 		is_string( $aquest_src )
+			&& false !== strpos( $aquest_src, "'FeedHide'" )
+			&& false !== strpos( $aquest_src, 'AQ\\FeedHide::hooks();' )
 			&& false !== strpos( $aquest_src, "'ProfileNamesSurfaces'" )
 			&& false !== strpos( $aquest_src, 'AQ\\ProfileNamesSurfaces::hooks();' ),
-		'aquest.php eagerly loads and hooks AQ\\ProfileNamesSurfaces'
+		'aquest.php eagerly loads and hooks both AQ\\FeedHide and AQ\\ProfileNamesSurfaces'
 	);
 
 	echo "\n" . ( $fails ? "FAIL ($fails)" : 'ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
