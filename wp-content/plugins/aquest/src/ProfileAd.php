@@ -20,7 +20,7 @@ final class ProfileAd {
 	const FOUNDER_LABEL = 'Dating Coach';
 	const FOUNDER_URL   = 'https://www.superprof.ca/social-network-founder-and-ceo-teaches-you-influence-maximization-and-online-dating.html';
 
-	/** Whether $actor_uid may change the ad button for $target_uid (self or admin only). */
+	/** Only the member themselves or an administrator (manage_options) may edit a member's ad button. */
 	public static function can_edit( $actor_uid, $target_uid ) {
 		$actor_uid  = (int) $actor_uid;
 		$target_uid = (int) $target_uid;
@@ -30,7 +30,7 @@ final class ProfileAd {
 		if ( $actor_uid === $target_uid ) {
 			return true;
 		}
-		return function_exists( 'user_can' ) && (bool) user_can( $actor_uid, 'manage_options' );
+		return function_exists( 'user_can' ) && user_can( $actor_uid, 'manage_options' );
 	}
 
 	/** Sanitise and length-cap an ad button label (plain text, single line, <= LABEL_MAX chars). */
