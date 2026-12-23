@@ -604,10 +604,11 @@ export async function openCameraFacing(
   facing: FacingMode,
   mode: CallMode = "auto",
   currentTrack?: MediaStreamTrack | null,
+  prevDeviceId?: string,
 ): Promise<MediaStreamTrack> {
   const m = mode === "auto" ? (suggestedMode() as SendMode) : mode;
   const targetMode: "low" | "full" = m === "audio" ? "full" : m;
-  const prevId = currentTrack?.getSettings?.()?.deviceId || "";
+  const prevId = prevDeviceId || currentTrack?.getSettings?.()?.deviceId || "";
   const firstCap = captureConstraintsFor(targetMode, { facingMode: facing });
   let s = await navigator.mediaDevices.getUserMedia({ audio: false, video: firstCap });
   let t = s.getVideoTracks()[0];
@@ -642,10 +643,32 @@ export async function switchCameraFacing(
   targetFacing?: FacingMode,
 ): Promise<{ track: MediaStreamTrack; facing: FacingMode }> {
   const prevTrack = stream?.getVideoTracks()[0] ?? null;
+  const prevId = prevTrack?.getSettings?.()?.deviceId || "";
+  const prevEnabled = prevTrack ? prevTrack.enabled : undefined;
   const currentFacing = inferCameraFacing(prevTrack);
   const facing: FacingMode = targetFacing ?? nextCameraFacing(currentFacing);
-  const nextTrack = await openCameraFacing(facing, mode, prevTrack);
-  if (prevTrack) nextTrack.enabled = prevTrack.enabled;
+  let nextTrack: MediaStreamTrack;
+  try {
+    nextTrack = await openCameraFacing(facing, mode, prevTrack, prevId);
+  } catch (err) {
+    // Some Android/iOS hardware only allows one camera sensor open at a time and throws
+    // NotReadableError/AbortError until the current track is stopped first.
+    const name = (err as { name?: string } | null)?.name;
+    if (prevTrack && (name === "NotReadableError" || name === "AbortError")) {
+      if (stream) {
+        for (const old of stream.getVideoTracks()) {
+          stream.removeTrack(old);
+          old.stop();
+        }
+      } else {
+        prevTrack.stop();
+      }
+      nextTrack = await openCameraFacing(facing, mode, null, prevId);
+    } else {
+      throw err;
+    }
+  }
+  if (prevEnabled !== undefined) nextTrack.enabled = prevEnabled;
   if (stream) {
     for (const old of stream.getVideoTracks()) {
       stream.removeTrack(old);
@@ -1018,7 +1041,7 @@ export class Call {
   async switchCamera(facing?: FacingMode): Promise<FacingMode | null> {
     if (this.done) return null;
     const res = await switchCameraFacing(this.local, this.pref, facing);
-    if (!this.local) this.replaceVideo(res.track);
+    if (!this.local && !Call.live.has(this)) this.replaceVideo(res.track);
     return res.facing;
   }
 
@@ -1092,13 +1115,13 @@ export class Call {
   /** Schedule a debounced ICE restart after a network switch (Wi-Fi <-> cellular or `online`)
    *  without dropping the room or tearing down negotiated media. */
   private scheduleNetworkRestart(): void {
-    if (this.done || !this.pc || this.pc.connectionState === "closed") return;
+    if (this.done || !this.pc || this.pc.connectionState === "closed" || this.pc.signalingState !== "stable") return;
     const now = Date.now();
     if (now - this.lastNetRestartAt < NET_RESTART_COOLDOWN_MS) return;
     this.clearNetRestartTimer();
     this.netRestartTimer = window.setTimeout(() => {
       this.netRestartTimer = null;
-      if (this.done || !this.pc || this.pc.connectionState === "closed") return;
+      if (this.done || !this.pc || this.pc.connectionState === "closed" || this.pc.signalingState !== "stable") return;
       this.lastNetRestartAt = Date.now();
       this.h.onState("reconnecting");
       this.h.onRestart?.();
@@ -1527,7 +1550,10 @@ export class Call {
    *  No renegotiation — the same act as swapping the camera. */
   replaceAudio(track: MediaStreamTrack): void {
     this.lastAudioParamsKey = "";
-    this.audioSender?.replaceTrack(track).catch(() => undefined);
+    if (!this.audioSender) return;
+    void this.audioSender.replaceTrack(track).then(() => {
+      if (!this.done) void this.applySend();
+    }).catch(() => undefined);
   }
 
   /** CALLER: apply their answer. After this ICE connects the two directly. */
@@ -1652,14 +1678,18 @@ export class Call {
     // estimate ramps up; judging the link against it would call a healthy 3 Mbit/s uplink "short"
     // and shed the guest's picture. Below ~600 kbit/s is where a studio picture stops being one, so
     // it is judged against 1.2 Mbit/s; in between, the encoder itself trades resolution for frames.
+    // Intentionally paused/hidden video (tab hidden or peer-paused tile) leaves `videoSender.track`
+    // attached with `e.active = false`, so uplink drops to audio-only (~32 kbps); gate bandwidth-
+    // deficit and ABR shedding on `sendingVideo` so hiding the tab never sheds video to audio-only.
     const effectiveRole: TileRole = (this.pageHidden && !studioOn) || this.peerVideoPaused || this.peerTileRole === "hidden"
       ? "hidden"
       : this.peerTileRole;
-    const plan = carrying && this.send !== "audio"
+    const sendingVideo = carrying && effectiveRole !== "hidden";
+    const plan = sendingVideo && this.send !== "audio"
       ? Call.videoPlan(this.send, this.abr.appliedVideoKbps, effectiveRole).bps / 1000
       : 0;
     const wantKbps = studioOn ? Math.min(plan, 1200) : plan;
-    const level = classify(rtt, lossPct, carrying ? kbps : 0, wantKbps);
+    const level = classify(rtt, lossPct, sendingVideo ? kbps : 0, wantKbps);
     this.bad = level >= 2 ? this.bad + 1 : 0;
     this.hurt = level >= 1 ? this.hurt + 1 : 0;
     this.good = level === 0 ? this.good + 1 : 0;
@@ -1674,27 +1704,29 @@ export class Call {
 
     let abrChanged = false;
     const freshPeer = this.peerBw && isPeerBwFresh(this.peerBw.receivedAt, at) ? this.peerBw : null;
-    if ((carrying || this.abr.shedActive) && freshPeer) {
-      const audioReserveKbps = studioOn
-        ? ABR_AUDIO_RESERVE_STUDIO_KBPS
-        : ABR_AUDIO_RESERVE_ORDINARY_KBPS;
-      const modeKey = this.send === "full" ? "full" : "low";
-      const budgetKbps = effectiveVideoBudgetKbps(modeKey, VIDEO_BUDGET[modeKey], mobileHint(), studioOn);
-      const maxVideoKbps = perPeerMaxVideoKbps(budgetKbps, Call.live.size);
-      const abrRes = computeHarmonicAbr({
-        localUpKbps: kbps,
-        peerDownKbps: freshPeer.downKbps,
-        peerCarryingVideo: freshPeer.carryingVideo,
-        audioReserveKbps,
-        maxVideoKbps,
-      });
-      const step = stepAbrState(this.abr, abrRes);
-      this.abr = step.state;
-      abrChanged = step.changed;
-      if (step.state.shedActive && target > 0) target = 0;
-    } else if (!freshPeer && (this.abr.appliedVideoKbps !== null || this.abr.shedActive)) {
-      this.abr = createAbrState();
-      abrChanged = true;
+    if (effectiveRole !== "hidden") {
+      if ((sendingVideo || this.abr.shedActive) && freshPeer) {
+        const audioReserveKbps = studioOn
+          ? ABR_AUDIO_RESERVE_STUDIO_KBPS
+          : ABR_AUDIO_RESERVE_ORDINARY_KBPS;
+        const modeKey = this.send === "full" ? "full" : "low";
+        const budgetKbps = effectiveVideoBudgetKbps(modeKey, VIDEO_BUDGET[modeKey], mobileHint(), studioOn);
+        const maxVideoKbps = perPeerMaxVideoKbps(budgetKbps, Call.live.size);
+        const abrRes = computeHarmonicAbr({
+          localUpKbps: kbps,
+          peerDownKbps: freshPeer.downKbps,
+          peerCarryingVideo: freshPeer.carryingVideo,
+          audioReserveKbps,
+          maxVideoKbps,
+        });
+        const step = stepAbrState(this.abr, abrRes);
+        this.abr = step.state;
+        abrChanged = step.changed;
+        if (step.state.shedActive && target > 0) target = 0;
+      } else if (!freshPeer && (this.abr.appliedVideoKbps !== null || this.abr.shedActive)) {
+        this.abr = createAbrState();
+        abrChanged = true;
+      }
     }
 
     if (target !== now) {
@@ -1763,8 +1795,10 @@ export class Call {
   replaceVideo(track: MediaStreamTrack): void {
     this.videoTrack = track;
     this.lastVideoParamsKey = "";
-    if (this.send === "audio") return;
-    this.videoSender?.replaceTrack(track).catch(() => undefined);
+    if (this.send === "audio" || !this.videoSender) return;
+    void this.videoSender.replaceTrack(track).then(() => {
+      if (!this.done) void this.applySend();
+    }).catch(() => undefined);
   }
 
   /** Camera on/off. Returns the new enabled state. */
