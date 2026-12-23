@@ -90,10 +90,14 @@ namespace {
 			return $r ?: null;
 		}
 		public function get_results( $sql, $o = null ) {
-			if ( preg_match( "/^SHOW COLUMNS FROM\s+(\S+)\s+LIKE\s+'([^']+)'/i", trim( $sql ), $m ) ) {
+			$trimmed = trim( (string) $sql );
+			if ( preg_match( "/^SHOW COLUMNS FROM\s+`?([^`\s]+)`?\s+LIKE\s+'([^']+)'/i", $trimmed, $m ) ) {
 				$st   = $this->pdo->query( "PRAGMA table_info({$m[1]})" );
 				$cols = $st ? $st->fetchAll( \PDO::FETCH_ASSOC ) : [];
 				return array_values( array_filter( $cols, fn( $c ) => ( $c['name'] ?? '' ) === $m[2] ) );
+			}
+			if ( preg_match( '/^SHOW\s+/i', $trimmed ) ) {
+				return [];
 			}
 			$st = $this->pdo->query( $sql );
 			return $st ? $st->fetchAll( \PDO::FETCH_ASSOC ) : [];
