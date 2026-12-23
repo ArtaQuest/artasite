@@ -251,6 +251,7 @@ final class Auth {
 		if ( ! $uid ) { return [ 'user' => null ]; }
 		$u   = wp_get_current_user();
 		$pts = Economy::points_balance( $uid ); // standing (tier); compute once
+		$ad  = ProfileAd::get( $uid );
 		return [ 'user' => [
 			'id'       => $uid,
 			'name'     => $u->display_name,
@@ -280,6 +281,8 @@ final class Auth {
 			'birthday'     => Verify::birthday( $uid ),
 			'palm'         => Verify::palm_url( $uid ),      // opt-in palm "back photo" → the avatar flips to it (ticket #94)
 			'banner'       => Verify::banner_url( $uid ),    // the profile banner; '' when unset
+			'ad_label'     => $ad['label'],                  // optional profile ad button label (#336)
+			'ad_url'       => $ad['url'],                    // optional profile ad button URL (#336)
 		] ];
 	}
 
@@ -793,6 +796,17 @@ final class Auth {
 			}
 		}
 
+		// Optional profile ad button (issue #336) — validated BEFORE any write so a bad URL or
+		// half-filled pair aborts the whole save cleanly without modifying name or bio.
+		$ad_clean = ProfileAd::prepare_update(
+			$uid,
+			Rest::p( $req, 'ad_label', null ),
+			Rest::p( $req, 'ad_url', null )
+		);
+		if ( is_wp_error( $ad_clean ) ) {
+			return $ad_clean;
+		}
+
 		// Username (handle) change — validated + availability-checked, then applied FIRST so a
 		// rejected handle aborts the whole save with a clear error (the form keeps the user's input).
 		$uname        = strtolower( trim( (string) Rest::p( $req, 'username', '' ) ) );
@@ -865,6 +879,9 @@ final class Auth {
 			$loc = function_exists( 'mb_substr' ) ? mb_substr( $loc, 0, self::LOCATION_MAX ) : substr( $loc, 0, self::LOCATION_MAX );
 			update_user_meta( $uid, 'aq_location', trim( $loc ) );
 		}
+		if ( null !== $ad_clean ) {
+			ProfileAd::save( $uid, $ad_clean );
+		}
 		$u = get_userdata( $uid );
 		// Notify the member their profile changed (a paper trail in the account drawer's bell).
 		$note = $slug_changed && $u
@@ -875,7 +892,8 @@ final class Auth {
 		// handle simultaneously, WP suffixes the loser (-2) — the client must learn what it actually got.
 		// `links` comes back NORMALISED — a member who typed a bare handle sees the real URL that was
 		// stored, so the form shows what the profile will show rather than what they typed.
-		return array( 'ok' => true, 'name' => $u ? $u->display_name : $name, 'bio' => $bio, 'slug' => $u ? $u->user_nicename : '', 'links' => (object) self::links( $uid ), 'socials' => self::socials( $uid ), 'links_order' => self::links_order( $uid ), 'location' => self::location( $uid ), 'category' => self::category( $uid ), 'languages' => self::languages( $uid ) );
+		$ad_out = ProfileAd::get( $uid );
+		return array( 'ok' => true, 'name' => $u ? $u->display_name : $name, 'bio' => $bio, 'slug' => $u ? $u->user_nicename : '', 'links' => (object) self::links( $uid ), 'socials' => self::socials( $uid ), 'links_order' => self::links_order( $uid ), 'location' => self::location( $uid ), 'category' => self::category( $uid ), 'languages' => self::languages( $uid ), 'ad_label' => $ad_out['label'], 'ad_url' => $ad_out['url'] );
 	}
 
 	/** GET /username/check?u= — live availability for the settings form. Public: every username is
