@@ -186,6 +186,7 @@ final class FeedHide {
 	/**
 	 * Rewrite main-feed SELECT queries on aq_posts (`WHERE parent_id = 0` or Data::page()'s
 	 * parenthesized `WHERE (parent_id = 0...)`) to exclude hidden rows (`parent_id = 0 AND hidden = 0`).
+	 * Only checks for `hidden` inside the WHERE clause (Data::page() projects `hidden` in SELECT).
 	 * Leaves direct post reads (`WHERE id = %d`) and reply queries (`WHERE parent_id = %d` where %d > 0)
 	 * completely untouched.
 	 */
@@ -193,10 +194,13 @@ final class FeedHide {
 		if ( ! self::$filtering_feed || ! is_string( $sql ) ) {
 			return $sql;
 		}
-		if ( false === stripos( $sql, 'aq_posts' ) || false !== stripos( $sql, 'hidden' ) ) {
+		if ( false === stripos( $sql, 'aq_posts' ) ) {
 			return $sql;
 		}
 		if ( ! preg_match( '/^\s*SELECT\b/i', $sql ) ) {
+			return $sql;
+		}
+		if ( preg_match( '/\bWHERE\b[\s\S]*\bhidden\b/i', $sql ) ) {
 			return $sql;
 		}
 		$out = preg_replace(
