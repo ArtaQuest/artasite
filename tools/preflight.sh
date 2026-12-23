@@ -82,7 +82,7 @@ mark() { BAD=1; }
 CHANGED=""
 if [ -n "$BASE" ]; then CHANGED="$(git diff --name-only "$BASE"...HEAD 2>/dev/null || true)"; fi
 if [ -z "${GITHUB_ACTIONS:-}" ]; then
-  CHANGED="$(printf '%s\n%s\n' "$CHANGED" "$(git status --porcelain 2>/dev/null | sed 's/^...//' | sed 's/.* -> //')\" | sort -u | sed '/^$/d')"
+  CHANGED="$(printf '%s\n%s\n' "$CHANGED" "$(git status --porcelain 2>/dev/null | sed 's/^...//' | sed 's/.* -> //')" | sort -u | sed '/^$/d')"
 fi
 changed_match() { [ -n "$CHANGED" ] && echo "$CHANGED" | grep -qE "$1"; }
 
@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$|\"[A-Z][A-Za-z0-9_]+::[a-z0-9_]+\"$" | tr -d "'\"" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -755,7 +755,8 @@ if [ -n "$BASE" ]; then
 fi
 if [ "$FAST" = "1" ]; then skip "build skipped (--fast)"
 else
-  ( cd artaquest-web && npm run build >/dev/null 2>&1 ) && ok "bundle built" || { fail "vite build failed"; mark; }\n  # A zero exit from the bundler is not proof the output is usable, and the deploy REPLACES the live
+  ( cd artaquest-web && npm run build >/dev/null 2>&1 ) && ok "bundle built" || { fail "vite build failed"; mark; }
+  # A zero exit from the bundler is not proof the output is usable, and the deploy REPLACES the live
   # bundle, so a hollow build would take the site down.
   app=wp-content/themes/artaquest-theme/app
   files=$(find "$app" -type f 2>/dev/null | wc -l | tr -d ' ')
