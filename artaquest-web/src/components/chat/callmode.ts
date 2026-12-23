@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { suggestedMode, type CallMode, type LinkReport } from "../../lib/webrtc";
+import "./room-call-mobile.css";
 
 /**
  * What the member chose about a call, and how it is said.

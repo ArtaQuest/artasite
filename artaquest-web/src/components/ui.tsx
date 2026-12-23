@@ -935,10 +935,22 @@ export function Logo({ className, size = "text-2xl" }: { className?: string; siz
       data-ay-skip="1"
       dir={rtl ? "rtl" : "ltr"}
     >
-      {/* The wordmark uses the canonical Orbit v2 pair (--color-yang #FFA642 + --color-yin #42A6FF)
-          via inline style so both halves match <LogoMark/> across themes. */}
+      {/* The wordmark keeps "Arta" in gold (--color-yang #FFA642) and draws "Quest" with the
+          owner-requested (#339) left-to-right Rare Purple #A642FF to Azure Blue #42A6FF gradient,
+          matching the generated brand SVGs. Inline styles keep both halves stable across themes. */}
       <span style={{ color: "var(--color-yang)" }}>{a}</span>
-      <span style={{ color: "var(--color-yin)" }}>{q}</span>
+      <span
+        style={{
+          display: "inline-block",
+          backgroundImage: "linear-gradient(90deg, #A642FF, #42A6FF)",
+          WebkitBackgroundClip: "text",
+          backgroundClip: "text",
+          color: "transparent",
+          WebkitTextFillColor: "transparent",
+        }}
+      >
+        {q}
+      </span>
     </span>
   );
 }
