@@ -79,6 +79,14 @@ add_filter( 'pre_get_document_title', function ( $title ) {
 		return $title;
 	}
 	$display = $user->display_name ?: $user->user_login;
+	// Issue #345: this early title filter wins over document_title_parts, so publish the
+	// untranslated LTR/RTL profile name rather than display_name when it is available.
+	if ( function_exists( 'aq_profile_name' ) ) {
+		$published = trim( (string) aq_profile_name( $user ) );
+		if ( '' !== $published ) {
+			$display = $published;
+		}
+	}
 	// Use the site name (the brand source of truth — currently "Aquest"), not a hardcoded "ArtaQuest"
 	// that the rebrand sweep missed: every other page's title uses the site name, so the profile was
 	// the lone inconsistency. Deferring to get_bloginfo() also tracks any future brand-name change.

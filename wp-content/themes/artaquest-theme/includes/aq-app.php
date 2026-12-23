@@ -1234,6 +1234,24 @@ function aq_app_head_meta() {
 	$det    = aq_app_current_detection();  // /news/<slug>/ — one instrument detection
 	$thread = aq_app_current_thread();     // /discussions/?thread=<id> — its own indexable forum post
 	$fpost  = aq_app_current_feed_post();  // /works/?post=<id> — one feed post (what Share links to)
+	// Issue #345: focused feed post meta names the author with the untranslated LTR/RTL profile name.
+	$fpost_author_name = 'a member';
+	if ( is_array( $fpost ) ) {
+		$fpost_author_name = (string) ( $fpost['author']['name'] ?? 'a member' );
+		$fpost_author_id   = (int) ( $fpost['author']['id'] ?? 0 );
+		if ( $fpost_author_id > 0 && function_exists( 'aq_profile_name' ) ) {
+			$fpost_author_user = get_userdata( $fpost_author_id );
+			if ( $fpost_author_user ) {
+				$fpost_resolved = trim( (string) aq_profile_name( $fpost_author_user ) );
+				if ( '' !== $fpost_resolved ) {
+					$fpost_author_name = $fpost_resolved;
+				}
+			}
+		}
+		if ( '' === trim( $fpost_author_name ) ) {
+			$fpost_author_name = 'a member';
+		}
+	}
 	$puser  = null; // resolved profile user (so the canonical gate knows a /u/<slug>/ is real content)
 	if ( $nb ) {
 		$desc = trim( wp_strip_all_tags( (string) $nb->abstract ) );
@@ -1272,7 +1290,7 @@ function aq_app_head_meta() {
 	} elseif ( $fpost ) {
 		$desc = aq_app_post_text( $fpost['body'] );
 		if ( '' === $desc ) {
-			$desc = 'A post by ' . ( $fpost['author']['name'] ?? 'a member' ) . ' on ArtaQuest.';
+			$desc = 'A post by ' . $fpost_author_name . ' on ArtaQuest.';
 		}
 		$type = 'article';
 	} elseif ( $pslug ) {
@@ -1458,7 +1476,7 @@ function aq_app_head_meta() {
 		if ( $nb ) {
 			$alt = (string) $nb->title;
 		} elseif ( $fpost_img ) {
-			$alt = 'A post by ' . ( $fpost['author']['name'] ?? 'a member' ) . ' on ArtaQuest';
+			$alt = 'A post by ' . $fpost_author_name . ' on ArtaQuest';
 		} else {
 			$alt = $puser ? aq_profile_name( $puser ) : 'The ArtaQuest logo on a dark background';
 		}

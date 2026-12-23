@@ -647,6 +647,19 @@ namespace {
 		'schema forum authors and work submitter fall back to aq_profile_name()'
 	);
 
+	$aq_public_src = (string) @file_get_contents( $aq_theme_dir . '/includes/aq-public-profile.php' );
+	$ok(
+		false !== strpos( $aq_app_src, '$fpost_author_name = (string) ( $fpost[\'author\'][\'name\'] ?? \'a member\' );' )
+			&& false !== strpos( $aq_app_src, "'A post by ' . \$fpost_author_name . ' on ArtaQuest.'" )
+			&& false !== strpos( $aq_app_src, "'A post by ' . \$fpost_author_name . ' on ArtaQuest'" )
+			&& false === strpos( $aq_app_src, "'A post by ' . ( \$fpost['author']['name'] ?? 'a member' )" ),
+		'focused feed post description and image alt use the resolved profile name'
+	);
+	$ok(
+		false !== strpos( $aq_public_src, '$published = trim( (string) aq_profile_name( $user ) );' ),
+		'profile pre_get_document_title filter publishes aq_profile_name()'
+	);
+
 	echo "\n" . ( $fails ? "FAIL ($fails)" : 'ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
 	exit( $fails ? 1 : 0 );
 }
