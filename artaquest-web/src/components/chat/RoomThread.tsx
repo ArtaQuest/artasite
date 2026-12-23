@@ -232,9 +232,9 @@ export function RoomThread({
       compact ? "flex-1" : "h-[calc(100dvh-10.5rem)] min-h-[380px] md:h-auto md:min-h-0 md:flex-1 rounded-card border border-line shadow-card"}`}
       aria-label="Room">
 
-      <header className="flex items-center gap-2.5 border-b border-line px-3 py-2.5">
+      <header className="flex shrink-0 items-center gap-2.5 border-b border-line px-3 py-2.5">
         <button type="button" onClick={onLeave} aria-label="Back"
-          className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-veil/[0.07] ${compact ? "hidden" : "md:hidden"}`}>‹</button>
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-veil/[0.07] sm:h-9 sm:w-9 ${compact ? "hidden" : "md:hidden"}`}>‹</button>
         <span className="min-w-0 flex-1" data-ay-skip="1">
           <span className={`block font-semibold text-ink ${nameClass(room.title, 15)}`}>{room.title}</span>
           <span className="block truncate text-[11.5px] text-ink-3">
@@ -243,13 +243,13 @@ export function RoomThread({
           </span>
         </span>
         <button type="button" onClick={() => void toggleCall()}
-          className={`rounded-pill px-3 py-1.5 text-[12px] font-bold transition-opacity hover:opacity-90 ${
+          className={`inline-flex min-h-[44px] items-center rounded-pill px-3.5 py-1.5 text-[12px] font-bold transition-opacity hover:opacity-90 sm:min-h-0 sm:px-3 ${
             inCall ? "border border-line text-ink-2" : "bg-yang text-on-accent"}`}>
           {inCall ? "Leave call" : room.in_call.length ? "Join call" : "Start a call"}
         </button>
         <button type="button" aria-label="People in this room" aria-expanded={panel === "people"}
           onClick={() => setPanel((p) => (p === "people" ? "" : "people"))}
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-veil/[0.07] hover:text-ink">⋯</button>
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-veil/[0.07] hover:text-ink sm:h-9 sm:w-9">⋯</button>
       </header>
 
       {panel === "people" && (
@@ -339,16 +339,17 @@ export function RoomThread({
         )}
       </div>
 
-      <footer className="border-t border-line p-2.5">
+      <footer className="shrink-0 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         {note && <ErrorNote className="mb-2">{note}</ErrorNote>}
         <div className="flex items-end gap-1.5">
           <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={4000}
             placeholder={alone ? "Leave yourself a note…" : "Message the room…"}
             aria-label="Room message" data-aq-room-composer="1" dir="auto"
+            onFocus={(e) => { e.currentTarget.scrollIntoView({ block: "nearest" }); }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !insideFence(draft)) { e.preventDefault(); void send(); } }}
-            className="max-h-[120px] min-h-[42px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-2 focus:border-yin-ink" />
+            className="max-h-[120px] min-h-[44px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-2 focus:border-yin-ink" />
           <button type="button" onClick={() => void send()} disabled={busy || !draft.trim()} aria-label="Send"
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-yang text-on-accent disabled:opacity-40">→</button>
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-yang text-on-accent disabled:opacity-40 sm:h-10 sm:w-10">→</button>
         </div>
       </footer>
     </section>
