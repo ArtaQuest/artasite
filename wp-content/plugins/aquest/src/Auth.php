@@ -249,9 +249,12 @@ final class Auth {
 	public static function me( $req ) {
 		$uid = Rest::uid();
 		if ( ! $uid ) { return [ 'user' => null ]; }
-		$u   = wp_get_current_user();
-		$pts = Economy::points_balance( $uid ); // standing (tier); compute once
-		$ad  = ProfileAd::get( $uid );
+		$u     = wp_get_current_user();
+		$pts   = Economy::points_balance( $uid ); // standing (tier); compute once
+		$ad    = ProfileAd::get( $uid );
+		$names = class_exists( '\\AQ\\ProfileNames' )
+			? ProfileNames::pair( $uid, $u )
+			: [ 'name_ltr' => (string) $u->display_name, 'name_rtl' => '' ];
 		return [ 'user' => [
 			'id'       => $uid,
 			'name'     => $u->display_name,
@@ -278,6 +281,8 @@ final class Auth {
 			'badge'        => Verify::has_badge( $uid ),     // the blue check on screen — earned OR granted
 			'has_identity' => Verify::has_identity( $uid ),  // name + birthday set (gates posting)
 			'full_name'    => Verify::full_name( $uid ),
+			'name_ltr'     => $names['name_ltr'],            // untranslated LTR profile name (issue #338)
+			'name_rtl'     => $names['name_rtl'],            // untranslated RTL profile name; '' -> falls back to LTR (issue #338)
 			'birthday'     => Verify::birthday( $uid ),
 			'palm'         => Verify::palm_url( $uid ),      // opt-in palm "back photo" → the avatar flips to it (ticket #94)
 			'banner'       => Verify::banner_url( $uid ),    // the profile banner; '' when unset
@@ -805,6 +810,16 @@ final class Auth {
 		);
 		if ( is_wp_error( $ad_clean ) ) { return $ad_clean; }
 
+		// Per-direction profile names (issue #338) — validated before any write so non-scalar
+		// payloads abort cleanly without mutating display name or bio.
+		$names_clean = class_exists( '\\AQ\\ProfileNames' )
+			? ProfileNames::prepare_update(
+				Rest::p( $req, 'name_ltr', null ),
+				Rest::p( $req, 'name_rtl', null )
+			)
+			: null;
+		if ( is_wp_error( $names_clean ) ) { return $names_clean; }
+
 		// Username (handle) change — validated + availability-checked, then applied FIRST so a
 		// rejected handle aborts the whole save with a clear error (the form keeps the user's input).
 		$uname        = strtolower( trim( (string) Rest::p( $req, 'username', '' ) ) );
@@ -878,6 +893,10 @@ final class Auth {
 			update_user_meta( $uid, 'aq_location', trim( $loc ) );
 		}
 		if ( null !== $ad_clean ) { ProfileAd::save( $uid, $ad_clean ); }
+		if ( null !== $names_clean && class_exists( '\\AQ\\ProfileNames' ) ) {
+			$saved_names = ProfileNames::save( $uid, $names_clean['ltr'], $names_clean['rtl'], $uid );
+			if ( is_wp_error( $saved_names ) ) { return $saved_names; }
+		}
 		$u = get_userdata( $uid );
 		// Notify the member their profile changed (a paper trail in the account drawer's bell).
 		$note = $slug_changed && $u
@@ -888,8 +907,11 @@ final class Auth {
 		// handle simultaneously, WP suffixes the loser (-2) — the client must learn what it actually got.
 		// `links` comes back NORMALISED — a member who typed a bare handle sees the real URL that was
 		// stored, so the form shows what the profile will show rather than what they typed.
-		$ad = ProfileAd::get( $uid );
-		return array( 'ok' => true, 'name' => $u ? $u->display_name : $name, 'bio' => $bio, 'slug' => $u ? $u->user_nicename : '', 'links' => (object) self::links( $uid ), 'socials' => self::socials( $uid ), 'links_order' => self::links_order( $uid ), 'location' => self::location( $uid ), 'category' => self::category( $uid ), 'languages' => self::languages( $uid ), 'ad_label' => $ad['label'], 'ad_url' => $ad['url'] );
+		$ad    = ProfileAd::get( $uid );
+		$names = class_exists( '\\AQ\\ProfileNames' )
+			? ProfileNames::pair( $uid, $u )
+			: [ 'name_ltr' => $u ? (string) $u->display_name : $name, 'name_rtl' => '' ];
+		return array( 'ok' => true, 'name' => $u ? $u->display_name : $name, 'bio' => $bio, 'slug' => $u ? $u->user_nicename : '', 'links' => (object) self::links( $uid ), 'socials' => self::socials( $uid ), 'links_order' => self::links_order( $uid ), 'location' => self::location( $uid ), 'category' => self::category( $uid ), 'languages' => self::languages( $uid ), 'ad_label' => $ad['label'], 'ad_url' => $ad['url'], 'name_ltr' => $names['name_ltr'], 'name_rtl' => $names['name_rtl'] );
 	}
 
 	/** GET /username/check?u= — live availability for the settings form. Public: every username is

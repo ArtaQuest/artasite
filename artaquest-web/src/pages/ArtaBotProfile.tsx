@@ -19,6 +19,7 @@ import { ArtaAvatar, ArtaFiles, MentionText } from "../components/arta";
 import { Avatar, Button, EmptyState, LoadMoreButton, StatusNote, cx } from "../components/ui";
 import { isLoggedIn, localePath, type Profile as ProfileData } from "../lib/wp";
 import { timeAgo } from "../lib/fmt";
+import { resolveProfileName } from "../lib/profile-names";
 
 type Reply = FeedPostT & { parent: FeedPostT | null };
 
@@ -112,7 +113,7 @@ function ReplyCard({ r }: { r: Reply }) {
                 <ArtaAvatar className="h-9 w-9" />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[13.5px]">
-            <span className="font-bold text-ink">Arta</span>
+            <span className="font-bold text-ink" data-ay-skip="1">Arta</span>
             <span className="text-ink-3">· {timeAgo(r.created)}</span>
           </p>
           <p className="mt-0.5 whitespace-pre-wrap text-[15px] leading-relaxed text-ink [overflow-wrap:anywhere]"><MentionText text={r.body} /></p>
@@ -134,6 +135,7 @@ export default function ArtaBotProfile({ p, following, followers, followBusy, on
   const ask = askArtaHref();
   const bug = `/works/?compose=${encodeURIComponent("@arta bug: ")}`;
   const gate = (to: string) => (signedIn ? to : `${localePath("/login/")}?redirect_to=${encodeURIComponent(to)}`);
+  const displayName = resolveProfileName(p, undefined, "Arta");
 
   const [items, setItems] = useState<Reply[]>([]);
   const [next, setNext] = useState<number | null>(null);
@@ -162,8 +164,8 @@ export default function ArtaBotProfile({ p, following, followers, followBusy, on
         </div>
         <div className="px-4 pb-5 sm:px-6">
           <div className="relative z-10 -mt-10 flex items-start justify-between gap-3 sm:-mt-14">
-            <span className="shrink-0 rounded-full bg-space-2 p-1">
-              <ArtaAvatar alt="Arta" className="h-20 w-20 sm:h-32 sm:w-32" />
+            <span className="shrink-0 rounded-full bg-space-2 p-1" data-ay-skip="1">
+              <ArtaAvatar alt={displayName} className="h-20 w-20 sm:h-32 sm:w-32" />
             </span>
             <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 pt-11 sm:pt-16">
               {signedIn ? (
@@ -178,9 +180,9 @@ export default function ArtaBotProfile({ p, following, followers, followBusy, on
 
           <div className="mt-3 min-w-0">
             <h1 className="flex flex-wrap items-center gap-2 text-[24px] font-extrabold leading-tight tracking-tight sm:text-[28px]">
-              <span>{p.fullName?.trim() || p.name || "Arta"}</span>
+              <span data-ay-skip="1">{displayName}</span>
             </h1>
-            <p className="mt-0.5 text-[15px] text-ink-3"><bdi dir="ltr">@{p.slug}</bdi> · ArtaQuest's public assistant</p>
+            <p className="mt-0.5 text-[15px] text-ink-3"><bdi dir="ltr" data-ay-skip="1">@{p.slug}</bdi> · ArtaQuest&apos;s public assistant</p>
           </div>
           {p.bio ? <p className="mt-3 max-w-2xl whitespace-pre-wrap text-[15px] leading-normal text-ink">{p.bio}</p> : null}
 
@@ -223,7 +225,7 @@ export default function ArtaBotProfile({ p, following, followers, followBusy, on
             ))}
           </ul>
         ) : state === "error" ? (
-          <StatusNote error>Couldn't load Arta's answers — please refresh and try again.</StatusNote>
+          <StatusNote error>Couldn&apos;t load Arta&apos;s answers — please refresh and try again.</StatusNote>
         ) : items.length ? (
           <>
             <ul className="flex list-none flex-col gap-3">{items.map((r) => <ReplyCard key={r.id} r={r} />)}</ul>

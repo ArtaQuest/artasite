@@ -77,7 +77,7 @@ export function i18nActive(): boolean {
  * text node but wrong for an element whose own attributes we are about to read — an element
  * carrying data-ay-skip must exclude its own title/aria-label/placeholder/alt too.
  */
-function skipEl(el: Element): boolean {
+export function skipEl(el: Element): boolean {
   if (SKIP_TAGS[el.tagName]) return true;
   if (el.getAttribute?.("data-ay-skip") === "1") return true;
   return skip(el);
@@ -99,6 +99,14 @@ function skip(node: Node): boolean {
   return false;
 }
 
+/** True when the current route opts its <title> out of machine translation (e.g. member profiles). */
+export function skipTitle(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.documentElement?.getAttribute?.("data-ay-skip-title") === "1") return true;
+  const titleEl = document.querySelector?.("title");
+  return titleEl?.getAttribute?.("data-ay-skip") === "1";
+}
+
 /** Content roots to translate. Non-source: the whole body. Source language: only
  *  the opt-in user-content regions (`[data-ay-tr]`) — foreign posts shown to an
  *  English reader — so the English chrome is never needlessly round-tripped. */
@@ -118,7 +126,7 @@ function inContent(node: Node): boolean {
 }
 
 /** Collect every translatable trimmed string under a root (text + attributes). */
-function collect(root: Node, out: Set<string>): void {
+export function collect(root: Node, out: Set<string>): void {
   if (root.nodeType === 1) {
     const el = root as HTMLElement;
     if (SKIP_TAGS[el.tagName] || el.getAttribute?.("data-ay-skip") === "1") return;
@@ -128,7 +136,7 @@ function collect(root: Node, out: Set<string>): void {
   if (root.nodeType === 3) {
     addText(root as Text, out);
   } else if (root.nodeType === 1) {
-    const w = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    const w = doc.createTreeWalker(root, typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4, null);
     let n: Node | null;
     while ((n = w.nextNode())) {
       if (!skip(n)) addText(n as Text, out);
@@ -163,6 +171,7 @@ function addAttrs(el: HTMLElement, out: Set<string>): void {
 
 /** Add the translatable part of the document <title> to the collect set. */
 function addTitle(out: Set<string>): void {
+  if (skipTitle()) return;
   const t = document.title;
   if (!t) return;
   const m = t.match(/^(.+?)(\s+\S\s+ArtaQuest)$/);
@@ -173,7 +182,7 @@ function addTitle(out: Set<string>): void {
  * Apply known translations across a root. Idempotent: a node already swapped to
  * the target language no longer matches an English key, so re-running is safe.
  */
-function apply(root: Node, dict: Map<string, string>, loc: (s: string) => string): void {
+export function apply(root: Node, dict: Map<string, string>, loc: (s: string) => string): void {
   if (root.nodeType === 1) {
     const el = root as HTMLElement;
     if (SKIP_TAGS[el.tagName] || el.getAttribute?.("data-ay-skip") === "1") return;
@@ -184,7 +193,7 @@ function apply(root: Node, dict: Map<string, string>, loc: (s: string) => string
     return;
   }
   if (root.nodeType !== 1) return;
-  const w = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  const w = doc.createTreeWalker(root, typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4, null);
   let n: Node | null;
   while ((n = w.nextNode())) {
     if (!skip(n)) swapText(n as Text, dict, loc);
@@ -622,6 +631,7 @@ class Engine {
 
   // ── <title> ────────────────────────────────────────────────────────────────
   private applyTitle(): void {
+    if (skipTitle()) return;
     const t = document.title;
     const m = t.match(/^(.+?)(\s+\S\s+ArtaQuest)$/);
     if (m) {
@@ -666,7 +676,7 @@ class Engine {
           }
         } else if (m.type === "attributes" && m.target.nodeType === 1) {
           if (SOURCE && !inContent(m.target)) continue;
-          swapAttrs(m.target as HTMLElement, this.mem, this.loc);
+          if (!skipEl(m.target as Element)) swapAttrs(m.target as HTMLElement, this.mem, this.loc);
         } else {
           m.addedNodes.forEach((node) => this.processAdded(node, pending));
         }
@@ -685,6 +695,7 @@ class Engine {
     const titleEl = document.querySelector("title");
     if (titleEl) {
       new MutationObserver(() => {
+        if (skipTitle()) return;
         this.applyTitle();
         // In source mode only translate the title on content pages (a foreign
         // thread title) — never the English UI titles of ordinary pages.

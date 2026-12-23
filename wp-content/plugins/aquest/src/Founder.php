@@ -28,6 +28,8 @@ final class Founder {
 		'aq_birthday',
 		'_aq_birthday',
 		'aq_full_name',
+		'aq_name_ltr',
+		'aq_name_rtl',
 	];
 
 	/** Register REST route and cache-invalidation hooks. */
@@ -83,23 +85,30 @@ final class Founder {
 		$u = self::resolve_user( $slug );
 		if ( ! $u ) {
 			return [
-				'found'  => false,
-				'name'   => '',
-				'avatar' => '',
-				'url'    => '',
+				'found'    => false,
+				'name'     => '',
+				'name_ltr' => '',
+				'name_rtl' => '',
+				'avatar'   => '',
+				'url'      => '',
 			];
 		}
 		$uid      = (int) $u->ID;
 		$nicename = trim( (string) ( $u->user_nicename ?? '' ) );
 		$display  = trim( (string) ( $u->display_name ?? '' ) );
 		$name     = '' !== $display ? $display : $nicename;
+		$names    = class_exists( '\\AQ\\ProfileNames' )
+			? ProfileNames::pair( $uid, $u )
+			: [ 'name_ltr' => $name, 'name_rtl' => '' ];
 		$avatar   = class_exists( '\\AQ\\Verify' ) ? (string) Verify::avatar_url( $uid, self::AVATAR_SIZE ) : '';
 		$url      = '' !== $nicename ? '/u/' . rawurlencode( $nicename ) . '/' : '';
 		return [
-			'found'  => true,
-			'name'   => $name,
-			'avatar' => $avatar,
-			'url'    => $url,
+			'found'    => true,
+			'name'     => $name,
+			'name_ltr' => $names['name_ltr'],
+			'name_rtl' => $names['name_rtl'],
+			'avatar'   => $avatar,
+			'url'      => $url,
 		];
 	}
 
@@ -107,7 +116,12 @@ final class Founder {
 	public static function payload() {
 		if ( function_exists( 'get_transient' ) ) {
 			$cached = get_transient( self::CACHE_KEY );
-			if ( is_array( $cached ) && array_key_exists( 'found', $cached ) ) {
+			if (
+				is_array( $cached )
+				&& array_key_exists( 'found', $cached )
+				&& array_key_exists( 'name_ltr', $cached )
+				&& array_key_exists( 'name_rtl', $cached )
+			) {
 				return $cached;
 			}
 		}
