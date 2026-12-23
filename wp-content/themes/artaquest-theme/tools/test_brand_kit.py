@@ -293,6 +293,48 @@ class BrandKitMarkTest(unittest.TestCase):
         self.assertIn("background-clip:text", src)
         self.assertNotIn('<span style="color:#42a6ff">Quest</span>', src)
 
+    def test_on_disk_wordmark_and_lockup_carry_quest_gradient(self):
+        # Issue #339: the committed brand files must be regenerated from brand-kit.py,
+        # so the on-disk wordmark and lockup carry the purple-to-blue "Quest" gradient.
+        for name, grad_id in (("artaquest-wordmark.svg", "aqw-quest-grad"), ("artaquest-lockup.svg", "aql-quest-grad")):
+            path = os.path.join(THEME_DIR, "assets", "brand", name)
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
+                with open(path, "r", encoding="utf-8") as fh:
+                    src = fh.read()
+                root = ET.fromstring(src)
+                grads = [g for g in root.iter() if g.tag.endswith("linearGradient") and g.attrib.get("id") == grad_id]
+                self.assertEqual(len(grads), 1, f"{name} must define #{grad_id}")
+                self.assertEqual(grads[0].attrib.get("gradientUnits"), "userSpaceOnUse")
+                stops = [c.attrib.get("stop-color", "").upper() for c in grads[0] if c.tag.endswith("stop")]
+                self.assertEqual(stops[:2], ["#A642FF", "#42A6FF"])
+                self.assertIn(f"url(#{grad_id})", src)
+                self.assertIn("#FFA642", src.upper())
+                groups = [g for g in root if g.tag.endswith("}g")]
+                quest = [g for g in groups if g.attrib.get("fill") == f"url(#{grad_id})"]
+                self.assertEqual(len(quest), 1, f'{name} must have one "Quest" group filled with #{grad_id}')
+                self.assertEqual(len([g for g in groups if g.attrib.get("fill", "").upper() == "#FFA642"]), 1)
+                for path_el in quest[0]:
+                    self.assertNotIn("transform", path_el.attrib, "Quest glyphs must be in root user space")
+
+    def test_inline_logo_and_boot_template_use_quest_gradient(self):
+        # Issue #339: inline wordmarks in the SPA Logo and the theme boot screen match the gradient spec.
+        ui = os.path.join(REPO_ROOT, "artaquest-web", "src", "components", "ui.tsx")
+        with open(ui, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        logo = src[src.index("export function Logo("):]
+        logo = logo[: logo.index("\n}\n")]
+        self.assertIn('color: "var(--color-yang)"', logo)
+        self.assertIn("linear-gradient(90deg, #A642FF, #42A6FF)", logo)
+        self.assertIn('backgroundClip: "text"', logo)
+        self.assertNotIn('color: "var(--color-yin)" }}>{q}', logo)
+
+        tpl = os.path.join(THEME_DIR, "template-aq-app.php")
+        with open(tpl, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn('<span style="color:#ffa642">Arta</span>', src)
+        self.assertIn("linear-gradient(90deg,#A642FF,#42A6FF)", src)
+        self.assertNotIn('<span style="color:#42a6ff">Quest</span>', src)
+
     def test_raster_mark_and_gradient_if_pillow_available(self):
         if self.bk.Image is None:
             self.skipTest("Pillow not installed in this environment")
