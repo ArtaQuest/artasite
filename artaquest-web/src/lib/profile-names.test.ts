@@ -215,7 +215,7 @@ describe("Profile LTR/RTL name resolution (#338, #343)", () => {
     }
   });
 
-  it("wires Profile.tsx, Account.tsx, About.tsx, CommentThread.tsx, FollowFeed.tsx, Feed.tsx, nbview.tsx, NotebookPage.tsx, Rankings.tsx, RailCards.tsx, and i18n.ts", () => {
+  it("wires Profile.tsx, Account.tsx, About.tsx, CommentThread.tsx, FollowFeed.tsx, Feed.tsx, nbview.tsx, NotebookPage.tsx, Rankings.tsx, CourseDetail.tsx, RailCards.tsx, and i18n.ts", () => {
     const profileSrc = readFileSync(new URL("../pages/Profile.tsx", import.meta.url), "utf8");
     assert.equal(profileSrc.includes("resolveProfileName"), true);
     assert.equal(profileSrc.includes("profileNameDir"), true);
@@ -248,6 +248,8 @@ describe("Profile LTR/RTL name resolution (#338, #343)", () => {
     assert.equal(feedSrc.includes("profileNameDir"), true);
     assert.equal(feedSrc.includes("authorName"), true);
     assert.equal(feedSrc.includes("repostAuthorName"), true);
+    assert.equal(feedSrc.includes("PostCornerMenu"), true);
+    assert.equal(feedSrc.includes("HiddenPostBanner"), true);
 
     const nbviewSrc = readFileSync(new URL("../components/nbview.tsx", import.meta.url), "utf8");
     assert.equal(nbviewSrc.includes("resolveProfileName"), true);
@@ -260,6 +262,11 @@ describe("Profile LTR/RTL name resolution (#338, #343)", () => {
     const rankingsSrc = readFileSync(new URL("../pages/Rankings.tsx", import.meta.url), "utf8");
     assert.equal(rankingsSrc.includes("resolveProfileName"), true);
     assert.equal(rankingsSrc.includes("profileNameDir"), true);
+
+    const courseDetailSrc = readFileSync(new URL("../pages/CourseDetail.tsx", import.meta.url), "utf8");
+    assert.equal(courseDetailSrc.includes("resolveProfileName"), true);
+    assert.equal(courseDetailSrc.includes("profileNameDir"), true);
+    assert.equal(courseDetailSrc.includes('data-ay-skip="1"'), true);
 
     const railSrc = readFileSync(new URL("../components/RailCards.tsx", import.meta.url), "utf8");
     assert.equal(railSrc.includes("resolveProfileName"), true);
