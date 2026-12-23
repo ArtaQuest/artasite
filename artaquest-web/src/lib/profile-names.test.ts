@@ -6,6 +6,7 @@ import {
   RTL_LANGS,
   isRtlLang,
   profileNameDir,
+  profileNamesPatch,
   resolveProfileName,
 } from "./profile-names.ts";
 import { apply, collect, skipEl, skipTitle } from "./i18n.ts";
@@ -161,6 +162,62 @@ describe("Profile LTR/RTL name resolution (#338, #343)", () => {
     assert.equal(resolveProfileName({ name: "", slug: "ada-lovelace" }, "fa"), "ada-lovelace");
     assert.equal(resolveProfileName({}, "en", "Member"), "Member");
     assert.equal(PROFILE_NAME_MAX, 80);
+  });
+
+  it("tracks LTR and RTL name edits independently in profileNamesPatch (#345)", () => {
+    // Unchanged (including surrounding whitespace) -> neither field is dirty or sent.
+    assert.deepEqual(profileNamesPatch("  Arash Ashrafnejad  ", "  ", "Arash Ashrafnejad", ""), {
+      ltrDirty: false,
+      rtlDirty: false,
+      namesDirty: false,
+      nameLtr: undefined,
+      nameRtl: undefined,
+    });
+
+    // Editing only RTL leaves nameLtr undefined so the fallback LTR value is not persisted into aq_name_ltr.
+    assert.deepEqual(profileNamesPatch("Arash Ashrafnejad", "  آرش اشرف‌نژاد  ", "Arash Ashrafnejad", ""), {
+      ltrDirty: false,
+      rtlDirty: true,
+      namesDirty: true,
+      nameLtr: undefined,
+      nameRtl: "آرش اشرف‌نژاد",
+    });
+
+    // Clearing only RTL sends empty string for RTL and omits LTR.
+    assert.deepEqual(profileNamesPatch("Arash Ashrafnejad", "   ", "Arash Ashrafnejad", "آرش اشرف‌نژاد"), {
+      ltrDirty: false,
+      rtlDirty: true,
+      namesDirty: true,
+      nameLtr: undefined,
+      nameRtl: "",
+    });
+
+    // Editing only LTR omits RTL.
+    assert.deepEqual(profileNamesPatch("  Ada Lovelace ", "آدا", "Ada", "آدا"), {
+      ltrDirty: true,
+      rtlDirty: false,
+      namesDirty: true,
+      nameLtr: "Ada Lovelace",
+      nameRtl: undefined,
+    });
+
+    // Clearing only LTR sends empty string for LTR and omits RTL.
+    assert.deepEqual(profileNamesPatch("", "آدا", "Ada", "آدا"), {
+      ltrDirty: true,
+      rtlDirty: false,
+      namesDirty: true,
+      nameLtr: "",
+      nameRtl: undefined,
+    });
+
+    // Editing both sends both trimmed values.
+    assert.deepEqual(profileNamesPatch(" Ada Byron ", " آدا بایرون ", "Ada", ""), {
+      ltrDirty: true,
+      rtlDirty: true,
+      namesDirty: true,
+      nameLtr: "Ada Byron",
+      nameRtl: "آدا بایرون",
+    });
   });
 
   it("skips translation for text, title, aria-label, and alt marked with data-ay-skip='1'", () => {
