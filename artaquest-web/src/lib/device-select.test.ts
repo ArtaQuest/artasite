@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { physicalMicId, selectedMicValue } from "./device-select.ts";
+import {
+  inferCameraFacing,
+  nextCameraFacing,
+  physicalMicId,
+  pickCameraForFacing,
+  selectedMicValue,
+} from "./device-select.ts";
 
 describe("physicalMicId", () => {
   it("resolves an enhancer output track to its handle's physical source id", () => {
@@ -90,5 +96,33 @@ describe("selectedMicValue", () => {
       }),
       "",
     );
+  });
+});
+
+describe("mobile camera facing helpers (#282)", () => {
+  it("toggles camera facing mode between user and environment", () => {
+    assert.equal(nextCameraFacing("user"), "environment");
+    assert.equal(nextCameraFacing("environment"), "user");
+  });
+
+  it("infers facingMode from track settings and defaults to user", () => {
+    assert.equal(inferCameraFacing({ getSettings: () => ({ facingMode: "environment" }) }), "environment");
+    assert.equal(inferCameraFacing({ getSettings: () => ({ facingMode: "user" }) }), "user");
+    assert.equal(inferCameraFacing({ getSettings: () => ({}) }), "user");
+    assert.equal(inferCameraFacing(null), "user");
+  });
+
+  it("picks a camera matching target facingMode by label or falls back to the other camera", () => {
+    const cams = [
+      { deviceId: "cam-front", label: "Front Camera" },
+      { deviceId: "cam-rear", label: "Back Triple Camera" },
+    ];
+    assert.equal(pickCameraForFacing(cams, "environment", "cam-front"), "cam-rear");
+    assert.equal(pickCameraForFacing(cams, "user", "cam-rear"), "cam-front");
+
+    // Unlabeled cameras (before permission or generic labels): fall back to other camera
+    const unlabeled = [{ deviceId: "c1", label: "" }, { deviceId: "c2", label: "" }];
+    assert.equal(pickCameraForFacing(unlabeled, "environment", "c1"), "c2");
+    assert.equal(pickCameraForFacing([{ deviceId: "only", label: "Webcam" }], "environment", "only"), "");
   });
 });

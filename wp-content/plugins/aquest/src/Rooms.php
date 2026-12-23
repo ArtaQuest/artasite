@@ -48,6 +48,12 @@ final class Rooms {
 	 * recoverable interruption into everybody rebuilding a connection that never needed rebuilding.
 	 */
 	const CALL_PRESENCE_S = 70;
+	/** Recommended active call heartbeat interval (s), well inside CALL_PRESENCE_S. */
+	const CALL_HEARTBEAT_S = 20;
+	/** Recommended backgrounded mobile heartbeat interval (s) to save radio/battery. */
+	const CALL_BG_HEARTBEAT_S = 45;
+	/** Grace window (s) for a backgrounded/screen-locked mobile client before deterministic eviction. */
+	const CALL_BG_GRACE_S = 90;
 	/** Room titles are member-authored and land in other people's sidebars. */
 	const TITLE_MAX = 60;
 
@@ -277,14 +283,96 @@ final class Rooms {
 		];
 	}
 
-	/** Who is in this room's call right now — presence beacons, nothing stored. */
-	private static function call_roster( $room_id ) {
+	/**
+	 * Who is in this room's call right now — presence beacons with deterministic timeout cleanup.
+	 *
+	 * Beacons store `[ 'at' => unix_ts, 'bg' => 0|1, 'ttl' => seconds ]` (legacy scalar `1` stays
+	 * accepted for in-flight clients). Any beacon whose elapsed time exceeds its `ttl` is actively
+	 * deleted so a locked phone that stopped heartbeating never lingers as a ghost participant.
+	 */
+	public static function call_roster( $room_id, $now = null ) {
+		$rid = (int) $room_id;
+		$ts  = $now === null ? Data::now() : (int) $now;
 		$out = [];
-		foreach ( self::members_of( $room_id ) as $m ) {
+		foreach ( self::members_of( $rid ) as $m ) {
 			$uid = (int) $m['user_id'];
-			if ( get_transient( 'aq_room_in_' . (int) $room_id . '_' . $uid ) ) { $out[] = $uid; }
+			$key = 'aq_room_in_' . $rid . '_' . $uid;
+			$val = get_transient( $key );
+			if ( ! $val ) { continue; }
+			if ( is_array( $val ) && isset( $val['at'] ) ) {
+				$ttl = isset( $val['ttl'] ) ? max( 1, (int) $val['ttl'] ) : self::CALL_PRESENCE_S;
+				if ( ( $ts - (int) $val['at'] ) > $ttl ) {
+					delete_transient( $key );
+					continue;
+				}
+			}
+			$out[] = $uid;
 		}
 		return $out;
+	}
+
+	/**
+	 * Deterministically prune expired call beacons for a room and return the evicted user IDs.
+	 * Prevents locked phones or disconnected mobile clients from lingering as ghost participants.
+	 */
+	public static function prune_stale_callers( $room_id, $now = null ) {
+		$rid    = (int) $room_id;
+		$ts     = $now === null ? Data::now() : (int) $now;
+		$pruned = [];
+		foreach ( self::members_of( $rid ) as $m ) {
+			$uid = (int) $m['user_id'];
+			$key = 'aq_room_in_' . $rid . '_' . $uid;
+			$val = get_transient( $key );
+			if ( is_array( $val ) && isset( $val['at'] ) ) {
+				$ttl = isset( $val['ttl'] ) ? max( 1, (int) $val['ttl'] ) : self::CALL_PRESENCE_S;
+				if ( ( $ts - (int) $val['at'] ) > $ttl ) {
+					delete_transient( $key );
+					$pruned[] = $uid;
+				}
+			}
+		}
+		return $pruned;
+	}
+
+	/**
+	 * Ensure every TURN relay host in `$urls` also offers TCP/TLS on port 443 for mobile carrier
+	 * CGNATs and restrictive firewalls that block UDP/3478.
+	 *
+	 * Preserves all existing URLs in order (deduplicated) and appends `turns:<host>:443?transport=tcp`
+	 * and `turn:<host>:443?transport=tcp` when a TURN host lacks an explicit 443 TCP/TLS entry.
+	 */
+	public static function ensure_turn_443( array $urls ) {
+		$clean = [];
+		foreach ( $urls as $u ) {
+			$s = trim( (string) $u );
+			if ( $s !== '' && ! in_array( $s, $clean, true ) ) {
+				$clean[] = $s;
+			}
+		}
+		$hosts   = [];
+		$has_443 = [];
+		foreach ( $clean as $s ) {
+			if ( ! preg_match( '/^(turns?):(\[[0-9a-fA-F:]+\]|[^:\/?]+)(?::(\d+))?(?:\?(.*))?$/i', $s, $m ) ) {
+				continue;
+			}
+			$scheme = strtolower( $m[1] );
+			$host   = strtolower( $m[2] );
+			$port   = isset( $m[3] ) && $m[3] !== '' ? (int) $m[3] : ( $scheme === 'turns' ? 5349 : 3478 );
+			$query  = strtolower( (string) ( $m[4] ?? '' ) );
+			$hosts[ $host ] = $m[2];
+			if ( $port === 443 && ( $scheme === 'turns' || strpos( $query, 'transport=tcp' ) !== false ) ) {
+				$has_443[ $host ] = true;
+			}
+		}
+		foreach ( $hosts as $lower => $orig_host ) {
+			if ( ! empty( $has_443[ $lower ] ) ) { continue; }
+			foreach ( [ 'turns:' . $orig_host . ':443?transport=tcp', 'turn:' . $orig_host . ':443?transport=tcp' ] as $extra ) {
+				if ( ! in_array( $extra, $clean, true ) ) {
+					$clean[] = $extra;
+				}
+			}
+		}
+		return $clean;
 	}
 
 	// ── Rooms ───────────────────────────────────────────────────────────────
@@ -435,7 +523,7 @@ final class Rooms {
 
 	// ── Messages ────────────────────────────────────────────────────────────
 
-	/** GET rooms/messages?id=&after=|&cursor= — the room's messages, newest-last on the live path.
+	/** GET rooms/messages?id=&after=|&cursor=&compact= — the room's messages, newest-last on the live path.
 	 *  A row from before encryption was removed has no body: it ships as legacy, with nothing to read. */
 	public static function messages( $req ) {
 		self::ensure_tables();
@@ -466,17 +554,29 @@ final class Rooms {
 		}
 		// Being here is being in the room — it is what the call roster and the "who is around" dot read.
 		set_transient( 'aq_room_seen_' . $rid . '_' . $uid, 1, self::PRESENCE_S );
+		$mapped = array_map( fn( $m ) => [
+			'id'     => (int) $m['id'],
+			'sender' => (int) $m['sender_id'],
+			'legacy' => ! isset( $m['body'] ),
+			'body'   => isset( $m['body'] ) ? (string) $m['body'] : '',
+			'att'    => isset( $m['body'] ) ? (string) ( $m['att'] ?? '' ) : '',
+			'at'     => (int) $m['created'],
+		], $items );
+		// Compact signalling poll (`after > 0` + `compact=1`): omit heavy member-card profiles on
+		// mobile cellular links while still returning the live call roster and new signalling rows.
+		if ( $after > 0 && (int) Rest::p( $req, 'compact', 0 ) === 1 ) {
+			return [
+				'in_call' => self::call_roster( $rid ),
+				'me'      => $uid,
+				'items'   => $mapped,
+				'next'    => $next,
+				'poll_s'  => self::CALL_HEARTBEAT_S,
+			];
+		}
 		return [
 			'room'  => self::payload( $room, $uid ),
 			'me'    => $uid,
-			'items' => array_map( fn( $m ) => [
-				'id'     => (int) $m['id'],
-				'sender' => (int) $m['sender_id'],
-				'legacy' => ! isset( $m['body'] ),
-				'body'   => isset( $m['body'] ) ? (string) $m['body'] : '',
-				'att'    => isset( $m['body'] ) ? (string) ( $m['att'] ?? '' ) : '',
-				'at'     => (int) $m['created'],
-			], $items ),
+			'items' => $mapped,
 			'next'  => $next,
 		];
 	}
@@ -523,11 +623,14 @@ final class Rooms {
 	// ── Calls ───────────────────────────────────────────────────────────────
 
 	/**
-	 * POST rooms/call {id, action:join|leave} — the call roster.
+	 * POST rooms/call {id, action:join|heartbeat|leave, bg?:0|1} — the call roster.
 	 *
 	 * A beacon, nothing more: it says WHO is in the call so the others know to offer them a peer
 	 * connection. The WebRTC handshake itself travels as room messages (rtc payloads), and the media
 	 * flows directly between the participants, never through this server — as for a 1:1 (see Chat::call).
+	 * Backgrounded mobile clients (`bg=1`) receive `CALL_BG_GRACE_S` so brief screen locks do not
+	 * drop the seat, while `call_roster()` deterministically evicts expired beacons so locked phones
+	 * never linger as ghost participants.
 	 */
 	public static function call( $req ) {
 		self::ensure_tables();
@@ -541,24 +644,33 @@ final class Rooms {
 			delete_transient( 'aq_room_in_' . $rid . '_' . $uid );
 			return [ 'ok' => true, 'in_call' => self::call_roster( $rid ) ];
 		}
-		$roster = self::call_roster( $rid );
+		$now    = Data::now();
+		$roster = self::call_roster( $rid, $now );
 		if ( ! in_array( $uid, $roster, true ) && count( $roster ) >= self::MESH_MAX ) {
 			return Rest::err( 'call_full', 'This call is full — ' . self::MESH_MAX . ' people is the limit for a call with no server in the middle.', 400 );
 		}
-		set_transient( 'aq_room_in_' . $rid . '_' . $uid, 1, self::CALL_PRESENCE_S );
+		$bg  = (int) Rest::p( $req, 'bg', 0 ) === 1;
+		$ttl = $bg ? self::CALL_BG_GRACE_S : self::CALL_PRESENCE_S;
+		set_transient( 'aq_room_in_' . $rid . '_' . $uid, [ 'at' => $now, 'bg' => $bg ? 1 : 0, 'ttl' => $ttl ], $ttl );
 		// Tell the room somebody started a call — once per member per minute, and never the mutes.
-		if ( count( $roster ) === 0 ) {
+		if ( $act !== 'heartbeat' && count( $roster ) === 0 ) {
 			$me = get_userdata( $uid );
 			foreach ( self::members_of( $rid ) as $m ) {
 				$target = (int) $m['user_id'];
 				if ( $target === $uid || (int) $m['muted'] === 1 ) { continue; }
 				Notify::push(
 					$target, 'call', ( $me ? $me->display_name : 'Someone' ) . ' started a call in ' . $room['title'],
-					'', '/messages/?room=' . $rid, 'rcall' . $rid . '-' . intdiv( Data::now(), 60 )
+					'', '/messages/?room=' . $rid, 'rcall' . $rid . '-' . intdiv( $now, 60 )
 				);
 			}
 		}
-		return [ 'ok' => true, 'in_call' => self::call_roster( $rid ) ];
+		return [
+			'ok'          => true,
+			'in_call'     => self::call_roster( $rid, $now ),
+			'heartbeat_s' => $bg ? self::CALL_BG_HEARTBEAT_S : self::CALL_HEARTBEAT_S,
+			'bg_grace_s'  => self::CALL_BG_GRACE_S,
+			'timeout_s'   => $ttl,
+		];
 	}
 
 	/**
@@ -569,8 +681,10 @@ final class Rooms {
 	 * and can read none of them. The relay is configured in the Vault, never here, in one of two
 	 * shapes: a static relay (`CALLS_TURN_URLS` comma-separated, `CALLS_TURN_USER`, `CALLS_TURN_PASSWORD`) or a
 	 * Cloudflare Realtime TURN key (`CALLS_TURN_KEY_ID`, `CALLS_TURN_KEY_TOKEN`), from which
-	 * short-lived credentials are minted and cached for everybody. With neither, the answer is the
-	 * STUN list and `relay:false`, and the call surface words a failed connection accordingly.
+	 * short-lived credentials are minted and cached for everybody. Every configured TURN host is
+	 * guaranteed to include TCP/TLS on port 443 (`ensure_turn_443`) for carrier NAT traversal.
+	 * With neither, the answer is the STUN list and `relay:false`, and the call surface words a
+	 * failed connection accordingly.
 	 */
 	const TURN_TTL_S   = 43200; // minted credentials live twice as long as the cache
 	const TURN_CACHE_S = 21600;
@@ -582,7 +696,7 @@ final class Rooms {
 		$turn = [];
 		$urls = trim( (string) Secrets::get( 'CALLS_TURN_URLS' ) );
 		if ( $urls !== '' ) {
-			$list = array_values( array_filter( array_map( 'trim', explode( ',', $urls ) ) ) );
+			$list = self::ensure_turn_443( explode( ',', $urls ) );
 			if ( $list ) {
 				$turn[] = [ 'urls' => $list, 'username' => (string) Secrets::get( 'CALLS_TURN_USER' ), 'credential' => (string) Secrets::get( 'CALLS_TURN_PASSWORD' ) ];
 			}
@@ -592,6 +706,7 @@ final class Rooms {
 		if ( $kid !== '' && $tok !== '' ) {
 			$cached = get_transient( 'aq_turn_cf' );
 			if ( is_array( $cached ) && ! empty( $cached['urls'] ) ) {
+				$cached['urls'] = self::ensure_turn_443( (array) $cached['urls'] );
 				$turn[] = $cached;
 			} else {
 				$r = wp_remote_post( 'https://rtc.live.cloudflare.com/v1/turn/keys/' . rawurlencode( $kid ) . '/credentials/generate-ice-servers', [
@@ -603,13 +718,22 @@ final class Rooms {
 				$servers = is_array( $j ) && ! empty( $j['iceServers'] ) ? $j['iceServers'] : ( is_array( $j ) && ! empty( $j['ice_servers'] ) ? $j['ice_servers'] : null );
 				$first = is_array( $servers ) ? ( isset( $servers['urls'] ) ? $servers : ( $servers[0] ?? null ) ) : null;
 				if ( is_array( $first ) && ! empty( $first['urls'] ) && ! empty( $first['username'] ) ) {
-					$entry = [ 'urls' => (array) $first['urls'], 'username' => (string) $first['username'], 'credential' => (string) $first['credential'] ];
+					$entry = [ 'urls' => self::ensure_turn_443( (array) $first['urls'] ), 'username' => (string) $first['username'], 'credential' => (string) $first['credential'] ];
 					set_transient( 'aq_turn_cf', $entry, self::TURN_CACHE_S );
 					$turn[] = $entry;
 				}
 			}
 		}
-		return [ 'ok' => true, 'servers' => array_merge( $stun, $turn ), 'relay' => count( $turn ) > 0 ];
+		$has_443 = false;
+		foreach ( $turn as $srv ) {
+			foreach ( (array) ( $srv['urls'] ?? [] ) as $u ) {
+				if ( preg_match( '/^turns?:[^?]+:443(\?|$)/i', (string) $u ) ) {
+					$has_443 = true;
+					break 2;
+				}
+			}
+		}
+		return [ 'ok' => true, 'servers' => array_merge( $stun, $turn ), 'relay' => count( $turn ) > 0, 'turn_443' => $has_443 ];
 	}
 
 	/** POST rooms/mute {id, on} — this member's own notification switch for this room. */
