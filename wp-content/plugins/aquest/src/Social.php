@@ -741,15 +741,13 @@ final class Social {
 		$mcount = (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_tracks' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] );
 		$tracks = $mcount ? Data::all(
 			'SELECT id, slug, title, summary, cover, seconds, play_count, created FROM ' . Data::t( 'aq_tracks' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
-			[ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
 
 		// Animations this member has PUBLISHED via ArtaMotion (their own original explainers) — public. Each → /watch/<id>.
 		$acount = (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_animations' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] );
 		$anims  = $acount ? Data::all(
 			'SELECT id, slug, title, summary, poster, seconds, play_count, created FROM ' . Data::t( 'aq_animations' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
-			[ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
 
 		// Films this member has PUBLISHED via ArtaFilm (their own AI text-to-video shorts) — public. Each → /film/<id>.
 		$ftable = $GLOBALS['wpdb']->prefix . 'aq_films';
@@ -757,8 +755,7 @@ final class Social {
 			? (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_films' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] ) : 0;
 		$films  = $fcount ? Data::all(
 			'SELECT id, slug, title, summary, poster, seconds, play_count, created FROM ' . Data::t( 'aq_films' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
-			[ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
 
 		// Illustrations this member has PUBLISHED via ArtaIllustration (their own AI-refined artwork,
 		// book covers + plates) — public. Each → /illustration/<id>.
@@ -767,8 +764,7 @@ final class Social {
 			? (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_illustrations' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] ) : 0;
 		$illust = $icount ? Data::all(
 			'SELECT id, slug, title, summary, image_url, kind, rounds, view_count, created FROM ' . Data::t( 'aq_illustrations' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
-			[ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
 
 		// The "/day" badge = the LIVE average of each course's videos' rolling comment rates
 		// (Courses::live_rates), NOT the stored rank_score: rank_score is frozen at 0 for 24h after any

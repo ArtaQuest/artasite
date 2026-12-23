@@ -221,6 +221,35 @@ namespace {
 		$ok( false === \AQ\ProfileAd::clean_url( $bad_url ), 'clean_url rejects invalid URL: ' . substr( str_replace( "\n", '\\n', $bad_url ), 0, 40 ) );
 	}
 
+	// ── 2b. Non-scalar JSON inputs (arrays, objects, booleans, null) ──────────
+	$warnings = [];
+	set_error_handler( function ( $errno, $errstr ) use ( &$warnings ) {
+		$warnings[] = $errstr;
+		return true;
+	} );
+	$non_scalars = [
+		'array'  => [ 'Dating Coach' ],
+		'object' => (object) [ 'url' => 'https://example.com' ],
+		'null'   => null,
+		'true'   => true,
+		'false'  => false,
+	];
+	foreach ( $non_scalars as $kind => $val ) {
+		$ok( '' === \AQ\ProfileAd::clean_label( $val ), "clean_label returns '' for non-scalar/bool {$kind}" );
+		$ok( false === \AQ\ProfileAd::clean_url( $val ), "clean_url returns false for non-scalar/bool {$kind}" );
+	}
+	$reset();
+	\AQ\Rest::$uid = 2;
+	$arr_url = \AQ\Auth::profile_update( [ 'name' => 'Alice', 'bio' => 'Hi', 'ad_label' => 'Offer', 'ad_url' => [ 'https://example.com' ] ] );
+	$ok( is_wp_error( $arr_url ) && $arr_url->get_error_code() === 'bad_ad_url', 'profile_update rejects array ad_url with bad_ad_url' );
+	$arr_lbl = \AQ\Auth::profile_update( [ 'name' => 'Alice', 'bio' => 'Hi', 'ad_label' => [ 'Offer' ], 'ad_url' => 'https://example.com' ] );
+	$ok( is_wp_error( $arr_lbl ) && $arr_lbl->get_error_code() === 'incomplete_ad', 'profile_update rejects array ad_label (never coerces to "Array")' );
+	update_user_meta( 2, \AQ\ProfileAd::LABEL_META, [ 'Corrupt' ] );
+	update_user_meta( 2, \AQ\ProfileAd::URL_META, (object) [ 'bad' => 1 ] );
+	$ok( \AQ\ProfileAd::get( 2 ) === [ 'label' => '', 'url' => '' ], 'get() safely drops non-scalar DB meta' );
+	restore_error_handler();
+	$ok( count( $warnings ) === 0, 'non-scalar inputs emit zero PHP warnings/notices' );
+
 	// ── 3. @artaceo founder default, option override, and explicit clearing ───
 	$reset();
 	$founder_ad = \AQ\ProfileAd::get( 1 );

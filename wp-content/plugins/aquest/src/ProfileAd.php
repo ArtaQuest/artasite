@@ -35,6 +35,9 @@ final class ProfileAd {
 
 	/** Sanitise and length-cap an ad button label (plain text, single line, <= LABEL_MAX chars). */
 	public static function clean_label( $raw ) {
+		if ( ! is_scalar( $raw ) || is_bool( $raw ) ) {
+			return '';
+		}
 		$s = function_exists( 'sanitize_text_field' )
 			? sanitize_text_field( (string) $raw )
 			: trim( preg_replace( '/\s+/', ' ', strip_tags( (string) $raw ) ) );
@@ -55,6 +58,9 @@ final class ProfileAd {
 	 * Only http:// and https:// schemes with a non-empty host are accepted.
 	 */
 	public static function clean_url( $raw ) {
+		if ( ! is_scalar( $raw ) || is_bool( $raw ) ) {
+			return false;
+		}
 		$s = trim( (string) $raw );
 		if ( '' === $s ) {
 			return '';
