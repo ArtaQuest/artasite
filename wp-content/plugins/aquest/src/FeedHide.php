@@ -19,6 +19,52 @@ final class FeedHide {
 	/** SQL predicate for visible top-level posts on the main feed. */
 	const VISIBLE_WHERE = 'parent_id = 0 AND hidden = 0';
 
+	/** Option key + version for the non-destructive aq_posts.hidden column migration. */
+	const SCHEMA_OPTION  = 'aq_feed_hide_schema';
+	const SCHEMA_VERSION = '1';
+
+	/** Scoped flag active only while dispatching GET /aq/v1/posts. */
+	private static $filtering_feed = false;
+
+	/** Wire schema migration, REST route, feed SQL filtering, and hidden-flag annotation. */
+	public static function hooks() {
+		if ( ! function_exists( 'add_action' ) || ! function_exists( 'add_filter' ) ) {
+			return;
+		}
+		add_action( 'plugins_loaded', [ self::class, 'ensure_column' ], 20 );
+		add_action( 'rest_api_init', [ self::class, 'register_rest' ], 100 );
+		add_filter( 'rest_request_before_callbacks', [ self::class, 'before_feed_request' ], 10, 3 );
+		add_filter( 'rest_request_after_callbacks', [ self::class, 'after_feed_request' ], 10, 3 );
+		add_filter( 'rest_post_dispatch', [ self::class, 'annotate_hidden' ], 10, 3 );
+	}
+
+	/**
+	 * Non-destructively ensure `aq_posts.hidden` (DEFAULT 0) and its composite index exist.
+	 * Existing rows default to 0 (visible). Option-gated after first run so requests pay zero DDL cost.
+	 */
+	public static function ensure_column() {
+		if ( function_exists( 'get_option' ) && get_option( self::SCHEMA_OPTION ) === self::SCHEMA_VERSION ) {
+			return;
+		}
+		if ( class_exists( '\\AQ\\Notebook' ) && method_exists( '\\AQ\\Notebook', 'ensure_tables' ) ) {
+			Notebook::ensure_tables();
+		}
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return;
+		}
+		$table = Data::t( 'aq_posts' );
+		$cols  = $wpdb->get_results( "SHOW COLUMNS FROM {$table} LIKE 'hidden'", ARRAY_A );
+		$has   = is_array( $cols ) && count( $cols ) > 0;
+		if ( ! $has ) {
+			$wpdb->query( "ALTER TABLE {$table} ADD COLUMN hidden TINYINT UNSIGNED NOT NULL DEFAULT 0" );
+			$wpdb->query( "ALTER TABLE {$table} ADD INDEX feed_vis (parent_id, hidden, id)" );
+		}
+		if ( function_exists( 'update_option' ) ) {
+			update_option( self::SCHEMA_OPTION, self::SCHEMA_VERSION, true );
+		}
+	}
+
 	/** True when the current request is a non-token administrator session. */
 	public static function can_hide() {
 		if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() ) {
@@ -91,6 +137,146 @@ final class FeedHide {
 		return Rest::err( 'bad_input', 'Specify hidden (0 or 1).', 400 );
 	}
 
+	/** Activate scoped SQL filtering during GET /aq/v1/posts (covers new, top, kind, calm_min, following). */
+	public static function before_feed_request( $response, $handler, $request ) {
+		if ( is_object( $request ) && method_exists( $request, 'get_method' ) && method_exists( $request, 'get_route' ) ) {
+			$route = (string) $request->get_route();
+			$feed  = '/' . trim( Rest::NS, '/' ) . '/posts';
+			if ( 'GET' === strtoupper( (string) $request->get_method() ) && $route === $feed ) {
+				self::ensure_column();
+				self::$filtering_feed = true;
+				if ( function_exists( 'add_filter' ) ) {
+					add_filter( 'query', [ self::class, 'filter_feed_query' ] );
+				}
+			}
+		}
+		return $response;
+	}
+
+	/** Deactivate scoped SQL filtering as soon as GET /aq/v1/posts finishes. */
+	public static function after_feed_request( $response, $handler, $request ) {
+		self::stop_feed_filter();
+		return $response;
+	}
+
+	/** Helper to clear the scoped feed query filter. */
+	private static function stop_feed_filter() {
+		if ( self::$filtering_feed ) {
+			self::$filtering_feed = false;
+			if ( function_exists( 'remove_filter' ) ) {
+				remove_filter( 'query', [ self::class, 'filter_feed_query' ] );
+			}
+		}
+	}
+
+	/**
+	 * Rewrite main-feed SELECT queries on aq_posts (`WHERE parent_id = 0`) to exclude hidden rows
+	 * (`WHERE parent_id = 0 AND hidden = 0`). Leaves direct post reads (`WHERE id = %d`) and reply
+	 * queries (`WHERE parent_id = %d` where %d > 0) completely untouched.
+	 */
+	public static function filter_feed_query( $sql ) {
+		if ( ! self::$filtering_feed || ! is_string( $sql ) ) {
+			return $sql;
+		}
+		if ( false === stripos( $sql, 'aq_posts' ) || false !== stripos( $sql, 'hidden' ) ) {
+			return $sql;
+		}
+		if ( ! preg_match( '/^\s*SELECT\b/i', $sql ) ) {
+			return $sql;
+		}
+		$out = preg_replace(
+			'/\bWHERE\s+parent_id\s*=\s*0(?=\s|$)/i',
+			'WHERE ' . self::VISIBLE_WHERE,
+			$sql,
+			1
+		);
+		return is_string( $out ) ? $out : $sql;
+	}
+
+	/**
+	 * Expose `hidden: bool` on GET /posts, GET /posts/{id}, and GET /posts/{id}/replies responses
+	 * via a single batched lookup, without adding any moderation/capability flags.
+	 */
+	public static function annotate_hidden( $response, $server, $request ) {
+		self::stop_feed_filter();
+		if ( ! is_object( $request ) || ! method_exists( $request, 'get_method' ) || ! method_exists( $request, 'get_route' ) ) {
+			return $response;
+		}
+		if ( 'GET' !== strtoupper( (string) $request->get_method() ) ) {
+			return $response;
+		}
+		$route = (string) $request->get_route();
+		$base  = '/' . trim( Rest::NS, '/' ) . '/posts';
+		if ( $route !== $base && 0 !== strpos( $route, $base . '/' ) ) {
+			return $response;
+		}
+		if ( ! ( $response instanceof \WP_REST_Response ) || 200 !== (int) $response->get_status() ) {
+			return $response;
+		}
+		$data = $response->get_data();
+		if ( ! is_array( $data ) ) {
+			return $response;
+		}
+		$ids = [];
+		$collect = static function ( $item ) use ( &$ids ) {
+			if ( ! is_array( $item ) || ! isset( $item['id'] ) ) {
+				return;
+			}
+			$id = (int) $item['id'];
+			if ( $id > 0 ) {
+				$ids[ $id ] = $id;
+			}
+			if ( isset( $item['repost'] ) && is_array( $item['repost'] ) && isset( $item['repost']['id'] ) ) {
+				$rid = (int) $item['repost']['id'];
+				if ( $rid > 0 ) {
+					$ids[ $rid ] = $rid;
+				}
+			}
+		};
+		if ( isset( $data['items'] ) && is_array( $data['items'] ) ) {
+			foreach ( $data['items'] as $it ) {
+				$collect( $it );
+			}
+		} elseif ( isset( $data['id'] ) ) {
+			$collect( $data );
+			if ( isset( $data['parent'] ) && is_array( $data['parent'] ) ) {
+				$collect( $data['parent'] );
+			}
+		}
+		if ( ! $ids ) {
+			return $response;
+		}
+		$id_list = array_values( $ids );
+		$ph      = implode( ',', array_fill( 0, count( $id_list ), '%d' ) );
+		$rows    = Data::all( 'SELECT id, hidden FROM ' . Data::t( 'aq_posts' ) . " WHERE id IN ({$ph})", $id_list );
+		$map     = [];
+		foreach ( (array) $rows as $r ) {
+			$map[ (int) $r['id'] ] = ( (int) ( $r['hidden'] ?? 0 ) === 1 );
+		}
+		$apply = static function ( $item ) use ( $map ) {
+			if ( ! is_array( $item ) || ! isset( $item['id'] ) ) {
+				return $item;
+			}
+			$id             = (int) $item['id'];
+			$item['hidden'] = (bool) ( $map[ $id ] ?? false );
+			if ( isset( $item['repost'] ) && is_array( $item['repost'] ) && isset( $item['repost']['id'] ) ) {
+				$rid                      = (int) $item['repost']['id'];
+				$item['repost']['hidden'] = (bool) ( $map[ $rid ] ?? false );
+			}
+			return $item;
+		};
+		if ( isset( $data['items'] ) && is_array( $data['items'] ) ) {
+			$data['items'] = array_map( $apply, $data['items'] );
+		} elseif ( isset( $data['id'] ) ) {
+			$data = $apply( $data );
+			if ( isset( $data['parent'] ) && is_array( $data['parent'] ) ) {
+				$data['parent'] = $apply( $data['parent'] );
+			}
+		}
+		$response->set_data( $data );
+		return $response;
+	}
+
 	/** Register POST /wp-json/aq/v1/posts/(?P<id>[0-9]+)/hide with strict admin auth. */
 	public static function register_rest() {
 		if ( ! function_exists( 'register_rest_route' ) ) {
@@ -121,9 +307,7 @@ final class FeedHide {
 		if ( null !== $denied ) {
 			return $denied;
 		}
-		if ( class_exists( '\\AQ\\Notebook' ) && method_exists( '\\AQ\\Notebook', 'ensure_tables' ) ) {
-			Notebook::ensure_tables();
-		}
+		self::ensure_column();
 		$id = Rest::pint( $req, 'id', 0 );
 		if ( $id <= 0 ) {
 			return Rest::err( 'not_found', 'No such post', 404 );

@@ -10,9 +10,10 @@
  *   3. Input validation (`hidden: 0|1|true|false`, `action: hide|unhide`, invalid -> 400,
  *      missing post -> 404).
  *   4. Main feed filtering (`parent_id = 0 AND hidden = 0`) across `sort=new`, `sort=top`,
- *      `kind`, `calm_min`, and `following` queries.
+ *      `kind`, `calm_min`, and `following` queries, plus scoped SQL filter rewriting.
  *   5. Admin hide excludes the post from main feed queries while keeping the row and direct
  *      `GET /posts/{id}` + replies intact; admin unhide restores it to all feed queries.
+ *   6. Response annotation (`hidden: bool`, no `can_mod` leak) and `aquest.php` wiring.
  *
  * Run: php wp-content/plugins/aquest/tools/test-notebook-hide.php
  * Exit codes: 0 = pass, 1 = fail, 2 = skip (missing pdo_sqlite).
@@ -33,6 +34,7 @@ namespace {
 	$GLOBALS['aq_test_uid']       = 0;
 	$GLOBALS['aq_test_is_admin']  = false;
 	$GLOBALS['aq_test_via_token'] = false;
+	$GLOBALS['aq_test_options']   = [];
 
 	class WP_REST_Response {
 		public $data;
@@ -45,12 +47,26 @@ namespace {
 		public function header( $k, $v ) { $this->headers[ $k ] = $v; }
 		public function get_status() { return $this->status; }
 		public function get_data() { return $this->data; }
+		public function set_data( $data ) { $this->data = $data; }
+	}
+
+	final class T_Hide_Request {
+		private $method;
+		private $route;
+		public function __construct( $method, $route ) {
+			$this->method = $method;
+			$this->route  = $route;
+		}
+		public function get_method() { return $this->method; }
+		public function get_route() { return $this->route; }
 	}
 
 	function is_user_logged_in() { return (bool) $GLOBALS['aq_test_logged_in']; }
 	function get_current_user_id() { return (int) $GLOBALS['aq_test_uid']; }
 	function current_user_can( $cap ) { return 'manage_options' === $cap && (bool) $GLOBALS['aq_test_is_admin']; }
 	function sanitize_key( $key ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) ); }
+	function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['aq_test_options'] ) ? $GLOBALS['aq_test_options'][ $k ] : $d; }
+	function update_option( $k, $v, $auto = null ) { $GLOBALS['aq_test_options'][ $k ] = $v; return true; }
 
 	/** Minimal $wpdb adapter backed by SQLite in-memory PDO. */
 	final class T_Hide_Wpdb {
@@ -74,8 +90,10 @@ namespace {
 			return $r ?: null;
 		}
 		public function get_results( $sql, $o = null ) {
-			if ( preg_match( '/^SHOW COLUMNS FROM/i', trim( $sql ) ) ) {
-				return [];
+			if ( preg_match( "/^SHOW COLUMNS FROM\s+(\S+)\s+LIKE\s+'([^']+)'/i", trim( $sql ), $m ) ) {
+				$st   = $this->pdo->query( "PRAGMA table_info({$m[1]})" );
+				$cols = $st ? $st->fetchAll( \PDO::FETCH_ASSOC ) : [];
+				return array_values( array_filter( $cols, fn( $c ) => ( $c['name'] ?? '' ) === $m[2] ) );
 			}
 			$st = $this->pdo->query( $sql );
 			return $st ? $st->fetchAll( \PDO::FETCH_ASSOC ) : [];
@@ -259,6 +277,27 @@ namespace {
 	$rep = Data::one( 'SELECT * FROM ' . Data::t( 'aq_posts' ) . ' WHERE id = %d', [ $reply1 ] );
 	$check( is_array( $rep ) && $p1 === (int) $rep['parent_id'], 'replies under hidden post remain intact' );
 
+	// 4b. Scoped SQL filter rewriting for GET /aq/v1/posts and response annotation.
+	$feed_req = new T_Hide_Request( 'GET', '/aq/v1/posts' );
+	FeedHide::before_feed_request( null, [], $feed_req );
+	$rewritten_new = FeedHide::filter_feed_query( 'SELECT * FROM wp_aq_posts WHERE parent_id = 0 ORDER BY id DESC LIMIT 25' );
+	$check( false !== strpos( $rewritten_new, 'WHERE parent_id = 0 AND hidden = 0 ORDER BY' ), 'scoped filter rewrites sort=new query' );
+	$rewritten_top = FeedHide::filter_feed_query( 'SELECT * FROM wp_aq_posts WHERE parent_id = 0 AND nb_id IN (SELECT id FROM wp_aq_notebooks WHERE kind = \'article\') ORDER BY hearts DESC, id DESC LIMIT 100' );
+	$check( false !== strpos( $rewritten_top, 'WHERE parent_id = 0 AND hidden = 0 AND nb_id' ), 'scoped filter rewrites filtered sort=top query' );
+	$untouched_direct = FeedHide::filter_feed_query( 'SELECT * FROM wp_aq_posts WHERE id = 1' );
+	$check( $untouched_direct === 'SELECT * FROM wp_aq_posts WHERE id = 1', 'direct post SELECT is untouched by feed filter' );
+	$untouched_reply = FeedHide::filter_feed_query( 'SELECT * FROM wp_aq_posts WHERE parent_id = 1 ORDER BY id ASC' );
+	$check( $untouched_reply === 'SELECT * FROM wp_aq_posts WHERE parent_id = 1 ORDER BY id ASC', 'replies SELECT is untouched by feed filter' );
+	FeedHide::after_feed_request( null, [], $feed_req );
+	$after_off = FeedHide::filter_feed_query( 'SELECT * FROM wp_aq_posts WHERE parent_id = 0 ORDER BY id DESC' );
+	$check( $after_off === 'SELECT * FROM wp_aq_posts WHERE parent_id = 0 ORDER BY id DESC', 'filter stops rewriting after request finishes' );
+
+	// Direct GET /posts/{id} annotation exposes hidden=true without leaking can_mod.
+	$direct_resp = new \WP_REST_Response( [ 'id' => $p1, 'body' => 'Post one', 'parent' => null ], 200 );
+	$direct_resp = FeedHide::annotate_hidden( $direct_resp, null, new T_Hide_Request( 'GET', '/aq/v1/posts/' . $p1 ) );
+	$ddata       = $direct_resp->get_data();
+	$check( true === ( $ddata['hidden'] ?? null ) && ! array_key_exists( 'can_mod', $ddata ), 'direct GET /posts/{id} exposes hidden=true and no can_mod' );
+
 	// Idempotent second hide.
 	$hide_again = FeedHide::post_hide( [ 'id' => $p1, 'action' => 'hide' ] );
 	$check( is_array( $hide_again ) && true === $hide_again['hidden'], 'idempotent hide via action=hide succeeds' );
@@ -277,6 +316,10 @@ namespace {
 	$check( is_array( $str_hide ) && true === $str_hide['hidden'], 'hidden="true" hides post' );
 	$act_unhide = FeedHide::post_hide( [ 'id' => $p2, 'action' => 'unhide' ] );
 	$check( is_array( $act_unhide ) && false === $act_unhide['hidden'], 'action="unhide" restores post' );
+
+	// 6. Verify aquest.php wires FeedHide eager-load and hooks.
+	$aquest_src = (string) file_get_contents( dirname( __DIR__ ) . '/aquest.php' );
+	$check( false !== strpos( $aquest_src, "'FeedHide'" ) && false !== strpos( $aquest_src, 'AQ\\FeedHide::hooks();' ), 'aquest.php eager-loads FeedHide and calls FeedHide::hooks()' );
 
 	echo ( $fails ? "FAIL {$fails}/{$n}" : "OK {$n}/{$n}" ) . " test-notebook-hide assertions passed\n";
 	exit( $fails ? 1 : 0 );
