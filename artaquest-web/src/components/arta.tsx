@@ -1,12 +1,12 @@
 /**
- * @artabot in the feed — everything that makes the public assistant read as itself.
+ * @arta in the feed — everything that makes the public assistant read as itself.
  *
- * Arta is reached ONLY in public: a member tags @artabot in a post, a reply or a comment and the answer
+ * Arta is reached ONLY in public: a member tags @arta in a post, a reply or a comment and the answer
  * lands in that thread. So this file is the assistant's whole visual vocabulary on the timeline:
  *
  *   • ArtaAvatar / ArtaBadge — the thinking mascot (the companion's own figure, gold, with a blue
  *     thought) and a verified-style seal, so an automated account can never pass for a person.
- *   • MentionText — @handles linked, @artabot drawn as a chip.
+ *   • MentionText — @handles linked, @arta drawn as a chip.
  *   • ArtaMarkdown — the small, SAFE markdown Arta writes in (paragraphs, lists, bold/italic, code,
  *     links). It never emits HTML: every piece is a React text node or an element we construct, and a
  *     link is only rendered for http(s) or a site-relative path.
@@ -20,8 +20,8 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { searchMembers, ARTA_HANDLE, type LibraryItem, type MemberCard } from "../lib/api";
-import { ARTA_AVATAR, MENTION_RE, looksLikeBug, mentionsArta, type ArtaPillState } from "../lib/arta";
+import { searchMembers, type LibraryItem, type MemberCard } from "../lib/api";
+import { ARTA_AVATAR, ARTA_HANDLE, MENTION_RE, looksLikeBug, mentionsArta, type ArtaPillState } from "../lib/arta";
 import { Avatar, cx } from "./ui";
 
 export function ArtaAvatar({ className, alt = "" }: { className?: string; alt?: string }) {
@@ -50,14 +50,14 @@ export function ArtaBadge({ size = 16, chip = true }: { size?: number; chip?: bo
 
 // ── @mentions ────────────────────────────────────────────────────────────────
 function Mention({ handle }: { handle: string }) {
-  // @artabot is a handle like any other; the old name @arta (kept as an alias) shows as @artabot.
+  // @arta is a handle like any other; the old name @artabot (kept as an alias) shows as @arta.
   const l = handle.toLowerCase(); // shown as the canonical handle, however it was typed
-  const h = l === "arta" ? ARTA_HANDLE : l;
+  const h = l === "artabot" ? ARTA_HANDLE : l;
   const to = `/u/${h}`;
   return <Link to={to} onClick={(e) => e.stopPropagation()} data-ay-skip="1" className="font-medium text-yin-ink hover:underline">@{h}</Link>;
 }
 
-/** Plain text with every @handle linked — @artabot included, exactly like any member. */
+/** Plain text with every @handle linked — @arta included, exactly like any member. */
 export function MentionText({ text }: { text: string }) {
   const out: React.ReactNode[] = [];
   let last = 0;
@@ -193,23 +193,28 @@ export function ArtaFiles({ items }: { items: LibraryItem[] }) {
   );
 }
 
-// ── live status of @artabot mentions ────────────────────────────────────────────
+// ── live status of @arta mentions ────────────────────────────────────────────
 /**
- * Arta's state on a thread, kept quiet: while it works, a reply-shaped row ("Arta is replying…" with
- * typing dots) sits where its answer will land; other states are one muted line.
+ * Arta's state on a thread, framed as a compact status banner: pending/queued states carry a soft
+ * yin tint with typing dots; timeout/limit notices carry a subtle yang border; offline/paused
+ * notices stay neutral on the surface so every state reads clearly on desktop and mobile.
  */
 export function ArtaStatusPill({ state, className }: { state: ArtaPillState; className?: string }) {
   if (!state) return null;
   if (state.kind === "replied") return null; // the answer itself is shown inline, like any reply
   if (state.kind === "thinking" || state.kind === "queued") {
+    const label = state.kind === "thinking"
+      ? "Arta is replying"
+      : state.position <= 1
+        ? "Arta will reply shortly"
+        : `Arta will reply soon · #${state.position} in line`;
     return (
-      <div role="status" aria-live="polite" className={cx("flex items-center gap-2.5 py-1", className)}
+      <div role="status" aria-live="polite"
+        className={cx("flex items-center gap-2.5 rounded-xl border border-yin/25 bg-yin/[0.06] px-3 py-2 text-[13px] leading-snug text-ink-2", className)}
         title={state.kind === "queued" ? "The answer will appear in this thread — no need to ask again." : undefined}>
-        <ArtaAvatar className="h-8 w-8 shrink-0" />
-        <span className="flex min-w-0 items-center gap-2 rounded-2xl bg-veil/[0.05] px-3 py-2 text-[13px] text-ink-3">
-          <span className="truncate">{state.kind === "thinking" ? "Arta is replying" : state.position <= 1 ? "Arta will reply shortly" : `Arta will reply soon · #${state.position} in line`}</span>
-          <span aria-hidden className="aq-think-dots aq-think-dots--tiny aq-think-dots--quiet"><i /><i /><i /></span>
-        </span>
+        <ArtaAvatar className="h-6 w-6 shrink-0" />
+        <span className="min-w-0 flex-1">{label}</span>
+        <span aria-hidden className="aq-think-dots aq-think-dots--tiny shrink-0 text-yin-ink"><i /><i /><i /></span>
       </div>
     );
   }
@@ -218,11 +223,19 @@ export function ArtaStatusPill({ state, className }: { state: ArtaPillState; cla
     : state.kind === "paused" ? "Arta is taking a short break — your question is saved"
     : state.kind === "limited" ? "Arta's limit is reached for now — mention it again a little later"
     : "Arta couldn't answer this one in time";
+  const warn = state.kind === "missed" || state.kind === "limited";
   return (
-    <p role="status" aria-live="polite" className={cx("flex min-h-8 items-center gap-2 text-[12.5px] text-ink-3", className)}>
-      <ArtaAvatar className={cx("h-5 w-5 shrink-0", state.kind === "offline" && "opacity-60 grayscale")} />
-      <span className="min-w-0">{text}</span>
-    </p>
+    <div role="status" aria-live="polite"
+      className={cx(
+        "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-[12.5px] leading-snug",
+        warn
+          ? "border-yang/30 bg-yang/[0.07] text-ink-2"
+          : "border-line bg-space-2/80 text-ink-3",
+        className,
+      )}>
+      <ArtaAvatar className={cx("h-6 w-6 shrink-0", state.kind === "offline" && "opacity-60 grayscale")} />
+      <span className="min-w-0 flex-1">{text}</span>
+    </div>
   );
 }
 
@@ -241,7 +254,7 @@ type TAProps = Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "value" |
   wrapClassName?: string;
 };
 
-/** A textarea with @-mention suggestions — @artabot first — and ⌘/Ctrl+Enter to send. */
+/** A textarea with @-mention suggestions — @arta first — and ⌘/Ctrl+Enter to send. */
 export function MentionTextarea({ value, onValue, onSubmit, textareaRef, maxGrow, wrapClassName, onKeyDown, ...rest }: TAProps) {
   const own = useRef<HTMLTextAreaElement | null>(null);
   const ref = textareaRef || own;
@@ -273,7 +286,8 @@ export function MentionTextarea({ value, onValue, onSubmit, textareaRef, maxGrow
 
   const list: Suggest[] = useMemo(() => {
     if (q === null) return [];
-    const arta = ARTA_HANDLE.startsWith(q.toLowerCase()) ? [{ slug: ARTA_HANDLE, name: "Arta", avatar: ARTA_AVATAR, arta: true }] : [];
+    const lq = q.toLowerCase();
+    const arta = (ARTA_HANDLE.startsWith(lq) || "artabot".startsWith(lq)) ? [{ slug: ARTA_HANDLE, name: "Arta", avatar: ARTA_AVATAR, arta: true }] : [];
     return [...arta, ...people].slice(0, 6);
   }, [q, people]);
   const open = list.length > 0;
@@ -344,7 +358,7 @@ export function MentionTextarea({ value, onValue, onSubmit, textareaRef, maxGrow
   );
 }
 
-/** The small line under a composer, only once @artabot is tagged: what it does, and the bug: shortcut. */
+/** The small line under a composer, only once @arta is tagged: what it does, and the bug: shortcut. */
 export function ArtaHint({ text, className }: { text: string; className?: string }) {
   const asks = mentionsArta(text);
   const bug = asks && looksLikeBug(text);

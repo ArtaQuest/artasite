@@ -31,7 +31,14 @@ for (const full of walk(APP_DIR)) {
   const rel = relative(APP_DIR, full).split("\\").join("/");
   const top = rel.split("/")[0];
   if (SKIP.has(rel) || rel.endsWith(".map")) continue;
-  if (top === "icons.svg" || top === "favicon.svg" || top === "signature.png" || top === "index.html" || top === "assets") {
+  if (
+    top === "icons.svg" ||
+    top === "favicon.svg" ||
+    top === "signature.png" ||
+    top === "default-profile-banner.jpg" ||
+    top === "index.html" ||
+    top === "assets"
+  ) {
     files.push(BASE + rel);
     bytes += statSync(full).size;
   }

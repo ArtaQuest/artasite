@@ -17,12 +17,18 @@ import {
   type FollowRow, type Profile as ProfileData,
 } from "../lib/wp";
 import { CoinMark } from "../lib/currency";
-import { sendCoins, ARTA_HANDLE } from "../lib/api";
+import { sendCoins } from "../lib/api";
+import { isArta } from "../lib/arta";
 import ArtaBotProfile from "./ArtaBotProfile";
 import { nameClass } from "../lib/fmt";
 import { VerifyApi, fileToImage } from "../lib/verify";
 import { SocialLinks } from "../components/SocialLinks";
 import { bareUrl } from "../lib/socials";
+import {
+  PROFILE_COVER_CONTAINER_CLASS,
+  PROFILE_COVER_SKELETON_CLASS,
+  resolveProfileCover,
+} from "./profile-cover";
 
 /** The feed API filters by author (GET /notebooks?author=<slug>); the shared params type
  *  doesn't declare `author` yet, so widen it locally rather than touching api.ts (other
@@ -68,7 +74,7 @@ function HeaderSkeleton() {
   const bar = "animate-pulse rounded bg-veil/[0.08]";
   return (
     <div className="overflow-hidden rounded-card border border-line bg-space-2" aria-hidden>
-      <div className="h-16 w-full animate-pulse bg-veil/[0.06] sm:h-28" />
+      <div className={PROFILE_COVER_SKELETON_CLASS} />
       <div className="px-3 pb-3.5 sm:px-6 sm:pb-4">
         <div className="relative z-10 -mt-8 flex items-start justify-between gap-3 sm:-mt-11 sm:gap-4">
           <div className="h-16 w-16 shrink-0 rounded-full bg-space-2 ring-[3px] ring-space-2 sm:h-[6.5rem] sm:w-[6.5rem]">
@@ -335,13 +341,16 @@ export default function Profile() {
   const [listDir, setListDir] = useState<"followers" | "following" | null>(null);
   useEffect(() => setListDir(null), [slug]); // navigating to a member from the list closes it
 
-  // THE BANNER (operator 2026-08-18: "make banner pic updatable"). Own profile only: a file picker
-  // behind an "Add/Change cover" pill on the cover itself, the picture downscaled in the browser
-  // (≤1600px on the long edge, JPEG) and sent to /profile/banner; the page swaps it in without a
-  // reload. Remove paints the gold→blue band again. Free, public, nothing to do with the blue check.
+  // THE BANNER (operator 2026-08-18: "make banner pic updatable"; issue #322: default "YOU CAN" cover).
+  // Own profile only: a file picker behind a "Change cover" pill on the cover itself, the picture
+  // downscaled in the browser (≤1600px on the long edge, JPEG) and sent to /profile/banner; the page
+  // swaps it in without a reload. Removing a custom banner reverts to the bundled default cover (with
+  // the gold→blue gradient behind it while loading). Free, public, nothing to do with the blue check.
   const bannerInput = useRef<HTMLInputElement | null>(null);
   const [bannerBusy, setBannerBusy] = useState(false);
   const [bannerMsg, setBannerMsg] = useState("");
+  const [failedCoverSrc, setFailedCoverSrc] = useState<string | null>(null);
+  useEffect(() => setFailedCoverSrc(null), [slug]);
   const onBannerPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = ""; // the same file may be picked again after a failure
@@ -350,8 +359,10 @@ export default function Profile() {
     try {
       const url = await fileToImage(f, 1600, 0.85);
       const r = await VerifyApi.setBanner(url);
-      if (r?.ok && r.banner) setP((prev) => (prev ? { ...prev, banner: r.banner } : prev));
-      else setBannerMsg(r?.message || "Couldn't save that picture — try a JPG or PNG under 5 MB.");
+      if (r?.ok && r.banner) {
+        setFailedCoverSrc(null);
+        setP((prev) => (prev ? { ...prev, banner: r.banner } : prev));
+      } else setBannerMsg(r?.message || "Couldn't save that picture — try a JPG or PNG under 5 MB.");
     } catch {
       setBannerMsg("Couldn't read that image.");
     } finally {
@@ -363,8 +374,10 @@ export default function Profile() {
     setBannerBusy(true); setBannerMsg("");
     try {
       const r = await VerifyApi.removeBanner();
-      if (r?.ok) setP((prev) => (prev ? { ...prev, banner: "" } : prev));
-      else setBannerMsg(r?.message || "Couldn't remove the cover — try again.");
+      if (r?.ok) {
+        setFailedCoverSrc(null);
+        setP((prev) => (prev ? { ...prev, banner: "" } : prev));
+      } else setBannerMsg(r?.message || "Couldn't remove the cover — try again.");
     } catch {
       setBannerMsg("Couldn't remove the cover — try again.");
     } finally {
@@ -407,7 +420,7 @@ export default function Profile() {
 
   // ARTA — the public assistant gets its own variant: no wallet, diary or inbox (the server refuses
   // all three), its status, a how-to, and its recent public answers instead of a notebook grid.
-  if (p && (p.bot || p.slug === ARTA_HANDLE)) {
+  if (p && isArta(p)) {
     return <ArtaBotProfile p={p} following={following} followers={followers} followBusy={followBusy} onToggleFollow={toggleFollow} loginHref={loginHref} />;
   }
 
@@ -437,6 +450,9 @@ export default function Profile() {
     </Button>
   ) : null;
 
+  const cover = resolveProfileCover(p?.banner, import.meta.env.BASE_URL || "/");
+  const showCoverImg = !!cover.src && failedCoverSrc !== cover.src;
+
   // Stats over the loaded pages. When more pages remain the hearts figure is a floor,
   // so it's labelled as covering recent posts only.
   const partial = next != null;
@@ -451,32 +467,24 @@ export default function Profile() {
       {/* ── Identity header ── */}
       {!p ? <HeaderSkeleton /> : (
         <header className="overflow-hidden rounded-card border border-line bg-space-2 shadow-[0_1px_0_rgba(255,255,255,0.03)_inset]">
-          {/* THE COVER. Gold on one side, blue on the other, meeting in the middle — the platform's
-              own thesis rendered as a band, because gold and blue here are exact additive
-              complements. No third hue, no photograph to moderate, and it costs nothing to load.
-
-              TWO STOPS, NOT THREE. It used to fade through `via-yang/20`, which was checked on the
-              light canvas where 20% gold over near-white is a pale cream and reads as a graceful
-              fade. Composited over the DARK card it is rgb(64,55,27) — luminance 55, against 151 at
-              the gold end and 61 at the blue — so the middle of the band was a dark olive DIP,
-              darker than either end, and the whole cover read as a smeared, muddy photograph.
-              Straight gold to blue passes through a near-neutral grey instead, which is not a
-              compromise but the point: these two are complements, and muted they meet at the true
-              neutral midpoint. Verified in both themes. */}
-          {/* WITH A BANNER (member-set, 2026-08-18) the cover is the picture at 3:1 — the shape every
-              other social banner is cut to, so a picture made for X or LinkedIn lands here whole —
-              capped at 15rem tall; without one it stays the 80/128px band above. object-cover
-              centre-crops anything that is not 3:1 rather than letterboxing it. The container is no
-              longer aria-hidden as a whole: the picture is decorative (alt="") and the two gradient
-              layers are hidden, but the owner's controls on it must reach assistive tech. */}
-          <div className={p.banner ? "relative aspect-[3/1] max-h-60 w-full" : "relative h-16 w-full sm:h-28"}>
-            {p.banner ? (
-              <img src={p.banner} alt="" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
-            ) : (
-              <>
-                <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-yang/80 to-yin/80" />
-                <div aria-hidden className="absolute inset-0 bg-[radial-gradient(120%_150%_at_18%_-30%,rgba(255,255,255,0.22),transparent_62%)]" />
-              </>
+          {/* THE COVER. Every member profile renders a 3:1 cover capped at 15rem tall (`max-h-60`)
+              matching `HeaderSkeleton` so loading introduces zero CLS. When `p.banner` is unset,
+              the bundled default "YOU CAN" cover renders in the same container; when a member sets
+              a custom banner, theirs replaces it. The two-stop gold→blue gradient stays painted
+              underneath as a CSS fallback while the image loads (or if it fails to load).
+              The picture is decorative (`alt=""`) and the gradient layers are `aria-hidden`, while
+              the owner's controls remain reachable by assistive tech. */}
+          <div className={PROFILE_COVER_CONTAINER_CLASS}>
+            <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-yang/80 to-yin/80" />
+            <div aria-hidden className="absolute inset-0 bg-[radial-gradient(120%_150%_at_18%_-30%,rgba(255,255,255,0.22),transparent_62%)]" />
+            {showCoverImg && (
+              <img
+                src={cover.src}
+                alt=""
+                decoding="async"
+                onError={() => setFailedCoverSrc(cover.src)}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
             )}
             <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
             {isOwn && (
@@ -489,9 +497,9 @@ export default function Profile() {
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.2" />
                   </svg>
-                  {bannerBusy ? "Saving…" : p.banner ? "Change cover" : "Add cover"}
+                  {bannerBusy ? "Saving…" : cover.actionLabel}
                 </button>
-                {p.banner && !bannerBusy ? (
+                {cover.showRemoveButton && !bannerBusy ? (
                   <button type="button" onClick={removeBanner} title="Remove the cover picture" aria-label="Remove the cover picture"
                     className="grid h-8 w-8 place-items-center rounded-full border border-line bg-space-1/80 text-ink-2 backdrop-blur transition-colors hover:border-yang hover:text-ink">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6 6 18" /></svg>

@@ -2,8 +2,9 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server inside the aquest plugin, so the five
 Neons (Gemini, see [NEON-TEAM.md](NEON-TEAM.md)) can work on this repository, the site and the ArtaCast
-relay directly, 24/7, with no bot box in the loop. Code: `wp-content/plugins/aquest/src/Mcp.php`.
-Tests: `wp-content/plugins/aquest/tools/test-mcp.php` (run by `tools/preflight.sh`).
+relay directly, 24/7, with no bot box in the loop. Code: `wp-content/plugins/aquest/src/Mcp.php`
+(with `McpCreateIssue.php`). Tests: `wp-content/plugins/aquest/tools/test-mcp.php` and
+`wp-content/plugins/aquest/tools/test-mcp-create-issue.php` (run by `tools/preflight.sh`).
 
 ## Endpoint
 
@@ -72,7 +73,7 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 | `site_health` | Health self-check: counts and every non-passing check |
 | `gh_get_file` / `gh_tree` / `gh_search` / `gh_branches` / `gh_compare` | Read the repository |
 | `gh_create_branch` / `gh_commit_files` | Branch from main; commit many files in one commit |
-| `gh_list_issues` / `gh_issue_get` / `gh_issue_comments` | List issues, read an issue + PR flag, list issue comments with `since`/`limit` |
+| `gh_list_issues` / `gh_issue_get` / `gh_issue_comments` / `gh_create_issue` | List issues, read an issue + PR flag, list issue comments with `since`/`limit`, open a new issue |
 | `gh_list_prs` / `gh_get_pr` / `gh_pr_files` / `gh_pr_comments` | Pull requests, body, head SHA, checks, paginated/filtered file diffs, and PR/review comments |
 | `gh_create_pr` / `gh_update_pr` / `gh_comment` | Open (draft), edit, mark ready, close, comment |
 | `review_submit` | Post a `<!-- neon-review -->` critic comment and update PR protocol fields |
