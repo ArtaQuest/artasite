@@ -18,7 +18,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "d3-geo": "^3.1.1",
-    "katex": "^1.6.47",
+    "katex": "^0.16.47",
     "kokoro-js": "^1.2.1",
     "pdfjs-dist": "^6.1.200",
     "phonemizer": "^1.2.1",
