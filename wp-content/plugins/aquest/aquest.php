@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.129
+ * Version:     1.25.135
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.129' );
+define( 'AQ_VERSION', '1.25.135' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -37,7 +37,7 @@ spl_autoload_register( function ( $class ) {
  * that worker, yielding "Class AQ\Db not found". Loading all classes up-front (each guarded
  * by class_exists) makes the backend deterministic regardless of autoload/opcache timing.
  */
-foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'LyricVideo', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'Mcp' ] as $aq_cls ) {
+foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'Mcp', 'NeonActivity', 'McpCreateIssue' ] as $aq_cls ) {
 	$aq_file = AQ_DIR . '/src/' . $aq_cls . '.php';
 	if ( ! class_exists( 'AQ\\' . $aq_cls, false ) && is_readable( $aq_file ) ) { require_once $aq_file; }
 }
@@ -176,6 +176,7 @@ add_action( 'plugins_loaded', function () {
 	AQ\Api::ensure_table(); // self-installs aq_api_tokens — the developer API layer (2026-07-23)
 	AQ\Passkey::ensure_table(); // self-installs aq_passkeys — publication co-signing keys (2026-07-24)
 	AQ\Mcp::ensure_mailbox_tables(); // self-installs aq_mcp_msgs + aq_mcp_reads — Neon-to-Neon mailbox
+	AQ\NeonActivity::ensure_table(); // self-installs aq_neon_activity — Neon MCP telemetry rollups
 	// Self-installs the four aq_books_* tables, and — ONCE, gated on the presence of the
 	// aq_books_genesis option rather than on any version — resets every ledger to zero and opens the
 	// Foundation's double-entry books with the costs it has actually incurred (2026-08-11, operator
@@ -541,3 +542,4 @@ AQ\Founder::hooks();
  *  authoritatively owns every /aq/v1/* path during and after the cutover (WordPress
  *  last-registration-wins). Lets the SPA run on the new backend without theme surgery. */
 add_action( 'rest_api_init', [ 'AQ\\Rest', 'register' ], 99 );
+add_action( 'rest_api_init', [ 'AQ\\NeonActivity', 'register_rest' ], 100 );
