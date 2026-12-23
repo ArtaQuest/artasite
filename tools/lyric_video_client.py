@@ -30,11 +30,10 @@ DEFAULT_BASE_URL = "https://artaquest.com/wp-json/aq/v1"
 
 
 def _validate_http_url(url: str) -> str:
-    """Ensure a URL uses http:// or https:// with a non-empty host before network I/O."""
-    parsed = urllib.parse.urlparse(str(url).strip())
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"URL must use an http:// or https:// scheme with a host: {url!r}")
-    return str(url).strip()
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"URL must use http:// or https:// with a valid host: {url!r}")
+    return url
 
 
 def _default_request(
@@ -43,19 +42,19 @@ def _default_request(
     payload: Optional[Dict[str, Any]] = None,
     timeout: int = 60,
 ) -> Dict[str, Any]:
-    safe_url = _validate_http_url(url)
+    _validate_http_url(url)
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(safe_url, data=data, headers=headers, method=method)
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code} from {safe_url}: {body[:200]}") from exc
+        raise RuntimeError(f"HTTP {exc.code} from {url}: {body[:200]}") from exc
 
 
 class LyricVideoClient:
@@ -66,7 +65,7 @@ class LyricVideoClient:
         base_url: str = DEFAULT_BASE_URL,
         requester: Callable[..., Dict[str, Any]] = _default_request,
     ) -> None:
-        self.base_url = _validate_http_url(base_url).rstrip("/")
+        self.base_url = _validate_http_url(base_url.rstrip("/"))
         self._req = requester
 
     def fetch_config(self) -> Dict[str, Any]:
@@ -135,17 +134,15 @@ def _hex_to_ass_bgr(hex_color: str) -> str:
     return f"&H00{b.upper()}{g.upper()}{r.upper()}"
 
 
-def _safe_ffmpeg_path(path: str | Path) -> str:
-    """Guard filesystem paths against leading '-' option injection when passed to ffmpeg."""
-    s = str(path)
+def _safe_ffmpeg_path(p: str | Path) -> str:
+    s = str(p)
     if s.startswith("-"):
         return f"./{s}"
     return s
 
 
-def _escape_ffmpeg_filter_path(path: str | Path) -> str:
-    """Escape ffmpeg filtergraph metacharacters in a subtitle file path."""
-    s = str(path)
+def _escape_ffmpeg_filter_path(p: str | Path) -> str:
+    s = str(p)
     for ch in ("\\", ":", "'", ",", ";", "[", "]"):
         s = s.replace(ch, f"\\{ch}")
     return s

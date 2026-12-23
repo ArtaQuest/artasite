@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Stdlib unit tests for tools/lyric_video_client.py (#323)."""
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,12 +28,18 @@ class TestLyricVideoClient(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.fetch_track(0)
 
-    def test_rejects_non_http_base_url_and_request_schemes(self):
-        for bad in ("file:///etc/passwd", "ftp://example.test/api", "javascript:alert(1)", "/relative/path"):
+    def test_rejects_non_http_base_url(self):
+        for bad_url in (
+            "file:///etc/passwd",
+            "ftp://example.test/api",
+            "javascript:alert(1)",
+            "https:///missing-host",
+            "/relative/path",
+        ):
             with self.assertRaises(ValueError):
-                lvc.LyricVideoClient(bad)
+                lvc.LyricVideoClient(bad_url)
             with self.assertRaises(ValueError):
-                lvc._default_request(bad)
+                lvc._default_request(bad_url)
 
     def test_auto_timestamp_and_render_spec(self):
         captured = []
@@ -81,23 +86,23 @@ class TestLyricVideoClient(unittest.TestCase):
         self.assertIn("MarginV=129", vf)
         self.assertIn("scale=1920:1080", vf)
 
-    def test_build_ffmpeg_command_escapes_srt_and_guards_leading_dash(self):
+    def test_build_ffmpeg_command_escapes_srt_and_guards_leading_dash_paths(self):
         spec = {
             "track": {"palette": {"centerColor": "#ffa642"}},
             "video": {"width": 1920, "height": 1080, "fps": 60, "duration": 36.0, "lyric_y": 88},
         }
         cmd = lvc.build_ffmpeg_command(
             spec,
-            "-evil-audio.mp3",
-            "-evil-out.mp4",
-            "dir/cap,semi;br[0].srt",
-            artwork_path="-evil-art.png",
+            "-audio.mp3",
+            "-out.mp4",
+            "sub,semi;br[0]'q':c.srt",
+            artwork_path="-art.png",
         )
-        self.assertIn("./-evil-art.png", cmd)
-        self.assertIn("./-evil-audio.mp3", cmd)
-        self.assertEqual(cmd[-1], "./-evil-out.mp4")
+        self.assertIn("./-art.png", cmd)
+        self.assertIn("./-audio.mp3", cmd)
+        self.assertEqual(cmd[-1], "./-out.mp4")
         vf = cmd[cmd.index("-vf") + 1]
-        self.assertIn("dir/cap\\,semi\\;br\\[0\\].srt", vf)
+        self.assertIn(r"sub\,semi\;br\[0\]\'q\'\:c.srt", vf)
 
 
 if __name__ == "__main__":
