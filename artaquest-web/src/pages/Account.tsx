@@ -14,7 +14,7 @@ import CitySelect from "../components/CitySelect";
 import { cityLabel } from "../lib/api";
 import { nameClass } from "../lib/fmt";
 import { AD_LABEL_MAX, AD_URL_MAX, validateProfileAdDraft } from "./profile-ad";
-import { PROFILE_NAME_MAX, resolveProfileName } from "../lib/profile-names";
+import { PROFILE_NAME_MAX, profileNamesPatch, resolveProfileName } from "../lib/profile-names";
 
 /** code → LangMeta, built once: the picker and the chips both resolve names, and availableLangs()
  *  rebuilds an array of 132 on every call. */
@@ -85,7 +85,9 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
   const usernameChanged = username !== (user.slug || "") && username !== "";
   const linksDirty = [WEBSITE_FIELD, ...SOCIAL_FIELDS].some(({ key: k }) => (links[k] || "").trim() !== (initialLinks[k] || ""));
   const adDirty = adLabel.trim() !== savedAdLabel || adUrl.trim() !== savedAdUrl;
-  const namesDirty = nameLtr.trim() !== savedNameLtr || nameRtl.trim() !== savedNameRtl;
+  // Each name is tracked on its own, so saving only the RTL name never writes the LTR fallback (#345).
+  const namePatch = profileNamesPatch(nameLtr, nameRtl, savedNameLtr, savedNameRtl);
+  const namesDirty = namePatch.namesDirty;
   const adDraftError = adDirty ? validateProfileAdDraft(adLabel, adUrl) : null;
   const dirty = name.trim() !== user.name || bio !== (user.bio || "") || usernameChanged || linksDirty || orderDirty
     || category !== (user.category || "") || location !== (user.location || "")
@@ -115,8 +117,8 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
         orderDirty ? (isDefaultOrder ? [] : liveOrder) : undefined,
         adDirty ? adLabel.trim() : undefined,
         adDirty ? adUrl.trim() : undefined,
-        namesDirty ? nameLtr.trim() : undefined,
-        namesDirty ? nameRtl.trim() : undefined);
+        namePatch.nameLtr,
+        namePatch.nameRtl);
       if (!r.ok) { setMsg(r.message || "Could not save — try again"); return; }
       // Adopt the NORMALISED handles: a pasted URL comes back as the handle it names, "artafather"
       // on Bluesky comes back as artafather.bsky.social — the form shows what the profile will show.

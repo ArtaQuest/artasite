@@ -617,6 +617,36 @@ namespace {
 		'aquest.php eagerly loads and hooks both AQ\\FeedHide and AQ\\ProfileNamesSurfaces'
 	);
 
+	// ── 11. Theme SSR / schema / window.AQ_USER name resolution (#345) ─────────
+	$aq_theme_dir   = dirname( __DIR__, 3 ) . '/themes/artaquest-theme';
+	$aq_app_src     = (string) @file_get_contents( $aq_theme_dir . '/includes/aq-app.php' );
+	$aq_tpl_src     = (string) @file_get_contents( $aq_theme_dir . '/template-aq-app.php' );
+	$aq_schema_src  = (string) @file_get_contents( $aq_theme_dir . '/includes/aq-seo-schema.php' );
+	$ok(
+		'' !== $aq_app_src && false !== strpos( $aq_app_src, '\\AQ\\ProfileNames::for_lang( (int) $u->ID, $aq_lang, $u )' ),
+		'theme aq_profile_name() resolves through AQ\\ProfileNames::for_lang() for the active language'
+	);
+	$ok(
+		false === strpos( $aq_app_src, "esc_html( \$author->display_name ) . '</p>'" )
+			&& false === strpos( $aq_app_src, "esc_html( \$ca->display_name )" )
+			&& false !== strpos( $aq_app_src, '$saname  = $sauthor ? aq_profile_name( $sauthor ) : \'\';' ),
+		'theme crawler thread authors, replies and citation_author use aq_profile_name()'
+	);
+	$ok(
+		false !== strpos( $aq_tpl_src, "'name_ltr' => class_exists( '\\AQ\\ProfileNames' )" )
+			&& false !== strpos( $aq_tpl_src, "'name_rtl' => class_exists( '\\AQ\\ProfileNames' )" ),
+		'window.AQ_USER carries name_ltr and name_rtl'
+	);
+	$ok(
+		false !== strpos( $aq_tpl_src, 'aq_profile_name( $aq_sa_author )' ),
+		'server-rendered journal article byline uses aq_profile_name()'
+	);
+	$ok(
+		false !== strpos( $aq_schema_src, '$fu = get_user_by( \'slug\', $nice );' )
+			&& false !== strpos( $aq_schema_src, 'aq_profile_name( $author ) ) ? aq_profile_name( $author )' ),
+		'schema forum authors and work submitter fall back to aq_profile_name()'
+	);
+
 	echo "\n" . ( $fails ? "FAIL ($fails)" : 'ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
 	exit( $fails ? 1 : 0 );
 }

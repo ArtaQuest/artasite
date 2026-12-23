@@ -286,6 +286,11 @@ describe("Profile LTR/RTL name resolution (#338, #343)", () => {
     assert.equal(accountSrc.includes("PROFILE_NAME_MAX"), true);
     assert.equal(accountSrc.includes("nameLtr"), true);
     assert.equal(accountSrc.includes("nameRtl"), true);
+    // #345: independent LTR/RTL dirty tracking via profileNamesPatch().
+    assert.equal(accountSrc.includes("profileNamesPatch(nameLtr, nameRtl, savedNameLtr, savedNameRtl)"), true);
+    assert.equal(accountSrc.includes("namePatch.nameLtr"), true);
+    assert.equal(accountSrc.includes("namePatch.nameRtl"), true);
+    assert.equal(accountSrc.includes("namesDirty ? nameLtr.trim()"), false);
 
     const aboutSrc = readFileSync(new URL("../pages/About.tsx", import.meta.url), "utf8");
     assert.match(aboutSrc, /<h1\s+data-ay-skip="1"/);

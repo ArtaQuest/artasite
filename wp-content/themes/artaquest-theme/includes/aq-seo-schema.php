@@ -185,6 +185,14 @@ function aq_social_profiles() {
 function aq_seo_forum_author( $display_name, $nicename ) {
 	$nice = sanitize_title( (string) $nicename );
 	$name = trim( (string) $display_name );
+	// Issue #345: forum authors use the untranslated LTR/RTL profile name for the active language.
+	if ( '' !== $nice && function_exists( 'aq_profile_name' ) && function_exists( 'get_user_by' ) ) {
+		$fu = get_user_by( 'slug', $nice );
+		if ( $fu ) {
+			$fn = trim( (string) aq_profile_name( $fu ) );
+			if ( '' !== $fn ) { $name = $fn; }
+		}
+	}
 	return array(
 		'@type' => 'Person',
 		'name'  => '' !== $name ? $name : 'Quester',
@@ -317,7 +325,7 @@ function aq_seo_work_author( $n, $author, $url ) {
 	}
 	return array(
 		'@type' => 'Person',
-		'name'  => ( $author && $author->display_name !== '' ) ? $author->display_name : 'ArtaQuest member',
+		'name'  => ( $author && function_exists( 'aq_profile_name' ) && '' !== aq_profile_name( $author ) ) ? aq_profile_name( $author ) : ( ( $author && $author->display_name !== '' ) ? $author->display_name : 'ArtaQuest member' ),
 		'url'   => $author ? home_url( '/u/' . $author->user_nicename . '/' ) : $url,
 	);
 }
