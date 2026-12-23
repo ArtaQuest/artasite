@@ -21,6 +21,7 @@ import { nameClass, closesIn, timeAgo, isFresh } from "../lib/fmt";
 import { NB_KIND_META } from "./nb-kind-meta";
 import { isLoggedIn } from "../lib/auth";
 import { localePath } from "../lib/wp";
+import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
 // ── the right rail (X-style, operator 2026-07-28): Challenges · What's happening · Who to follow ──
 // One fetch in Feed (useRail) feeds BOTH surfaces: the sticky desktop rail (lg+) and the
@@ -271,16 +272,20 @@ export function WhoToFollowCard({ items }: { items: FollowSuggestion[] | null })
   if (!items || !items.length) return null;
   return (
     <RailCard title="Who to follow" more={{ href: "/rankings", label: "Show more creators" }}>
-      {items.map((s) => (
-        <div key={s.id} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-veil/[0.04]">
-          <Link to={`/u/${s.slug}`} className="shrink-0"><Avatar name={s.name} src={s.avatar} className="h-10 w-10" /></Link>
-          <div className="min-w-0 flex-1">
-            <Link to={`/u/${s.slug}`} className={`block font-bold text-ink hover:underline ${nameClass(s.name)}`}>{s.name}</Link>
-            <p className="truncate text-[12px] text-ink-3">{s.hearts} ♥ · {s.works} work{s.works === 1 ? "" : "s"}{s.followers ? ` · ${s.followers} follower${s.followers === 1 ? "" : "s"}` : ""}</p>
+      {items.map((s) => {
+        const sName = resolveProfileName(s);
+        const sDir = profileNameDir(s);
+        return (
+          <div key={s.id} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-veil/[0.04]">
+            <Link to={`/u/${s.slug}`} aria-label={sName} data-ay-skip="1" className="shrink-0"><Avatar name={sName} src={s.avatar} className="h-10 w-10" /></Link>
+            <div className="min-w-0 flex-1">
+              <Link to={`/u/${s.slug}`} data-ay-skip="1" dir={sDir} className={`block font-bold text-ink hover:underline ${nameClass(sName)}`}>{sName}</Link>
+              <p className="truncate text-[12px] text-ink-3">{s.hearts} ♥ · {s.works} work{s.works === 1 ? "" : "s"}{s.followers ? ` · ${s.followers} follower${s.followers === 1 ? "" : "s"}` : ""}</p>
+            </div>
+            <FollowButton id={s.id} />
           </div>
-          <FollowButton id={s.id} />
-        </div>
-      ))}
+        );
+      })}
     </RailCard>
   );
 }

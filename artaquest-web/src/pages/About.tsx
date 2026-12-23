@@ -9,6 +9,7 @@ import {
   resolveFounderByline,
   type FounderBylinePayload,
 } from "./about-founder";
+import { profileNameDir } from "../lib/profile-names";
 
 /**
  * /about — what ArtaQuest is, who runs it, and the argument it is built on.
@@ -121,6 +122,7 @@ export default function About() {
     founderAvatar,
     Boolean(liveAvatar && failedAvatarUrl === liveAvatar),
   );
+  const bylineDir = profileNameDir({ nameLtr: byline.nameLtr, nameRtl: byline.nameRtl });
 
   return (
     <div className="@container flex flex-col gap-10 pb-12 @xl:gap-14">
@@ -130,7 +132,7 @@ export default function About() {
             <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-2">
               About ArtaQuest
             </p>
-            <h1 data-ay-skip="1" className="text-[clamp(1.85rem,3.4vw+1rem,3rem)] font-extrabold leading-[1.1] tracking-tight text-ink">
+            <h1 data-ay-skip="1" dir={bylineDir} className="text-[clamp(1.85rem,3.4vw+1rem,3rem)] font-extrabold leading-[1.1] tracking-tight text-ink">
               {byline.name}
             </h1>
             <p className="max-w-xl text-[17px] font-medium leading-relaxed text-ink-2">
@@ -224,7 +226,7 @@ export default function About() {
           <div>
             <H2 id="founder">From the founder</H2>
             <p className="text-[13px] text-ink-2">
-              <a href={localePath(byline.url)} data-ay-skip="1" className="hover:text-yin-ink hover:underline">{byline.name}</a> · Founder, ArtaQuest Foundation
+              <a href={localePath(byline.url)} data-ay-skip="1" dir={bylineDir} className="hover:text-yin-ink hover:underline">{byline.name}</a> · Founder, ArtaQuest Foundation
             </p>
           </div>
         </div>
