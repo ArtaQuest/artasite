@@ -682,6 +682,13 @@ function aq_profile_user( $pslug ) {
  */
 function aq_profile_name( $u ) {
 	if ( ! $u instanceof WP_User ) { return ''; }
+	// Issue #345: prefer the member's untranslated LTR/RTL profile name for the active language
+	// (AQ\ProfileNames, issue #338), so @artaceo reads "Arash Ashrafnejad" in every LTR language.
+	if ( class_exists( '\AQ\ProfileNames' ) ) {
+		$aq_lang = class_exists( '\AQ\I18n' ) ? \AQ\I18n::current() : 'en';
+		$aq_pn   = trim( (string) \AQ\ProfileNames::for_lang( (int) $u->ID, $aq_lang, $u ) );
+		if ( '' !== $aq_pn ) { return $aq_pn; }
+	}
 	$full = trim( (string) get_user_meta( $u->ID, 'aq_full_name', true ) );
 	if ( '' !== $full ) { return $full; }
 	$d = trim( (string) $u->display_name );
@@ -952,7 +959,7 @@ function aq_app_seo_html() {
 			$author = get_userdata( (int) $thread->author_id );
 			$html   = '<h1>' . esc_html( $thread->title ) . '</h1>';
 			if ( $author ) {
-				$html .= '<p>By ' . esc_html( $author->display_name ) . '</p>';
+				$html .= '<p>By ' . esc_html( aq_profile_name( $author ) ) . '</p>';
 			}
 			$html .= '<div>' . wp_kses_post( (string) $thread->body ) . '</div>';
 			global $wpdb;
@@ -964,7 +971,7 @@ function aq_app_seo_html() {
 				$html .= '<h2>Replies</h2>';
 				foreach ( $comments as $c ) {
 					$ca    = get_userdata( (int) $c->author_id );
-					$html .= '<div>' . ( $ca ? '<strong>' . esc_html( $ca->display_name ) . '</strong> ' : '' ) . wp_kses_post( (string) $c->body ) . '</div>';
+					$html .= '<div>' . ( $ca ? '<strong>' . esc_html( aq_profile_name( $ca ) ) . '</strong> ' : '' ) . wp_kses_post( (string) $c->body ) . '</div>';
 				}
 			}
 			return $html;
@@ -1227,6 +1234,24 @@ function aq_app_head_meta() {
 	$det    = aq_app_current_detection();  // /news/<slug>/ — one instrument detection
 	$thread = aq_app_current_thread();     // /discussions/?thread=<id> — its own indexable forum post
 	$fpost  = aq_app_current_feed_post();  // /works/?post=<id> — one feed post (what Share links to)
+	// Issue #345: focused feed post meta names the author with the untranslated LTR/RTL profile name.
+	$fpost_author_name = 'a member';
+	if ( is_array( $fpost ) ) {
+		$fpost_author_name = (string) ( $fpost['author']['name'] ?? 'a member' );
+		$fpost_author_id   = (int) ( $fpost['author']['id'] ?? 0 );
+		if ( $fpost_author_id > 0 && function_exists( 'aq_profile_name' ) ) {
+			$fpost_author_user = get_userdata( $fpost_author_id );
+			if ( $fpost_author_user ) {
+				$fpost_resolved = trim( (string) aq_profile_name( $fpost_author_user ) );
+				if ( '' !== $fpost_resolved ) {
+					$fpost_author_name = $fpost_resolved;
+				}
+			}
+		}
+		if ( '' === trim( $fpost_author_name ) ) {
+			$fpost_author_name = 'a member';
+		}
+	}
 	$puser  = null; // resolved profile user (so the canonical gate knows a /u/<slug>/ is real content)
 	if ( $nb ) {
 		$desc = trim( wp_strip_all_tags( (string) $nb->abstract ) );
@@ -1265,7 +1290,7 @@ function aq_app_head_meta() {
 	} elseif ( $fpost ) {
 		$desc = aq_app_post_text( $fpost['body'] );
 		if ( '' === $desc ) {
-			$desc = 'A post by ' . ( $fpost['author']['name'] ?? 'a member' ) . ' on ArtaQuest.';
+			$desc = 'A post by ' . $fpost_author_name . ' on ArtaQuest.';
 		}
 		$type = 'article';
 	} elseif ( $pslug ) {
@@ -1451,7 +1476,7 @@ function aq_app_head_meta() {
 		if ( $nb ) {
 			$alt = (string) $nb->title;
 		} elseif ( $fpost_img ) {
-			$alt = 'A post by ' . ( $fpost['author']['name'] ?? 'a member' ) . ' on ArtaQuest';
+			$alt = 'A post by ' . $fpost_author_name . ' on ArtaQuest';
 		} else {
 			$alt = $puser ? aq_profile_name( $puser ) : 'The ArtaQuest logo on a dark background';
 		}
@@ -1639,7 +1664,7 @@ function aq_app_head_meta() {
 	// value is esc_attr/esc_url escaped; empty optional fields (doi) are omitted rather than blanked.
 	if ( $nb && 'paper' === (string) $nb->kind ) {
 		$sauthor = get_userdata( (int) $nb->author_id );
-		$saname  = ( $sauthor && $sauthor->display_name !== '' ) ? $sauthor->display_name : '';
+		$saname  = $sauthor ? aq_profile_name( $sauthor ) : '';
 		$tags[]  = sprintf( '<meta name="citation_title" content="%s" />', esc_attr( (string) $nb->title ) );
 		if ( $saname !== '' ) {
 			$tags[] = sprintf( '<meta name="citation_author" content="%s" />', esc_attr( $saname ) );

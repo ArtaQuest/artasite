@@ -99,3 +99,38 @@ export function profileNameDir(
   const code = lang != null ? lang : activeProfileLang();
   return isRtlLang(code) && rtl ? "rtl" : "ltr";
 }
+
+export type ProfileNamesPatch = {
+  ltrDirty: boolean;
+  rtlDirty: boolean;
+  namesDirty: boolean;
+  nameLtr?: string;
+  nameRtl?: string;
+};
+
+/**
+ * Compute independent dirty flags and optional save fields for the LTR/RTL name editor (#345).
+ *
+ * Each field is included only when its trimmed value differs from its saved baseline, so saving
+ * only `aq_name_rtl` never persists the fallback LTR value into `aq_name_ltr` (and vice versa).
+ */
+export function profileNamesPatch(
+  draftLtr: string,
+  draftRtl: string,
+  savedLtr: string,
+  savedRtl: string,
+): ProfileNamesPatch {
+  const nextLtr = draftLtr.trim();
+  const nextRtl = draftRtl.trim();
+  const baseLtr = savedLtr.trim();
+  const baseRtl = savedRtl.trim();
+  const ltrDirty = nextLtr !== baseLtr;
+  const rtlDirty = nextRtl !== baseRtl;
+  return {
+    ltrDirty,
+    rtlDirty,
+    namesDirty: ltrDirty || rtlDirty,
+    nameLtr: ltrDirty ? nextLtr : undefined,
+    nameRtl: rtlDirty ? nextRtl : undefined,
+  };
+}
