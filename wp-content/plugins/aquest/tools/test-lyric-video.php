@@ -4,19 +4,22 @@
  *
  * Verifies:
  *  - Public routes (config, track, render_spec, stt) work for anonymous/non-admin callers
- *  - Admin-only official publish routes (publish_status, publish) enforce 401/403/200 and Rest::ROUTES 'admin' auth
+ *  - Admin-only official publish routes (publish_status, publish) enforce 401/403/200, Rest::ROUTES 'admin' auth,
+ *    and reject AQ\Api::via_token() === true with 403 even for an admin user
  *  - Axis Color System, 9-track album sequence, 64-point lightning traces, and lyricY = 88 default
  *  - STT & render-spec rate limits (429), audio size cap (413 including oversized data: URIs),
  *    per-line/total lyric array caps, title/artist caps, MIME validation (400), Gemini key rotation &
  *    429 failover, BYOK support, and zero secret leakage in responses/errors
  *  - Zero unreleased lyrics bundled (runtime lyrics required for render_spec)
  *  - Official social publish (#349):
- *      * Requires rendered video media (rejects missing video / bad MIME)
+ *      * Requires rendered video media (rejects missing video / bad MIME; maps .mov -> video/quicktime)
  *      * App-only X_BEARER_TOKEN and read-only IG_ACCESS_TOKEN are never treated as publish credentials
  *      * Mocked end-to-end API uploads for YouTube, YouTube Shorts, Instagram Reels, Facebook Page,
- *        X (chunked INIT/APPEND/FINALIZE/STATUS + tweet), and Bluesky (session + service auth + uploadVideo + createRecord)
+ *        X (chunked INIT/APPEND/FINALIZE/STATUS + tweet), and Bluesky (session + didDoc PDS + aud=did:web:<pds-host>
+ *        + uploadVideo + unauthenticated getJobStatus + PDS createRecord + HTTP 409 already_exists)
+ *      * YouTube 308 non-advancing Range guard & https:// upload_uri validation
  *      * Missing credentials return not_connected while other selected platforms still publish
- *      * Platform API errors return failed with secret values scrubbed
+ *      * Platform API errors return failed with both vault secrets and dynamically minted tokens scrubbed
  *      * TikTok & SoundCloud remain local_export_required
  *
  * Run: php wp-content/plugins/aquest/tools/test-lyric-video.php
@@ -89,11 +92,13 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 	}
 }
 
+require dirname( __DIR__ ) . '/src/Api.php';
 require dirname( __DIR__ ) . '/src/Rest.php';
 require dirname( __DIR__ ) . '/src/CastLive.php';
 require dirname( __DIR__ ) . '/src/LyricVideoPublisher.php';
 require dirname( __DIR__ ) . '/src/LyricVideo.php';
 
+use AQ\Api;
 use AQ\LyricVideo;
 use AQ\LyricVideoPublisher;
 use AQ\Rest;
@@ -276,7 +281,7 @@ LyricVideo::$http_post = function () {
 $stt_err = LyricVideo::stt( $req( [ 'audio_base64' => base64_encode( 'fake' ), 'audio_mime' => 'audio/mpeg' ] ) );
 $check( $stt_err instanceof \WP_REST_Response && $stt_err->get_status() === 500 && strpos( json_encode( $stt_err->get_data() ), 'dummy_key_alpha_001' ) === false, 'STT error response never leaks server API key' );
 
-// ── 5. Admin-only official publish gating (401 anon / 403 subscriber) ────────
+// ── 5. Admin-only official publish gating (401 anon / 403 sub / 403 API token) ─
 $fake_video_b64 = base64_encode( str_repeat( 'V', 512 ) );
 $fake_thumb_b64 = base64_encode( str_repeat( 'P', 128 ) );
 
@@ -293,6 +298,20 @@ $ps_sub = LyricVideo::publish_status( $req() );
 $p_sub  = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube' ], 'title' => 'Test', 'video_base64' => $fake_video_b64 ] ) );
 $check( $ps_sub instanceof \WP_REST_Response && $ps_sub->get_status() === 403, 'publish/status returns 403 for non-admin user' );
 $check( $p_sub instanceof \WP_REST_Response && $p_sub->get_status() === 403, 'publish returns 403 for non-admin user' );
+
+// Even when logged in as an admin (manage_options), API-token requests (AQ\Api::via_token() === true) MUST be rejected with 403.
+$aq_test_logged_in = true;
+$aq_test_is_admin  = true;
+$api_token_prop = new \ReflectionProperty( Api::class, 'token' );
+$api_token_prop->setAccessible( true );
+$api_token_prop->setValue( null, [ 'id' => 1, 'user_id' => 1, 'scopes' => 'read,write,economy' ] );
+$cfg_tok = LyricVideo::config( $req() );
+$ps_tok  = LyricVideo::publish_status( $req() );
+$p_tok   = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube' ], 'title' => 'Test', 'video_base64' => $fake_video_b64 ] ) );
+$check( Api::via_token() === true && $cfg_tok['can_official_publish'] === false, 'API-token admin caller sees can_official_publish=false' );
+$check( $ps_tok instanceof \WP_REST_Response && $ps_tok->get_status() === 403, 'publish/status rejects AQ\\Api::via_token() === true with 403 even for admin' );
+$check( $p_tok instanceof \WP_REST_Response && $p_tok->get_status() === 403, 'publish rejects AQ\\Api::via_token() === true with 403 even for admin' );
+$api_token_prop->setValue( null, null );
 
 // ── 6. Official publish validation & credential separation (#349) ────────────
 $aq_test_logged_in = true;
@@ -356,12 +375,25 @@ $check(
 );
 $check( strpos( json_encode( $ps_all ), 'yt_rtok_secret_3' ) === false && strpos( json_encode( $ps_all ), 'bsky_app_secret_7' ) === false, 'publish/status never exposes vault credentials' );
 
-$http_calls = [];
-$ig_polls   = 0;
-$x_polls    = 0;
-$bsky_polls = 0;
+$http_calls         = [];
+$ig_polls           = 0;
+$x_polls            = 0;
+$bsky_polls         = 0;
+$bsky_pds_host      = 'porcini.us-east.host.bsky.network';
+$bsky_svc_auth_url  = '';
+$bsky_create_url    = '';
+$bsky_status_hdrs   = [];
 
-LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$http_calls, &$ig_polls, &$x_polls, &$bsky_polls ) {
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use (
+	&$http_calls,
+	&$ig_polls,
+	&$x_polls,
+	&$bsky_polls,
+	$bsky_pds_host,
+	&$bsky_svc_auth_url,
+	&$bsky_create_url,
+	&$bsky_status_hdrs
+) {
 	$http_calls[] = [ 'method' => $method, 'url' => $url, 'args' => $args ];
 
 	// YouTube OAuth + resumable upload + thumbnail
@@ -419,11 +451,29 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$http
 		return [ 201, json_encode( [ 'data' => [ 'id' => '1900000000000000349' ] ] ), [] ];
 	}
 
-	// Bluesky AT Protocol video upload + createRecord
+	// Bluesky AT Protocol video upload + createRecord (with user PDS from didDoc.service)
 	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.server.createSession' ) !== false ) {
-		return [ 200, json_encode( [ 'accessJwt' => 'bsky_jwt_tok', 'did' => 'did:plc:artaquest123', 'handle' => 'artaquest.bsky.social' ] ), [] ];
+		return [
+			200,
+			json_encode( [
+				'accessJwt' => 'bsky_jwt_tok',
+				'did'       => 'did:plc:artaquest123',
+				'handle'    => 'artaquest.bsky.social',
+				'didDoc'    => [
+					'service' => [
+						[
+							'id'              => '#atproto_pds',
+							'type'            => 'AtprotoPersonalDataServer',
+							'serviceEndpoint' => 'https://' . $bsky_pds_host,
+						],
+					],
+				],
+			] ),
+			[],
+		];
 	}
-	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.server.getServiceAuth' ) !== false ) {
+	if ( strpos( $url, $bsky_pds_host . '/xrpc/com.atproto.server.getServiceAuth' ) !== false ) {
+		$bsky_svc_auth_url = $url;
 		return [ 200, json_encode( [ 'token' => 'bsky_svc_tok' ] ), [] ];
 	}
 	if ( strpos( $url, 'video.bsky.app/xrpc/app.bsky.video.uploadVideo' ) !== false ) {
@@ -431,9 +481,11 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$http
 	}
 	if ( strpos( $url, 'video.bsky.app/xrpc/app.bsky.video.getJobStatus' ) !== false ) {
 		$bsky_polls++;
+		$bsky_status_hdrs = $args['headers'] ?? [];
 		return [ 200, json_encode( [ 'jobStatus' => [ 'jobId' => 'BSKY_JOB_42', 'state' => 'JOB_STATE_COMPLETED', 'blob' => [ '$type' => 'blob', 'ref' => [ '$link' => 'bafkreimock' ], 'mimeType' => 'video/mp4', 'size' => 512 ] ] ] ), [] ];
 	}
-	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.repo.createRecord' ) !== false ) {
+	if ( strpos( $url, $bsky_pds_host . '/xrpc/com.atproto.repo.createRecord' ) !== false ) {
+		$bsky_create_url = $url;
 		return [ 200, json_encode( [ 'uri' => 'at://did:plc:artaquest123/app.bsky.feed.post/3lbmock349' ] ), [] ];
 	}
 
@@ -468,10 +520,134 @@ $check( ( $pub_all['results']['shorts']['status'] ?? '' ) === 'published' && ( $
 $check( ( $pub_all['results']['instagram']['status'] ?? '' ) === 'published' && ( $pub_all['results']['instagram']['url'] ?? '' ) === 'https://www.instagram.com/reel/MOCKREEL349/' && $ig_polls === 2, 'Instagram Reels completes resumable upload + status poll + publish + permalink' );
 $check( ( $pub_all['results']['facebook']['status'] ?? '' ) === 'published' && ( $pub_all['results']['facebook']['url'] ?? '' ) === 'https://www.facebook.com/artaquest/videos/FB_VID_555/' && ! empty( $pub_all['results']['facebook']['thumbnail_uploaded'] ), 'Facebook returns published + video URL + thumbnail uploaded' );
 $check( ( $pub_all['results']['x']['status'] ?? '' ) === 'published' && ( $pub_all['results']['x']['url'] ?? '' ) === 'https://x.com/i/status/1900000000000000349' && $x_polls === 1, 'X completes chunked INIT/APPEND/FINALIZE/STATUS + tweet URL' );
-$check( ( $pub_all['results']['bsky']['status'] ?? '' ) === 'published' && ( $pub_all['results']['bsky']['url'] ?? '' ) === 'https://bsky.app/profile/artaquest.bsky.social/post/3lbmock349' && $bsky_polls === 1, 'Bluesky completes session + service auth + uploadVideo + poll + post URL' );
+$check( ( $pub_all['results']['bsky']['status'] ?? '' ) === 'published' && ( $pub_all['results']['bsky']['url'] ?? '' ) === 'https://bsky.app/profile/artaquest.bsky.social/post/3lbmock349' && $bsky_polls === 1, 'Bluesky completes session + PDS service auth + uploadVideo + poll + post URL' );
+$check( strpos( $bsky_svc_auth_url, 'aud=' . rawurlencode( 'did:web:' . $bsky_pds_host ) ) !== false && strpos( $bsky_create_url, 'https://' . $bsky_pds_host . '/xrpc/com.atproto.repo.createRecord' ) === 0, 'Bluesky getServiceAuth uses aud=did:web:<pds-host> and calls PDS for getServiceAuth & createRecord' );
+$check( ! array_key_exists( 'Authorization', $bsky_status_hdrs ), 'Bluesky getJobStatus omits uploadBlob-scoped Authorization header' );
 $check( ( $pub_all['results']['tiktok']['status'] ?? '' ) === 'local_export_required', 'TikTok remains local_export_required' );
 
+// ── 7b. QuickTime .mov fallback MIME + Bluesky 409 already_exists + IG fallback ─
+$tmp_mov = tempnam( sys_get_temp_dir(), 'aq_lv_mov_' );
+file_put_contents( $tmp_mov, str_repeat( 'Q', 512 ) );
+$seen_mov_mime = '';
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( $bsky_pds_host, &$seen_mov_mime ) {
+	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.server.createSession' ) !== false ) {
+		return [
+			200,
+			json_encode( [
+				'accessJwt' => 'bsky_jwt_409',
+				'did'       => 'did:plc:artaquest123',
+				'handle'    => 'artaquest.bsky.social',
+				'didDoc'    => [
+					'service' => [
+						[ 'id' => '#atproto_pds', 'type' => 'AtprotoPersonalDataServer', 'serviceEndpoint' => 'https://' . $bsky_pds_host ],
+					],
+				],
+			] ),
+			[],
+		];
+	}
+	if ( strpos( $url, $bsky_pds_host . '/xrpc/com.atproto.server.getServiceAuth' ) !== false ) {
+		return [ 200, json_encode( [ 'token' => 'bsky_svc_409' ] ), [] ];
+	}
+	if ( strpos( $url, 'video.bsky.app/xrpc/app.bsky.video.uploadVideo' ) !== false ) {
+		$seen_mov_mime = (string) ( $args['headers']['Content-Type'] ?? '' );
+		return [
+			409,
+			json_encode( [
+				'error'     => 'already_exists',
+				'jobStatus' => [
+					'jobId' => 'BSKY_EXISTING_99',
+					'state' => 'JOB_STATE_COMPLETED',
+					'blob'  => [ '$type' => 'blob', 'ref' => [ '$link' => 'bafkreiexisting' ], 'mimeType' => 'video/quicktime', 'size' => 512 ],
+				],
+			] ),
+			[],
+		];
+	}
+	if ( strpos( $url, $bsky_pds_host . '/xrpc/com.atproto.repo.createRecord' ) !== false ) {
+		return [ 200, json_encode( [ 'uri' => 'at://did:plc:artaquest123/app.bsky.feed.post/3lb409ok' ] ), [] ];
+	}
+	// Instagram permalink failure fallback check
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media_publish' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_FALLBACK' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_CONT_FB', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_FB' ] ), [] ];
+	}
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_FB' ) !== false ) {
+		return [ 200, json_encode( [ 'success' => true ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CONT_FB?fields=status_code' ) !== false ) {
+		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_FALLBACK?fields=permalink' ) !== false ) {
+		return [ 500, json_encode( [ 'error' => [ 'message' => 'permalink unavailable' ] ] ), [] ];
+	}
+	return [ 500, json_encode( [ 'error' => 'unexpected URL: ' . $url ] ), [] ];
+};
+$pub_409 = LyricVideo::publish( $req(
+	[ 'platforms' => [ 'bsky', 'instagram' ], 'title' => 'Re-publish MOV' ],
+	[ 'video' => [ 'tmp_name' => $tmp_mov, 'name' => 'clip.mov', 'type' => 'application/octet-stream', 'size' => 512, 'error' => UPLOAD_ERR_OK ] ]
+) );
+@unlink( $tmp_mov );
+$check( $seen_mov_mime === 'video/quicktime', '.mov upload with application/octet-stream maps to video/quicktime' );
+$check( ( $pub_409['results']['bsky']['status'] ?? '' ) === 'published' && ( $pub_409['results']['bsky']['url'] ?? '' ) === 'https://bsky.app/profile/artaquest.bsky.social/post/3lb409ok', 'Bluesky HTTP 409 already_exists with jobStatus succeeds cleanly' );
+$check( ( $pub_409['results']['instagram']['status'] ?? '' ) === 'published' && ( $pub_409['results']['instagram']['url'] ?? '' ) === 'https://www.instagram.com/', 'Instagram falls back to https://www.instagram.com/ when permalink fetch fails' );
+
+// ── 7c. YouTube 308 non-advancing Range guard & https:// upload_uri check ────
+LyricVideoPublisher::$http = function ( $method, $url ) {
+	if ( strpos( $url, 'oauth2.googleapis.com/token' ) !== false ) {
+		return [ 200, json_encode( [ 'access_token' => 'yt_ephemeral_token_777' ] ), [] ];
+	}
+	if ( strpos( $url, 'upload/youtube/v3/videos?uploadType=resumable' ) !== false ) {
+		return [ 200, '{}', [ 'Location' => 'http://insecure.example.com/upload' ] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$yt_http_uri = LyricVideo::publish( $req( [
+	'platforms'    => [ 'youtube' ],
+	'title'        => 'Insecure URI',
+	'video_base64' => $fake_video_b64,
+	'video_mime'   => 'video/mp4',
+] ) );
+$check( ( $yt_http_uri['results']['youtube']['status'] ?? '' ) === 'failed', 'YouTube rejects non-https upload_uri before sending video bytes' );
+
+$yt_308_calls = 0;
+LyricVideoPublisher::$http = function ( $method, $url ) use ( &$yt_308_calls ) {
+	if ( strpos( $url, 'oauth2.googleapis.com/token' ) !== false ) {
+		return [ 200, json_encode( [ 'access_token' => 'yt_ephemeral_token_888' ] ), [] ];
+	}
+	if ( strpos( $url, 'upload/youtube/v3/videos?uploadType=resumable' ) !== false ) {
+		return [ 200, '{}', [ 'Location' => 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=STALL_TEST' ] ];
+	}
+	if ( strpos( $url, 'upload_id=STALL_TEST' ) !== false ) {
+		$yt_308_calls++;
+		// First chunk advances to byte 100 (offset 101); second chunk stalls at bytes=0-100 (next=101 <= off=101).
+		return [ 308, '', [ 'Range' => 'bytes=0-100' ] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$yt_stall = LyricVideo::publish( $req( [
+	'platforms'    => [ 'youtube' ],
+	'title'        => 'Stall Test',
+	'video_base64' => $fake_video_b64,
+	'video_mime'   => 'video/mp4',
+] ) );
+$check( ( $yt_stall['results']['youtube']['status'] ?? '' ) === 'failed' && $yt_308_calls === 2, 'YouTube 308 Range guard aborts on non-advancing offset without looping' );
+
 // ── 8. Partial credentials: missing returns not_connected while others publish ─
+LyricVideoPublisher::$http = function ( $method, $url ) {
+	if ( strpos( $url, 'oauth2.googleapis.com/token' ) !== false ) {
+		return [ 200, json_encode( [ 'access_token' => 'yt_access_tok' ] ), [] ];
+	}
+	if ( strpos( $url, 'upload/youtube/v3/videos?uploadType=resumable' ) !== false ) {
+		return [ 200, '{}', [ 'Location' => 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=MOCK_YT_SESSION' ] ];
+	}
+	if ( strpos( $url, 'upload_id=MOCK_YT_SESSION' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'YT_VID_349' ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
 unset( $test_secrets['FB_PAGE_ACCESS_TOKEN'], $test_secrets['BLUESKY_APP_PASSWORD'] );
 $pub_partial = LyricVideo::publish( $req( [
 	'platforms'    => [ 'youtube', 'facebook', 'bsky' ],
@@ -489,16 +665,32 @@ $check(
 	'missing credentials return not_connected while configured platforms still publish'
 );
 
-// ── 9. Platform API error returns failed and scrubs credentials ──────────────
+// ── 9. Platform API error scrubs vault secrets AND dynamically minted tokens ──
 $test_secrets['X_PUBLISH_ACCESS_TOKEN'] = 'x_secret_value_to_scrub_999';
+$test_secrets['BLUESKY_APP_PASSWORD']   = 'bsky_app_secret_7';
 LyricVideoPublisher::$http = function ( $method, $url ) {
 	if ( strpos( $url, 'api.x.com/2/media/upload/initialize' ) !== false ) {
 		return [ 403, json_encode( [ 'detail' => 'Forbidden for token x_secret_value_to_scrub_999' ] ), [] ];
 	}
+	if ( strpos( $url, 'oauth2.googleapis.com/token' ) !== false ) {
+		return [ 200, json_encode( [ 'access_token' => 'yt_minted_bearer_secret_42' ] ), [] ];
+	}
+	if ( strpos( $url, 'upload/youtube/v3/videos?uploadType=resumable' ) !== false ) {
+		return [ 401, json_encode( [ 'error' => [ 'message' => 'Rejected Bearer yt_minted_bearer_secret_42' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.server.createSession' ) !== false ) {
+		return [ 200, json_encode( [ 'accessJwt' => 'bsky_minted_jwt_secret_42', 'did' => 'did:plc:x', 'handle' => 'a.bsky.social' ] ), [] ];
+	}
+	if ( strpos( $url, 'com.atproto.server.getServiceAuth' ) !== false ) {
+		return [ 200, json_encode( [ 'token' => 'bsky_minted_svc_secret_42' ] ), [] ];
+	}
+	if ( strpos( $url, 'app.bsky.video.uploadVideo' ) !== false ) {
+		return [ 401, json_encode( [ 'message' => 'Bad tokens bsky_minted_jwt_secret_42 and bsky_minted_svc_secret_42' ] ), [] ];
+	}
 	return [ 500, json_encode( [ 'error' => [ 'message' => 'Upstream down' ] ] ), [] ];
 };
 $pub_err = LyricVideo::publish( $req( [
-	'platforms'    => [ 'x' ],
+	'platforms'    => [ 'x', 'youtube', 'bsky' ],
 	'title'        => 'Error Check',
 	'video_base64' => $fake_video_b64,
 	'video_mime'   => 'video/mp4',
@@ -508,7 +700,15 @@ $check(
 	( $pub_err['results']['x']['status'] ?? '' ) === 'failed'
 	&& strpos( (string) ( $pub_err['results']['x']['error'] ?? '' ), 'X media initialize failed' ) !== false
 	&& strpos( $err_json, 'x_secret_value_to_scrub_999' ) === false,
-	'platform API error returns failed with clear message and scrubs credentials'
+	'platform API error returns failed with clear message and scrubs vault credentials'
+);
+$check(
+	( $pub_err['results']['youtube']['status'] ?? '' ) === 'failed'
+	&& strpos( $err_json, 'yt_minted_bearer_secret_42' ) === false
+	&& ( $pub_err['results']['bsky']['status'] ?? '' ) === 'failed'
+	&& strpos( $err_json, 'bsky_minted_jwt_secret_42' ) === false
+	&& strpos( $err_json, 'bsky_minted_svc_secret_42' ) === false,
+	'platform API error scrubs dynamically minted OAuth/session/service-auth tokens'
 );
 
 if ( $fails > 0 ) {

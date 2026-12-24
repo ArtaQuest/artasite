@@ -11,12 +11,13 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   - instagram        : Instagram Graph API v21.0 Reels resumable upload + media_publish
  *   - facebook         : Facebook Graph Video API v21.0 Page video upload (with optional thumbnail)
  *   - x                : X API v2 chunked media upload (INIT/APPEND/FINALIZE/STATUS) + POST /2/tweets
- *   - bsky             : AT Protocol session + service auth + app.bsky.video.uploadVideo + createRecord
+ *   - bsky             : AT Protocol session + PDS service auth + app.bsky.video.uploadVideo + createRecord
  *
  * Security invariants:
  *   - Caller (AQ\LyricVideo::publish) enforces strict admin-only gating (manage_options, no API tokens).
  *   - Credentials are read exclusively from AQ\Secrets (or test seam), sent only in Authorization headers
- *     or POST request bodies (never query strings), and scrubbed from every error string.
+ *     or POST request bodies (never query strings), and scrubbed (along with dynamically minted session/OAuth
+ *     tokens) from every error string.
  *   - Never pretends app-only X_BEARER_TOKEN or read-only IG_ACCESS_TOKEN can publish.
  */
 final class LyricVideoPublisher {
@@ -122,11 +123,12 @@ final class LyricVideoPublisher {
 			];
 		}
 
+		$extra_secrets = [];
 		try {
 			switch ( $platform ) {
 				case 'youtube':
 				case 'shorts':
-					$res = self::publish_youtube( $platform, $media, $secrets );
+					$res = self::publish_youtube( $platform, $media, $secrets, $extra_secrets );
 					break;
 				case 'instagram':
 					$res = self::publish_instagram( $media, $secrets );
@@ -138,7 +140,7 @@ final class LyricVideoPublisher {
 					$res = self::publish_x( $media, $secrets );
 					break;
 				case 'bsky':
-					$res = self::publish_bsky( $media, $secrets );
+					$res = self::publish_bsky( $media, $secrets, $extra_secrets );
 					break;
 				default:
 					$res = [ 'status' => 'failed', 'error' => 'Unsupported platform.' ];
@@ -147,11 +149,12 @@ final class LyricVideoPublisher {
 			$res = [ 'status' => 'failed', 'error' => $e->getMessage() ];
 		}
 
+		$all_secrets = array_merge( array_values( $secrets ), $extra_secrets );
 		if ( isset( $res['error'] ) ) {
-			$res['error'] = self::scrub_secrets( (string) $res['error'], array_values( $secrets ) );
+			$res['error'] = self::scrub_secrets( (string) $res['error'], $all_secrets );
 		}
 		if ( isset( $res['message'] ) ) {
-			$res['message'] = self::scrub_secrets( (string) $res['message'], array_values( $secrets ) );
+			$res['message'] = self::scrub_secrets( (string) $res['message'], $all_secrets );
 		}
 		$res['mode']      = 'server_api';
 		$res['launchUrl'] = $res['url'] ?? $meta['launchUrl'];
@@ -160,7 +163,7 @@ final class LyricVideoPublisher {
 
 	// ── YouTube / YouTube Shorts (reusing AQ\CastLive resumable upload) ───────
 
-	private static function publish_youtube( $platform, array $media, array $secrets ) {
+	private static function publish_youtube( $platform, array $media, array $secrets, array &$extra_secrets = [] ) {
 		$prev_http = CastLive::$http;
 		if ( is_callable( self::$http ) && null === CastLive::$http ) {
 			CastLive::$http = self::$http;
@@ -183,6 +186,7 @@ final class LyricVideoPublisher {
 					'error'  => 'YouTube OAuth token refresh failed: ' . self::clip_err( $err ),
 				];
 			}
+			$extra_secrets[] = $access_token;
 
 			$title = (string) ( $media['title'] ?? '' );
 			if ( $platform === 'shorts' && stripos( $title, '#shorts' ) === false ) {
@@ -225,7 +229,7 @@ final class LyricVideoPublisher {
 				'body' => wp_json_encode( $metadata ),
 			] );
 			$upload_uri = trim( (string) ( $ihdrs['location'] ?? ( is_array( $ij ) ? ( $ij['location'] ?? '' ) : '' ) ) );
-			if ( $ic < 200 || $ic >= 300 || $upload_uri === '' ) {
+			if ( $ic < 200 || $ic >= 300 || ! self::is_https_url( $upload_uri ) ) {
 				return [
 					'status' => 'failed',
 					'error'  => 'YouTube resumable upload init failed: ' . self::clip_err( CastLive::api_error( $ic, $ij ) ),
@@ -252,11 +256,17 @@ final class LyricVideoPublisher {
 					break;
 				}
 				if ( 308 === $uc ) {
+					$next = $end + 1;
 					if ( ! empty( $uhdrs['range'] ) && preg_match( '/bytes=0-(\d+)/i', (string) $uhdrs['range'], $rm ) ) {
-						$off = (int) $rm[1] + 1;
-					} else {
-						$off = $end + 1;
+						$next = (int) $rm[1] + 1;
 					}
+					if ( $next <= $off ) {
+						return [
+							'status' => 'failed',
+							'error'  => 'YouTube video upload stalled (non-advancing 308 Range offset).',
+						];
+					}
+					$off = $next;
 					continue;
 				}
 				return [
@@ -326,7 +336,7 @@ final class LyricVideoPublisher {
 		] );
 		$container_id = (string) ( $j1['id'] ?? '' );
 		$upload_uri   = (string) ( $j1['uri'] ?? '' );
-		if ( $c1 < 200 || $c1 >= 300 || $container_id === '' || $upload_uri === '' ) {
+		if ( $c1 < 200 || $c1 >= 300 || $container_id === '' || ! self::is_https_url( $upload_uri ) ) {
 			return [
 				'status' => 'failed',
 				'error'  => 'Instagram container init failed: ' . self::meta_error( $c1, $j1 ),
@@ -402,14 +412,14 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		// 5. Fetch live permalink (best-effort).
-		$url = 'https://www.instagram.com/reel/' . rawurlencode( $media_id ) . '/';
+		// 5. Fetch live permalink (best-effort; numeric Graph IDs are not valid Reel shortcodes).
+		$url = 'https://www.instagram.com/';
 		[ $cp, $jp ] = self::http_full(
 			'GET',
 			self::META_API . rawurlencode( $media_id ) . '?fields=permalink',
 			[ 'headers' => [ 'Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json' ] ]
 		);
-		if ( $cp >= 200 && $cp < 300 && ! empty( $jp['permalink'] ) ) {
+		if ( $cp >= 200 && $cp < 300 && ! empty( $jp['permalink'] ) && self::is_https_url( $jp['permalink'] ) ) {
 			$url = (string) $jp['permalink'];
 		}
 
@@ -471,7 +481,7 @@ final class LyricVideoPublisher {
 				'error'  => 'Facebook video upload failed: ' . self::meta_error( $code, $j ),
 			];
 		}
-		$url = ! empty( $j['permalink_url'] )
+		$url = ( ! empty( $j['permalink_url'] ) && self::is_https_url( $j['permalink_url'] ) )
 			? (string) $j['permalink_url']
 			: 'https://www.facebook.com/' . rawurlencode( $page_id ) . '/videos/' . rawurlencode( $vid ) . '/';
 
@@ -618,7 +628,7 @@ final class LyricVideoPublisher {
 
 	// ── Bluesky (AT Protocol video upload + createRecord) ─────────────────────
 
-	private static function publish_bsky( array $media, array $secrets ) {
+	private static function publish_bsky( array $media, array $secrets, array &$extra_secrets = [] ) {
 		$handle   = $secrets['BLUESKY_HANDLE'];
 		$password = $secrets['BLUESKY_APP_PASSWORD'];
 		$bytes    = (string) ( $media['video_bytes'] ?? '' );
@@ -638,6 +648,9 @@ final class LyricVideoPublisher {
 		$jwt             = (string) ( $j1['accessJwt'] ?? '' );
 		$did             = (string) ( $j1['did'] ?? '' );
 		$resolved_handle = (string) ( $j1['handle'] ?? $handle );
+		if ( $jwt !== '' ) {
+			$extra_secrets[] = $jwt;
+		}
 		if ( $c1 < 200 || $c1 >= 300 || $jwt === '' || $did === '' ) {
 			return [
 				'status' => 'failed',
@@ -645,14 +658,42 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		// 2. Request service auth token for video.bsky.app.
+		// Resolve the user's PDS serviceEndpoint from didDoc (falling back to https://bsky.social if absent).
+		$pds_endpoint = 'https://bsky.social';
+		if ( isset( $j1['didDoc']['service'] ) && is_array( $j1['didDoc']['service'] ) ) {
+			foreach ( $j1['didDoc']['service'] as $svc ) {
+				if (
+					is_array( $svc )
+					&& ( (string) ( $svc['id'] ?? '' ) === '#atproto_pds' || (string) ( $svc['type'] ?? '' ) === 'AtprotoPersonalDataServer' )
+					&& ! empty( $svc['serviceEndpoint'] )
+					&& is_string( $svc['serviceEndpoint'] )
+				) {
+					$cand = rtrim( trim( $svc['serviceEndpoint'] ), '/' );
+					if ( self::is_https_url( $cand ) ) {
+						$pds_endpoint = $cand;
+						break;
+					}
+				}
+			}
+		}
+		$pds_host = strtolower( (string) parse_url( $pds_endpoint, PHP_URL_HOST ) );
+		if ( $pds_host === '' ) {
+			$pds_endpoint = 'https://bsky.social';
+			$pds_host     = 'bsky.social';
+		}
+		$pds_xrpc = $pds_endpoint . '/xrpc/';
+
+		// 2. Request service auth token for com.atproto.repo.uploadBlob targeting the user's PDS.
 		$exp = time() + 1800;
 		[ $c2, $j2 ] = self::http_full(
 			'GET',
-			self::BSKY_PDS . 'com.atproto.server.getServiceAuth?aud=' . rawurlencode( 'did:web:video.bsky.app' ) . '&lxm=com.atproto.repo.uploadBlob&exp=' . $exp,
+			$pds_xrpc . 'com.atproto.server.getServiceAuth?aud=' . rawurlencode( 'did:web:' . $pds_host ) . '&lxm=com.atproto.repo.uploadBlob&exp=' . $exp,
 			[ 'headers' => [ 'Authorization' => 'Bearer ' . $jwt, 'Accept' => 'application/json' ] ]
 		);
 		$svc_token = (string) ( $j2['token'] ?? '' );
+		if ( $svc_token !== '' ) {
+			$extra_secrets[] = $svc_token;
+		}
 		if ( $c2 < 200 || $c2 >= 300 || $svc_token === '' ) {
 			return [
 				'status' => 'failed',
@@ -660,7 +701,7 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		// 3. Upload video to Bluesky video service.
+		// 3. Upload video to Bluesky video service (HTTP 409 already_exists with jobStatus/jobId is reusable).
 		$up_url = self::BSKY_VIDEO . 'app.bsky.video.uploadVideo?did=' . rawurlencode( $did ) . '&name=' . rawurlencode( $name );
 		[ $c3, $j3 ] = self::http_full( 'POST', $up_url, [
 			'headers' => [
@@ -672,7 +713,13 @@ final class LyricVideoPublisher {
 			'body'    => $bytes,
 			'timeout' => 120,
 		] );
-		if ( $c3 < 200 || $c3 >= 300 ) {
+		$is_already_exists = ( 409 === $c3 )
+			&& is_array( $j3 )
+			&& (
+				( isset( $j3['jobStatus'] ) && is_array( $j3['jobStatus'] ) )
+				|| ! empty( $j3['jobId'] )
+			);
+		if ( ( $c3 < 200 || $c3 >= 300 ) && ! $is_already_exists ) {
 			return [
 				'status' => 'failed',
 				'error'  => 'Bluesky video upload failed: ' . self::bsky_error( $c3, $j3 ),
@@ -680,11 +727,11 @@ final class LyricVideoPublisher {
 		}
 
 		$job    = is_array( $j3['jobStatus'] ?? null ) ? $j3['jobStatus'] : ( is_array( $j3 ) ? $j3 : [] );
-		$job_id = (string) ( $job['jobId'] ?? '' );
+		$job_id = (string) ( $job['jobId'] ?? ( is_array( $j3 ) ? ( $j3['jobId'] ?? '' ) : '' ) );
 		$blob   = is_array( $job['blob'] ?? null ) ? $job['blob'] : null;
 		$state  = (string) ( $job['state'] ?? '' );
 
-		// 4. Poll job status until blob is ready.
+		// 4. Poll job status until blob is ready (getJobStatus is unauthenticated; do not send uploadBlob-scoped JWT).
 		for ( $i = 0; $i < self::MAX_POLLS && null === $blob && $job_id !== ''; $i++ ) {
 			if ( $state === 'JOB_STATE_FAILED' ) {
 				return [
@@ -696,7 +743,7 @@ final class LyricVideoPublisher {
 			[ $cs, $js ] = self::http_full(
 				'GET',
 				self::BSKY_VIDEO . 'app.bsky.video.getJobStatus?jobId=' . rawurlencode( $job_id ),
-				[ 'headers' => [ 'Authorization' => 'Bearer ' . $svc_token, 'Accept' => 'application/json' ] ]
+				[ 'headers' => [ 'Accept' => 'application/json' ] ]
 			);
 			if ( $cs < 200 || $cs >= 300 ) {
 				return [
@@ -715,8 +762,8 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		// 5. Create post record with embedded video.
-		[ $c4, $j4 ] = self::http_full( 'POST', self::BSKY_PDS . 'com.atproto.repo.createRecord', [
+		// 5. Create post record with embedded video against the user's PDS.
+		[ $c4, $j4 ] = self::http_full( 'POST', $pds_xrpc . 'com.atproto.repo.createRecord', [
 			'headers' => [
 				'Authorization' => 'Bearer ' . $jwt,
 				'Content-Type'  => 'application/json',
@@ -757,6 +804,13 @@ final class LyricVideoPublisher {
 	}
 
 	// ── Transport & formatting helpers ────────────────────────────────────────
+
+	private static function is_https_url( $url ) {
+		$u = trim( (string) $url );
+		return $u !== ''
+			&& stripos( $u, 'https://' ) === 0
+			&& (string) parse_url( $u, PHP_URL_HOST ) !== '';
+	}
 
 	/** [ code, decoded-json-or-null, raw, lowercase-headers ] — never throws. */
 	public static function http_full( $method, $url, $args = [] ) {
