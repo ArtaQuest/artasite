@@ -36,7 +36,7 @@ banners, and `favicon-180.png` (apple-touch icons are opaque by convention).
 | `social-avatar-1024.png` | Profile picture — X, LinkedIn, YouTube, GitHub, Instagram, Discord |
 | `social-card-1200x630.png` | Share card — og:image, Twitter `summary_large_image`, Facebook, LinkedIn posts |
 | `social-banner-x-1500x500.png` | X / Twitter header |
-| `social-banner-2560x1440.png` | YouTube channel art; also the source crop for Facebook and LinkedIn covers |
+| `social-banner-2560x1440.png` | YouTube channel art |
 | `social/` | Dedicated LinkedIn & Facebook company page logos, covers, and composite mockups (see `social/README.md`) |
 
 The mark and the wordmark are **never set side by side** — the mark *is* a letter A, so

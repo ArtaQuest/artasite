@@ -10,18 +10,35 @@ Pillow is installed) so CI verifies every invariant on every push:
      circle with >10% radial margin.
   4. LinkedIn 1128x191 and 2256x382 layouts keep the gold bar, wordmark, and both
      headline lines strictly inside the safe box and 100% clear of the lower-left
-     logo overlap zones on both desktop and mobile.
+     logo overlap zones on both desktop and mobile (including compact canvases
+     where the 4px bar_w floor kicks in).
   5. Facebook 1640x624 layout keeps all content strictly inside the mobile 16:9
      horizontal crop and 100% clear of both desktop (lower-left) and mobile
      (bottom-centre) circular avatar overlap zones.
-  6. Optional Pillow pixel verification for flat dark logo corners, inscribed-circle
-     clearance, brand mark colours, and all 4 composite mockups.
+  6. Every file in OUTPUT_FILES exists under assets/brand/social/ with a valid
+     PNG signature and exact expected (width, height) parsed from its IHDR chunk.
+  7. Optional Pillow pixel verification for flat dark logo corners, exact
+     mirror-symmetry on 1080x1080, and all 4 composite mockups.
 """
 import importlib.util
 import os
+import struct
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+EXPECTED_DIMENSIONS = {
+    "linkedin-logo-400.png": (400, 400),
+    "linkedin-logo-1024.png": (1024, 1024),
+    "linkedin-cover-1128x191.png": (1128, 191),
+    "linkedin-cover-2256x382.png": (2256, 382),
+    "facebook-profile-1080.png": (1080, 1080),
+    "facebook-cover-1640x624.png": (1640, 624),
+    "mockup-linkedin-desktop.png": (1128, 320),
+    "mockup-linkedin-mobile.png": (430, 230),
+    "mockup-facebook-desktop.png": (820, 440),
+    "mockup-facebook-mobile.png": (430, 380),
+}
 
 
 def _load_social_art():
@@ -104,6 +121,18 @@ class SocialCompanyArtTest(unittest.TestCase):
                         f"{name} overlaps LinkedIn mobile logo zone at {w}x{h}",
                     )
 
+    def test_compact_canvas_layout_respects_safe_box(self):
+        # Exercises the non-linear 4px bar_w floor (h_cap < 18.2) to ensure content_rect
+        # still fits strictly inside safe_box.
+        face = _MockFace()
+        safe = (20.0, 6.0, 120.0, 54.0)
+        lay = self.sa.compute_banner_layout(140, 60, safe, face, face)
+        cr = lay["content_rect"]
+        self.assertGreaterEqual(cr[0], safe[0])
+        self.assertGreaterEqual(cr[1], safe[1])
+        self.assertLessEqual(cr[2], safe[2])
+        self.assertLessEqual(cr[3], safe[3])
+
     def test_facebook_cover_clears_desktop_and_mobile_crops_and_avatars(self):
         face = _MockFace()
         w, h = self.sa.FACEBOOK_W, self.sa.FACEBOOK_H
@@ -134,19 +163,22 @@ class SocialCompanyArtTest(unittest.TestCase):
             )
 
     def test_output_manifest_contains_required_assets_and_mockups(self):
-        expected = {
-            "linkedin-logo-400.png",
-            "linkedin-logo-1024.png",
-            "linkedin-cover-1128x191.png",
-            "linkedin-cover-2256x382.png",
-            "facebook-profile-1080.png",
-            "facebook-cover-1640x624.png",
-            "mockup-linkedin-desktop.png",
-            "mockup-linkedin-mobile.png",
-            "mockup-facebook-desktop.png",
-            "mockup-facebook-mobile.png",
-        }
-        self.assertEqual(set(self.sa.OUTPUT_FILES), expected)
+        self.assertEqual(set(self.sa.OUTPUT_FILES), set(EXPECTED_DIMENSIONS.keys()))
+
+    def test_committed_pngs_exist_with_valid_ihdr_dimensions(self):
+        social_dir = os.path.join(os.path.dirname(HERE), "assets", "brand", "social")
+        png_sig = b"\x89PNG\r\n\x1a\n"
+        for name, expected_size in EXPECTED_DIMENSIONS.items():
+            path = os.path.join(social_dir, name)
+            with self.subTest(file=name):
+                self.assertTrue(os.path.isfile(path), f"missing generated PNG: {path}")
+                with open(path, "rb") as fh:
+                    header = fh.read(24)
+                self.assertEqual(len(header), 24, f"truncated PNG header in {name}")
+                self.assertEqual(header[:8], png_sig, f"invalid PNG signature in {name}")
+                self.assertEqual(header[12:16], b"IHDR", f"missing IHDR chunk in {name}")
+                w, h = struct.unpack(">II", header[16:24])
+                self.assertEqual((w, h), expected_size, f"wrong PNG dimensions for {name}")
 
     def test_raster_minimal_logo_and_mockups_if_pillow_available(self):
         if self.sa.Image is None:
@@ -158,6 +190,14 @@ class SocialCompanyArtTest(unittest.TestCase):
         px = logo.load()
         for pt in ((0, 0), (399, 0), (0, 399), (399, 399), (200, 4), (4, 200), (395, 200), (200, 395)):
             self.assertEqual(px[pt], self.sa.FLAT_DARK, f"expected flat dark at {pt}")
+
+        # 1080x1080 logo parity check: equal left/right dark margins around the mark.
+        logo_1080 = self.sa.minimal_logo(1080)
+        self.assertEqual(logo_1080.size, (1080, 1080))
+        p1080 = logo_1080.load()
+        non_bg_xs = [x for x in range(1080) if p1080[x, 540] != self.sa.FLAT_DARK]
+        self.assertTrue(non_bg_xs)
+        self.assertEqual(non_bg_xs[0], 1079 - non_bg_xs[-1])
 
         # Mockup composites produce expected sizes.
         dummy_li = self.sa.bk.space_bg(1128, 191).convert("RGB")

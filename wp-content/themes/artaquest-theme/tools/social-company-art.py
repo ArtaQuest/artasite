@@ -109,8 +109,11 @@ def minimal_logo(size):
     """Square company profile picture: symmetric A-in-ring mark on flat dark #06121E."""
     im = Image.new("RGBA", (size, size), FLAT_DARK + (255,))
     box = int(round(size * MARK_FRAC))
-    off = (round((size - box) / 2), round((size - box) / 2))
-    im.alpha_composite(bk.mark_rgba(box, pad=bk.PAD), off)
+    # Match box parity to size so left/right and top/bottom margins are exact integers.
+    if (size - box) % 2:
+        box += 1
+    margin = (size - box) // 2
+    im.alpha_composite(bk.mark_rgba(box, pad=bk.PAD), (margin, margin))
     return im.convert("RGB")
 
 
@@ -172,6 +175,11 @@ def compute_banner_layout(w, h, safe_box, eb, bold):
     fit = min(1.0, (sw * 0.94) / m["total_w"], (sh * 0.92) / m["total_h"])
     if fit < 1.0:
         m = _measure_block(eb, bold, m["h_cap"] * fit)
+    # Re-check width fit if the 4px bar_w floor kicks in on compact canvases.
+    if m["total_w"] > sw * 0.94:
+        avail = max(1.0, sw * 0.94 - m["bar_w"])
+        shrink = avail / max(1e-9, m["bar_gap"] + m["text_w"])
+        m = _measure_block(eb, bold, m["h_cap"] * shrink)
 
     x0 = sx1 + (sw - m["total_w"]) / 2.0
     y0 = sy1 + (sh - m["total_h"]) / 2.0
@@ -259,12 +267,15 @@ def _square_avatar(logo_im, side, border_px, border_rgb=(255, 255, 255)):
     return out
 
 
-def _draw_mockup_label(im, text, xy, face=None, size=14, fill=(90, 102, 118)):
+def _draw_mockup_label(im, text, xy, face=None, size=14, fill=(90, 102, 118), center_x=None):
     d = ImageDraw.Draw(im)
+    x, y = xy
+    if center_x is not None and face is not None:
+        x = center_x - face.run_width(text, size, 0.0) / 2.0
     if face is not None:
-        face.draw(d, xy, text, size, fill + (255,), tracking=0.0)
+        face.draw(d, (x, y), text, size, fill + (255,), tracking=0.0)
     else:
-        d.text(xy, text, fill=fill)
+        d.text((x, y), text, fill=fill)
 
 
 def render_mockup_linkedin_desktop(cover_1128, logo_im, eb=None, med=None):
@@ -336,9 +347,10 @@ def render_mockup_facebook_mobile(cover_1640, logo_im, eb=None, med=None):
     av = _circle_avatar(logo_im, 136, 4)
     im.alpha_composite(av, ((w - av.width) // 2, 158))
 
-    _draw_mockup_label(im, "ArtaQuest", (152, 330), face=eb, size=22, fill=(25, 25, 25))
+    _draw_mockup_label(im, "ArtaQuest", (152, 330), face=eb, size=22, fill=(25, 25, 25),
+                       center_x=w / 2.0)
     _draw_mockup_label(im, "Facebook Mobile Preview (16:9 crop)", (104, 354),
-                       face=med, size=12, fill=(90, 102, 118))
+                       face=med, size=12, fill=(90, 102, 118), center_x=w / 2.0)
     return im.convert("RGB")
 
 
@@ -361,8 +373,10 @@ def main():
                "Montserrat%5Bwght%5D.ttf")
         print("fetching Montserrat (OFL-1.1) -> %s" % font)
         try:
-            with urllib.request.urlopen(url, timeout=60) as r, open(font, "wb") as fh:
-                fh.write(r.read())
+            with urllib.request.urlopen(url, timeout=60) as r:
+                data = r.read()
+            with open(font, "wb") as fh:
+                fh.write(data)
         except Exception as e:
             sys.exit("could not fetch the font (%s). Pass --font <Montserrat[wght].ttf>." % e)
 
