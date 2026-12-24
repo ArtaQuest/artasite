@@ -46,6 +46,10 @@ type Step = 1 | 2 | 3;
 const MAX_LYRICS_FILE_BYTES = 100 * 1024;
 const DEFAULT_OFFICIAL_PLATFORMS: PlatformKey[] = ["youtube", "instagram", "facebook", "x", "bsky"];
 
+function shortPlatformLabel(p: { key: PlatformKey; name: string }): string {
+  return p.key === "shorts" ? "YT Shorts" : p.name.split(" ")[0];
+}
+
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -255,7 +259,14 @@ export default function LyricVideoStudio() {
   const onRenderedVideoAttach = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const mime = file.type || (file.name.toLowerCase().endsWith(".webm") ? "video/webm" : "video/mp4");
+    const lowerName = file.name.toLowerCase();
+    const mime =
+      file.type ||
+      (lowerName.endsWith(".webm")
+        ? "video/webm"
+        : lowerName.endsWith(".mov")
+          ? "video/quicktime"
+          : "video/mp4");
     setRenderedVideo({ blob: file, filename: file.name, mime });
     setStatusMsg(`Staged rendered video for publish: ${file.name}`);
     setErrorMsg("");
@@ -774,7 +785,7 @@ export default function LyricVideoStudio() {
                       activePlatform === p.key ? "border-yang bg-space-3 text-ink" : "border-line text-ink-3"
                     }`}
                   >
-                    {p.name.split(" ")[0]}
+                    {shortPlatformLabel(p)}
                   </button>
                 ))}
               </div>
@@ -859,7 +870,7 @@ export default function LyricVideoStudio() {
                             }
                           />
                           <span>
-                            {p.name.split(" ")[0]} ({badge})
+                            {shortPlatformLabel(p)} ({badge})
                           </span>
                         </label>
                       );
@@ -891,7 +902,7 @@ export default function LyricVideoStudio() {
                               {v.status}
                             </span>
                           </div>
-                          {v.url ? (
+                          {v.url && v.url.startsWith("https://") ? (
                             <a
                               href={v.url}
                               target="_blank"

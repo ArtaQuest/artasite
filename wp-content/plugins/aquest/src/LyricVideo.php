@@ -626,7 +626,14 @@ final class LyricVideo {
 			$mime = self::normalize_mime( $f['type'] ?? '' );
 			$name = trim( (string) ( $f['name'] ?? 'lyric-video.mp4' ) );
 			if ( $mime === '' || $mime === 'application/octet-stream' ) {
-				$mime = str_ends_with( strtolower( $name ), '.webm' ) ? 'video/webm' : 'video/mp4';
+				$lower_name = strtolower( $name );
+				if ( str_ends_with( $lower_name, '.webm' ) ) {
+					$mime = 'video/webm';
+				} elseif ( str_ends_with( $lower_name, '.mov' ) ) {
+					$mime = 'video/quicktime';
+				} else {
+					$mime = 'video/mp4';
+				}
 			}
 			if ( ! in_array( $mime, self::ALLOWED_VIDEO_MIMES, true ) ) {
 				return [ 'error' => 'invalid_video_mime', 'message' => 'Unsupported video MIME type. Use MP4, WebM, or QuickTime.', 'status' => 400 ];
@@ -670,7 +677,13 @@ final class LyricVideo {
 			return [ 'error' => 'video_too_large', 'message' => 'Rendered video exceeds the 100 MB upload limit.', 'status' => 413 ];
 		}
 		if ( $name === '' ) {
-			$name = $mime === 'video/webm' ? 'lyric-video.webm' : 'lyric-video.mp4';
+			if ( $mime === 'video/webm' ) {
+				$name = 'lyric-video.webm';
+			} elseif ( $mime === 'video/quicktime' ) {
+				$name = 'lyric-video.mov';
+			} else {
+				$name = 'lyric-video.mp4';
+			}
 		}
 		return [
 			'bytes' => $bytes,
