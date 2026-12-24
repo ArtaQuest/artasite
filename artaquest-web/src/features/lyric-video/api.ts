@@ -6,6 +6,9 @@ import { restNonce } from "../../lib/api";
 import { aqFetch } from "../../lib/offline/fetch";
 import type { AspectRatio, PlatformKey } from "./config";
 import type { LyricCue } from "./lyrics";
+import { buildOfficialPublishFormData, type OfficialPublishPayload } from "./publish";
+
+export { buildOfficialPublishFormData, type OfficialPublishPayload };
 
 const BASE = "/wp-json/aq/v1/studio/lyric-video";
 
@@ -73,39 +76,6 @@ export interface PublishDispatchResponse {
     local_export: number;
   };
   results: Record<string, PublishPlatformResult>;
-}
-
-export interface OfficialPublishPayload {
-  platforms: PlatformKey[];
-  title: string;
-  caption?: string;
-  captions?: Partial<Record<PlatformKey, string>>;
-  privacy?: "public" | "unlisted" | "private";
-  video: Blob;
-  videoFilename?: string;
-  thumbnail?: Blob | null;
-}
-
-export function buildOfficialPublishFormData(payload: OfficialPublishPayload): FormData {
-  const form = new FormData();
-  form.append("platforms", JSON.stringify(payload.platforms));
-  form.append("title", payload.title);
-  if (payload.caption) {
-    form.append("caption", payload.caption);
-  }
-  if (payload.captions && Object.keys(payload.captions).length > 0) {
-    form.append("captions", JSON.stringify(payload.captions));
-  }
-  if (payload.privacy) {
-    form.append("privacy", payload.privacy);
-  }
-  const filename = payload.videoFilename || (payload.video.type.includes("webm") ? "lyric-video.webm" : "lyric-video.mp4");
-  form.append("video", payload.video, filename);
-  if (payload.thumbnail && payload.thumbnail.size > 0) {
-    const thumbExt = payload.thumbnail.type.includes("jpeg") ? "jpg" : "png";
-    form.append("thumbnail", payload.thumbnail, `thumbnail.${thumbExt}`);
-  }
-  return form;
 }
 
 async function lvRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

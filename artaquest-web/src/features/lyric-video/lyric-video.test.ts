@@ -19,6 +19,7 @@ import {
   findActiveLyric,
   parseLyricsInput,
 } from "./lyrics.ts";
+import { buildOfficialPublishFormData } from "./publish.ts";
 
 describe("Lyric Video Producer — track & axis config", () => {
   it("preserves 9-track album sequence and Axis Color System", () => {
@@ -88,5 +89,28 @@ describe("Lyric Video Producer — lyric parsing & release kit", () => {
     assert.equal(Object.keys(kit).length, 8);
     assert.ok(kit.x.caption.length <= 280);
     assert.ok(kit.bsky.caption.length <= 300);
+  });
+
+  it("packs rendered video, thumbnail, and per-platform captions into FormData for official publish", () => {
+    const videoBlob = new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: "video/mp4" });
+    const thumbBlob = new Blob([new Uint8Array(128)], { type: "image/png" });
+    const form = buildOfficialPublishFormData({
+      platforms: ["youtube", "instagram", "facebook", "x", "bsky"],
+      title: "09 · War Breaker",
+      caption: "Default caption",
+      captions: { x: "Short X post", bsky: "Short Bluesky post" },
+      privacy: "unlisted",
+      video: videoBlob,
+      videoFilename: "war-breaker.mp4",
+      thumbnail: thumbBlob,
+    });
+    assert.deepEqual(JSON.parse(String(form.get("platforms"))), ["youtube", "instagram", "facebook", "x", "bsky"]);
+    assert.equal(form.get("title"), "09 · War Breaker");
+    assert.equal(form.get("privacy"), "unlisted");
+    assert.deepEqual(JSON.parse(String(form.get("captions"))), { x: "Short X post", bsky: "Short Bluesky post" });
+    const vf = form.get("video") as File;
+    const tf = form.get("thumbnail") as File;
+    assert.ok(vf && vf.size === 8 && vf.name === "war-breaker.mp4");
+    assert.ok(tf && tf.size === 128 && tf.name === "thumbnail.png");
   });
 });
