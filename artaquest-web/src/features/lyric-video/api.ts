@@ -1,11 +1,14 @@
 /**
- * Typed REST client for the public Lyric Video Producer API and admin-only official publish endpoints (#323).
+ * Typed REST client for the public Lyric Video Producer API and admin-only official publish endpoints (#323, #349).
  */
 
 import { restNonce } from "../../lib/api";
 import { aqFetch } from "../../lib/offline/fetch";
 import type { AspectRatio, PlatformKey } from "./config";
 import type { LyricCue } from "./lyrics";
+import { buildOfficialPublishFormData, type OfficialPublishPayload } from "./publish";
+
+export { buildOfficialPublishFormData, type OfficialPublishPayload };
 
 const BASE = "/wp-json/aq/v1/studio/lyric-video";
 
@@ -42,6 +45,7 @@ export interface PublishPlatformStatus {
   launchUrl: string;
   configured: boolean;
   mode: "server_api" | "local_export";
+  required_secrets?: string[];
 }
 
 export interface PublishStatusResponse {
@@ -50,16 +54,35 @@ export interface PublishStatusResponse {
   platforms: Record<PlatformKey, PublishPlatformStatus>;
 }
 
+export interface PublishPlatformResult {
+  status: string;
+  mode?: "server_api" | "local_export";
+  id?: string;
+  url?: string;
+  launchUrl?: string;
+  thumbnail_uploaded?: boolean;
+  missing?: string[];
+  message?: string;
+  error?: string;
+}
+
 export interface PublishDispatchResponse {
   ok: boolean;
   title: string;
-  results: Record<string, { status: string; mode?: string; launchUrl?: string; message?: string; error?: string }>;
+  summary?: {
+    published: number;
+    not_connected: number;
+    failed: number;
+    local_export: number;
+  };
+  results: Record<string, PublishPlatformResult>;
 }
 
 async function lvRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const nonce = restNonce();
+  const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
   const headers: Record<string, string> = {
-    ...(init.body ? { "Content-Type": "application/json" } : {}),
+    ...(init.body && !isFormData ? { "Content-Type": "application/json" } : {}),
     ...(nonce ? { "X-WP-Nonce": nonce } : {}),
   };
   const r = await aqFetch(`${BASE}${path}`, { ...init, credentials: "include", headers });
@@ -112,10 +135,10 @@ export const LyricVideoApi = {
     return lvRequest<PublishStatusResponse>("/publish/status");
   },
 
-  publishOfficial(payload: { platforms: PlatformKey[]; title: string }): Promise<PublishDispatchResponse> {
+  publishOfficial(payload: OfficialPublishPayload): Promise<PublishDispatchResponse> {
     return lvRequest<PublishDispatchResponse>("/publish", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: buildOfficialPublishFormData(payload),
     });
   },
 };

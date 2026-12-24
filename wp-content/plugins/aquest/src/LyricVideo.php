@@ -4,14 +4,15 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Lyric Video Producer — public video generation & programmatic notebook API (#323).
+ * Lyric Video Producer — public video generation & programmatic notebook API (#323, #349).
  *
- * Access policy (owner update 2026-12-20):
+ * Access policy (owner update 2026-12-20 / 2026-12-24):
  *   - Public (anyone, UI or notebook/CLI): track metadata, axis colors, 64-point lightning traces,
  *     programmatic render specs (SRT/LRC/chapters/8-platform release kit), and rate/size-limited
  *     Gemini Speech-to-Text auto-timestamping (with optional BYOK and deterministic even-spacing).
- *   - Admin-only (manage_options): direct publishing to ArtaQuest's official social accounts
- *     backed by AQ Security vault credentials.
+ *   - Admin-only (manage_options, no API tokens): one-click publishing of rendered lyric videos
+ *     to ArtaQuest's official Instagram, Facebook, YouTube, X, and Bluesky accounts backed by
+ *     AQ Security vault credentials (AQ\LyricVideoPublisher).
  *   - Privacy: zero unreleased lyrics are stored or bundled in the repository; callers always
  *     supply lyrics at runtime.
  */
@@ -19,12 +20,15 @@ final class LyricVideo {
 
 	const DEFAULT_MODEL           = 'gemini-3.5-flash-lite';
 	const DEFAULT_LYRIC_Y         = 88;
-	const MAX_AUDIO_BYTES         = 12582912; // 12 MiB decoded audio cap
+	const MAX_AUDIO_BYTES         = 12582912;  // 12 MiB decoded audio cap
+	const MAX_VIDEO_BYTES         = 104857600; // 100 MiB rendered video cap for official publish
+	const MAX_THUMB_BYTES         = 4194304;   // 4 MiB thumbnail cap
 	const MAX_LYRICS_CHARS        = 20000;
 	const MAX_LINE_CHARS          = 300;
 	const MAX_LYRIC_LINES         = 400;
 	const MAX_TITLE_CHARS         = 160;
 	const MAX_ARTIST_CHARS        = 100;
+	const MAX_CAPTION_CHARS       = 5000;
 	const STT_RATE_LIMIT          = 20;       // Gemini STT requests per hour per user/IP
 	const LOCAL_STT_RATE_LIMIT    = 120;      // deterministic even/timestamps requests per hour
 	const STT_RATE_WINDOW         = 3600;
@@ -36,6 +40,14 @@ final class LyricVideo {
 		'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav',
 		'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/m4a',
 		'audio/aac', 'audio/flac',
+	];
+
+	const ALLOWED_VIDEO_MIMES = [
+		'video/mp4', 'video/webm', 'video/quicktime',
+	];
+
+	const ALLOWED_THUMB_MIMES = [
+		'image/png', 'image/jpeg', 'image/jpg',
 	];
 
 	const ALLOWED_MODELS = [
@@ -449,31 +461,19 @@ final class LyricVideo {
 		$denied = self::require_admin();
 		if ( $denied ) { return $denied; }
 
-		$yt_ok = self::has_secret( 'YOUTUBE_LIVE_REFRESH_TOKEN' ) && self::has_secret( 'YOUTUBE_LIVE_CLIENT_ID' );
-		$ig_ok = self::has_secret( 'IG_ACCESS_TOKEN' ) && self::has_secret( 'IG_USER_ID' );
-		$x_ok  = self::has_secret( 'X_BEARER_TOKEN' );
-
-		$status = [];
+		$resolver = [ self::class, 'resolve_secret' ];
+		$status   = [];
 		foreach ( self::PLATFORMS as $key => $meta ) {
-			$configured = false;
-			$mode       = 'local_export';
-			if ( ( $key === 'youtube' || $key === 'shorts' ) && $yt_ok ) {
-				$configured = true;
-				$mode       = 'server_api';
-			} elseif ( $key === 'instagram' && $ig_ok ) {
-				$configured = true;
-				$mode       = 'server_api';
-			} elseif ( $key === 'x' && $x_ok ) {
-				$configured = true;
-				$mode       = 'server_api';
-			}
+			$is_api     = LyricVideoPublisher::is_api_platform( $key );
+			$configured = $is_api && LyricVideoPublisher::is_configured( $key, $resolver );
 			$status[ $key ] = [
-				'name'       => $meta['name'],
-				'ratio'      => $meta['ratio'],
-				'specs'      => $meta['specs'],
-				'launchUrl'  => $meta['launchUrl'],
-				'configured' => $configured,
-				'mode'       => $mode,
+				'name'             => $meta['name'],
+				'ratio'            => $meta['ratio'],
+				'specs'            => $meta['specs'],
+				'launchUrl'        => $meta['launchUrl'],
+				'configured'       => $configured,
+				'mode'             => $is_api ? 'server_api' : 'local_export',
+				'required_secrets' => $is_api ? LyricVideoPublisher::required_secrets( $key ) : [],
 			];
 		}
 
@@ -484,13 +484,24 @@ final class LyricVideo {
 		];
 	}
 
-	/** POST /aq/v1/studio/lyric-video/publish — STRICTLY ADMIN-ONLY official account dispatch. */
+	/**
+	 * POST /aq/v1/studio/lyric-video/publish — STRICTLY ADMIN-ONLY one-click official publish (#349).
+	 *
+	 * Accepts multipart/form-data (`video` file, optional `thumbnail` file, `platforms`, `title`,
+	 * `caption`, `captions`, `privacy`) OR JSON (`video_base64`, `video_mime`, optional
+	 * `thumbnail_base64`, `thumbnail_mime`, `platforms`, `title`, `caption`, `captions`, `privacy`).
+	 * Uploads the rendered video through each selected platform's API and returns live URLs or errors.
+	 */
 	public static function publish( $req ) {
 		$denied = self::require_admin();
 		if ( $denied ) { return $denied; }
 
-		$targets = Rest::p( $req, 'platforms', [] );
-		if ( ! is_array( $targets ) || empty( $targets ) ) {
+		$targets_raw = Rest::p( $req, 'platforms', [] );
+		if ( is_string( $targets_raw ) ) {
+			$dec = json_decode( $targets_raw, true );
+			$targets_raw = is_array( $dec ) ? $dec : array_filter( array_map( 'trim', explode( ',', $targets_raw ) ) );
+		}
+		if ( ! is_array( $targets_raw ) || empty( $targets_raw ) ) {
 			return Rest::err( 'missing_platforms', 'Select at least one target platform.', 400 );
 		}
 		$title = self::clip_str( trim( (string) Rest::p( $req, 'title', '' ) ), self::MAX_TITLE_CHARS );
@@ -498,41 +509,238 @@ final class LyricVideo {
 			return Rest::err( 'missing_title', 'title is required for official publish.', 400 );
 		}
 
-		$st = self::publish_status( $req );
-		$platform_status = is_array( $st ) ? ( $st['platforms'] ?? [] ) : [];
-		$results = [];
-		foreach ( $targets as $raw ) {
+		$video = self::extract_uploaded_video( $req );
+		if ( isset( $video['error'] ) ) {
+			return Rest::err( $video['error'], $video['message'], $video['status'] );
+		}
+
+		$thumb = self::extract_uploaded_thumbnail( $req );
+		if ( isset( $thumb['error'] ) ) {
+			return Rest::err( $thumb['error'], $thumb['message'], $thumb['status'] );
+		}
+
+		$default_caption = self::clip_str( trim( (string) Rest::p( $req, 'caption', '' ) ), self::MAX_CAPTION_CHARS );
+		$captions_raw    = Rest::p( $req, 'captions', [] );
+		if ( is_string( $captions_raw ) && $captions_raw !== '' ) {
+			$dec_cap      = json_decode( $captions_raw, true );
+			$captions_raw = is_array( $dec_cap ) ? $dec_cap : [];
+		}
+		$captions = is_array( $captions_raw ) ? $captions_raw : [];
+
+		$privacy = strtolower( trim( (string) Rest::p( $req, 'privacy', 'unlisted' ) ) );
+		if ( ! in_array( $privacy, [ 'public', 'unlisted', 'private' ], true ) ) {
+			$privacy = 'unlisted';
+		}
+
+		$resolver = [ self::class, 'resolve_secret' ];
+		$results  = [];
+		$counts   = [
+			'published'     => 0,
+			'not_connected' => 0,
+			'failed'        => 0,
+			'local_export'  => 0,
+		];
+
+		$seen = [];
+		foreach ( $targets_raw as $raw ) {
 			$k = strtolower( trim( (string) $raw ) );
+			if ( $k === '' || isset( $seen[ $k ] ) ) { continue; }
+			$seen[ $k ] = true;
 			if ( ! isset( self::PLATFORMS[ $k ] ) ) {
-				$results[ $k ] = [ 'status' => 'error', 'error' => 'Unknown platform' ];
+				$results[ $k ] = [ 'status' => 'failed', 'error' => 'Unknown platform.' ];
+				$counts['failed']++;
 				continue;
 			}
-			$info = $platform_status[ $k ] ?? [];
-			if ( ! empty( $info['configured'] ) ) {
-				$results[ $k ] = [
-					'status'    => 'ready_server_api',
-					'mode'      => 'server_api',
-					'launchUrl' => self::PLATFORMS[ $k ]['launchUrl'],
-					'message'   => 'Vault credentials verified; ready for server-side upload with rendered media.',
-				];
+			$plat_caption = isset( $captions[ $k ] ) && is_string( $captions[ $k ] ) && trim( $captions[ $k ] ) !== ''
+				? self::clip_str( trim( $captions[ $k ] ), self::MAX_CAPTION_CHARS )
+				: ( $default_caption !== '' ? $default_caption : $title );
+
+			$media = [
+				'video_bytes' => $video['bytes'],
+				'video_mime'  => $video['mime'],
+				'video_name'  => $video['name'],
+				'thumb_bytes' => $thumb['bytes'],
+				'thumb_mime'  => $thumb['mime'],
+				'title'       => $title,
+				'caption'     => $plat_caption,
+				'privacy'     => $privacy,
+			];
+
+			$res = LyricVideoPublisher::publish( $k, $media, $resolver );
+			$results[ $k ] = $res;
+			$st = (string) ( $res['status'] ?? 'failed' );
+			if ( $st === 'published' ) {
+				$counts['published']++;
+			} elseif ( $st === 'not_connected' ) {
+				$counts['not_connected']++;
+			} elseif ( $st === 'local_export_required' ) {
+				$counts['local_export']++;
 			} else {
-				$results[ $k ] = [
-					'status'    => 'local_export_required',
-					'mode'      => 'local_export',
-					'launchUrl' => self::PLATFORMS[ $k ]['launchUrl'],
-					'message'   => 'No server vault credential configured for this platform — use local video + release bundle export.',
-				];
+				$counts['failed']++;
 			}
 		}
 
 		return [
 			'ok'      => true,
 			'title'   => $title,
+			'summary' => $counts,
 			'results' => $results,
 		];
 	}
 
+	/** Public secret resolver wrapper for AQ\LyricVideoPublisher (respects test seam). */
+	public static function resolve_secret( $name ) {
+		return self::get_secret( $name );
+	}
+
 	// ── Internal helpers ──────────────────────────────────────────────────────
+
+	private static function normalize_mime( $raw ) {
+		$m = strtolower( trim( (string) $raw ) );
+		$semi = strpos( $m, ';' );
+		if ( false !== $semi ) {
+			$m = trim( substr( $m, 0, $semi ) );
+		}
+		return $m;
+	}
+
+	private static function extract_uploaded_video( $req ) {
+		$files = ( is_object( $req ) && method_exists( $req, 'get_file_params' ) ) ? (array) $req->get_file_params() : [];
+		if ( ! empty( $files['video'] ) && is_array( $files['video'] ) ) {
+			$f = $files['video'];
+			if ( ! empty( $f['error'] ) && (int) $f['error'] !== UPLOAD_ERR_OK ) {
+				return [ 'error' => 'video_upload_error', 'message' => 'Rendered video file upload failed.', 'status' => 400 ];
+			}
+			$tmp  = (string) ( $f['tmp_name'] ?? '' );
+			$size = (int) ( $f['size'] ?? 0 );
+			if ( $tmp === '' || ! is_readable( $tmp ) ) {
+				return [ 'error' => 'missing_video', 'message' => 'Rendered video file is missing or unreadable.', 'status' => 400 ];
+			}
+			$actual_size = filesize( $tmp );
+			if ( false === $actual_size || $actual_size <= 0 ) {
+				return [ 'error' => 'missing_video', 'message' => 'Rendered video file is empty.', 'status' => 400 ];
+			}
+			if ( $actual_size > self::MAX_VIDEO_BYTES || $size > self::MAX_VIDEO_BYTES ) {
+				return [ 'error' => 'video_too_large', 'message' => 'Rendered video exceeds the 100 MB upload limit.', 'status' => 413 ];
+			}
+			$mime = self::normalize_mime( $f['type'] ?? '' );
+			$name = trim( (string) ( $f['name'] ?? 'lyric-video.mp4' ) );
+			if ( $mime === '' || $mime === 'application/octet-stream' ) {
+				$lower_name = strtolower( $name );
+				if ( str_ends_with( $lower_name, '.webm' ) ) {
+					$mime = 'video/webm';
+				} elseif ( str_ends_with( $lower_name, '.mov' ) ) {
+					$mime = 'video/quicktime';
+				} else {
+					$mime = 'video/mp4';
+				}
+			}
+			if ( ! in_array( $mime, self::ALLOWED_VIDEO_MIMES, true ) ) {
+				return [ 'error' => 'invalid_video_mime', 'message' => 'Unsupported video MIME type. Use MP4, WebM, or QuickTime.', 'status' => 400 ];
+			}
+			$bytes = file_get_contents( $tmp );
+			if ( false === $bytes || strlen( $bytes ) === 0 ) {
+				return [ 'error' => 'missing_video', 'message' => 'Could not read rendered video bytes.', 'status' => 400 ];
+			}
+			return [
+				'bytes' => $bytes,
+				'mime'  => $mime,
+				'name'  => $name !== '' ? $name : 'lyric-video.mp4',
+			];
+		}
+
+		$b64  = trim( (string) Rest::p( $req, 'video_base64', '' ) );
+		$mime = self::normalize_mime( Rest::p( $req, 'video_mime', 'video/mp4' ) );
+		$name = trim( (string) Rest::p( $req, 'video_filename', '' ) );
+		if ( $b64 === '' ) {
+			return [ 'error' => 'missing_video', 'message' => 'Rendered video media is required for official publishing.', 'status' => 400 ];
+		}
+		$max_b64_len = (int) ceil( self::MAX_VIDEO_BYTES * 4 / 3 ) + 64;
+		if ( strlen( $b64 ) > $max_b64_len + 128 ) {
+			return [ 'error' => 'video_too_large', 'message' => 'Rendered video exceeds the 100 MB upload limit.', 'status' => 413 ];
+		}
+		if ( preg_match( '/^data:([^;]+)(?:;[^,]*)?;base64,(.*)$/s', $b64, $m ) ) {
+			$mime = self::normalize_mime( $m[1] );
+			$b64  = trim( $m[2] );
+		}
+		if ( ! in_array( $mime, self::ALLOWED_VIDEO_MIMES, true ) ) {
+			return [ 'error' => 'invalid_video_mime', 'message' => 'Unsupported video MIME type. Use MP4, WebM, or QuickTime.', 'status' => 400 ];
+		}
+		if ( strlen( $b64 ) > $max_b64_len ) {
+			return [ 'error' => 'video_too_large', 'message' => 'Rendered video exceeds the 100 MB upload limit.', 'status' => 413 ];
+		}
+		$bytes = base64_decode( $b64, true );
+		if ( false === $bytes || strlen( $bytes ) === 0 ) {
+			return [ 'error' => 'invalid_video', 'message' => 'video_base64 must be valid base64.', 'status' => 400 ];
+		}
+		if ( strlen( $bytes ) > self::MAX_VIDEO_BYTES ) {
+			return [ 'error' => 'video_too_large', 'message' => 'Rendered video exceeds the 100 MB upload limit.', 'status' => 413 ];
+		}
+		if ( $name === '' ) {
+			if ( $mime === 'video/webm' ) {
+				$name = 'lyric-video.webm';
+			} elseif ( $mime === 'video/quicktime' ) {
+				$name = 'lyric-video.mov';
+			} else {
+				$name = 'lyric-video.mp4';
+			}
+		}
+		return [
+			'bytes' => $bytes,
+			'mime'  => $mime,
+			'name'  => $name,
+		];
+	}
+
+	private static function extract_uploaded_thumbnail( $req ) {
+		$files = ( is_object( $req ) && method_exists( $req, 'get_file_params' ) ) ? (array) $req->get_file_params() : [];
+		if ( ! empty( $files['thumbnail'] ) && is_array( $files['thumbnail'] ) ) {
+			$f = $files['thumbnail'];
+			if ( ! empty( $f['error'] ) && (int) $f['error'] !== UPLOAD_ERR_OK ) {
+				return [ 'error' => 'thumbnail_upload_error', 'message' => 'Thumbnail file upload failed.', 'status' => 400 ];
+			}
+			$tmp = (string) ( $f['tmp_name'] ?? '' );
+			if ( $tmp !== '' && is_readable( $tmp ) ) {
+				$actual_size = filesize( $tmp );
+				if ( false !== $actual_size && $actual_size > self::MAX_THUMB_BYTES ) {
+					return [ 'error' => 'thumbnail_too_large', 'message' => 'Thumbnail exceeds the 4 MB limit.', 'status' => 413 ];
+				}
+				$mime = self::normalize_mime( $f['type'] ?? 'image/png' );
+				if ( $mime === 'image/jpg' ) { $mime = 'image/jpeg'; }
+				if ( ! in_array( $mime, [ 'image/png', 'image/jpeg' ], true ) ) {
+					return [ 'error' => 'invalid_thumbnail_mime', 'message' => 'Thumbnail must be PNG or JPEG.', 'status' => 400 ];
+				}
+				$bytes = file_get_contents( $tmp );
+				return [ 'bytes' => false === $bytes ? '' : $bytes, 'mime' => $mime ];
+			}
+		}
+
+		$b64  = trim( (string) Rest::p( $req, 'thumbnail_base64', '' ) );
+		$mime = self::normalize_mime( Rest::p( $req, 'thumbnail_mime', 'image/png' ) );
+		if ( $b64 === '' ) {
+			return [ 'bytes' => '', 'mime' => 'image/png' ];
+		}
+		$max_b64_len = (int) ceil( self::MAX_THUMB_BYTES * 4 / 3 ) + 64;
+		if ( strlen( $b64 ) > $max_b64_len + 128 ) {
+			return [ 'error' => 'thumbnail_too_large', 'message' => 'Thumbnail exceeds the 4 MB limit.', 'status' => 413 ];
+		}
+		if ( preg_match( '/^data:([^;]+);base64,(.*)$/s', $b64, $m ) ) {
+			$mime = self::normalize_mime( $m[1] );
+			$b64  = trim( $m[2] );
+		}
+		if ( $mime === 'image/jpg' ) { $mime = 'image/jpeg'; }
+		if ( ! in_array( $mime, [ 'image/png', 'image/jpeg' ], true ) ) {
+			return [ 'error' => 'invalid_thumbnail_mime', 'message' => 'Thumbnail must be PNG or JPEG.', 'status' => 400 ];
+		}
+		$bytes = base64_decode( $b64, true );
+		if ( false === $bytes ) {
+			return [ 'error' => 'invalid_thumbnail', 'message' => 'thumbnail_base64 must be valid base64.', 'status' => 400 ];
+		}
+		if ( strlen( $bytes ) > self::MAX_THUMB_BYTES ) {
+			return [ 'error' => 'thumbnail_too_large', 'message' => 'Thumbnail exceeds the 4 MB limit.', 'status' => 413 ];
+		}
+		return [ 'bytes' => $bytes, 'mime' => $mime ];
+	}
 
 	private static function clip_str( $str, $max_bytes ) {
 		$s = (string) $str;

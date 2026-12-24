@@ -1,5 +1,5 @@
 /**
- * ArtaQuest Lyric Video Producer Studio (/studio/lyric-video, #323).
+ * ArtaQuest Lyric Video Producer Studio (/studio/lyric-video, #323, #349).
  *
  * Open to everyone (no admin gate on video generation):
  *   1. Track   — 9-track album sequence, Axis Color System, 64-point animated lightning,
@@ -8,12 +8,18 @@
  *                lyrics), rate/size-limited Gemini STT auto-timestamping (+ optional BYOK &
  *                deterministic even-spacing), and lower-third positioning (88% default).
  *   3. Publish — local WebM/MP4 video export with mixed audio, PNG covers, .SRT/.LRC/.zip
- *                release bundle, and 8-platform copy/deep-links; direct publishing to
- *                ArtaQuest's official social accounts stays strictly admin-gated (manage_options).
+ *                release bundle, and 8-platform copy/deep-links; direct one-click publishing to
+ *                ArtaQuest's official Instagram, Facebook, YouTube, X, and Bluesky accounts
+ *                stays strictly admin-gated (manage_options).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { LyricVideoApi, type LyricVideoConfigResponse, type PublishStatusResponse } from "../features/lyric-video/api";
+import {
+  LyricVideoApi,
+  type LyricVideoConfigResponse,
+  type PublishPlatformResult,
+  type PublishStatusResponse,
+} from "../features/lyric-video/api";
 import {
   DEFAULT_LYRIC_Y,
   PLATFORMS,
@@ -38,6 +44,11 @@ import { renderLyricFrame } from "../features/lyric-video/renderer";
 type Step = 1 | 2 | 3;
 
 const MAX_LYRICS_FILE_BYTES = 100 * 1024;
+const DEFAULT_OFFICIAL_PLATFORMS: PlatformKey[] = ["youtube", "instagram", "facebook", "x", "bsky"];
+
+function shortPlatformLabel(p: { key: PlatformKey; name: string }): string {
+  return p.key === "shorts" ? "YT Shorts" : p.name.split(" ")[0];
+}
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -81,17 +92,20 @@ export default function LyricVideoStudio() {
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [renderedVideo, setRenderedVideo] = useState<{ blob: Blob; filename: string; mime: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
 
   const [byokKey, setByokKey] = useState<string>("");
   const [sttBusy, setSttBusy] = useState<boolean>(false);
   const [activePlatform, setActivePlatform] = useState<PlatformKey>("youtube");
-  const [selectedOfficial, setSelectedOfficial] = useState<PlatformKey[]>(["youtube"]);
+  const [selectedOfficial, setSelectedOfficial] = useState<PlatformKey[]>(DEFAULT_OFFICIAL_PLATFORMS);
+  const [ytPrivacy, setYtPrivacy] = useState<"unlisted" | "public" | "private">("unlisted");
+  const [publishingOfficial, setPublishingOfficial] = useState<boolean>(false);
 
   const [serverCfg, setServerCfg] = useState<LyricVideoConfigResponse | null>(null);
   const [officialStatus, setOfficialStatus] = useState<PublishStatusResponse | null>(null);
-  const [officialLog, setOfficialLog] = useState<string[]>([]);
+  const [officialResults, setOfficialResults] = useState<Record<string, PublishPlatformResult> | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -242,6 +256,22 @@ export default function LyricVideoStudio() {
     img.src = url;
   };
 
+  const onRenderedVideoAttach = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const lowerName = file.name.toLowerCase();
+    const mime =
+      file.type ||
+      (lowerName.endsWith(".webm")
+        ? "video/webm"
+        : lowerName.endsWith(".mov")
+          ? "video/quicktime"
+          : "video/mp4");
+    setRenderedVideo({ blob: file, filename: file.name, mime });
+    setStatusMsg(`Staged rendered video for publish: ${file.name}`);
+    setErrorMsg("");
+  };
+
   const onLyricsFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -357,10 +387,10 @@ export default function LyricVideoStudio() {
       recordStreamRef.current = combinedStream;
 
       const mimeCandidates = [
+        "video/mp4",
         "video/webm;codecs=vp9,opus",
         "video/webm;codecs=vp8,opus",
         "video/webm",
-        "video/mp4",
       ];
       const supportedMime =
         typeof MediaRecorder.isTypeSupported === "function"
@@ -377,8 +407,10 @@ export default function LyricVideoStudio() {
         const ext = outMime.includes("mp4") ? "mp4" : "webm";
         const blob = new Blob(chunks, { type: outMime });
         const slug = songTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artaquest-lyric-video";
-        triggerDownload(blob, `${slug}.${ext}`);
-        setStatusMsg(`Exported ${slug}.${ext}`);
+        const filename = `${slug}.${ext}`;
+        setRenderedVideo({ blob, filename, mime: outMime });
+        triggerDownload(blob, filename);
+        setStatusMsg(`Exported & staged ${filename} for publishing.`);
         combinedStream?.getTracks().forEach((t) => t.stop());
         recordStreamRef.current = null;
         recorderRef.current = null;
@@ -419,13 +451,43 @@ export default function LyricVideoStudio() {
 
   const runOfficialPublish = async () => {
     setErrorMsg("");
+    if (selectedOfficial.length === 0) {
+      setErrorMsg("Select at least one official channel to publish.");
+      return;
+    }
+    if (!renderedVideo) {
+      setErrorMsg("Record a lyric video first or attach a rendered MP4/WebM file before publishing.");
+      return;
+    }
+    setPublishingOfficial(true);
+    setStatusMsg(`Uploading ${renderedVideo.filename} to ${selectedOfficial.length} selected channel(s)...`);
     try {
-      const res = await LyricVideoApi.publishOfficial({ platforms: selectedOfficial, title: songTitle });
-      setOfficialLog(
-        Object.entries(res.results).map(([k, v]) => `[${k}] ${v.status}: ${v.message || v.error || ""}`),
-      );
+      let thumbBlob: Blob | null = null;
+      const canvas = canvasRef.current;
+      if (canvas) {
+        thumbBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      }
+      const captions: Partial<Record<PlatformKey, string>> = {};
+      for (const p of selectedOfficial) {
+        captions[p] = releaseKit[p]?.caption || songTitle;
+      }
+      const res = await LyricVideoApi.publishOfficial({
+        platforms: selectedOfficial,
+        title: songTitle,
+        caption: releaseKit[selectedOfficial[0]]?.caption || songTitle,
+        captions,
+        privacy: ytPrivacy,
+        video: renderedVideo.blob,
+        videoFilename: renderedVideo.filename,
+        thumbnail: thumbBlob,
+      });
+      setOfficialResults(res.results);
+      const pubCount = res.summary?.published ?? Object.values(res.results).filter((r) => r.status === "published").length;
+      setStatusMsg(`Publish finished: ${pubCount} of ${selectedOfficial.length} selected channel(s) published.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Official publish failed.");
+    } finally {
+      setPublishingOfficial(false);
     }
   };
 
@@ -723,7 +785,7 @@ export default function LyricVideoStudio() {
                       activePlatform === p.key ? "border-yang bg-space-3 text-ink" : "border-line text-ink-3"
                     }`}
                   >
-                    {p.name.split(" ")[0]}
+                    {shortPlatformLabel(p)}
                   </button>
                 ))}
               </div>
@@ -757,12 +819,45 @@ export default function LyricVideoStudio() {
               </div>
 
               {serverCfg?.can_official_publish && (
-                <div className="space-y-2 rounded-lg border border-yang/40 bg-yang/5 p-3 text-xs">
-                  <div className="font-bold text-yang">Admin: Official ArtaQuest Channels</div>
+                <div className="space-y-2.5 rounded-lg border border-yang/40 bg-yang/5 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-yang">Admin: Official ArtaQuest Channels</span>
+                    <select
+                      aria-label="YouTube Privacy"
+                      value={ytPrivacy}
+                      onChange={(e) => setYtPrivacy(e.target.value as "unlisted" | "public" | "private")}
+                      className="rounded border border-line bg-space-1 px-2 py-0.5 text-[11px] text-ink"
+                    >
+                      <option value="unlisted">YT: Unlisted</option>
+                      <option value="public">YT: Public</option>
+                      <option value="private">YT: Private</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1 rounded border border-line bg-space-1 p-2">
+                    <div className="text-[11px] text-ink-2">
+                      {renderedVideo
+                        ? `Rendered video ready: ${renderedVideo.filename} (${(renderedVideo.blob.size / (1024 * 1024)).toFixed(2)} MB)`
+                        : "No video staged yet — click Record Video above or attach a rendered MP4/WebM file:"}
+                    </div>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime"
+                      onChange={onRenderedVideoAttach}
+                      className="block w-full text-[11px]"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-2 gap-1.5">
                     {PLATFORMS.map((p) => {
                       const st = officialStatus?.platforms?.[p.key];
                       const checked = selectedOfficial.includes(p.key);
+                      const badge =
+                        st?.mode === "local_export"
+                          ? "Local"
+                          : st?.configured
+                            ? "Connected"
+                            : "Not connected";
                       return (
                         <label key={p.key} className="flex items-center gap-1.5">
                           <input
@@ -775,7 +870,7 @@ export default function LyricVideoStudio() {
                             }
                           />
                           <span>
-                            {p.name.split(" ")[0]} ({st?.configured ? "API" : "Local"})
+                            {shortPlatformLabel(p)} ({badge})
                           </span>
                         </label>
                       );
@@ -783,15 +878,45 @@ export default function LyricVideoStudio() {
                   </div>
                   <button
                     type="button"
+                    disabled={publishingOfficial}
                     onClick={runOfficialPublish}
-                    className="w-full rounded-lg bg-yang py-1.5 font-bold text-black"
+                    className="w-full rounded-lg bg-yang py-1.5 font-bold text-black disabled:opacity-50"
                   >
-                    Verify &amp; Dispatch Official Channels
+                    {publishingOfficial ? "Publishing to Official Channels..." : "Publish to Official Channels"}
                   </button>
-                  {officialLog.length > 0 && (
-                    <pre className="rounded bg-space-1 p-2 font-mono text-[10px] text-ink-2">
-                      {officialLog.join("\n")}
-                    </pre>
+                  {officialResults && Object.keys(officialResults).length > 0 && (
+                    <div className="space-y-1.5 rounded bg-space-1 p-2 font-mono text-[10px] text-ink-2">
+                      {Object.entries(officialResults).map(([k, v]) => (
+                        <div key={k} className="flex flex-col gap-0.5 border-b border-line/40 pb-1 last:border-b-0 last:pb-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold uppercase">{k}</span>
+                            <span
+                              className={
+                                v.status === "published"
+                                  ? "text-emerald-400"
+                                  : v.status === "not_connected" || v.status === "local_export_required"
+                                    ? "text-amber-300"
+                                    : "text-red-400"
+                              }
+                            >
+                              {v.status}
+                            </span>
+                          </div>
+                          {v.url && v.url.startsWith("https://") ? (
+                            <a
+                              href={v.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="break-all text-yin underline"
+                            >
+                              {v.url}
+                            </a>
+                          ) : (
+                            <span className="break-words text-ink-3">{v.error || v.message || ""}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}

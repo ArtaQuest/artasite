@@ -82,6 +82,12 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `IG_ACCESS_TOKEN` | Feeds | low | annual | optional | — |
 | `IG_USER_ID` | Feeds | none | — | optional | — |
 | `LINKEDIN_ACCESS_TOKEN` | Feeds | low | annual | optional | — |
+| `IG_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `FB_PAGE_ID` | Social publishing | none | — | optional | — |
+| `FB_PAGE_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `X_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `BLUESKY_HANDLE` | Social publishing | none | — | optional | — |
+| `BLUESKY_APP_PASSWORD` | Social publishing | standard | annual | optional | — |
 | `BOT_ARTA_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTA_REPLY_TOKEN` |
 | `BOT_ARTAMAIL_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTAMAIL_TOKEN` |
 | `MCP_NEON_TOKEN_HASHES` | Bot tokens | standard | annual | optional | — |
@@ -491,11 +497,11 @@ Google sign-in and YouTube.
 ### `YOUTUBE_LIVE_REFRESH_TOKEN`
 
 - **Purpose:** Refresh token for the ArtaFather channel (scope youtube) — written by "Connect YouTube", never typed by hand.
-- **Used by:** CastLive.php · booking, Go live / End live, the 5-minute tick
+- **Used by:** CastLive.php, LyricVideoPublisher.php · booking, Go live / End live, Lyric Video Studio YouTube publish
 - **Get / rotate:** wp-admin → AQ Security → ArtaCast Live → Connect YouTube, signed in as the channel owner. Revoke at myaccount.google.com → Security → Third-party access.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
-- **If missing:** New ArtaCast bookings get no broadcast; the host sees "YouTube is not connected".
+- **If missing:** New ArtaCast bookings get no broadcast; Lyric Video Studio YouTube publishing returns not_connected.
 
 ### `YOUTUBE_API_KEY`
 
@@ -562,7 +568,7 @@ Optional social feeds for the marketplace page. Dormant until set.
 
 ### `X_BEARER_TOKEN`
 
-- **Purpose:** X (Twitter) app-only bearer token — images/videos feed on the marketplace.
+- **Purpose:** X (Twitter) app-only bearer token — images/videos feed on the marketplace (read-only; cannot publish).
 - **Used by:** Extra.php (marketplace)
 - **Get / rotate:** developer.x.com → Projects & Apps → the app → Keys and tokens → Bearer token (Regenerate).
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (low)
@@ -589,7 +595,7 @@ Optional social feeds for the marketplace page. Dormant until set.
 
 ### `IG_ACCESS_TOKEN`
 
-- **Purpose:** Instagram Graph API token for our own account’s media.
+- **Purpose:** Instagram Graph API token for our own account’s media (read-only marketplace feed).
 - **Used by:** Extra.php (marketplace)
 - **Get / rotate:** developers.facebook.com → the app → Instagram Graph API → long-lived token.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (low)
@@ -598,12 +604,12 @@ Optional social feeds for the marketplace page. Dormant until set.
 
 ### `IG_USER_ID`
 
-- **Purpose:** Instagram business account ID (pairs with IG_ACCESS_TOKEN).
-- **Used by:** Extra.php (marketplace)
+- **Purpose:** Instagram business account ID (pairs with IG_ACCESS_TOKEN for feed and IG_PUBLISH_ACCESS_TOKEN for Reels publishing).
+- **Used by:** Extra.php (marketplace), LyricVideoPublisher.php
 - **Get / rotate:** Graph API Explorer → me/accounts.
 - **Rotation:** no rotation
 - **Need:** optional
-- **If missing:** That feed is hidden.
+- **If missing:** That feed is hidden and Instagram Reels publishing returns not_connected.
 
 ### `LINKEDIN_ACCESS_TOKEN`
 
@@ -613,6 +619,64 @@ Optional social feeds for the marketplace page. Dormant until set.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (low)
 - **Need:** optional
 - **If missing:** That feed is hidden.
+
+## Social publishing
+
+Admin-only credentials for one-click video publishing to official ArtaQuest social accounts (YouTube reuses YOUTUBE_LIVE_* in Google; IG_USER_ID is shared from Feeds).
+
+### `IG_PUBLISH_ACCESS_TOKEN`
+
+- **Purpose:** Instagram Graph API long-lived token with instagram_content_publish permission (pairs with IG_USER_ID). Separate from read-only IG_ACCESS_TOKEN.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish
+- **Get / rotate:** developers.facebook.com → the Meta app → Instagram Graph API → long-lived token with instagram_content_publish and pages_read_engagement scopes.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** One-click Instagram Reels publishing returns not_connected.
+
+### `FB_PAGE_ID`
+
+- **Purpose:** Official ArtaQuest Facebook Page ID (pairs with FB_PAGE_ACCESS_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish
+- **Get / rotate:** facebook.com → Page → About → Page transparency (or Graph API Explorer → me/accounts).
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** One-click Facebook video publishing returns not_connected.
+
+### `FB_PAGE_ACCESS_TOKEN`
+
+- **Purpose:** Facebook Page access token with pages_manage_posts and publish_video permissions (pairs with FB_PAGE_ID).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish
+- **Get / rotate:** developers.facebook.com → Graph API Explorer → select the official Page → generate long-lived Page token with pages_manage_posts and publish_video.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** One-click Facebook video publishing returns not_connected.
+
+### `X_PUBLISH_ACCESS_TOKEN`
+
+- **Purpose:** X (Twitter) OAuth 2.0 user-context access token with tweet.write, tweet.read, users.read, and media.write scopes. App-only X_BEARER_TOKEN cannot publish.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish
+- **Get / rotate:** developer.x.com → Projects & Apps → User authentication settings (OAuth 2.0 with Read and Write + media.write) → authorize the official account.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** One-click X video publishing returns not_connected.
+
+### `BLUESKY_HANDLE`
+
+- **Purpose:** Official ArtaQuest Bluesky handle or DID (e.g. artaquest.bsky.social; pairs with BLUESKY_APP_PASSWORD).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish
+- **Get / rotate:** bsky.app → Settings → Account handle.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** One-click Bluesky video publishing returns not_connected.
+
+### `BLUESKY_APP_PASSWORD`
+
+- **Purpose:** Bluesky App Password for official video posts (never the main account password; pairs with BLUESKY_HANDLE).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish
+- **Get / rotate:** bsky.app → Settings → Privacy and security → App passwords → Add App Password. Revoke the old one after.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** One-click Bluesky video publishing returns not_connected.
 
 ## Bot tokens
 
