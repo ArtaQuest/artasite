@@ -1,6 +1,6 @@
 <?php
 /**
- * Standalone unit-test harness for AQ\LyricVideo (src/LyricVideo.php, #323).
+ * Standalone unit-test harness for AQ\LyricVideo & AQ\LyricVideoPublisher (#323, #349).
  *
  * Verifies:
  *  - Public routes (config, track, render_spec, stt) work for anonymous/non-admin callers
@@ -10,6 +10,14 @@
  *    per-line/total lyric array caps, title/artist caps, MIME validation (400), Gemini key rotation &
  *    429 failover, BYOK support, and zero secret leakage in responses/errors
  *  - Zero unreleased lyrics bundled (runtime lyrics required for render_spec)
+ *  - Official social publish (#349):
+ *      * Requires rendered video media (rejects missing video / bad MIME)
+ *      * App-only X_BEARER_TOKEN and read-only IG_ACCESS_TOKEN are never treated as publish credentials
+ *      * Mocked end-to-end API uploads for YouTube, YouTube Shorts, Instagram Reels, Facebook Page,
+ *        X (chunked INIT/APPEND/FINALIZE/STATUS + tweet), and Bluesky (session + service auth + uploadVideo + createRecord)
+ *      * Missing credentials return not_connected while other selected platforms still publish
+ *      * Platform API errors return failed with secret values scrubbed
+ *      * TikTok & SoundCloud remain local_export_required
  *
  * Run: php wp-content/plugins/aquest/tools/test-lyric-video.php
  * Exit codes: 0 = pass, 1 = fail.
@@ -51,6 +59,11 @@ if ( ! function_exists( 'wp_json_encode' ) ) {
 		return json_encode( $v, $flags );
 	}
 }
+if ( ! function_exists( 'wp_strip_all_tags' ) ) {
+	function wp_strip_all_tags( $text ) {
+		return trim( strip_tags( (string) $text ) );
+	}
+}
 if ( ! class_exists( 'WP_REST_Response' ) ) {
 	class WP_REST_Response {
 		public $data;
@@ -66,15 +79,23 @@ if ( ! class_exists( 'WP_REST_Response' ) ) {
 if ( ! class_exists( 'WP_REST_Request' ) ) {
 	class WP_REST_Request {
 		private $params;
-		public function __construct( $params = [] ) { $this->params = $params; }
+		private $files;
+		public function __construct( $params = [], $files = [] ) {
+			$this->params = $params;
+			$this->files  = $files;
+		}
 		public function get_param( $k ) { return array_key_exists( $k, $this->params ) ? $this->params[ $k ] : null; }
+		public function get_file_params() { return $this->files; }
 	}
 }
 
 require dirname( __DIR__ ) . '/src/Rest.php';
+require dirname( __DIR__ ) . '/src/CastLive.php';
+require dirname( __DIR__ ) . '/src/LyricVideoPublisher.php';
 require dirname( __DIR__ ) . '/src/LyricVideo.php';
 
 use AQ\LyricVideo;
+use AQ\LyricVideoPublisher;
 use AQ\Rest;
 
 $fails = 0;
@@ -89,15 +110,15 @@ $check = function ( $ok, $what ) use ( &$fails, &$n ) {
 	}
 };
 
-$req = function ( $params = [] ) {
-	return new \WP_REST_Request( $params );
+$req = function ( $params = [], $files = [] ) {
+	return new \WP_REST_Request( $params, $files );
 };
 
-// Default test seams: no real secrets, no throttling, fixed clock.
-$test_secrets = [];
-$test_throttled = false;
+// Default test seams: no real secrets, no throttling, fixed clock, zero-delay sleep.
+$test_secrets         = [];
+$test_throttled       = false;
 $last_throttle_bucket = '';
-$test_now = 1700000000;
+$test_now             = 1700000000;
 LyricVideo::$secrets_fn = function ( $name ) use ( &$test_secrets ) {
 	return $test_secrets[ $name ] ?? '';
 };
@@ -108,6 +129,7 @@ LyricVideo::$throttle_fn = function ( $bucket ) use ( &$test_throttled, &$last_t
 LyricVideo::$clock_fn = function () use ( &$test_now ) {
 	return $test_now;
 };
+LyricVideoPublisher::$sleep_fn = function () {};
 
 // ── 1. Rest::ROUTES auth mapping ─────────────────────────────────────────────
 $route_auth = [];
@@ -254,30 +276,240 @@ LyricVideo::$http_post = function () {
 $stt_err = LyricVideo::stt( $req( [ 'audio_base64' => base64_encode( 'fake' ), 'audio_mime' => 'audio/mpeg' ] ) );
 $check( $stt_err instanceof \WP_REST_Response && $stt_err->get_status() === 500 && strpos( json_encode( $stt_err->get_data() ), 'dummy_key_alpha_001' ) === false, 'STT error response never leaks server API key' );
 
-// ── 5. Admin-only official publish gating (401 anon / 403 subscriber / 200 admin) ─
+// ── 5. Admin-only official publish gating (401 anon / 403 subscriber) ────────
+$fake_video_b64 = base64_encode( str_repeat( 'V', 512 ) );
+$fake_thumb_b64 = base64_encode( str_repeat( 'P', 128 ) );
+
 $aq_test_logged_in = false;
 $aq_test_is_admin  = false;
 $ps_anon = LyricVideo::publish_status( $req() );
-$p_anon  = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube' ], 'title' => 'Test' ] ) );
+$p_anon  = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube' ], 'title' => 'Test', 'video_base64' => $fake_video_b64 ] ) );
 $check( $ps_anon instanceof \WP_REST_Response && $ps_anon->get_status() === 401, 'publish/status returns 401 for anonymous' );
 $check( $p_anon instanceof \WP_REST_Response && $p_anon->get_status() === 401, 'publish returns 401 for anonymous' );
 
 $aq_test_logged_in = true;
 $aq_test_is_admin  = false;
 $ps_sub = LyricVideo::publish_status( $req() );
-$p_sub  = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube' ], 'title' => 'Test' ] ) );
+$p_sub  = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube' ], 'title' => 'Test', 'video_base64' => $fake_video_b64 ] ) );
 $check( $ps_sub instanceof \WP_REST_Response && $ps_sub->get_status() === 403, 'publish/status returns 403 for non-admin user' );
 $check( $p_sub instanceof \WP_REST_Response && $p_sub->get_status() === 403, 'publish returns 403 for non-admin user' );
 
+// ── 6. Official publish validation & credential separation (#349) ────────────
 $aq_test_logged_in = true;
 $aq_test_is_admin  = true;
-$test_secrets['YOUTUBE_LIVE_REFRESH_TOKEN'] = 'dummy_refresh';
-$test_secrets['YOUTUBE_LIVE_CLIENT_ID']     = 'dummy_client';
-$ps_adm = LyricVideo::publish_status( $req() );
-$p_adm  = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube', 'tiktok' ], 'title' => 'Finale' ] ) );
-$check( ! empty( $ps_adm['ok'] ) && $ps_adm['platforms']['youtube']['configured'] === true && $ps_adm['platforms']['tiktok']['configured'] === false, 'publish/status returns 200 and accurate vault status for admin' );
-$check( ! empty( $p_adm['ok'] ) && $p_adm['results']['youtube']['status'] === 'ready_server_api' && $p_adm['results']['tiktok']['status'] === 'local_export_required', 'publish returns 200 for admin with clean per-platform dispatch status' );
-$check( strpos( json_encode( $ps_adm ), 'dummy_refresh' ) === false, 'publish/status never exposes vault credentials' );
+
+// Missing rendered video is rejected (never reports ready without media).
+$no_vid = LyricVideo::publish( $req( [ 'platforms' => [ 'youtube' ], 'title' => 'Finale' ] ) );
+$check( $no_vid instanceof \WP_REST_Response && $no_vid->get_status() === 400 && ( $no_vid->get_data()['error'] ?? '' ) === 'missing_video', 'publish rejects request with no rendered video (400 missing_video)' );
+
+$bad_vid_mime = LyricVideo::publish( $req( [
+	'platforms'    => [ 'youtube' ],
+	'title'        => 'Finale',
+	'video_base64' => $fake_video_b64,
+	'video_mime'   => 'application/pdf',
+] ) );
+$check( $bad_vid_mime instanceof \WP_REST_Response && $bad_vid_mime->get_status() === 400 && ( $bad_vid_mime->get_data()['error'] ?? '' ) === 'invalid_video_mime', 'publish rejects unsupported video MIME type (400 invalid_video_mime)' );
+
+// Read-only marketplace tokens (X_BEARER_TOKEN, IG_ACCESS_TOKEN) must NOT mark platforms connected.
+$test_secrets = [
+	'X_BEARER_TOKEN'  => 'readonly_x_bearer_1234',
+	'IG_ACCESS_TOKEN' => 'readonly_ig_token_1234',
+	'IG_USER_ID'      => 'ig_user_99',
+];
+$ps_ro = LyricVideo::publish_status( $req() );
+$check(
+	! empty( $ps_ro['ok'] )
+	&& $ps_ro['platforms']['x']['configured'] === false
+	&& $ps_ro['platforms']['instagram']['configured'] === false
+	&& $ps_ro['platforms']['facebook']['configured'] === false
+	&& $ps_ro['platforms']['bsky']['configured'] === false
+	&& $ps_ro['platforms']['youtube']['configured'] === false
+	&& $ps_ro['platforms']['tiktok']['mode'] === 'local_export'
+	&& $ps_ro['platforms']['soundcloud']['mode'] === 'local_export',
+	'publish/status never treats read-only X_BEARER_TOKEN or IG_ACCESS_TOKEN as publish credentials'
+);
+
+// ── 7. Mocked real API publish across all 5 platforms + Shorts + local export ─
+$test_secrets = [
+	'YOUTUBE_LIVE_CLIENT_ID'     => 'yt_cid_secret_1',
+	'YOUTUBE_LIVE_CLIENT_SECRET' => 'yt_csec_secret_2',
+	'YOUTUBE_LIVE_REFRESH_TOKEN' => 'yt_rtok_secret_3',
+	'IG_PUBLISH_ACCESS_TOKEN'    => 'ig_pub_secret_4',
+	'IG_USER_ID'                 => '17841400001',
+	'FB_PAGE_ID'                 => '109900002',
+	'FB_PAGE_ACCESS_TOKEN'       => 'fb_page_secret_5',
+	'X_PUBLISH_ACCESS_TOKEN'     => 'x_user_secret_6',
+	'BLUESKY_HANDLE'             => 'artaquest.bsky.social',
+	'BLUESKY_APP_PASSWORD'       => 'bsky_app_secret_7',
+];
+
+$ps_all = LyricVideo::publish_status( $req() );
+$check(
+	$ps_all['platforms']['youtube']['configured'] === true
+	&& $ps_all['platforms']['shorts']['configured'] === true
+	&& $ps_all['platforms']['instagram']['configured'] === true
+	&& $ps_all['platforms']['facebook']['configured'] === true
+	&& $ps_all['platforms']['x']['configured'] === true
+	&& $ps_all['platforms']['bsky']['configured'] === true
+	&& $ps_all['platforms']['tiktok']['configured'] === false,
+	'publish/status marks YouTube, Shorts, Instagram, Facebook, X, and Bluesky configured when vault keys exist'
+);
+$check( strpos( json_encode( $ps_all ), 'yt_rtok_secret_3' ) === false && strpos( json_encode( $ps_all ), 'bsky_app_secret_7' ) === false, 'publish/status never exposes vault credentials' );
+
+$http_calls = [];
+$ig_polls   = 0;
+$x_polls    = 0;
+$bsky_polls = 0;
+
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$http_calls, &$ig_polls, &$x_polls, &$bsky_polls ) {
+	$http_calls[] = [ 'method' => $method, 'url' => $url, 'args' => $args ];
+
+	// YouTube OAuth + resumable upload + thumbnail
+	if ( strpos( $url, 'oauth2.googleapis.com/token' ) !== false ) {
+		return [ 200, json_encode( [ 'access_token' => 'yt_access_tok' ] ), [] ];
+	}
+	if ( strpos( $url, 'upload/youtube/v3/videos?uploadType=resumable' ) !== false ) {
+		return [ 200, '{}', [ 'Location' => 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=MOCK_YT_SESSION' ] ];
+	}
+	if ( strpos( $url, 'upload_id=MOCK_YT_SESSION' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'YT_VID_349' ] ), [] ];
+	}
+	if ( strpos( $url, 'upload/youtube/v3/thumbnails/set' ) !== false ) {
+		return [ 200, json_encode( [ 'items' => [ [ 'default' => [ 'url' => 'https://i.ytimg.com/vi/YT_VID_349/default.jpg' ] ] ] ] ), [] ];
+	}
+
+	// Instagram Reels resumable flow
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media_publish' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_777' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_CONT_111', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_111' ] ), [] ];
+	}
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_111' ) !== false ) {
+		return [ 200, json_encode( [ 'success' => true ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CONT_111?fields=status_code' ) !== false ) {
+		$ig_polls++;
+		return [ 200, json_encode( [ 'status_code' => $ig_polls >= 2 ? 'FINISHED' : 'IN_PROGRESS' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_777?fields=permalink' ) !== false ) {
+		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/MOCKREEL349/' ] ), [] ];
+	}
+
+	// Facebook Page video upload
+	if ( strpos( $url, 'graph-video.facebook.com/v21.0/109900002/videos' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'FB_VID_555', 'permalink_url' => 'https://www.facebook.com/artaquest/videos/FB_VID_555/' ] ), [] ];
+	}
+
+	// X API v2 chunked media upload + tweet
+	if ( strpos( $url, 'api.x.com/2/media/upload/initialize' ) !== false ) {
+		return [ 202, json_encode( [ 'data' => [ 'id' => 'X_MEDIA_900' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'api.x.com/2/media/upload/X_MEDIA_900/append' ) !== false ) {
+		return [ 204, '', [] ];
+	}
+	if ( strpos( $url, 'api.x.com/2/media/upload/X_MEDIA_900/finalize' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'id' => 'X_MEDIA_900', 'processing_info' => [ 'state' => 'pending', 'check_after_secs' => 1 ] ] ] ), [] ];
+	}
+	if ( strpos( $url, 'api.x.com/2/media/upload?command=STATUS' ) !== false ) {
+		$x_polls++;
+		return [ 200, json_encode( [ 'data' => [ 'processing_info' => [ 'state' => 'succeeded' ] ] ] ), [] ];
+	}
+	if ( strpos( $url, 'api.x.com/2/tweets' ) !== false ) {
+		return [ 201, json_encode( [ 'data' => [ 'id' => '1900000000000000349' ] ] ), [] ];
+	}
+
+	// Bluesky AT Protocol video upload + createRecord
+	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.server.createSession' ) !== false ) {
+		return [ 200, json_encode( [ 'accessJwt' => 'bsky_jwt_tok', 'did' => 'did:plc:artaquest123', 'handle' => 'artaquest.bsky.social' ] ), [] ];
+	}
+	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.server.getServiceAuth' ) !== false ) {
+		return [ 200, json_encode( [ 'token' => 'bsky_svc_tok' ] ), [] ];
+	}
+	if ( strpos( $url, 'video.bsky.app/xrpc/app.bsky.video.uploadVideo' ) !== false ) {
+		return [ 200, json_encode( [ 'jobStatus' => [ 'jobId' => 'BSKY_JOB_42', 'state' => 'JOB_STATE_CREATED' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'video.bsky.app/xrpc/app.bsky.video.getJobStatus' ) !== false ) {
+		$bsky_polls++;
+		return [ 200, json_encode( [ 'jobStatus' => [ 'jobId' => 'BSKY_JOB_42', 'state' => 'JOB_STATE_COMPLETED', 'blob' => [ '$type' => 'blob', 'ref' => [ '$link' => 'bafkreimock' ], 'mimeType' => 'video/mp4', 'size' => 512 ] ] ] ), [] ];
+	}
+	if ( strpos( $url, 'bsky.social/xrpc/com.atproto.repo.createRecord' ) !== false ) {
+		return [ 200, json_encode( [ 'uri' => 'at://did:plc:artaquest123/app.bsky.feed.post/3lbmock349' ] ), [] ];
+	}
+
+	return [ 500, json_encode( [ 'error' => 'unexpected URL: ' . $url ] ), [] ];
+};
+
+// Test multipart file upload via get_file_params() as sent by Studio UI FormData.
+$tmp_vid   = tempnam( sys_get_temp_dir(), 'aq_lv_vid_' );
+$tmp_thumb = tempnam( sys_get_temp_dir(), 'aq_lv_th_' );
+file_put_contents( $tmp_vid, str_repeat( 'M', 512 ) );
+file_put_contents( $tmp_thumb, str_repeat( 'T', 128 ) );
+
+$pub_all = LyricVideo::publish( $req(
+	[
+		'platforms' => json_encode( [ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok' ] ),
+		'title'     => '09 · War Breaker',
+		'caption'   => 'Official ArtaQuest lyric video',
+		'captions'  => json_encode( [ 'x' => 'War Breaker on X', 'bsky' => 'War Breaker on Bluesky' ] ),
+		'privacy'   => 'unlisted',
+	],
+	[
+		'video'     => [ 'tmp_name' => $tmp_vid, 'name' => 'war-breaker.mp4', 'type' => 'video/mp4', 'size' => 512, 'error' => UPLOAD_ERR_OK ],
+		'thumbnail' => [ 'tmp_name' => $tmp_thumb, 'name' => 'thumbnail.png', 'type' => 'image/png', 'size' => 128, 'error' => UPLOAD_ERR_OK ],
+	]
+) );
+@unlink( $tmp_vid );
+@unlink( $tmp_thumb );
+
+$check( ! empty( $pub_all['ok'] ) && ( $pub_all['summary']['published'] ?? 0 ) === 6 && ( $pub_all['summary']['local_export'] ?? 0 ) === 1, 'one-click publish succeeds across all 5 API platforms + Shorts while keeping TikTok local_export' );
+$check( ( $pub_all['results']['youtube']['status'] ?? '' ) === 'published' && ( $pub_all['results']['youtube']['url'] ?? '' ) === 'https://www.youtube.com/watch?v=YT_VID_349' && ! empty( $pub_all['results']['youtube']['thumbnail_uploaded'] ), 'YouTube returns published + watch URL + thumbnail uploaded' );
+$check( ( $pub_all['results']['shorts']['status'] ?? '' ) === 'published' && ( $pub_all['results']['shorts']['url'] ?? '' ) === 'https://www.youtube.com/shorts/YT_VID_349', 'YouTube Shorts returns published + /shorts/ URL' );
+$check( ( $pub_all['results']['instagram']['status'] ?? '' ) === 'published' && ( $pub_all['results']['instagram']['url'] ?? '' ) === 'https://www.instagram.com/reel/MOCKREEL349/' && $ig_polls === 2, 'Instagram Reels completes resumable upload + status poll + publish + permalink' );
+$check( ( $pub_all['results']['facebook']['status'] ?? '' ) === 'published' && ( $pub_all['results']['facebook']['url'] ?? '' ) === 'https://www.facebook.com/artaquest/videos/FB_VID_555/' && ! empty( $pub_all['results']['facebook']['thumbnail_uploaded'] ), 'Facebook returns published + video URL + thumbnail uploaded' );
+$check( ( $pub_all['results']['x']['status'] ?? '' ) === 'published' && ( $pub_all['results']['x']['url'] ?? '' ) === 'https://x.com/i/status/1900000000000000349' && $x_polls === 1, 'X completes chunked INIT/APPEND/FINALIZE/STATUS + tweet URL' );
+$check( ( $pub_all['results']['bsky']['status'] ?? '' ) === 'published' && ( $pub_all['results']['bsky']['url'] ?? '' ) === 'https://bsky.app/profile/artaquest.bsky.social/post/3lbmock349' && $bsky_polls === 1, 'Bluesky completes session + service auth + uploadVideo + poll + post URL' );
+$check( ( $pub_all['results']['tiktok']['status'] ?? '' ) === 'local_export_required', 'TikTok remains local_export_required' );
+
+// ── 8. Partial credentials: missing returns not_connected while others publish ─
+unset( $test_secrets['FB_PAGE_ACCESS_TOKEN'], $test_secrets['BLUESKY_APP_PASSWORD'] );
+$pub_partial = LyricVideo::publish( $req( [
+	'platforms'    => [ 'youtube', 'facebook', 'bsky' ],
+	'title'        => 'Partial Run',
+	'video_base64' => $fake_video_b64,
+	'video_mime'   => 'video/mp4',
+] ) );
+$check(
+	! empty( $pub_partial['ok'] )
+	&& ( $pub_partial['results']['youtube']['status'] ?? '' ) === 'published'
+	&& ( $pub_partial['results']['facebook']['status'] ?? '' ) === 'not_connected'
+	&& ( $pub_partial['results']['bsky']['status'] ?? '' ) === 'not_connected'
+	&& ( $pub_partial['summary']['published'] ?? 0 ) === 1
+	&& ( $pub_partial['summary']['not_connected'] ?? 0 ) === 2,
+	'missing credentials return not_connected while configured platforms still publish'
+);
+
+// ── 9. Platform API error returns failed and scrubs credentials ──────────────
+$test_secrets['X_PUBLISH_ACCESS_TOKEN'] = 'x_secret_value_to_scrub_999';
+LyricVideoPublisher::$http = function ( $method, $url ) {
+	if ( strpos( $url, 'api.x.com/2/media/upload/initialize' ) !== false ) {
+		return [ 403, json_encode( [ 'detail' => 'Forbidden for token x_secret_value_to_scrub_999' ] ), [] ];
+	}
+	return [ 500, json_encode( [ 'error' => [ 'message' => 'Upstream down' ] ] ), [] ];
+};
+$pub_err = LyricVideo::publish( $req( [
+	'platforms'    => [ 'x' ],
+	'title'        => 'Error Check',
+	'video_base64' => $fake_video_b64,
+	'video_mime'   => 'video/mp4',
+] ) );
+$err_json = json_encode( $pub_err );
+$check(
+	( $pub_err['results']['x']['status'] ?? '' ) === 'failed'
+	&& strpos( (string) ( $pub_err['results']['x']['error'] ?? '' ), 'X media initialize failed' ) !== false
+	&& strpos( $err_json, 'x_secret_value_to_scrub_999' ) === false,
+	'platform API error returns failed with clear message and scrubs credentials'
+);
 
 if ( $fails > 0 ) {
 	echo "FAILED: $fails of $n checks\n";
