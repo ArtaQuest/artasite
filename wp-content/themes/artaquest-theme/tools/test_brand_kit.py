@@ -385,5 +385,14 @@ class BrandKitMarkTest(unittest.TestCase):
         self.assertEqual(gpx[99, 5], (66, 166, 255, 255))
 
 
+# Also expose SocialCompanyArtTest (#347) so CI's Brand kit tests step runs both suites.
+_social_spec = importlib.util.spec_from_file_location(
+    "aq_test_social_company_art", os.path.join(HERE, "test_social_company_art.py")
+)
+_social_mod = importlib.util.module_from_spec(_social_spec)
+_social_spec.loader.exec_module(_social_mod)
+SocialCompanyArtTest = _social_mod.SocialCompanyArtTest
+
+
 if __name__ == "__main__":
     unittest.main()
