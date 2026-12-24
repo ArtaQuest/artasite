@@ -10,6 +10,10 @@ It rewrites this directory plus `assets/favicon.svg`, `assets/favicon-32.png`,
 `assets/favicon-180.png`, `assets/images/og-image.png`, and the SPA's own copy at
 `artaquest-web/public/favicon.svg` (which must stay byte-identical to the theme's).
 
+Dedicated **LinkedIn & Facebook company page art** (minimalistic flat-dark logos, bold
+safe-area covers, and desktop/mobile composite mockups) lives in `assets/brand/social/`
+and is generated separately by `python3 wp-content/themes/artaquest-theme/tools/social-company-art.py`.
+
 ## The two rules
 
 **No background.** The mark carries none — not even in the moat where the A crosses the
@@ -33,6 +37,7 @@ banners, and `favicon-180.png` (apple-touch icons are opaque by convention).
 | `social-card-1200x630.png` | Share card — og:image, Twitter `summary_large_image`, Facebook, LinkedIn posts |
 | `social-banner-x-1500x500.png` | X / Twitter header |
 | `social-banner-2560x1440.png` | YouTube channel art; also the source crop for Facebook and LinkedIn covers |
+| `social/` | Dedicated LinkedIn & Facebook company page logos, covers, and composite mockups (see `social/README.md`) |
 
 The mark and the wordmark are **never set side by side** — the mark *is* a letter A, so
 "◎ ArtaQuest" reads as "A ArtaQuest". The live shell follows the same rule: the rail shows
