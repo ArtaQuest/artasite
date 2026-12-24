@@ -158,7 +158,7 @@ final class LyricVideoPublisher {
 		return $res;
 	}
 
-	// ── YouTube / YouTube Shorts (reusing AQ\CastLive) ────────────────────────
+	// ── YouTube / YouTube Shorts (reusing AQ\CastLive resumable upload) ───────
 
 	private static function publish_youtube( $platform, array $media, array $secrets ) {
 		$prev_http = CastLive::$http;
@@ -166,7 +166,7 @@ final class LyricVideoPublisher {
 			CastLive::$http = self::$http;
 		}
 		try {
-			// Exchange refresh token via CastLive's OAuth endpoint using the resolved vault secrets.
+			// 1. Exchange refresh token via CastLive::TOKEN_URL + CastLive::http().
 			[ $tc, $tj ] = CastLive::http( 'POST', CastLive::TOKEN_URL, [
 				'body' => [
 					'client_id'     => $secrets['YOUTUBE_LIVE_CLIENT_ID'],
@@ -196,6 +196,10 @@ final class LyricVideoPublisher {
 				$privacy = 'unlisted';
 			}
 
+			$bytes = (string) ( $media['video_bytes'] ?? '' );
+			$total = strlen( $bytes );
+			$mime  = (string) ( $media['video_mime'] ?? 'video/mp4' );
+
 			$metadata = [
 				'snippet' => [
 					'title'       => $title,
@@ -208,21 +212,81 @@ final class LyricVideoPublisher {
 				],
 			];
 
-			$up = CastLive::upload_video_bytes(
-				$metadata,
-				(string) ( $media['video_bytes'] ?? '' ),
-				(string) ( $media['video_mime'] ?? 'video/mp4' ),
-				(string) ( $media['thumb_bytes'] ?? '' ),
-				(string) ( $media['thumb_mime'] ?? 'image/png' ),
-				$access_token
-			);
-			if ( empty( $up['ok'] ) || empty( $up['video_id'] ) ) {
+			// 2. Initiate resumable upload session (same endpoint & headers as CastLive::init_resumable_upload).
+			$init_url = CastLive::UPLOAD_API . 'videos?uploadType=resumable&part=snippet,status';
+			[ $ic, $ij, , $ihdrs ] = CastLive::http_full( 'POST', $init_url, [
+				'headers' => [
+					'Authorization'           => 'Bearer ' . $access_token,
+					'Content-Type'            => 'application/json; charset=UTF-8',
+					'Accept'                  => 'application/json',
+					'X-Upload-Content-Type'   => $mime,
+					'X-Upload-Content-Length' => (string) $total,
+				],
+				'body' => wp_json_encode( $metadata ),
+			] );
+			$upload_uri = trim( (string) ( $ihdrs['location'] ?? ( is_array( $ij ) ? ( $ij['location'] ?? '' ) : '' ) ) );
+			if ( $ic < 200 || $ic >= 300 || $upload_uri === '' ) {
 				return [
 					'status' => 'failed',
-					'error'  => 'YouTube upload failed: ' . self::clip_err( (string) ( $up['error'] ?? 'unknown error' ) ),
+					'error'  => 'YouTube resumable upload init failed: ' . self::clip_err( CastLive::api_error( $ic, $ij ) ),
 				];
 			}
-			$vid = (string) $up['video_id'];
+
+			// 3. Upload video bytes in CastLive::FINAL_CHUNK (8 MB) slices.
+			$vid = '';
+			$off = 0;
+			while ( $off < $total ) {
+				$end   = min( $total - 1, $off + CastLive::FINAL_CHUNK - 1 );
+				$chunk = substr( $bytes, $off, $end - $off + 1 );
+				[ $uc, $uj, , $uhdrs ] = CastLive::http_full( 'PUT', $upload_uri, [
+					'headers' => [
+						'Content-Type'   => $mime,
+						'Content-Length' => (string) strlen( $chunk ),
+						'Content-Range'  => "bytes {$off}-{$end}/{$total}",
+					],
+					'body'    => $chunk,
+					'timeout' => 120,
+				] );
+				if ( ( 200 === $uc || 201 === $uc ) && ! empty( $uj['id'] ) ) {
+					$vid = (string) $uj['id'];
+					break;
+				}
+				if ( 308 === $uc ) {
+					if ( ! empty( $uhdrs['range'] ) && preg_match( '/bytes=0-(\d+)/i', (string) $uhdrs['range'], $rm ) ) {
+						$off = (int) $rm[1] + 1;
+					} else {
+						$off = $end + 1;
+					}
+					continue;
+				}
+				return [
+					'status' => 'failed',
+					'error'  => 'YouTube video upload failed: ' . self::clip_err( CastLive::api_error( $uc, $uj ) ),
+				];
+			}
+			if ( $vid === '' ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'YouTube upload completed without returning a video id.',
+				];
+			}
+
+			// 4. Optional thumbnail upload (same endpoint as CastLive::upload_thumbnail_bytes).
+			$thumb_ok    = false;
+			$thumb_bytes = (string) ( $media['thumb_bytes'] ?? '' );
+			$thumb_mime  = (string) ( $media['thumb_mime'] ?? 'image/png' );
+			if ( strlen( $thumb_bytes ) >= 64 && strlen( $thumb_bytes ) <= 4 * 1024 * 1024 ) {
+				$turl = CastLive::UPLOAD_API . 'thumbnails/set?videoId=' . rawurlencode( $vid ) . '&uploadType=media';
+				[ $thc ] = CastLive::http( 'POST', $turl, [
+					'headers' => [
+						'Authorization' => 'Bearer ' . $access_token,
+						'Content-Type'  => $thumb_mime,
+					],
+					'body' => $thumb_bytes,
+				] );
+				$thumb_ok = ( $thc >= 200 && $thc < 300 );
+			}
+
 			$url = $platform === 'shorts'
 				? 'https://www.youtube.com/shorts/' . rawurlencode( $vid )
 				: 'https://www.youtube.com/watch?v=' . rawurlencode( $vid );
@@ -231,7 +295,7 @@ final class LyricVideoPublisher {
 				'status'             => 'published',
 				'id'                 => $vid,
 				'url'                => $url,
-				'thumbnail_uploaded' => ! empty( $up['thumbnail_uploaded'] ),
+				'thumbnail_uploaded' => $thumb_ok,
 				'message'            => 'Published to ' . ( $platform === 'shorts' ? 'YouTube Shorts' : 'YouTube' ) . '.',
 			];
 		} finally {
@@ -571,8 +635,8 @@ final class LyricVideoPublisher {
 				'password'   => $password,
 			] ),
 		] );
-		$jwt = (string) ( $j1['accessJwt'] ?? '' );
-		$did = (string) ( $j1['did'] ?? '' );
+		$jwt             = (string) ( $j1['accessJwt'] ?? '' );
+		$did             = (string) ( $j1['did'] ?? '' );
 		$resolved_handle = (string) ( $j1['handle'] ?? $handle );
 		if ( $c1 < 200 || $c1 >= 300 || $jwt === '' || $did === '' ) {
 			return [
