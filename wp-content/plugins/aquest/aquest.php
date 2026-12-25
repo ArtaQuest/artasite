@@ -541,6 +541,9 @@ AQ\Founder::hooks();
 /** Admin feed-visibility controls (hide/unhide posts from the main feed) — see AQ\FeedHide. */
 AQ\FeedHide::hooks();
 
+/** Unified AI auto-publish outbox hooks across studios (#353) — see AQ\AutoPublishOutbox. */
+AQ\AutoPublishOutbox::hooks();
+
 /** Propagate LTR/RTL untranslated profile names across feed, notebook, leaderboard, and titles — see AQ\ProfileNamesSurfaces. */
 AQ\ProfileNamesSurfaces::hooks();
 
