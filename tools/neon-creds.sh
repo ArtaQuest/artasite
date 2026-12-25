@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild /home/box/.secrets/neon-google.env — the five Neon Google logins — on any machine that is
+# Rebuild /home/box/.secrets/neon-google.env — the six Neon Google logins — on any machine that is
 # logged in to GitHub as a user with write access to ArtaQuest/artasite (gh auth login as artafather or ArtaCEO).
 #
 #   tools/neon-creds.sh            # fetch from the AQ Security vault, write the file
@@ -47,7 +47,7 @@ case "$code" in
   200) ;;
   401) echo "neon-creds: the vault saw no GitHub token (401)." >&2; exit 4 ;;
   403) echo "neon-creds: refused (403). The GitHub login must be on the allowlist (default artafather and ArtaCEO) and have write access to ArtaQuest/artasite." >&2; exit 4 ;;
-  404) echo "neon-creds: the Neon logins are not stored in the vault (404). Ask Arash to add NEON_GOOGLE_U0..U4 in wp-admin → AQ Security." >&2; exit 5 ;;
+  404) echo "neon-creds: the Neon logins are not stored in the vault (404). Ask Arash to add NEON_GOOGLE_U0..U5 in wp-admin → AQ Security." >&2; exit 5 ;;
   429) echo "neon-creds: rate limited (429): 5 requests per hour per IP, or 20 per hour overall. Wait up to an hour and retry." >&2; exit 6 ;;
   503) echo "neon-creds: the vault could not reach GitHub to check the token (503). Retry in a few minutes." >&2; exit 8 ;;
   *)   echo "neon-creds: unexpected HTTP $code from the vault." >&2; exit 7 ;;
@@ -60,12 +60,13 @@ trap 'rm -f "$tmp"' EXIT
 # Parse + write in python; the body arrives on stdin, the passwords never touch argv or stdout.
 printf '%s' "$body" | NEON_TMP="$tmp" NEON_OUT="$OUT" python3 -c '
 import json, os, re, sys
+LETTERS = "ABCDEF"
 try:
     neons = json.load(sys.stdin)["neons"]
     if not isinstance(neons, dict):
         raise ValueError("neons is not an object")
     for L, n in neons.items():
-        if L in "ABCDE" and len(L) == 1 and not (isinstance(n, dict) and isinstance(n.get("email"), str) and isinstance(n.get("password"), str) and n["password"]):
+        if L in LETTERS and len(L) == 1 and not (isinstance(n, dict) and isinstance(n.get("email"), str) and isinstance(n.get("password"), str) and n["password"]):
             raise ValueError("bad entry")
 except Exception:
     print("neon-creds: the vault reply was not the expected JSON.", file=sys.stderr); sys.exit(7)
@@ -86,7 +87,7 @@ except OSError:
 if not keep:
     keep = (MARK + " (emails only, never passwords) ──\n"
             "# N follows sign-in order in the one main box browser; confirm each in the account switcher.\n"
-            "# 2026-12-13: /u/0 = D, /u/1 = E, /u/2 = C, /u/3 = A, /u/4 = B\n"
+            "# 2026-12-13: /u/0 = D, /u/1 = E, /u/2 = C, /u/3 = A, /u/4 = B (plus F)\n"
             "# Fill in below after signing in:\n")
 
 Q = chr(39)
@@ -140,7 +141,7 @@ def oldpairs():
                 res[name] = val.rstrip("\r\n")
                 i = j
             else:
-                lm = re.match(r"^NEON_([A-E])_(?:EMAIL|PASSWORD)$", name)
+                lm = re.match(r"^NEON_([A-F])_(?:EMAIL|PASSWORD)$", name)
                 if lm:
                     unparsed.add(lm.group(1))
         i += 1
@@ -157,7 +158,7 @@ def oldval(name):
 lines = ["# Neon Google logins. Mode 600. NEVER print, echo, log or commit these values.",
          "# Rebuilt by tools/neon-creds.sh from the AQ Security vault. See docs/HANDOFF-ARTACAST.md §7.1.", ""]
 got, kept_old = [], []
-for L in "ABCDE":
+for L in LETTERS:
     n = neons.get(L)
     if n:
         lines.append("NEON_%s_EMAIL=%s" % (L, q(n["email"])))
@@ -182,7 +183,7 @@ for L, e in got:
     print("  Neon %s  %s" % (L, e))
 for L in kept_old:
     print("  Neon %s  (kept from the existing file; not in the vault reply; may be stale)" % L)
-missing = [L for L in "ABCDE" if L not in dict(got) and L not in kept_old]
+missing = [L for L in LETTERS if L not in dict(got) and L not in kept_old]
 if missing:
     print("neon-creds: NOT in the vault: " + ", ".join(missing), file=sys.stderr)
 ' || exit $?
