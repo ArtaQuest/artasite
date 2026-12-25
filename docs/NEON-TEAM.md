@@ -2,7 +2,7 @@
 
 > Current manager handoff (board, chat links, pending items): [docs/HANDOFF-MANAGER.md](HANDOFF-MANAGER.md).
 
-Standing process for how the two managers and the five Neons share work on
+Standing process for how the two managers and the six Neons share work on
 `ArtaQuest/artasite`. Read this alongside [PROTOCOL.md](../PROTOCOL.md) (who
 builds and who gates) and [CONTRIBUTING.md](../CONTRIBUTING.md) (commit and
 pull-request mechanics).
@@ -10,7 +10,7 @@ pull-request mechanics).
 ## 1. Owner rule
 
 The owner (Arash) wants the two managers to coordinate, assign, check and merge
-only. The five Neons do as much of the acting (building) and the critiquing
+only. The six Neons do as much of the acting (building) and the critiquing
 (reviewing) as possible. Managers do not write product code.
 
 ## 2. Who is who
@@ -24,7 +24,7 @@ only. The five Neons do as much of the acting (building) and the critiquing
 ### Neons
 
 A **Neon** is a Gemini session in **Chat mode** on the "Deeper analysis - Neon"
-model, running on one of five Google accounts:
+model, running on one of six Google accounts:
 
 | Worker | Google account |
 |---|---|
@@ -33,6 +33,7 @@ model, running on one of five Google accounts:
 | Neon C | `arash.ashra@gmail.com` |
 | Neon D | `arash.asn94@gmail.com` |
 | Neon E | `artafather@gmail.com` |
+| Neon F | `arash.ashrafnejad@gmail.com` |
 
 The browser's `/u/N` index follows sign-in order and can change after a fresh
 sign-in, so identify an account only by the email address in the account
@@ -154,10 +155,10 @@ draft.
 
 ### Even load, low friction (owner rule, 2026-12-15)
 
-Spread work evenly: all five Neons should be busy as an Actor or a Critic at any time, and none should sit idle while another queues. The goal is to maximize the Neons' output tokens and minimize the manager's input tokens.
+Spread work evenly: all six Neons should be busy as an Actor or a Critic at any time, and none should sit idle while another queues. The goal is to maximize the Neons' output tokens and minimize the manager's input tokens.
 
 - Send each Neon one short plain-text prompt (scope, files, branch, PR title). With the ArtaSite MCP connected, the Neon reads, branches, commits, opens the draft PR and fixes CI itself. Don't paste files or apply patches by hand.
-- Queue work transparently as GitHub issues labeled `neon-task` (optionally labeled `neon:A`…`neon:E`). Neons pull their next issue via `task_next`, claim it via `task_claim`, read critic comments via `gh_pr_comments`, and post status / close via `task_report` — or run from the `next` prompt (`docs/neon-prompts/next.md`) with just `"run your next task"`.
+- Queue work transparently as GitHub issues labeled `neon-task` (optionally labeled `neon:A`…`neon:F`). Neons pull their next issue via `task_next`, claim it via `task_claim`, read critic comments via `gh_pr_comments`, and post status / close via `task_report` — or run from the `next` prompt (`docs/neon-prompts/next.md`) with just `"run your next task"`.
 - Set every ArtaSite MCP tool to "Always allow" in each Neon up front so Gemini never stalls on a permission prompt.
 - Have critics post verdicts through the MCP (`review_submit`) so the PR protocol fields fill themselves.
 - Check progress with one-line `gh` queries (PR list, check rollup, protocol lines). Skip screenshots, full diffs and long logs unless something failed.
