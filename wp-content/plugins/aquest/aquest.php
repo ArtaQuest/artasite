@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.151
+ * Version:     1.25.152
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.151' );
+define( 'AQ_VERSION', '1.25.152' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -37,7 +37,7 @@ spl_autoload_register( function ( $class ) {
  * that worker, yielding "Class AQ\Db not found". Loading all classes up-front (each guarded
  * by class_exists) makes the backend deterministic regardless of autoload/opcache timing.
  */
-foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'LyricVideo', 'LyricVideoPublisher', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'FeedHide', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'ProfileAd', 'ProfileNames', 'ProfileNamesSurfaces', 'Mcp', 'NeonActivity', 'McpCreateIssue' ] as $aq_cls ) {
+foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'LyricVideo', 'LyricVideoPublisher', 'AutoPublishQueue', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'FeedHide', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'ProfileAd', 'ProfileNames', 'ProfileNamesSurfaces', 'Mcp', 'NeonActivity', 'McpCreateIssue' ] as $aq_cls ) {
 	$aq_file = AQ_DIR . '/src/' . $aq_cls . '.php';
 	if ( ! class_exists( 'AQ\\' . $aq_cls, false ) && is_readable( $aq_file ) ) { require_once $aq_file; }
 }
@@ -56,6 +56,7 @@ add_action( 'aq_meet_tick', [ 'AQ\\Meetings', 'tick' ] );
 add_action( 'aq_meet_tick', [ 'AQ\\Cast', 'pipeline_tick' ] );
 add_action( 'plugins_loaded', static function () {
 	if ( class_exists( 'AQ\\CastPostQueue' ) ) { \AQ\CastPostQueue::boot(); }
+	if ( class_exists( 'AQ\\AutoPublishQueue' ) ) { \AQ\AutoPublishQueue::boot(); }
 	$portal = AQ_DIR . '/artacast/bootstrap.php';
 	if ( is_readable( $portal ) ) { require_once $portal; }
 }, 20 );
@@ -318,6 +319,8 @@ add_action( 'plugins_loaded', function () {
 	// because a tick() nobody calls is a sweep that never sweeps — the room disposal shipped last
 	// week with no cron behind it, which is a promise kept only in the tests.
 	if ( ! wp_next_scheduled( 'aq_meet_tick' ) )     { wp_schedule_event( time() + 150, 'aq_5min', 'aq_meet_tick' ); }
+	// Auto-publish distribution queue worker (AQ\AutoPublishQueue): dormant until aq_autopublish_enabled is ON.
+	if ( ! wp_next_scheduled( 'aq_autopublish_tick' ) ) { wp_schedule_event( time() + 180, 'aq_5min', 'aq_autopublish_tick' ); }
 	// The ArtaCast relay VM's schedule (AQ\CastRelay) — every minute when WP-Cron gets to run.
 	if ( ! wp_next_scheduled( 'aq_cast_relay_tick' ) ) { wp_schedule_event( time() + 60, 'aq_1min', 'aq_cast_relay_tick' ); }
 	// Discussion seeder: give each video's board a starter referencing its top YouTube comment.
@@ -340,6 +343,7 @@ aq_cron_on( 'aq_video_sync', 'aq_video_sync:compact', [ 'AQ\\YouTube', 'compact_
 aq_cron_on( 'aq_trend_sweep', 'aq_trend_sweep', [ 'AQ\\YouTube', 'recompute_all_trends' ], 1800 ); // hourly safety re-score of every course
 aq_cron_on( 'aq_retriage', 'aq_retriage', [ 'AQ\\Assistant', 'retriage_stale' ], 900 );
 aq_cron_on( 'aq_moderate', 'aq_moderate', [ 'AQ\\Fearometer', 'process_queue' ], 600 );            // every 5 min — skip overlap if a relay batch runs long
+aq_cron_on( 'aq_autopublish_tick', 'aq_autopublish_tick', [ 'AQ\\AutoPublishQueue', 'tick' ], 900 ); // every 5 min — kill-switch gated distribution worker
 aq_cron_on( 'aq_seed_boards', 'aq_seed_boards', [ 'AQ\\Learn', 'seed_pending' ], 900 );            // seed video boards with their top YouTube comment
 aq_cron_on( 'aq_purge_zero_rate', 'aq_purge_zero_rate', [ 'AQ\\YouTube', 'purge_zero_rate' ], 3600 ); // daily: delete videos measured at 0 comments/day (+ now-empty courses)
 aq_cron_on( 'aq_discover', 'aq_discover', [ 'AQ\\YouTube', 'discover' ], 1800 );                    // hourly: rotate search.list, track promising new candidates
@@ -479,6 +483,7 @@ register_deactivation_hook( __FILE__, function () {
 	wp_clear_scheduled_hook( 'aq_retriage' );
 	wp_clear_scheduled_hook( 'aq_arta_reconcile' );
 	wp_clear_scheduled_hook( 'aq_moderate' );
+	wp_clear_scheduled_hook( 'aq_autopublish_tick' );
 	wp_clear_scheduled_hook( 'aq_purge_zero_rate' );
 	wp_clear_scheduled_hook( 'aq_seed_boards' );
 	wp_clear_scheduled_hook( 'aq_discover' );
