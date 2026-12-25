@@ -750,7 +750,7 @@ function PublishedList({ open, journalSlug, heading = "Published articles" }: { 
                     <span className="text-yang">reproduced ✓</span>
                     {s.score ? <span>score {s.score}/100</span> : null}
                     {s.doi ? <span className="font-medium text-yin-ink">DOI ✓</span> : null}
-                    {(s.kaggle_url || s.colab_url) ? <span className="font-medium text-yin-ink">▶ runnable on Kaggle</span> : null}
+                    {(s.kaggle_url || s.colab_url) ? <span className="font-medium text-yin-ink">▶ runnable notebook</span> : null}
                     <span>CC BY 4.0</span>
                   </p>
                   <p className="mt-3 text-[13px] font-semibold text-yin-ink">Read the article <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></p>
@@ -1425,7 +1425,7 @@ function ArticleReader({ s, onClose, backLabel }: { s: Submission; onClose: () =
             {(s.pdf_url || fileExt(s.paper_url) === "pdf") && <a href={s.pdf_url || s.paper_url} target="_blank" rel="noopener noreferrer" className="rounded-field border border-line px-3 py-1.5 text-[13px] font-semibold text-ink hover:bg-veil/[0.04]">PDF</a>}
             <a href="#cite" onClick={(e) => jump(e, "cite")} className="rounded-field border border-line px-3 py-1.5 text-[13px] font-semibold text-ink hover:bg-veil/[0.04]">Cite</a>
             <SharePanel title={s.title} url={shareUrl} message={shareMessage} dialogLabel="Share this article" />
-            {/* The Open-on-Kaggle badge lives once, in the Reproduce section below — not in the masthead. */}
+            {/* The reproduce badge lives once, in the Reproduce section below — not in the masthead. */}
           </div>
         </header>
 
@@ -1473,9 +1473,9 @@ function ArticleReader({ s, onClose, backLabel }: { s: Submission; onClose: () =
               <section id="reproduce" className="mt-10 scroll-mt-24 border-t border-line pt-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-[16px] font-bold">Reproduce in one click</h2>
-                  {(s.kaggle_url || s.colab_url) && <a href={s.kaggle_url || s.colab_url} target="_blank" rel="noopener noreferrer" title="Open the reproduction notebook on Kaggle" className="inline-flex h-[26px] items-center gap-1.5 rounded-field border border-yin-ink/40 bg-yin/10 px-2.5 text-[12px] font-semibold text-yin-ink no-underline transition-colors hover:bg-yin/20 hover:text-ink"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>Open on Kaggle</a>}
+                  {(s.kaggle_url || s.colab_url) && <a href={s.kaggle_url || s.colab_url} target="_blank" rel="noopener noreferrer" title="Open the reproduction notebook" className="inline-flex h-[26px] items-center gap-1.5 rounded-field border border-yin-ink/40 bg-yin/10 px-2.5 text-[12px] font-semibold text-yin-ink no-underline transition-colors hover:bg-yin/20 hover:text-ink"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>Open notebook</a>}
                 </div>
-                <p className="mt-1 text-[13px] leading-relaxed text-ink-3">Open the notebook in Colab and choose <b className="text-ink-2">Runtime → Run all</b>: it fetches the open code and data and regenerates the results.{s.notebook && <> Or <a className="font-semibold text-yin-ink hover:underline" href={"data:application/x-ipynb+json;charset=utf-8," + encodeURIComponent(s.notebook)} download={`reproduce-${s.id}.ipynb`}>download the notebook (.ipynb)</a>.</>}</p>
+                <p className="mt-1 text-[13px] leading-relaxed text-ink-3">Open the notebook and run all cells: it fetches the open code and data and regenerates the results.{s.notebook && <> Or <a className="font-semibold text-yin-ink hover:underline" href={"data:application/x-ipynb+json;charset=utf-8," + encodeURIComponent(s.notebook)} download={`reproduce-${s.id}.ipynb`}>download the notebook (.ipynb)</a>.</>}</p>
                 {s.notebook && <div className="mt-3"><NotebookPreview json={s.notebook} /></div>}
               </section>
             )}
@@ -1641,12 +1641,12 @@ function SubmissionDetail({ id, onClose, onRevise, backLabel }: { id: number; on
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-[16px] font-bold">Reproduce in one click</h2>
             {(s.kaggle_url || s.colab_url) && (
-              <a href={s.kaggle_url || s.colab_url} target="_blank" rel="noopener noreferrer" title="Open the reproduction notebook on Kaggle — runs on Kaggle's machines, no setup" className="inline-flex h-[26px] items-center gap-1.5 rounded-field border border-yin-ink/40 bg-yin/10 px-2.5 text-[12px] font-semibold text-yin-ink no-underline transition-colors hover:bg-yin/20 hover:text-ink">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>Open in Colab
+              <a href={s.kaggle_url || s.colab_url} target="_blank" rel="noopener noreferrer" title="Open the reproduction notebook" className="inline-flex h-[26px] items-center gap-1.5 rounded-field border border-yin-ink/40 bg-yin/10 px-2.5 text-[12px] font-semibold text-yin-ink no-underline transition-colors hover:bg-yin/20 hover:text-ink">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>Open notebook
               </a>
             )}
           </div>
-          <p className="mt-1 text-[13px] leading-relaxed text-ink-3">ArtaScience reviewed this article by running it. Open the notebook in Colab and choose <b className="text-ink-2">Runtime → Run all</b>: it fetches the open code and data and regenerates the results — nothing to install.{s.notebook && <> Or <a className="font-semibold text-yin-ink hover:underline" href={"data:application/x-ipynb+json;charset=utf-8," + encodeURIComponent(s.notebook)} download={`reproduce-${s.id}.ipynb`}>download the notebook (.ipynb)</a> to run it locally.</>}</p>
+          <p className="mt-1 text-[13px] leading-relaxed text-ink-3">ArtaScience reviewed this article by running it. Open the notebook and run all cells: it fetches the open code and data and regenerates the results — nothing to install.{s.notebook && <> Or <a className="font-semibold text-yin-ink hover:underline" href={"data:application/x-ipynb+json;charset=utf-8," + encodeURIComponent(s.notebook)} download={`reproduce-${s.id}.ipynb`}>download the notebook (.ipynb)</a> to run it locally.</>}</p>
           {s.notebook && <div className="mt-3"><NotebookPreview json={s.notebook} /></div>}
         </section>
       )}
@@ -1874,7 +1874,7 @@ function AboutPanel({ journal, set }: { journal: Journal | null; set: (patch: Re
       <ul className="mt-1 list-disc space-y-1.5 ps-5 text-[15px] leading-relaxed text-ink-2">
         <li><b className="text-ink">Manuscript in LaTeX.</b> Submit it as a <b className="text-ink">zipped LaTeX project</b> that compiles to a PDF. Our class <span className="font-mono text-[13px]">artaquest.cls</span> is recommended: <a className="font-semibold text-yin-ink hover:underline" href="https://artaquest.com/papers/artaquest-latex-template.zip">download the template</a> · <a className="font-semibold text-yin-ink hover:underline" href="https://artaquest.com/papers/style-guide.html" target="_blank" rel="noopener noreferrer">style guide</a>.</li>
         <li><b className="text-ink">Open data + open code are mandatory.</b> A submission is reviewed only if both are public and runnable — provide a code URL (a git repo is ideal) and a data URL the code can read, or upload each file.</li>
-        <li><b className="text-ink">Make it run end-to-end.</b> A self-contained script or notebook that regenerates every figure from the open data (a one-click Colab is ideal). Pin dependencies; document how to run it.</li>
+        <li><b className="text-ink">Make it run end-to-end.</b> A self-contained script or notebook that regenerates every figure from the open data. Pin dependencies; document how to run it.</li>
         <li><b className="text-ink">Claims must reproduce.</b> The numbers and figures in your abstract must follow from running your code on your data.</li>
         <li><b className="text-ink">Authorship.</b> List all authors with affiliations and ORCID; co-authors must consent. We follow the CRediT contribution taxonomy.</li>
         <li><b className="text-ink">Declarations &amp; honesty.</b> State competing interests, funding, and data availability; distinguish description from prediction, and correlation from causation. British spelling; no trailing periods on headings.</li>

@@ -790,7 +790,7 @@ if ( ! function_exists( 'aq_build_csp_header' ) ) {
 			// media-src: without it <audio>/<video> fall back to default-src 'self', which BLOCKS blob: —
 			// and ArtaTTS plays every neural/cloud clip from a blob: URL (plus a data: silent wav that
 			// unlocks iOS audio inside the first tap). Self-hosted narrations/teasers stay covered by 'self'.
-			. "media-src 'self' blob: data:" . $aq_cdn . "; "
+			. "media-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cas-bridge.xethub.hf.co" . $aq_cdn . "; "
 			. "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://s0.wp.com https://fonts.wp.com; "
 			. "font-src 'self' data: https://fonts.gstatic.com https://fonts.wp.com https://s0.wp.com; "
 			// img-src blob:: an ArtaChat photo is fetched as bytes and handed to <img> as an
@@ -823,7 +823,7 @@ if ( ! function_exists( 'aq_build_csp_header' ) ) {
 			// ArtaCast live relay ($aq_relay_src): derived from Vault CAST_LIVE_RELAY_URL via
 			// AQ\CastLive::relay_url() (never hardcoded, never bare wss: or *). wss://*.azurecontainerapps.io
 			// stays for the ArtaShell member terminal WebSocket.
-			. "connect-src 'self' stun: wss://*.azurecontainerapps.io https://cdn.jsdelivr.net https://translate.googleapis.com https://accounts.google.com https://s0.wp.com https://stats.wp.com https://public-api.wordpress.com https://zenodo.org https://www.kaggle.com https://storage.googleapis.com" . $aq_cdn . $aq_relay_src . "; "
+			. "connect-src 'self' stun: wss://*.azurecontainerapps.io https://cdn.jsdelivr.net https://translate.googleapis.com https://accounts.google.com https://s0.wp.com https://stats.wp.com https://public-api.wordpress.com https://zenodo.org https://www.kaggle.com https://storage.googleapis.com https://huggingface.co https://*.huggingface.co https://datasets-server.huggingface.co https://*.hf.co https://cas-bridge.xethub.hf.co" . $aq_cdn . $aq_relay_src . "; "
 			// NO CALL ORIGIN HERE ANY MORE. ArtaChat calls were briefly an embedded meet.jit.si room and
 			// are now peer-to-peer WebRTC (artaquest-web/src/lib/webrtc.ts): the two browsers connect
 			// directly, so there is no frame to allow and no third-party bridge that could see the media.

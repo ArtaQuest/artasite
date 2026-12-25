@@ -75,6 +75,7 @@ const NotebookStudio = lazy(() => import("./pages/NotebookStudio"));
 const LyricVideoStudio = lazy(() => import("./pages/LyricVideoStudio"));
 const Lab = lazy(() => import("./pages/Lab")); // run + edit any notebook on-device (Pyodide)
 const Library = lazy(() => import("./pages/Library")); // every published file, attachable to any member's post
+const ResearchHub = lazy(() => import("./pages/ResearchHub")); // /research publications: overview, code, data, video, cite
 
 // Front page: the feed for members, the marketing landing for visitors.
 /** Operator-only surfaces render NotFound for everyone else. Presentation only — their API routes
@@ -147,6 +148,7 @@ const ROUTE_TITLES: Record<string, string> = {
   // /topics is titled here because pages/Fields.tsx sets no title of its own; /lab is deliberately
   // absent — pages/Lab.tsx names the open notebook, and this would clobber it.
   "/topics": "Topics",
+  "/research": "Research",
   "/surveys": "Surveys", "/datasets": "Datasets", "/models": "Models", "/articles": "Articles",
   "/2d-illustrations": "2D Illustrations", "/3d-illustrations": "3D Illustrations",
   "/2d-animations": "2D Animations", "/3d-animations": "3D Animations",
@@ -193,7 +195,7 @@ const STATIC_ROUTES = new Set([
   "/works", "/challenges", "/rankings", "/topics", "/lab",
   "/surveys", "/datasets", "/models", "/articles",
   "/2d-illustrations", "/3d-illustrations", "/2d-animations", "/3d-animations", "/2d-games", "/3d-games",
-  "/music",
+  "/music", "/research",
   // legacy kind paths — SPA-routed so the <Navigate> redirects below can catch them
   "/playlists", "/books", "/animations", "/presentations", "/illustrations", "/papers", "/games",
 ]);
@@ -208,6 +210,7 @@ function isReactRoute(pathname: string): boolean {
   if (/^\/artacast\/live\/[A-Za-z0-9]+$/.test(p)) return true; // one ArtaCast audience room
   if (/^\/nb\/\d+(\/[^/]+)?(\/book)?$/.test(p)) return true;
   if (/^\/studio\/nb\/\d+(\/edit)?$/.test(p)) return true;       // the Studio editor for one notebook
+  if (/^\/research\/[a-z0-9-]+(?:\/(?:code|data|presentation|cite))?$/.test(p)) return true;
   return false;
 }
 
@@ -503,8 +506,12 @@ export default function App() {
           <Route path="/competitions/*" element={<Navigate to="/datasets" replace />} />
           <Route path="/competition" element={<Navigate to="/datasets" replace />} />
           <Route path="/competition/" element={<Navigate to="/datasets" replace />} />
-          <Route path="/research" element={<Navigate to="/papers" replace />} />
-          <Route path="/research/*" element={<Navigate to="/papers" replace />} />
+          <Route path="/research" element={<ResearchHub />} />
+          <Route path="/research/" element={<ResearchHub />} />
+          <Route path="/research/:slug" element={<ResearchHub />} />
+          <Route path="/research/:slug/" element={<ResearchHub />} />
+          <Route path="/research/:slug/:view" element={<ResearchHub />} />
+          <Route path="/research/:slug/:view/" element={<ResearchHub />} />
           <Route path="/artascience" element={<Navigate to="/papers" replace />} />
           <Route path="/artascience/" element={<Navigate to="/papers" replace />} />
           <Route path="/artasound" element={<Navigate to="/works" replace />} />
