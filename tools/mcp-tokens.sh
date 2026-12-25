@@ -32,17 +32,21 @@ else
   echo "usage: tools/mcp-tokens.sh [--rotate|--hashes|--only A..F]" >&2; exit 2
 fi
 umask 077
+CREATED_EMPTY=0
 if [ "$MODE" = "--hashes" ]; then
   if [ ! -f "$FILE" ]; then
     echo "token file does not exist: $FILE — run without --hashes" >&2; exit 1
   fi
 else
+  if [ ! -s "$FILE" ]; then
+    CREATED_EMPTY=1
+  fi
   mkdir -p "$(dirname "$FILE")"
   touch "$FILE"; chmod 600 "$FILE"
 fi
-python3 - "$FILE" "$MODE" "$ONLY" <<'PY'
+python3 - "$FILE" "$MODE" "$ONLY" "$CREATED_EMPTY" <<'PY'
 import hashlib, os, re, secrets, sys
-path, mode, only = sys.argv[1], sys.argv[2], sys.argv[3]
+path, mode, only, created_empty = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 LETTERS = "ABCDEF"
 raw_lines = []
 cur = {}
@@ -68,6 +72,14 @@ if mode == "--only":
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     present = [l for l in LETTERS if l in cur]
+    absent = [l for l in LETTERS if l not in cur]
+    if created_empty or absent:
+        reason = "token file was missing or empty" if created_empty else "token file is missing letters " + ",".join(absent)
+        print(
+            f"WARNING: {reason} ({path}); printed MCP_NEON_TOKEN_HASHES is PARTIAL ({','.join(present)} only). "
+            "Do NOT paste a partial line over MCP_NEON_TOKEN_HASHES if other Neons already have active tokens.",
+            file=sys.stderr,
+        )
     print("MCP_NEON_TOKEN_HASHES=" + ",".join(f"{l}:{hashlib.sha256(cur[l].encode()).hexdigest()}" for l in present))
     print("tokens: " + path + f" (--only {only}, preserved existing letters, mode 600)", file=sys.stderr)
     sys.exit(0)

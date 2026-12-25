@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hermetic test of tools/mcp-tokens.sh: temp env file, dummy tokens, no real secrets.
 # Verifies A–F minting, --only F preserving A–E lines byte-for-byte, idempotency, --hashes,
-# --rotate, mode 600, and that plaintext tokens are never printed.
+# --rotate, partial/missing-file stderr warning, mode 600, and that plaintext tokens are never printed.
 #
 #   tools/test-mcp-tokens.sh
 set -u
@@ -37,6 +37,7 @@ head -n 6 "$F" > "$T/head6"
 check "--only F leaves header and A–E lines byte-identical" "cmp -s \"$T/before\" \"$T/head6\""
 check "--only F adds ARTASITE_MCP_TOKEN_F" "grep -qE '^ARTASITE_MCP_TOKEN_F=[A-Za-z0-9_-]{32,128}$' \"$F\""
 check "--only F prints hashes for A..F" "printf '%s' \"\$out\" | grep -qE '^MCP_NEON_TOKEN_HASHES=A:[0-9a-f]{64},B:[0-9a-f]{64},C:[0-9a-f]{64},D:[0-9a-f]{64},E:[0-9a-f]{64},F:[0-9a-f]{64}$'"
+check "--only F with all letters emits no partial warning" "! grep -q 'WARNING:' \"$T/err\""
 check "--only F never prints plaintext tokens" "! printf '%s\n%s' \"\$out\" \"\$(cat \"$T/err\")\" | grep -q 'dummy_token_'"
 
 # 2) Re-running --only F is idempotent (entire file byte-identical, including F)
@@ -55,7 +56,14 @@ check "--only G leaves file untouched" "cmp -s \"$T/after_f\" \"$F\""
 out_h="$("$S" --hashes 2>"$T/err_h")"; rc_h=$?
 check "--hashes exits 0 and matches" "[ $rc_h -eq 0 ] && [ \"\$out_h\" = \"\$out\" ]"
 
-# 5) Plain run on fresh file mints A–F; --rotate replaces all six
+# 5) --only F on a missing/empty file emits explicit stderr WARNING about partial hashes
+rm -rf "$T/sec"
+out_miss="$("$S" --only F 2>"$T/err_miss")"; rc_miss=$?
+check "--only F on missing file exits 0" "[ $rc_miss -eq 0 ]"
+check "--only F on missing file prints only F hash" "printf '%s' \"\$out_miss\" | grep -qE '^MCP_NEON_TOKEN_HASHES=F:[0-9a-f]{64}$'"
+check "--only F on missing file emits explicit stderr WARNING" "grep -q 'WARNING:.*missing or empty.*PARTIAL' \"$T/err_miss\""
+
+# 6) Plain run on fresh file mints A–F; --rotate replaces all six
 rm -rf "$T/sec"
 out_new="$("$S" 2>"$T/err_new")"; rc_new=$?
 check "plain run on fresh file exits 0" "[ $rc_new -eq 0 ]"
