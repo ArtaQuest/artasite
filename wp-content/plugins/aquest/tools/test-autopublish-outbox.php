@@ -73,8 +73,8 @@ namespace {
 	function dbDelta( $sql ) {
 		global $wpdb;
 		$s = (string) $sql;
-		$s = preg_replace( '/\bBIGINT\s+UNSIGNED\s+NOT\s+NULL\s+AUTO_INCREMENT/i', 'INTEGER PRIMARY KEY AUTOINCREMENT', $s );
-		$s = preg_replace( '/\b(?:BIGINT|INT|SMALLINT|TINYINT)\s*(?:\(\d+\))?\s*(?:UNSIGNED)?/i', 'INTEGER', $s );
+		$s = preg_replace( '/\bBIGINT\s+UNSIGNED\s+NOT\s+NULL\s+AUTO_INCREMENT\b/i', 'INTEGER PRIMARY KEY AUTOINCREMENT', $s );
+		$s = preg_replace( '/\b(?:BIGINT|INT|SMALLINT|TINYINT)\b(?:\s*\(\d+\))?(?:\s+UNSIGNED)?/i', 'INTEGER', $s );
 		$s = preg_replace( '/\bLONGTEXT\b/i', 'TEXT', $s );
 		$s = preg_replace( '/,\s*PRIMARY\s+KEY\s+\([^)]+\)/i', '', $s );
 		$s = preg_replace( '/,\s*UNIQUE\s+KEY\s+[a-zA-Z0-9_]+\s*(\([^)]+\))/i', ', UNIQUE $1', $s );
