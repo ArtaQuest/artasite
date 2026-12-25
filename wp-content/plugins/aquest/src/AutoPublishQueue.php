@@ -695,6 +695,7 @@ final class AutoPublishQueue {
 			}
 		}
 
+		$item_id = (int) ( $payload['item_id'] ?? 0 );
 		$title   = (string) ( $payload['title'] ?? '' );
 		$url     = self::clean_https_url( $payload['url'] ?? '' );
 		$caption = (string) ( $payload['caption'] ?? '' );
@@ -711,7 +712,7 @@ final class AutoPublishQueue {
 
 		$media = [
 			'kind'        => $kind,
-			'item_id'     => (int) ( $payload['item_id'] ?? 0 ),
+			'item_id'     => $item_id,
 			'creator_id'  => (int) ( $payload['creator_id'] ?? 0 ),
 			'title'       => $title,
 			'caption'     => $caption,
@@ -719,17 +720,17 @@ final class AutoPublishQueue {
 			'privacy'     => $privacy,
 			'video_bytes' => (string) ( $payload['video_bytes'] ?? '' ),
 			'video_mime'  => (string) ( $payload['video_mime'] ?? 'video/mp4' ),
-			'video_name'  => basename( (string) ( $payload['video_name'] ?? "{$kind}-{$media_id}.mp4" ) ),
+			'video_name'  => basename( (string) ( $payload['video_name'] ?? "{$kind}-{$item_id}.mp4" ) ),
+			'video_url'   => self::clean_https_url( $payload['video_url'] ?? '' ),
 			'audio_bytes' => (string) ( $payload['audio_bytes'] ?? '' ),
 			'audio_mime'  => (string) ( $payload['audio_mime'] ?? 'audio/mpeg' ),
+			'audio_url'   => self::clean_https_url( $payload['audio_url'] ?? '' ),
 			'image_bytes' => (string) ( $payload['image_bytes'] ?? '' ),
 			'image_mime'  => (string) ( $payload['image_mime'] ?? 'image/png' ),
+			'image_url'   => self::clean_https_url( $payload['image_url'] ?? '' ),
 			'thumb_bytes' => (string) ( $payload['thumb_bytes'] ?? '' ),
 			'thumb_mime'  => (string) ( $payload['thumb_mime'] ?? '' ),
 		];
-		if ( $media['video_name'] === "{$kind}-.mp4" ) {
-			$media['video_name'] = $kind . '-' . (int) $media['item_id'] . '.mp4';
-		}
 
 		// Load local video/thumb file bytes if a readable path was supplied and bytes are empty.
 		if ( $media['video_bytes'] === '' && ! empty( $payload['video_path'] ) && is_string( $payload['video_path'] ) ) {
@@ -996,9 +997,9 @@ final class AutoPublishQueue {
 		}
 
 		self::ensure_table();
-		$expanded  = self::expand_outbox();
-		$limit     = max( 1, min( 50, (int) $batch_limit ) );
-		$results   = [];
+		$expanded = self::expand_outbox();
+		$limit    = max( 1, min( 50, (int) $batch_limit ) );
+		$results  = [];
 
 		for ( $i = 0; $i < $limit; $i++ ) {
 			// Re-check kill switch between jobs so toggling OFF stops mid-batch too.
@@ -1172,7 +1173,7 @@ final class AutoPublishQueue {
 			return is_array( $rows ) ? $rows : [];
 		}
 		if ( class_exists( 'AQ\\AutoPublishOutbox' ) && method_exists( 'AQ\\AutoPublishOutbox', 'pending' ) ) {
-			$rows = \AQ\AutoPublishOutbox::pending( $limit );
+			$rows = call_user_func( [ 'AQ\\AutoPublishOutbox', 'pending' ], $limit );
 			return is_array( $rows ) ? $rows : [];
 		}
 		global $wpdb;
@@ -1200,7 +1201,7 @@ final class AutoPublishQueue {
 			return;
 		}
 		if ( class_exists( 'AQ\\AutoPublishOutbox' ) && method_exists( 'AQ\\AutoPublishOutbox', 'mark_queued' ) ) {
-			\AQ\AutoPublishOutbox::mark_queued( (int) $outbox_id );
+			call_user_func( [ 'AQ\\AutoPublishOutbox', 'mark_queued' ], (int) $outbox_id );
 		}
 	}
 
@@ -1243,6 +1244,14 @@ final class AutoPublishQueue {
 		foreach ( [ 'video_path', 'video_mime', 'video_name', 'audio_path', 'audio_mime', 'image_path', 'image_mime', 'thumb_path', 'thumb_mime' ] as $k ) {
 			if ( isset( $meta[ $k ] ) && is_string( $meta[ $k ] ) && $meta[ $k ] !== '' ) {
 				$safe[ $k ] = $meta[ $k ];
+			}
+		}
+		foreach ( [ 'video_url', 'audio_url', 'image_url' ] as $uk ) {
+			if ( isset( $meta[ $uk ] ) && is_string( $meta[ $uk ] ) ) {
+				$clean_u = self::clean_https_url( $meta[ $uk ] );
+				if ( $clean_u !== '' ) {
+					$safe[ $uk ] = $clean_u;
+				}
 			}
 		}
 		return $safe;
