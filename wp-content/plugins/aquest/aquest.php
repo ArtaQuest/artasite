@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.152
+ * Version:     1.25.153
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.152' );
+define( 'AQ_VERSION', '1.25.153' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -37,7 +37,7 @@ spl_autoload_register( function ( $class ) {
  * that worker, yielding "Class AQ\Db not found". Loading all classes up-front (each guarded
  * by class_exists) makes the backend deterministic regardless of autoload/opcache timing.
  */
-foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'LyricVideo', 'LyricVideoPublisher', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'FeedHide', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'ProfileAd', 'ProfileNames', 'ProfileNamesSurfaces', 'Mcp', 'NeonActivity', 'McpCreateIssue' ] as $aq_cls ) {
+foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'LyricVideo', 'LyricVideoPublisher', 'AutoPublishOutbox', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'FeedHide', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'ProfileAd', 'ProfileNames', 'ProfileNamesSurfaces', 'Mcp', 'NeonActivity', 'McpCreateIssue' ] as $aq_cls ) {
 	$aq_file = AQ_DIR . '/src/' . $aq_cls . '.php';
 	if ( ! class_exists( 'AQ\\' . $aq_cls, false ) && is_readable( $aq_file ) ) { require_once $aq_file; }
 }
@@ -173,6 +173,7 @@ add_action( 'plugins_loaded', function () {
 	AQ\Notify::ensure_table(); // self-installs aq_notifications (no-op once current)
 	AQ\Arta::ensure_tables(); // self-installs aq_mentions — @arta's public mention queue (2026-10-08)
 	AQ\Notebook::ensure_tables(); // self-installs aq_notebooks + aq_nb_runs + aq_nb_reviews — THE feed substrate (2026-07-13)
+	AQ\AutoPublishOutbox::ensure_table(); // self-installs aq_autopublish_outbox — AI auto-publish outbox (#353)
 	AQ\Api::ensure_table(); // self-installs aq_api_tokens — the developer API layer (2026-07-23)
 	AQ\Passkey::ensure_table(); // self-installs aq_passkeys — publication co-signing keys (2026-07-24)
 	AQ\Mcp::ensure_mailbox_tables(); // self-installs aq_mcp_msgs + aq_mcp_reads — Neon-to-Neon mailbox
@@ -539,6 +540,9 @@ AQ\Founder::hooks();
 
 /** Admin feed-visibility controls (hide/unhide posts from the main feed) — see AQ\FeedHide. */
 AQ\FeedHide::hooks();
+
+/** Unified AI auto-publish outbox hooks across studios (#353) — see AQ\AutoPublishOutbox. */
+AQ\AutoPublishOutbox::hooks();
 
 /** Propagate LTR/RTL untranslated profile names across feed, notebook, leaderboard, and titles — see AQ\ProfileNamesSurfaces. */
 AQ\ProfileNamesSurfaces::hooks();
