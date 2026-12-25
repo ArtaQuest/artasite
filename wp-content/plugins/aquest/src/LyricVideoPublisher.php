@@ -4,37 +4,52 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Real server-side video publishing to ArtaQuest's official social accounts (#349).
+ * Real server-side publishing to ArtaQuest's official social pages/channels (#349, #355).
  *
- * Supported API platforms:
- *   - youtube / shorts : YouTube Data API v3 resumable upload via AQ\CastLive
+ * Supported API platforms (ArtaQuest pages/channels ONLY — never @artafather YOUTUBE_LIVE_*
+ * or personal accounts):
+ *   - youtube / shorts : YouTube Data API v3 resumable upload using dedicated YOUTUBE_ARTAQUEST_*
  *   - instagram        : Instagram Graph API v21.0 Reels resumable upload + media_publish
  *   - facebook         : Facebook Graph Video API v21.0 Page video upload (with optional thumbnail)
- *   - x                : X API v2 chunked media upload (INIT/APPEND/FINALIZE/STATUS) + POST /2/tweets
+ *   - x                : X API v2 OAuth 2.0 refresh (offline.access + rotated token persistence) +
+ *                        chunked media upload (INIT/APPEND/FINALIZE/STATUS) + POST /2/tweets
  *   - bsky             : AT Protocol session + PDS service auth + app.bsky.video.uploadVideo + createRecord
+ *   - tiktok           : TikTok Content Posting API v2 (video/init + chunked PUT + status/fetch)
+ *   - soundcloud       : SoundCloud POST /tracks multipart audio upload (with optional artwork)
+ *   - linkedin         : LinkedIn organization-only Posts/Videos REST API (urn:li:organization:*)
  *
  * Security invariants:
- *   - Caller (AQ\LyricVideo::publish) enforces strict admin-only gating (manage_options, no API tokens).
+ *   - Caller (AQ\LyricVideo::publish or distribution queue) enforces strict authorization.
  *   - Credentials are read exclusively from AQ\Secrets (or test seam), sent only in Authorization headers
  *     or POST request bodies (never query strings), and scrubbed (along with dynamically minted session/OAuth
- *     tokens) from every error string.
- *   - Never pretends app-only X_BEARER_TOKEN or read-only IG_ACCESS_TOKEN can publish.
+ *     tokens and rotated refresh tokens) from every error string.
+ *   - Never pretends app-only X_BEARER_TOKEN, read-only IG_ACCESS_TOKEN, or read-only LINKEDIN_ACCESS_TOKEN
+ *     can publish, and never falls back to YOUTUBE_LIVE_* (@artafather).
  */
 final class LyricVideoPublisher {
 
-	const META_API       = 'https://graph.facebook.com/v21.0/';
-	const META_VIDEO_API = 'https://graph-video.facebook.com/v21.0/';
-	const X_API          = 'https://api.x.com/2/';
-	const BSKY_PDS       = 'https://bsky.social/xrpc/';
-	const BSKY_VIDEO     = 'https://video.bsky.app/xrpc/';
-	const X_CHUNK_BYTES  = 4194304; // 4 MiB per X APPEND chunk
-	const MAX_POLLS      = 6;
+	const META_API               = 'https://graph.facebook.com/v21.0/';
+	const META_VIDEO_API         = 'https://graph-video.facebook.com/v21.0/';
+	const X_API                  = 'https://api.x.com/2/';
+	const BSKY_PDS               = 'https://bsky.social/xrpc/';
+	const BSKY_VIDEO             = 'https://video.bsky.app/xrpc/';
+	const TIKTOK_API             = 'https://open.tiktokapis.com/v2/';
+	const SOUNDCLOUD_API         = 'https://api.soundcloud.com/';
+	const LINKEDIN_API           = 'https://api.linkedin.com/rest/';
+	const LINKEDIN_VERSION       = '202501';
+	const X_CHUNK_BYTES          = 4194304;  // 4 MiB per X APPEND chunk
+	const TIKTOK_CHUNK_BYTES     = 10485760; // 10 MiB per TikTok upload chunk
+	const TIKTOK_MIN_CHUNK_BYTES = 5242880;  // 5 MiB minimum trailing chunk before merge
+	const MAX_POLLS              = 6;
 
 	/** Test seam: callable( $method, $url, $args ) => [ code, body, headers? ]. Null in production. */
 	public static $http = null;
 
 	/** Test seam: callable( $seconds ) => void. Null in production (uses sleep()). */
 	public static $sleep_fn = null;
+
+	/** Test seam: callable( $name, $value ) => bool. Null in production (uses AQ\Vault::set()). */
+	public static $persist_secret = null;
 
 	/** Check whether a platform has all required posting credentials configured. */
 	public static function is_configured( $platform, callable $get_secret ) {
@@ -44,17 +59,24 @@ final class LyricVideoPublisher {
 		switch ( $platform ) {
 			case 'youtube':
 			case 'shorts':
-				return $has( 'YOUTUBE_LIVE_CLIENT_ID' )
-					&& $has( 'YOUTUBE_LIVE_CLIENT_SECRET' )
-					&& $has( 'YOUTUBE_LIVE_REFRESH_TOKEN' );
+				return $has( 'YOUTUBE_ARTAQUEST_CLIENT_ID' )
+					&& $has( 'YOUTUBE_ARTAQUEST_CLIENT_SECRET' )
+					&& $has( 'YOUTUBE_ARTAQUEST_REFRESH_TOKEN' );
 			case 'instagram':
 				return $has( 'IG_PUBLISH_ACCESS_TOKEN' ) && $has( 'IG_USER_ID' );
 			case 'facebook':
 				return $has( 'FB_PAGE_ID' ) && $has( 'FB_PAGE_ACCESS_TOKEN' );
 			case 'x':
-				return $has( 'X_PUBLISH_ACCESS_TOKEN' );
+				return ( $has( 'X_PUBLISH_REFRESH_TOKEN' ) && $has( 'X_PUBLISH_CLIENT_ID' ) )
+					|| $has( 'X_PUBLISH_ACCESS_TOKEN' );
 			case 'bsky':
 				return $has( 'BLUESKY_HANDLE' ) && $has( 'BLUESKY_APP_PASSWORD' );
+			case 'tiktok':
+				return $has( 'TIKTOK_ACCESS_TOKEN' );
+			case 'soundcloud':
+				return $has( 'SOUNDCLOUD_ACCESS_TOKEN' );
+			case 'linkedin':
+				return $has( 'LINKEDIN_PUBLISH_ACCESS_TOKEN' ) && $has( 'LINKEDIN_ORG_URN' );
 			default:
 				return false;
 		}
@@ -65,15 +87,21 @@ final class LyricVideoPublisher {
 		switch ( $platform ) {
 			case 'youtube':
 			case 'shorts':
-				return [ 'YOUTUBE_LIVE_CLIENT_ID', 'YOUTUBE_LIVE_CLIENT_SECRET', 'YOUTUBE_LIVE_REFRESH_TOKEN' ];
+				return [ 'YOUTUBE_ARTAQUEST_CLIENT_ID', 'YOUTUBE_ARTAQUEST_CLIENT_SECRET', 'YOUTUBE_ARTAQUEST_REFRESH_TOKEN' ];
 			case 'instagram':
 				return [ 'IG_PUBLISH_ACCESS_TOKEN', 'IG_USER_ID' ];
 			case 'facebook':
 				return [ 'FB_PAGE_ID', 'FB_PAGE_ACCESS_TOKEN' ];
 			case 'x':
-				return [ 'X_PUBLISH_ACCESS_TOKEN' ];
+				return [ 'X_PUBLISH_REFRESH_TOKEN', 'X_PUBLISH_CLIENT_ID' ];
 			case 'bsky':
 				return [ 'BLUESKY_HANDLE', 'BLUESKY_APP_PASSWORD' ];
+			case 'tiktok':
+				return [ 'TIKTOK_ACCESS_TOKEN' ];
+			case 'soundcloud':
+				return [ 'SOUNDCLOUD_ACCESS_TOKEN' ];
+			case 'linkedin':
+				return [ 'LINKEDIN_PUBLISH_ACCESS_TOKEN', 'LINKEDIN_ORG_URN' ];
 			default:
 				return [];
 		}
@@ -81,43 +109,84 @@ final class LyricVideoPublisher {
 
 	/** Whether a platform supports server-side API publishing. */
 	public static function is_api_platform( $platform ) {
-		return in_array( $platform, [ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky' ], true );
+		return in_array(
+			$platform,
+			[ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok', 'soundcloud', 'linkedin' ],
+			true
+		);
+	}
+
+	/** Default launch URL for a platform. */
+	private static function default_launch_url( $platform ) {
+		if ( class_exists( '\\AQ\\LyricVideo' ) && isset( LyricVideo::PLATFORMS[ $platform ]['launchUrl'] ) ) {
+			return (string) LyricVideo::PLATFORMS[ $platform ]['launchUrl'];
+		}
+		if ( $platform === 'linkedin' ) {
+			return 'https://www.linkedin.com/';
+		}
+		return '';
 	}
 
 	/**
-	 * Publish rendered video media to one platform.
+	 * Publish rendered media to one official ArtaQuest platform account.
 	 *
-	 * @param string   $platform   Platform key (youtube|shorts|instagram|facebook|x|bsky).
-	 * @param array    $media      [ video_bytes, video_mime, video_name, thumb_bytes, thumb_mime, title, caption, privacy ]
+	 * @param string   $platform   Platform key (youtube|shorts|instagram|facebook|x|bsky|tiktok|soundcloud|linkedin).
+	 * @param array    $media      [ video_bytes, video_mime, video_name, audio_bytes, audio_mime, audio_name,
+	 *                               thumb_bytes, thumb_mime, title, caption, privacy, url ]
 	 * @param callable $get_secret Secret resolver fn( string $name ): string
 	 * @return array   Structured per-platform result.
 	 */
 	public static function publish( $platform, array $media, callable $get_secret ) {
-		$meta = LyricVideo::PLATFORMS[ $platform ] ?? [ 'launchUrl' => '' ];
+		$launch_url = self::default_launch_url( $platform );
 		if ( ! self::is_api_platform( $platform ) ) {
 			return [
 				'status'    => 'local_export_required',
 				'mode'      => 'local_export',
-				'launchUrl' => $meta['launchUrl'],
+				'launchUrl' => $launch_url,
 				'message'   => 'This platform uses local video + release bundle export.',
 			];
 		}
 
 		$missing = [];
 		$secrets = [];
-		foreach ( self::required_secrets( $platform ) as $name ) {
-			$val = trim( (string) $get_secret( $name ) );
-			if ( $val === '' ) {
-				$missing[] = $name;
+
+		if ( $platform === 'x' ) {
+			$refresh = trim( (string) $get_secret( 'X_PUBLISH_REFRESH_TOKEN' ) );
+			$cid     = trim( (string) $get_secret( 'X_PUBLISH_CLIENT_ID' ) );
+			$csec    = trim( (string) $get_secret( 'X_PUBLISH_CLIENT_SECRET' ) );
+			$access  = trim( (string) $get_secret( 'X_PUBLISH_ACCESS_TOKEN' ) );
+
+			if ( $refresh !== '' && $cid !== '' ) {
+				$secrets['X_PUBLISH_REFRESH_TOKEN'] = $refresh;
+				$secrets['X_PUBLISH_CLIENT_ID']     = $cid;
+				if ( $csec !== '' ) {
+					$secrets['X_PUBLISH_CLIENT_SECRET'] = $csec;
+				}
+				if ( $access !== '' ) {
+					$secrets['X_PUBLISH_ACCESS_TOKEN'] = $access;
+				}
+			} elseif ( $access !== '' ) {
+				$secrets['X_PUBLISH_ACCESS_TOKEN'] = $access;
 			} else {
-				$secrets[ $name ] = $val;
+				if ( $refresh === '' ) { $missing[] = 'X_PUBLISH_REFRESH_TOKEN'; }
+				if ( $cid === '' ) { $missing[] = 'X_PUBLISH_CLIENT_ID'; }
+			}
+		} else {
+			foreach ( self::required_secrets( $platform ) as $name ) {
+				$val = trim( (string) $get_secret( $name ) );
+				if ( $val === '' ) {
+					$missing[] = $name;
+				} else {
+					$secrets[ $name ] = $val;
+				}
 			}
 		}
+
 		if ( ! empty( $missing ) ) {
 			return [
 				'status'    => 'not_connected',
 				'mode'      => 'server_api',
-				'launchUrl' => $meta['launchUrl'],
+				'launchUrl' => $launch_url,
 				'missing'   => $missing,
 				'error'     => 'Not connected: missing ' . implode( ', ', $missing ) . ' in AQ Security vault.',
 			];
@@ -137,10 +206,19 @@ final class LyricVideoPublisher {
 					$res = self::publish_facebook( $media, $secrets );
 					break;
 				case 'x':
-					$res = self::publish_x( $media, $secrets );
+					$res = self::publish_x( $media, $secrets, $extra_secrets );
 					break;
 				case 'bsky':
 					$res = self::publish_bsky( $media, $secrets, $extra_secrets );
+					break;
+				case 'tiktok':
+					$res = self::publish_tiktok( $media, $secrets );
+					break;
+				case 'soundcloud':
+					$res = self::publish_soundcloud( $media, $secrets );
+					break;
+				case 'linkedin':
+					$res = self::publish_linkedin( $media, $secrets );
 					break;
 				default:
 					$res = [ 'status' => 'failed', 'error' => 'Unsupported platform.' ];
@@ -157,11 +235,11 @@ final class LyricVideoPublisher {
 			$res['message'] = self::scrub_secrets( (string) $res['message'], $all_secrets );
 		}
 		$res['mode']      = 'server_api';
-		$res['launchUrl'] = $res['url'] ?? $meta['launchUrl'];
+		$res['launchUrl'] = $res['url'] ?? $launch_url;
 		return $res;
 	}
 
-	// ── YouTube / YouTube Shorts (reusing AQ\CastLive resumable upload) ───────
+	// ── YouTube / YouTube Shorts (official ArtaQuest channel ONLY, never @artafather) ──
 
 	private static function publish_youtube( $platform, array $media, array $secrets, array &$extra_secrets = [] ) {
 		$prev_http = CastLive::$http;
@@ -169,12 +247,12 @@ final class LyricVideoPublisher {
 			CastLive::$http = self::$http;
 		}
 		try {
-			// 1. Exchange refresh token via CastLive::TOKEN_URL + CastLive::http().
+			// 1. Exchange ArtaQuest channel refresh token via CastLive::TOKEN_URL + CastLive::http().
 			[ $tc, $tj ] = CastLive::http( 'POST', CastLive::TOKEN_URL, [
 				'body' => [
-					'client_id'     => $secrets['YOUTUBE_LIVE_CLIENT_ID'],
-					'client_secret' => $secrets['YOUTUBE_LIVE_CLIENT_SECRET'],
-					'refresh_token' => $secrets['YOUTUBE_LIVE_REFRESH_TOKEN'],
+					'client_id'     => $secrets['YOUTUBE_ARTAQUEST_CLIENT_ID'],
+					'client_secret' => $secrets['YOUTUBE_ARTAQUEST_CLIENT_SECRET'],
+					'refresh_token' => $secrets['YOUTUBE_ARTAQUEST_REFRESH_TOKEN'],
 					'grant_type'    => 'refresh_token',
 				],
 			] );
@@ -494,10 +572,50 @@ final class LyricVideoPublisher {
 		];
 	}
 
-	// ── X (API v2 chunked media upload + tweet) ───────────────────────────────
+	// ── X (API v2 OAuth 2.0 refresh + chunked media upload + tweet) ───────────
 
-	private static function publish_x( array $media, array $secrets ) {
-		$token = $secrets['X_PUBLISH_ACCESS_TOKEN'];
+	private static function publish_x( array $media, array $secrets, array &$extra_secrets = [] ) {
+		$rotated = false;
+		if ( ! empty( $secrets['X_PUBLISH_REFRESH_TOKEN'] ) && ! empty( $secrets['X_PUBLISH_CLIENT_ID'] ) ) {
+			$refresh = $secrets['X_PUBLISH_REFRESH_TOKEN'];
+			$cid     = $secrets['X_PUBLISH_CLIENT_ID'];
+			$csec    = (string) ( $secrets['X_PUBLISH_CLIENT_SECRET'] ?? '' );
+			$headers = [
+				'Content-Type' => 'application/x-www-form-urlencoded',
+				'Accept'       => 'application/json',
+			];
+			if ( $csec !== '' ) {
+				$basic                    = base64_encode( $cid . ':' . $csec );
+				$extra_secrets[]          = $basic;
+				$headers['Authorization'] = 'Basic ' . $basic;
+			}
+			[ $rc, $rj ] = self::http_full( 'POST', self::X_API . 'oauth2/token', [
+				'headers' => $headers,
+				'body'    => http_build_query( [
+					'grant_type'    => 'refresh_token',
+					'refresh_token' => $refresh,
+					'client_id'     => $cid,
+				], '', '&' ),
+			] );
+			$token = ( $rc >= 200 && $rc < 300 && ! empty( $rj['access_token'] ) ) ? (string) $rj['access_token'] : '';
+			if ( $token === '' ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'X OAuth token refresh failed: ' . self::x_error( $rc, $rj ),
+				];
+			}
+			$extra_secrets[] = $token;
+			$new_refresh     = trim( (string) ( $rj['refresh_token'] ?? '' ) );
+			if ( $new_refresh !== '' ) {
+				$extra_secrets[] = $new_refresh;
+				if ( $new_refresh !== $refresh ) {
+					$rotated = self::persist_secret( 'X_PUBLISH_REFRESH_TOKEN', $new_refresh );
+				}
+			}
+		} else {
+			$token = (string) ( $secrets['X_PUBLISH_ACCESS_TOKEN'] ?? '' );
+		}
+
 		$bytes = (string) ( $media['video_bytes'] ?? '' );
 		$total = strlen( $bytes );
 		$mime  = (string) ( $media['video_mime'] ?? 'video/mp4' );
@@ -618,12 +736,16 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		return [
+		$out = [
 			'status'  => 'published',
 			'id'      => $tweet_id,
 			'url'     => 'https://x.com/i/status/' . rawurlencode( $tweet_id ),
 			'message' => 'Published to X.',
 		];
+		if ( $rotated ) {
+			$out['refresh_token_rotated'] = true;
+		}
+		return $out;
 	}
 
 	// ── Bluesky (AT Protocol video upload + createRecord) ─────────────────────
@@ -803,6 +925,402 @@ final class LyricVideoPublisher {
 		];
 	}
 
+	// ── TikTok (Content Posting API v2 FILE_UPLOAD) ───────────────────────────
+
+	private static function publish_tiktok( array $media, array $secrets ) {
+		$token = $secrets['TIKTOK_ACCESS_TOKEN'];
+		$bytes = (string) ( $media['video_bytes'] ?? '' );
+		$total = strlen( $bytes );
+		if ( $total <= 0 ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'TikTok publish requires rendered video bytes.',
+			];
+		}
+		$mime    = (string) ( $media['video_mime'] ?? 'video/mp4' );
+		$title   = self::clip_utf8( (string) ( $media['caption'] ?? $media['title'] ?? '' ), 2200 );
+		$privacy = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' )
+			? 'PUBLIC_TO_EVERYONE'
+			: 'SELF_ONLY';
+
+		// Build chunk slices (TikTok v2: single chunk <= 10 MiB, else 10 MiB chunks merging trailing < 5 MiB).
+		$chunk_size = min( $total, self::TIKTOK_CHUNK_BYTES );
+		$slices     = [];
+		if ( $total <= self::TIKTOK_CHUNK_BYTES ) {
+			$slices[] = [ 0, $total - 1 ];
+		} else {
+			$off = 0;
+			while ( $off < $total ) {
+				$rem = $total - $off;
+				if ( $rem <= self::TIKTOK_CHUNK_BYTES + self::TIKTOK_MIN_CHUNK_BYTES ) {
+					$slices[] = [ $off, $total - 1 ];
+					break;
+				}
+				$end      = $off + self::TIKTOK_CHUNK_BYTES - 1;
+				$slices[] = [ $off, $end ];
+				$off      = $end + 1;
+			}
+		}
+
+		// 1. Initialize direct-post upload session.
+		[ $c1, $j1 ] = self::http_full( 'POST', self::TIKTOK_API . 'post/publish/video/init/', [
+			'headers' => [
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'application/json; charset=UTF-8',
+				'Accept'        => 'application/json',
+			],
+			'body' => wp_json_encode( [
+				'post_info' => [
+					'title'         => $title,
+					'privacy_level' => $privacy,
+				],
+				'source_info' => [
+					'source'            => 'FILE_UPLOAD',
+					'video_size'        => $total,
+					'chunk_size'        => $chunk_size,
+					'total_chunk_count' => count( $slices ),
+				],
+			] ),
+		] );
+		$err_code   = strtolower( (string) ( $j1['error']['code'] ?? '' ) );
+		$publish_id = (string) ( $j1['data']['publish_id'] ?? '' );
+		$upload_url = trim( (string) ( $j1['data']['upload_url'] ?? '' ) );
+		if (
+			$c1 < 200 || $c1 >= 300
+			|| ( $err_code !== '' && $err_code !== 'ok' )
+			|| $publish_id === ''
+			|| ! self::is_https_url( $upload_url )
+		) {
+			return [
+				'status' => 'failed',
+				'error'  => 'TikTok video init failed: ' . self::tiktok_error( $c1, $j1 ),
+			];
+		}
+
+		// 2. Upload chunks with Content-Range.
+		foreach ( $slices as $idx => $range ) {
+			[ $start, $end ] = $range;
+			$chunk           = substr( $bytes, $start, $end - $start + 1 );
+			[ $cu, $ju ]     = self::http_full( 'PUT', $upload_url, [
+				'headers' => [
+					'Content-Type'   => $mime,
+					'Content-Length' => (string) strlen( $chunk ),
+					'Content-Range'  => "bytes {$start}-{$end}/{$total}",
+				],
+				'body'    => $chunk,
+				'timeout' => 120,
+			] );
+			if ( ! in_array( $cu, [ 200, 201, 206 ], true ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'TikTok chunk upload failed (chunk ' . $idx . '): ' . self::tiktok_error( $cu, $ju ),
+				];
+			}
+		}
+
+		// 3. Poll publish status until PUBLISH_COMPLETE (never report published before confirmation).
+		$confirmed = false;
+		$post_id   = '';
+		$share_url = '';
+		for ( $i = 0; $i < self::MAX_POLLS; $i++ ) {
+			[ $cs, $js ] = self::http_full( 'POST', self::TIKTOK_API . 'post/publish/status/fetch/', [
+				'headers' => [
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'application/json; charset=UTF-8',
+					'Accept'        => 'application/json',
+				],
+				'body' => wp_json_encode( [ 'publish_id' => $publish_id ] ),
+			] );
+			$serr = strtolower( (string) ( $js['error']['code'] ?? '' ) );
+			if ( $cs < 200 || $cs >= 300 || ( $serr !== '' && $serr !== 'ok' ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'TikTok status check failed: ' . self::tiktok_error( $cs, $js ),
+				];
+			}
+			$st = strtoupper( (string) ( $js['data']['status'] ?? '' ) );
+			if ( $st === 'PUBLISH_COMPLETE' ) {
+				$confirmed = true;
+				$ids       = $js['data']['publicaly_available_post_id'] ?? $js['data']['publicly_available_post_id'] ?? [];
+				if ( is_array( $ids ) && ! empty( $ids[0] ) ) {
+					$post_id = (string) $ids[0];
+				}
+				if ( ! empty( $js['data']['share_url'] ) && self::is_https_url( $js['data']['share_url'] ) ) {
+					$share_url = (string) $js['data']['share_url'];
+				}
+				break;
+			}
+			if ( $st === 'FAILED' ) {
+				$reason = (string) ( $js['data']['fail_reason'] ?? 'processing failed' );
+				return [
+					'status' => 'failed',
+					'error'  => 'TikTok video processing failed: ' . self::clip_err( $reason ),
+				];
+			}
+			self::sleep_s( 2 );
+		}
+		if ( ! $confirmed ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'TikTok publish did not complete in time.',
+			];
+		}
+
+		$id  = $post_id !== '' ? $post_id : $publish_id;
+		$url = $share_url !== ''
+			? $share_url
+			: ( $post_id !== '' ? 'https://www.tiktok.com/@artaquest/video/' . rawurlencode( $post_id ) : 'https://www.tiktok.com/' );
+
+		return [
+			'status'  => 'published',
+			'id'      => $id,
+			'url'     => $url,
+			'message' => 'Published to TikTok.',
+		];
+	}
+
+	// ── SoundCloud (Track Upload API for audio items) ─────────────────────────
+
+	private static function publish_soundcloud( array $media, array $secrets ) {
+		$token = $secrets['SOUNDCLOUD_ACCESS_TOKEN'];
+		$bytes = (string) ( $media['audio_bytes'] ?? '' );
+		if ( strlen( $bytes ) <= 0 ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'SoundCloud publish requires audio media (audio_bytes).',
+			];
+		}
+		$mime    = (string) ( $media['audio_mime'] ?? 'audio/mpeg' );
+		$name    = (string) ( $media['audio_name'] ?? 'track.mp3' );
+		$title   = self::clip_utf8( (string) ( $media['title'] ?? 'ArtaQuest Track' ), 255 );
+		$desc    = self::clip_utf8( (string) ( $media['caption'] ?? $title ), 4000 );
+		$sharing = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' ) ? 'public' : 'private';
+
+		$fields = [
+			'track[title]'       => $title,
+			'track[description]' => $desc,
+			'track[sharing]'     => $sharing,
+		];
+		$files = [
+			'track[asset_data]' => [
+				'filename' => $name,
+				'mime'     => $mime,
+				'bytes'    => $bytes,
+			],
+		];
+		$thumb_bytes = (string) ( $media['thumb_bytes'] ?? '' );
+		$thumb_mime  = (string) ( $media['thumb_mime'] ?? 'image/png' );
+		if ( strlen( $thumb_bytes ) >= 64 ) {
+			$ext = stripos( $thumb_mime, 'jpeg' ) !== false ? 'jpg' : 'png';
+			$files['track[artwork_data]'] = [
+				'filename' => 'artwork.' . $ext,
+				'mime'     => $thumb_mime,
+				'bytes'    => $thumb_bytes,
+			];
+		}
+
+		[ $boundary, $body ] = self::build_multipart( $fields, $files );
+		[ $code, $j ] = self::http_full( 'POST', self::SOUNDCLOUD_API . 'tracks', [
+			'headers' => [
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
+				'Accept'        => 'application/json; charset=utf-8',
+			],
+			'body'    => $body,
+			'timeout' => 120,
+		] );
+		$tid = (string) ( $j['id'] ?? $j['urn'] ?? '' );
+		if ( $code < 200 || $code >= 300 || $tid === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'SoundCloud track upload failed: ' . self::soundcloud_error( $code, $j ),
+			];
+		}
+		$url = ( ! empty( $j['permalink_url'] ) && self::is_https_url( $j['permalink_url'] ) )
+			? (string) $j['permalink_url']
+			: 'https://soundcloud.com/';
+
+		return [
+			'status'           => 'published',
+			'id'               => $tid,
+			'url'              => $url,
+			'artwork_uploaded' => isset( $files['track[artwork_data]'] ),
+			'message'          => 'Published to SoundCloud.',
+		];
+	}
+
+	// ── LinkedIn (Organization-only Posts/Videos REST API) ────────────────────
+
+	private static function publish_linkedin( array $media, array $secrets ) {
+		$token   = $secrets['LINKEDIN_PUBLISH_ACCESS_TOKEN'];
+		$org_urn = trim( $secrets['LINKEDIN_ORG_URN'] );
+
+		// Hard guard: ArtaQuest organization page ONLY — never personal urn:li:person:* profiles.
+		if ( ! preg_match( '/^urn:li:organization:[0-9]+$/', $org_urn ) ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'LINKEDIN_ORG_URN must be an organization URN (urn:li:organization:<id>); personal profiles are forbidden.',
+			];
+		}
+
+		$base_headers = [
+			'Authorization'             => 'Bearer ' . $token,
+			'LinkedIn-Version'          => self::LINKEDIN_VERSION,
+			'X-Restli-Protocol-Version' => '2.0.0',
+			'Accept'                    => 'application/json',
+		];
+
+		$title      = self::clip_utf8( (string) ( $media['title'] ?? '' ), 200 );
+		$commentary = self::clip_utf8( (string) ( $media['caption'] ?? $title ), 3000 );
+		$bytes      = (string) ( $media['video_bytes'] ?? '' );
+		$total      = strlen( $bytes );
+		$video_urn  = '';
+
+		if ( $total > 0 ) {
+			// 1. Initialize video upload owned by the organization URN.
+			[ $c1, $j1 ] = self::http_full( 'POST', self::LINKEDIN_API . 'videos?action=initializeUpload', [
+				'headers' => $base_headers + [ 'Content-Type' => 'application/json' ],
+				'body'    => wp_json_encode( [
+					'initializeUploadRequest' => [
+						'owner'           => $org_urn,
+						'fileSizeBytes'   => $total,
+						'uploadCaptions'  => false,
+						'uploadThumbnail' => false,
+					],
+				] ),
+			] );
+			$val          = is_array( $j1['value'] ?? null ) ? $j1['value'] : [];
+			$video_urn    = (string) ( $val['video'] ?? '' );
+			$upload_token = (string) ( $val['uploadToken'] ?? '' );
+			$instructions = is_array( $val['uploadInstructions'] ?? null ) ? $val['uploadInstructions'] : [];
+			if ( $c1 < 200 || $c1 >= 300 || $video_urn === '' || empty( $instructions ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'LinkedIn video init failed: ' . self::linkedin_error( $c1, $j1 ),
+				];
+			}
+
+			// 2. Upload video parts and capture ETags.
+			$etags = [];
+			foreach ( $instructions as $idx => $part ) {
+				$part_url = trim( (string) ( $part['uploadUrl'] ?? '' ) );
+				$first    = (int) ( $part['firstByte'] ?? 0 );
+				$last     = (int) ( $part['lastByte'] ?? ( $total - 1 ) );
+				if ( ! self::is_https_url( $part_url ) || $first < 0 || $last < $first || $last >= $total ) {
+					return [
+						'status' => 'failed',
+						'error'  => 'LinkedIn returned an invalid upload instruction (part ' . $idx . ').',
+					];
+				}
+				$slice = substr( $bytes, $first, $last - $first + 1 );
+				[ $cu, $ju, , $uhdrs ] = self::http_full( 'PUT', $part_url, [
+					'headers' => [
+						'Content-Type'   => 'application/octet-stream',
+						'Content-Length' => (string) strlen( $slice ),
+					],
+					'body'    => $slice,
+					'timeout' => 120,
+				] );
+				if ( $cu < 200 || $cu >= 300 ) {
+					return [
+						'status' => 'failed',
+						'error'  => 'LinkedIn video part upload failed (part ' . $idx . '): ' . self::linkedin_error( $cu, $ju ),
+					];
+				}
+				$etag = trim( (string) ( $uhdrs['etag'] ?? '' ), "\" \t" );
+				if ( $etag !== '' ) {
+					$etags[] = $etag;
+				}
+			}
+
+			// 3. Finalize video upload.
+			[ $cf, $jf ] = self::http_full( 'POST', self::LINKEDIN_API . 'videos?action=finalizeUpload', [
+				'headers' => $base_headers + [ 'Content-Type' => 'application/json' ],
+				'body'    => wp_json_encode( [
+					'finalizeUploadRequest' => [
+						'video'           => $video_urn,
+						'uploadToken'     => $upload_token,
+						'uploadedPartIds' => $etags,
+					],
+				] ),
+			] );
+			if ( $cf < 200 || $cf >= 300 ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'LinkedIn video finalize failed: ' . self::linkedin_error( $cf, $jf ),
+				];
+			}
+		}
+
+		// 4. Create organization post via /rest/posts.
+		$post_payload = [
+			'author'       => $org_urn,
+			'commentary'   => $commentary,
+			'visibility'   => 'PUBLIC',
+			'distribution' => [
+				'feedDistribution'               => 'MAIN_FEED',
+				'targetEntities'                 => [],
+				'thirdPartyDistributionChannels' => [],
+			],
+			'lifecycleState'            => 'PUBLISHED',
+			'isReshareDisabledByAuthor' => false,
+		];
+		if ( $video_urn !== '' ) {
+			$post_payload['content'] = [
+				'media' => [
+					'title' => $title !== '' ? $title : 'ArtaQuest Video',
+					'id'    => $video_urn,
+				],
+			];
+		} elseif ( ! empty( $media['url'] ) && self::is_https_url( $media['url'] ) ) {
+			$post_payload['content'] = [
+				'article' => [
+					'source' => (string) $media['url'],
+					'title'  => $title !== '' ? $title : 'ArtaQuest',
+				],
+			];
+		}
+
+		[ $cp, $jp, , $phdrs ] = self::http_full( 'POST', self::LINKEDIN_API . 'posts', [
+			'headers' => $base_headers + [ 'Content-Type' => 'application/json' ],
+			'body'    => wp_json_encode( $post_payload ),
+		] );
+		$post_urn = trim( (string) ( $phdrs['x-restli-id'] ?? ( is_array( $jp ) ? ( $jp['id'] ?? '' ) : '' ) ) );
+		if ( $cp < 200 || $cp >= 300 || $post_urn === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'LinkedIn post creation failed: ' . self::linkedin_error( $cp, $jp ),
+			];
+		}
+
+		return [
+			'status'  => 'published',
+			'id'      => $post_urn,
+			'url'     => 'https://www.linkedin.com/feed/update/' . rawurlencode( $post_urn ) . '/',
+			'message' => 'Published to LinkedIn.',
+		];
+	}
+
+	// ── Secret persistence helper (rotated OAuth refresh tokens) ──────────────
+
+	private static function persist_secret( $name, $value ) {
+		$value = trim( (string) $value );
+		if ( $value === '' ) {
+			return false;
+		}
+		if ( is_callable( self::$persist_secret ) ) {
+			return (bool) call_user_func( self::$persist_secret, (string) $name, $value );
+		}
+		if ( class_exists( '\\AQ\\Vault' ) && Vault::available() ) {
+			$saved = Vault::set( (string) $name, $value );
+			if ( $saved && class_exists( '\\AQ\\Watchdog' ) ) {
+				Watchdog::accept_vault_change( 'LyricVideoPublisher: rotated ' . (string) $name );
+			}
+			return (bool) $saved;
+		}
+		return false;
+	}
+
 	// ── Transport & formatting helpers ────────────────────────────────────────
 
 	private static function is_https_url( $url ) {
@@ -881,12 +1399,27 @@ final class LyricVideoPublisher {
 	}
 
 	private static function x_error( $code, $j ) {
-		$msg = (string) ( $j['detail'] ?? $j['title'] ?? $j['errors'][0]['message'] ?? $j['error'] ?? '' );
+		$msg = (string) ( $j['error_description'] ?? $j['detail'] ?? $j['title'] ?? $j['errors'][0]['message'] ?? $j['error'] ?? '' );
 		return self::clip_err( $msg !== '' ? $msg : ( $code ? 'HTTP ' . $code : 'no answer' ) );
 	}
 
 	private static function bsky_error( $code, $j ) {
 		$msg = (string) ( $j['message'] ?? $j['error'] ?? '' );
+		return self::clip_err( $msg !== '' ? $msg : ( $code ? 'HTTP ' . $code : 'no answer' ) );
+	}
+
+	private static function tiktok_error( $code, $j ) {
+		$msg = (string) ( $j['error']['message'] ?? $j['error']['code'] ?? $j['message'] ?? '' );
+		return self::clip_err( $msg !== '' ? $msg : ( $code ? 'HTTP ' . $code : 'no answer' ) );
+	}
+
+	private static function soundcloud_error( $code, $j ) {
+		$msg = (string) ( $j['errors'][0]['error_message'] ?? $j['error_description'] ?? $j['error'] ?? $j['message'] ?? '' );
+		return self::clip_err( $msg !== '' ? $msg : ( $code ? 'HTTP ' . $code : 'no answer' ) );
+	}
+
+	private static function linkedin_error( $code, $j ) {
+		$msg = (string) ( $j['message'] ?? $j['error_description'] ?? $j['error'] ?? '' );
 		return self::clip_err( $msg !== '' ? $msg : ( $code ? 'HTTP ' . $code : 'no answer' ) );
 	}
 
