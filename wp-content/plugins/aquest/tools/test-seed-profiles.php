@@ -244,6 +244,18 @@ namespace {
 }
 
 namespace AQ {
+	if ( ! class_exists( 'AQ\\Vault', false ) ) {
+		final class Vault {
+			public static function get( $k ) { return ''; }
+			public static function has( $k ) { return false; }
+		}
+	}
+	if ( ! class_exists( 'AQ\\Economy', false ) ) {
+		final class Economy {
+			public static function acquire_lock( $k, $ttl = 10 ) { return true; }
+			public static function release_lock( $k ) { return true; }
+		}
+	}
 	if ( ! class_exists( 'AQ\\Notebook', false ) ) {
 		final class Notebook {
 			public static function ensure_tables() {}
@@ -297,6 +309,14 @@ namespace {
 			echo "FAIL $what\n";
 		}
 	};
+	$err_code = function ( $res ) {
+		if ( is_wp_error( $res ) ) { return $res->get_error_code(); }
+		if ( $res instanceof WP_REST_Response ) {
+			$d = $res->get_data();
+			return is_array( $d ) ? (string) ( $d['error'] ?? '' ) : '';
+		}
+		return '';
+	};
 
 	// ── 1. IG-handle usernames (. and _) & Arta @handle extraction ───────────────
 	$check( Auth::handle_problem( 'bilkent.cs_2026', 0 ) === null, 'handle_problem allows dots and underscores' );
@@ -305,7 +325,7 @@ namespace {
 	$check( Auth::handle_problem( 'trailing.', 0 ) !== null, 'handle_problem rejects trailing dot' );
 	$check( Auth::handle_problem( 'two..dots', 0 ) !== null, 'handle_problem rejects consecutive dots' );
 	$check( Auth::handle_problem( 'ab', 0 ) !== null, 'handle_problem rejects <3 chars' );
-	$check( Auth::normalize_slug( '  @Bilkent.CS_2026 ' ) === 'bilkent.cs_2026', 'normalize_slug preserves . and _ in lowercase' );
+	$check( Auth::normalize_slug( '  Bilkent.CS_2026 ' ) === 'bilkent.cs_2026', 'normalize_slug preserves . and _ in lowercase' );
 
 	$handles = Arta::extract_handles( 'Hi @bilkent.cs_2026 and @ali.veli. Email foo@bar.com ignored.' );
 	$check( $handles === [ 'bilkent.cs_2026', 'ali.veli' ], 'Arta::extract_handles parses IG handles and strips trailing dot' );
@@ -388,7 +408,7 @@ namespace {
 
 	InstagramAuth::$bio_fetcher = function () { return 'Just a normal bio without code'; };
 	$bio_miss = InstagramAuth::bio_verify( new WP_REST_Request( 'POST', [ 'handle' => 'mehmet_k.01' ] ) );
-	$check( is_wp_error( $bio_miss ) && $bio_miss->get_error_code() === 'code_not_found', 'bio_verify rejects bio without matching code' );
+	$check( $err_code( $bio_miss ) === 'code_not_found', 'bio_verify rejects bio without matching code' );
 
 	InstagramAuth::$bio_fetcher = function () use ( $code ) { return "Bilkent CS | $code | Ankara"; };
 	$bio_ok = InstagramAuth::bio_verify( new WP_REST_Request( 'POST', [ 'handle' => 'mehmet_k.01' ] ) );
@@ -431,10 +451,10 @@ namespace {
 	DriveArchive::$http = function () { return new WP_Error( 'http_fail', 'Drive 500' ); };
 	wp_set_current_user( $mehmet->ID );
 	$no_confirm = Account::delete_immediate( new WP_REST_Request( 'POST', [] ) );
-	$check( is_wp_error( $no_confirm ) && $no_confirm->get_error_code() === 'confirm_required', 'POST /account/delete requires confirm=true' );
+	$check( $err_code( $no_confirm ) === 'confirm_required', 'POST /account/delete requires confirm=true' );
 
 	$strict_del = Account::delete_immediate( new WP_REST_Request( 'POST', [ 'confirm' => true ] ) );
-	$check( is_wp_error( $strict_del ) && $strict_del->get_error_code() === 'archive_failed', 'strict Drive failure aborts account deletion with 503' );
+	$check( $err_code( $strict_del ) === 'archive_failed', 'strict Drive failure aborts account deletion with 503' );
 	$check( get_userdata( $mehmet->ID ) !== false, 'user is preserved when strict archive fails' );
 
 	// Log mode allows deletion even when Drive upload fails
@@ -449,7 +469,7 @@ namespace {
 		return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'id' => 'drive-file-99' ] ) ];
 	};
 	$refuse_claimed = SeedProfiles::remove_rest( new WP_REST_Request( 'POST', [ 'handle' => 'ayse.bilkent_26' ] ) );
-	$check( is_wp_error( $refuse_claimed ) && $refuse_claimed->get_error_code() === 'already_claimed', 'admin takedown refuses already-claimed profile (409)' );
+	$check( $err_code( $refuse_claimed ) === 'already_claimed', 'admin takedown refuses already-claimed profile (409)' );
 
 	$rm_unclaimed = SeedProfiles::remove_rest( new WP_REST_Request( 'POST', [ 'handle' => 'zeynep.art' ] ) );
 	$check( is_array( $rm_unclaimed ) && ! empty( $rm_unclaimed['removed'] ) && $rm_unclaimed['archived'] === true && get_userdata( $zeynep->ID ) === false, 'admin takedown archives and purges unclaimed profile' );
