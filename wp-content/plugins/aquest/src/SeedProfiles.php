@@ -303,7 +303,7 @@ final class SeedProfiles {
 		}
 
 		$arch = DriveArchive::archive_user( $uid, [ 'reason' => 'admin_takedown' ] );
-		if ( empty( $arch['ok'] ) ) {
+		if ( is_wp_error( $arch ) || ! is_array( $arch ) || empty( $arch['ok'] ) ) {
 			return Rest::err( 'archive_failed', 'Could not archive profile before removal.', 503 );
 		}
 
