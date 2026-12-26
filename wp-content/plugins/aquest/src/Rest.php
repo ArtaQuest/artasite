@@ -840,6 +840,11 @@ final class Rest {
 		[ 'POST',   'external-revenue/import',                   'ExternalRevenue::rest_import', 'admin'  ],
 		[ 'GET',    'external-revenue',                          'ExternalRevenue::rest_list',   'admin'  ],
 		[ 'GET',    'external-revenue/mine',                     'ExternalRevenue::rest_mine',   'user'   ],
+		// ── Auto-Publish Distribution Queue (src/AutoPublishQueue.php, #354) ─
+		[ 'GET',    'admin/autopublish/status',                  'AutoPublishQueue::rest_admin_status',   'admin' ],
+		[ 'POST',   'admin/autopublish/toggle',                  'AutoPublishQueue::rest_admin_toggle',   'admin' ],
+		[ 'POST',   'admin/autopublish/retry',                   'AutoPublishQueue::rest_admin_retry',    'admin' ],
+		[ 'GET',    'studio/autopublish/status',                 'AutoPublishQueue::rest_creator_status', 'user'  ],
 	];
 
 	public static function register() {
