@@ -836,6 +836,10 @@ final class Rest {
 		[ 'POST',   'studio/lyric-video/render-spec',            'LyricVideo::render_spec',    'public' ],
 		[ 'GET',    'studio/lyric-video/publish/status',         'LyricVideo::publish_status', 'admin'  ],
 		[ 'POST',   'studio/lyric-video/publish',                'LyricVideo::publish',        'admin'  ],
+		// ── External platform revenue ledger (src/ExternalRevenue.php, #356) ──
+		[ 'POST',   'external-revenue/import',                   'ExternalRevenue::rest_import', 'admin'  ],
+		[ 'GET',    'external-revenue',                          'ExternalRevenue::rest_list',   'admin'  ],
+		[ 'GET',    'external-revenue/mine',                     'ExternalRevenue::rest_mine',   'user'   ],
 	];
 
 	public static function register() {

@@ -92,7 +92,7 @@ step "Hygiene — secrets and attribution"
 # YouTube's InnerTube Android key is a constant shipped in every copy of the app: not ours, not
 # rotatable, allowed BY EXACT VALUE rather than by weakening the pattern.
 ALLOW='AIza''SyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w'
-KEYPAT='(sk-ant-[A-Za-z0-9_-]{20,})|(ghp_[A-Za-z0-9]{30,})|(gho_[A-Za-z0-9]{30,})|(github_pat_[A-Za-z0-9_]{30,})|(AKIA[0-9A-Z]{16})|(ASIA[0-9A-Z]{16})|(sk_live_[A-Za-z0-9]{20,})|(rk_live_[A-Za-z0-9]{20,})|(hf_[A-Za-z0-9]{30,})|(xox[baprs]-[A-Za-z0-9-]{10,})|(AIza[0-9A-Za-z_-]{35})|(ya29\.[0-9A-Za-z_-]{20,})|(SG\.[A-Za-z0-9_-]{20,})|(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.)|(-----BEGIN [A-Z ]*PRIVATE KEY)'
+KEYPAT='(sk-ant-[A-Za-z0-9_-]{20,})|(ghp_[A-Za-z0-9]{30,})|(gho_[A-Za-z0-9]{30,})|(github_pat_[A-Za-z0-9_]{30,})|(AKIA[0-9A-Z]{16})|(ASIA[0-9A-Z]{16})|(sk_live_[A-Za-z0-9]{20,})|(rk_live_[A-Za-z0-9]{20,})|(hf_[A-Za-z0-9]{30,})|(xox[baprs]-[A-Za-z0-9-]{10,})|(AIza[0-9A-Za-z_-]{35})|(ya29\.[0-9A-Za-z_-]{20,})|(SG\.[0-9A-Za-z_-]{20,})|(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.)|(-----BEGIN [A-Z ]*PRIVATE KEY)'
 hits=$(grep -rIlE "$KEYPAT" --exclude-dir=.git --exclude-dir=node_modules . 2>/dev/null || true)
 n=0
 # read -r, not `for`: a filename with a space became two nonexistent paths, both greps failed, and
@@ -410,6 +410,7 @@ run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-cre
 run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
 run_aq_php_test "DistroKid — music auto-publish queue, worker API, 2FA pause" test-distrokid-worker.php
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
+run_aq_php_test "ExternalRevenue — tier splits, FX, idempotency, REST auth" test-external-revenue.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
