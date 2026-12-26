@@ -322,21 +322,21 @@ namespace {
 	$now += \AQ\AutoPublishQueue::LEASE_SECONDS + 10;
 	$reclaimed = \AQ\AutoPublishQueue::claim_next( 1, 'recoveryWorker' );
 	$ok( count( $reclaimed ) === 1 && (int) $reclaimed[0]['id'] === (int) $film_yt_job['id'], 'expired lease is reclaimed by recovery worker' );
-	$res_rec = \AQ\AutoPublishQueue::process_job( $reclaimed[0] );
+	$res_rec   = \AQ\AutoPublishQueue::process_job( $reclaimed[0] );
 	$after_rec = \AQ\AutoPublishQueue::get_job( (int) $film_yt_job['id'] );
 	$ok( ! empty( $res_rec['finalized_from_checkpoint'] ) && $after_rec['status'] === 'published' && $after_rec['platform_post_id'] === 'ext_youtube_001', 'reclaimed job finalizes to published from checkpoint' );
 	$ok( count( $upload_calls ) === 1, 'recovery from checkpoint NEVER triggers a second upload' );
 
 	// 6. Process remaining 8 jobs via tick() -> verify not_connected, skipped media mapping, and soundcloud publish.
-	$tick_run = \AQ\AutoPublishQueue::tick( 20 );
+	$tick_run = \AQ\AutoPublishQueue::tick( 20, [ 'youtube', 'instagram', 'soundcloud' ] );
 	$ok( $tick_run['processed'] === 8, 'tick() processes remaining 8 jobs' );
 
-	$j_film_ig   = \AQ\AutoPublishQueue::get_job_by_key( 'film', 101, 'instagram' );
-	$j_film_sc   = \AQ\AutoPublishQueue::get_job_by_key( 'film', 101, 'soundcloud' );
-	$j_track_sc  = \AQ\AutoPublishQueue::get_job_by_key( 'track', 202, 'soundcloud' );
-	$j_track_yt  = \AQ\AutoPublishQueue::get_job_by_key( 'track', 202, 'youtube' );
-	$j_ill_yt    = \AQ\AutoPublishQueue::get_job_by_key( 'illustration', 303, 'youtube' );
-	$j_ill_sc    = \AQ\AutoPublishQueue::get_job_by_key( 'illustration', 303, 'soundcloud' );
+	$j_film_ig  = \AQ\AutoPublishQueue::get_job_by_key( 'film', 101, 'instagram' );
+	$j_film_sc  = \AQ\AutoPublishQueue::get_job_by_key( 'film', 101, 'soundcloud' );
+	$j_track_sc = \AQ\AutoPublishQueue::get_job_by_key( 'track', 202, 'soundcloud' );
+	$j_track_yt = \AQ\AutoPublishQueue::get_job_by_key( 'track', 202, 'youtube' );
+	$j_ill_yt   = \AQ\AutoPublishQueue::get_job_by_key( 'illustration', 303, 'youtube' );
+	$j_ill_sc   = \AQ\AutoPublishQueue::get_job_by_key( 'illustration', 303, 'soundcloud' );
 
 	$ok( $j_film_ig['status'] === 'not_connected', 'unconfigured instagram job is marked not_connected (not retried)' );
 	$ok( $j_film_sc['status'] === 'skipped' && strpos( $j_film_sc['last_error'], 'audio' ) !== false, 'film on soundcloud is skipped with audio-required reason' );
@@ -389,7 +389,7 @@ namespace {
 	$GLOBALS['aq_test_uid']       = 11;
 	$GLOBALS['aq_test_is_admin']  = false;
 	$GLOBALS['aq_test_via_token'] = false;
-	$r_nonadmin = \AQ\AutoPublishQueue::rest_admin_status( new T_Queue_Request() );
+	$r_nonadmin  = \AQ\AutoPublishQueue::rest_admin_status( new T_Queue_Request() );
 	$ok( $r_nonadmin instanceof \WP_REST_Response && $r_nonadmin->get_status() === 403, 'admin/autopublish/status rejects non-admin with 403' );
 	$r_toggle_na = \AQ\AutoPublishQueue::rest_admin_toggle( new T_Queue_Request( [ 'enabled' => false ] ) );
 	$ok( $r_toggle_na instanceof \WP_REST_Response && $r_toggle_na->get_status() === 403, 'admin/autopublish/toggle rejects non-admin with 403' );
@@ -402,7 +402,7 @@ namespace {
 
 	// 9c. Admin cookie session succeeds, never leaks secret values, toggles kill switch, retries dead job, refuses retry on published job.
 	$GLOBALS['aq_test_via_token'] = false;
-	$st = \AQ\AutoPublishQueue::rest_admin_status( new T_Queue_Request() );
+	$st      = \AQ\AutoPublishQueue::rest_admin_status( new T_Queue_Request() );
 	$st_json = json_encode( $st );
 	$ok( is_array( $st ) && $st['enabled'] === true && (int) $st['counts']['published'] === 2 && (int) $st['counts']['dead'] === 1, 'admin status returns accurate counts' );
 	$ok( strpos( $st_json, 'yt-rtok-secret-333' ) === false && strpos( $st_json, 'sc-tok-secret-444' ) === false, 'admin status never leaks secret values' );

@@ -565,8 +565,8 @@ final class AutoPublishQueue {
 	 * the outbox row's metadata and local upload file paths (if present). Never fakes bytes.
 	 */
 	public static function resolve_media( array $outbox_row, $platform ) {
-		$meta    = [];
-		$raw_m   = (string) ( $outbox_row['meta_json'] ?? '' );
+		$meta  = [];
+		$raw_m = (string) ( $outbox_row['meta_json'] ?? '' );
 		if ( $raw_m !== '' ) {
 			$dec = Data::dec( $raw_m );
 			if ( is_array( $dec ) ) {
@@ -578,7 +578,7 @@ final class AutoPublishQueue {
 		$public_url = trim( (string) ( $outbox_row['public_url'] ?? '' ) );
 		$caption    = trim( (string) ( $meta['caption'] ?? '' ) );
 		if ( $caption === '' ) {
-			$parts = array_filter( [ $title, $summary, $public_url ], static fn( $s ) => $s !== '' );
+			$parts   = array_filter( [ $title, $summary, $public_url ], static fn( $s ) => $s !== '' );
 			$caption = implode( "\n\n", $parts );
 		} elseif ( $public_url !== '' && strpos( $caption, $public_url ) === false ) {
 			$caption .= "\n\n" . $public_url;
@@ -668,11 +668,11 @@ final class AutoPublishQueue {
 				)
 			);
 			return [
-				'job_id'           => $job_id,
-				'platform'         => $platform,
-				'status'           => self::STATUS_PUBLISHED,
-				'platform_post_id' => $existing_post_id,
-				'published_url'    => $existing_url,
+				'job_id'                    => $job_id,
+				'platform'                  => $platform,
+				'status'                    => self::STATUS_PUBLISHED,
+				'platform_post_id'          => $existing_post_id,
+				'published_url'             => $existing_url,
 				'finalized_from_checkpoint' => true,
 			];
 		}
@@ -850,7 +850,7 @@ final class AutoPublishQueue {
 	 * WP-Cron tick handler (registered via `aq_cron_on( 'aq_autopublish_tick', ... )`).
 	 * Respects the admin kill switch: when OFF, claims and dispatches zero jobs.
 	 */
-	public static function tick( $batch_size = self::DEFAULT_BATCH_SIZE ) {
+	public static function tick( $batch_size = self::DEFAULT_BATCH_SIZE, array $platforms = null ) {
 		self::ensure_table();
 		if ( ! self::is_enabled() ) {
 			return [
@@ -862,7 +862,7 @@ final class AutoPublishQueue {
 			];
 		}
 
-		$exp     = self::expand_outbox();
+		$exp     = self::expand_outbox( 50, $platforms );
 		$claimed = self::claim_next( (int) $batch_size );
 		$results = [];
 		foreach ( $claimed as $job ) {
@@ -1124,14 +1124,14 @@ final class AutoPublishQueue {
 			);
 		}
 
-		$by_key = [];
-		$counts = array_fill_keys( self::ALL_STATUSES, 0 );
+		$by_key          = [];
+		$counts          = array_fill_keys( self::ALL_STATUSES, 0 );
 		$counts['total'] = 0;
 		if ( is_array( $job_rows ) ) {
 			foreach ( $job_rows as $j ) {
-				$k = (string) ( $j['kind'] ?? '' ) . ':' . (int) ( $j['item_id'] ?? 0 );
+				$k             = (string) ( $j['kind'] ?? '' ) . ':' . (int) ( $j['item_id'] ?? 0 );
 				$by_key[ $k ][] = $j;
-				$st = (string) ( $j['status'] ?? '' );
+				$st            = (string) ( $j['status'] ?? '' );
 				if ( array_key_exists( $st, $counts ) ) {
 					$counts[ $st ]++;
 				}
@@ -1142,7 +1142,7 @@ final class AutoPublishQueue {
 		$items = [];
 		if ( is_array( $outbox_rows ) ) {
 			foreach ( $outbox_rows as $o ) {
-				$k = (string) ( $o['kind'] ?? '' ) . ':' . (int) ( $o['item_id'] ?? 0 );
+				$k         = (string) ( $o['kind'] ?? '' ) . ':' . (int) ( $o['item_id'] ?? 0 );
 				$o['jobs'] = $by_key[ $k ] ?? [];
 				$items[]   = $o;
 			}
