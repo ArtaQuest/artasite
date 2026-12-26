@@ -135,7 +135,8 @@ export async function fileToImage(file: File, maxDim = 1600, quality = 0.85): Pr
 
 /**
  * Prepare an uploaded image for either profile avatar or verification tiles.
- * - Always computes the existing shrink-only `original` via `fileToImage`.
+ * - Always computes the existing shrink-only `original` via `fileToImage`
+ *   (defaults `512 / 0.9` for direct avatars; verification tiles pass `1600 / 0.85` for ID legibility).
  * - Runs reference-aligned `autoCropPortrait` ONLY for `avatar` and `profile_pic`.
  * - Strictly skips auto-crop for `id_front`, `id_back`, `selfie`, `palm`, and `banner`.
  */
