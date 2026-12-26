@@ -427,6 +427,7 @@ run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-not
 run_aq_php_test "ProfileAd — member ad button, founder default, auth" test-profile-ad.php
 run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-profile-names.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
+run_aq_php_test "ReleaseIngest — release ingest, outbox media paths, distribute" test-release-ingest.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
 run_aq_php_test "RoomsMobileCall — TURN 443, stale cleanup, compact poll" test-rooms-mobile-call.php
 run_aq_php_test "Search — envelope, throttle, domains, limits, cards" test-search.php
