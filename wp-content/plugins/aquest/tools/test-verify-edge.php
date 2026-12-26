@@ -4,7 +4,7 @@
  *   - sanitize_edge_face_check() whitelist, bounds, and stripping of embeddings/images/verdicts
  *   - format_edge_audit_summary() formatting
  *   - verify_identity() server-side authority: forged client edge scores NEVER grant aq_verified
- *   - advisory telemetry logged in aq_verify_note + Watchdog::note without persisting ID/selfie/embeddings
+ *   - advisory telemetry logged in aq_verify_edge_note + Watchdog::note while keeping aq_verify_note user-facing
  *   - graceful handling of malformed or absent edge_face_check payloads
  *
  *   php wp-content/plugins/aquest/tools/test-verify-edge.php   (exit 0 pass, 1 fail)
@@ -190,7 +190,7 @@ namespace {
 
 	// ── 3. Server authority: forged client approval MUST NOT grant aq_verified ─
 	$make_user( 101, 'Ada Lovelace', 'ada' );
-	\AQ\Rest::$uid     = 101;
+	\AQ\Rest::$uid       = 101;
 	\AQ\Watchdog::$notes = [];
 	$GLOBALS['T_UPLOADS'] = [];
 	$GLOBALS['T_VERDICT'] = [
@@ -228,10 +228,13 @@ namespace {
 	$ok( $res_fail['reason'] === 'The selfie does not match the ID portrait.',
 		'response reason stays clean and human-readable on failure' );
 	$note_101 = (string) get_user_meta( 101, 'aq_verify_note', true );
-	$ok( strpos( $note_101, 'id_vs_selfie=0.99' ) !== false && strpos( $note_101, 'liveness=1' ) !== false,
-		'aq_verify_note captures sanitized advisory telemetry on failure' );
-	$ok( strpos( $note_101, '0.123456' ) === false && strpos( $note_101, 'embedding' ) === false,
-		'aq_verify_note never persists embeddings or raw images' );
+	$edge_101 = (string) get_user_meta( 101, 'aq_verify_edge_note', true );
+	$ok( $note_101 === 'The selfie does not match the ID portrait.',
+		'aq_verify_note stays clean user-facing reason without raw edge(...) telemetry' );
+	$ok( strpos( $edge_101, 'id_vs_selfie=0.99' ) !== false && strpos( $edge_101, 'liveness=1' ) !== false,
+		'aq_verify_edge_note captures sanitized advisory telemetry on failure' );
+	$ok( strpos( $edge_101, '0.123456' ) === false && strpos( $edge_101, 'embedding' ) === false,
+		'aq_verify_edge_note never persists embeddings or raw images' );
 	$ok( count( \AQ\Watchdog::$notes ) === 1 && strpos( \AQ\Watchdog::$notes[0], 'ID verify failed for @ada' ) !== false,
 		'Watchdog::note records advisory telemetry on verification failure' );
 	$ok( count( $GLOBALS['T_UPLOADS'] ) === 0,
@@ -275,8 +278,11 @@ namespace {
 	$ok( \AQ\Verify::is_verified( 102 ) === true,
 		'aq_verified meta is set on server approval' );
 	$note_102 = (string) get_user_meta( 102, 'aq_verify_note', true );
-	$ok( strpos( $note_102, 'id_vs_selfie=0.7812' ) !== false && strpos( $note_102, 'selfie_vs_profile=0.8123' ) !== false,
-		'aq_verify_note logs sanitized advisory telemetry on approval' );
+	$edge_102 = (string) get_user_meta( 102, 'aq_verify_edge_note', true );
+	$ok( $note_102 === '',
+		'aq_verify_note stays clean on approval without raw edge(...) strings' );
+	$ok( strpos( $edge_102, 'id_vs_selfie=0.7812' ) !== false && strpos( $edge_102, 'selfie_vs_profile=0.8123' ) !== false,
+		'aq_verify_edge_note logs sanitized advisory telemetry on approval' );
 	$meta_dump_102 = json_encode( $GLOBALS['T_META'][102] );
 	$ok( strpos( (string) $meta_dump_102, '0.999999' ) === false && strpos( (string) $meta_dump_102, 'SECRET_ID_BYTES' ) === false,
 		'no embedding or ID bytes are persisted in user meta' );
@@ -299,8 +305,8 @@ namespace {
 	] );
 	$ok( $res_malformed['ok'] === true && $res_malformed['verified'] === true,
 		'malformed edge_face_check does not break verification' );
-	$ok( get_user_meta( 103, 'aq_verify_note', true ) === '',
-		'aq_verify_note stays empty on approval when edge_face_check is malformed/ignored' );
+	$ok( get_user_meta( 103, 'aq_verify_note', true ) === '' && get_user_meta( 103, 'aq_verify_edge_note', true ) === '',
+		'aq_verify_note and aq_verify_edge_note stay empty on approval when edge_face_check is malformed/ignored' );
 	$ok( count( \AQ\Watchdog::$notes ) === 0,
 		'Watchdog::note is not called when no valid advisory telemetry is present' );
 

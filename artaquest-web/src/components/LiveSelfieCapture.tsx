@@ -120,9 +120,10 @@ export function LiveSelfieCapture({
 
   useEffect(() => {
     if (!camReady || !detectorReady) return;
+    let active = true;
     const probeCanvas = document.createElement("canvas");
     const timer = window.setInterval(() => {
-      if (busyFrameRef.current || capturedRef.current) return;
+      if (!active || busyFrameRef.current || capturedRef.current) return;
       const video = videoRef.current;
       const detect = detectorRef.current;
       if (!video || !detect || !video.videoWidth || !video.videoHeight) return;
@@ -141,13 +142,13 @@ export function LiveSelfieCapture({
 
       probeCanvas.toBlob(
         (blob) => {
-          if (!blob) {
+          if (!active || !blob) {
             busyFrameRef.current = false;
             return;
           }
           detect(blob, { refine: false })
             .then((faces) => {
-              if (capturedRef.current) return;
+              if (!active || capturedRef.current) return;
               const best =
                 faces.length > 0
                   ? faces.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b))
@@ -172,7 +173,10 @@ export function LiveSelfieCapture({
       );
     }, 300);
 
-    return () => window.clearInterval(timer);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [camReady, detectorReady, captureFrame]);
 
   return (

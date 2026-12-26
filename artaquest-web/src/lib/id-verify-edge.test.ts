@@ -244,12 +244,21 @@ describe("telemetry sanitization and similar-profile helpers", () => {
     assert.equal(isHappyRingScored(80, "no_face"), false);
   });
 
-  it("verifies Profile.tsx and verify.ts wiring", () => {
+  it("verifies Profile.tsx, Account.tsx, component, and verify.ts wiring", () => {
     const profileSrc = readFileSync(new URL("../pages/Profile.tsx", import.meta.url), "utf8");
     const verifySrc = readFileSync(new URL("./verify.ts", import.meta.url), "utf8");
+    const accountSrc = readFileSync(new URL("../pages/Account.tsx", import.meta.url), "utf8");
+    const toggleSrc = readFileSync(new URL("../components/FacePrintToggle.tsx", import.meta.url), "utf8");
+    const similarSrc = readFileSync(new URL("../components/SimilarProfiles.tsx", import.meta.url), "utf8");
+    const liveSrc = readFileSync(new URL("../components/LiveSelfieCapture.tsx", import.meta.url), "utf8");
     assert.match(profileSrc, /SimilarProfiles/);
     assert.match(verifySrc, /\/profile\/similar/);
     assert.match(verifySrc, /\/profile\/face-print/);
     assert.match(verifySrc, /edge_face_check/);
+    assert.match(accountSrc, /Submit anyway for server review/);
+    assert.match(accountSrc, /initialOptOut=\{d\.user\.face_print_opt_out\}/);
+    assert.match(toggleSrc, /initialOptOut\?: boolean/);
+    assert.match(similarSrc, /<Link\b/);
+    assert.match(liveSrc, /if \(!active \|\| capturedRef\.current\) return;/);
   });
 });

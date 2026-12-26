@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { Link } from "react-router-dom";
 import { Avatar, Pill, cx } from "./ui";
 import { VerifyApi, type SimilarProfileItem } from "../lib/verify";
 import { clampSimilarityPercent, isHappyRingScored } from "../lib/id-verify-edge";
@@ -133,8 +134,8 @@ export function SimilarProfiles({ slug, isOwn }: { slug: string; isOwn?: boolean
             );
             return (
               <li key={item.id} className="w-[8.25rem] shrink-0 snap-start">
-                <a
-                  href={localePath(`/u/${encodeURIComponent(item.slug)}/`)}
+                <Link
+                  to={localePath(`/u/${encodeURIComponent(item.slug)}/`)}
                   className="group flex h-full flex-col items-center gap-2 rounded-card border border-line/70 bg-space-1/60 px-2.5 py-3 text-center transition-colors hover:border-yang/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yang"
                 >
                   {isHappyRingScored(item.happy_score, item.happy_status) ? (
@@ -158,7 +159,7 @@ export function SimilarProfiles({ slug, isOwn }: { slug: string; isOwn?: boolean
                     <span data-ay-skip="1">{pct}%</span>
                     <span className="sr-only"> similar</span>
                   </Pill>
-                </a>
+                </Link>
               </li>
             );
           })}

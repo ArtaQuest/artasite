@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card } from "./ui";
 import { VerifyApi } from "../lib/verify";
 import { triggerOwnFacePrintSync } from "../lib/id-verify-edge";
@@ -28,10 +28,19 @@ function saveLocalOptOut(optOut: boolean): void {
  * Opt-out / opt-in control for facial fingerprinting of the member's public profile picture
  * (powers "Similar profile pics" on public profiles). Never touches government ID or selfie photos.
  */
-export function FacePrintToggle() {
-  const [optedOut, setOptedOut] = useState<boolean>(readInitialOptOut);
+export function FacePrintToggle({ initialOptOut }: { initialOptOut?: boolean } = {}) {
+  const [optedOut, setOptedOut] = useState<boolean>(() =>
+    typeof initialOptOut === "boolean" ? initialOptOut : readInitialOptOut(),
+  );
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof initialOptOut === "boolean") {
+      setOptedOut(initialOptOut);
+      saveLocalOptOut(initialOptOut);
+    }
+  }, [initialOptOut]);
 
   async function toggle() {
     if (busy) return;
@@ -43,8 +52,10 @@ export function FacePrintToggle() {
         ? await VerifyApi.optOutFacePrint()
         : await VerifyApi.setFacePrintOptOut(false);
 
-      // Fallback to POST { opt_out: true } if DELETE isn't handled yet.
-      if (nextOptOut && res?.error) {
+      // Fallback to POST { opt_out: true } only when DELETE isn't supported yet (skip on auth/server errors).
+      const canFallback =
+        !!res?.error && !/^(auth|rest_forbidden|rest_cookie_invalid_nonce|401|403|429|5\d\d)$/i.test(String(res.error));
+      if (nextOptOut && canFallback) {
         res = await VerifyApi.setFacePrintOptOut(true);
       }
 
