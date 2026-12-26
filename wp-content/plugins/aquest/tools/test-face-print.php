@@ -11,11 +11,14 @@
  *      limit default/clamping, excludes self, excludes opted-out, suspended, bot, stale, and
  *      deleted users, includes happy_score/happy_status, and NEVER leaks raw embeddings.
  *   5. DELETE /profile/face-print and POST { opt_out: true|false } lifecycle.
- *   6. Avatar change invalidates stored fingerprint (preserves opt-out); account purge deletes
+ *   6. Avatar-affecting meta changes (aq_avatar_url, aq_typology_pic, aq_season, aq_birthday,
+ *      _aq_birthday) invalidate stored fingerprint (preserving opt-out); account purge deletes
  *      row and all `aq_face_print_*` user meta.
  *   7. GET /admin/face-duplicates rejects non-admins and API tokens (403), validates threshold,
- *      returns pairs >= threshold ordered by similarity DESC, never leaks embeddings.
- *   8. Rate limiting (429) and public DB/offline table-exposure guard.
+ *      returns pairs >= threshold ordered by similarity DESC, bounds O(N^2) scan via DUP_MAX_SCAN
+ *      with scanned/truncated flags, never leaks embeddings.
+ *   8. Rate limiting (429) on both POST /profile/face-print and GET /profile/similar, plus
+ *      public DB/offline table-exposure guard.
  *
  * Run: php wp-content/plugins/aquest/tools/test-face-print.php
  * Exit codes: 0 = pass, 1 = fail, 2 = skip (missing pdo_sqlite).
@@ -425,12 +428,6 @@ namespace {
 	}
 
 	// ── 4. GET /profile/similar ranking, tie-break, exclusions, no embedding leak ──
-	// Target: user 10 at angle 0.0 (cos = 1.0)
-	// User 11 (Bob): angle 0.2 -> cos ~ 0.980067 (tied with user 12)
-	// User 12 (Celine): angle 0.2 -> cos ~ 0.980067 (tie-break: user 11 before user 12)
-	// User 13 (David): angle 0.1 -> cos ~ 0.995004 (rank #1)
-	// User 14 (Elena): angle 1.2 -> cos ~ 0.362358 (rank #4)
-	// User 16 (Deleted Soon): angle 0.05 -> will be deleted before search
 	foreach ( [
 		[ 11, 0.2, 'https://artaquest.com/uploads/bob.jpg' ],
 		[ 12, 0.2, 'https://artaquest.com/uploads/celine.jpg' ],
@@ -449,6 +446,7 @@ namespace {
 	// Simulate user 16 deleted from wp_users without purge hook to verify defense-in-depth exclusion.
 	unset( $GLOBALS['aq_test_users'][16] );
 
+	$GLOBALS['aq_test_transients'] = [];
 	$sim = \AQ\FacePrint::similar( new T_FacePrint_Request( '/aq/v1/profile/similar', [ 'slug' => 'alice', 'limit' => 12 ] ) );
 	$check( is_array( $sim ) && $sim['status'] === 'ok' && count( $sim['items'] ) === 4, 'similar returns 4 active members (excludes self and deleted)' );
 	$ids = array_column( $sim['items'], 'id' );
@@ -513,6 +511,19 @@ namespace {
 	update_user_meta( 12, 'aq_avatar_url', 'https://artaquest.com/uploads/celine-v2.jpg' );
 	$check( \AQ\FacePrint::is_opted_out( 12 ) === true, 'avatar change preserves opt_out' );
 
+	// Re-store Alice on v2 and verify aq_season / aq_birthday / _aq_birthday also invalidate.
+	foreach ( [ 'aq_season', 'aq_birthday', '_aq_birthday' ] as $mk ) {
+		$GLOBALS['aq_test_transients'] = [];
+		$GLOBALS['aq_test_uid']        = 10;
+		\AQ\FacePrint::update( new T_FacePrint_Request( '/aq/v1/profile/face-print', [
+			'embedding' => $vec_angle( 0.0 ),
+			'model'     => 'yunet-2023mar+sface-2021dec',
+			'avatar'    => 'https://artaquest.com/uploads/alice-v2.jpg',
+		] ) );
+		update_user_meta( 10, $mk, 'changed-' . $mk );
+		$check( null === \AQ\Data::one( 'SELECT * FROM ' . \AQ\Data::t( 'aq_face_prints' ) . ' WHERE user_id = %d', [ 10 ] ), "{$mk} change invalidates stored fingerprint row" );
+	}
+
 	// Re-store Alice on v2 for duplicate check; test purge_user on user 14.
 	$GLOBALS['aq_test_transients'] = [];
 	$GLOBALS['aq_test_uid']        = 10;
@@ -556,8 +567,15 @@ namespace {
 
 	$dups = \AQ\FacePrint::admin_duplicates( new T_FacePrint_Request( '/aq/v1/admin/face-duplicates', [ 'threshold' => 0.363 ] ) );
 	$check( is_array( $dups ) && count( $dups['pairs'] ) === 1, 'admin_duplicates returns only pairs >= threshold' );
+	$check( $dups['scanned'] === 3 && $dups['truncated'] === false, 'admin_duplicates reports scanned count and truncated:false' );
 	$check( $dups['pairs'][0]['user_a']['id'] === 10 && $dups['pairs'][0]['user_b']['id'] === 11, 'admin_duplicates identifies Alice-Bob pair' );
 	$check( false === strpos( json_encode( $dups ), 'embedding' ), 'admin_duplicates never leaks embeddings' );
+
+	// Verify O(N^2) scan cap via $dup_max_scan seam (3 rows stored -> cap 2 sets truncated:true).
+	\AQ\FacePrint::$dup_max_scan = 2;
+	$dups_cap = \AQ\FacePrint::admin_duplicates( new T_FacePrint_Request( '/aq/v1/admin/face-duplicates', [ 'threshold' => 0.363 ] ) );
+	\AQ\FacePrint::$dup_max_scan = null;
+	$check( is_array( $dups_cap ) && $dups_cap['truncated'] === true && $dups_cap['scanned'] === 2, 'admin_duplicates caps scan at DUP_MAX_SCAN and sets truncated:true' );
 
 	// ── 8. Rate limiting & public DB privacy guard ────────────────────────────
 	$GLOBALS['aq_test_transients'] = [];
@@ -571,6 +589,17 @@ namespace {
 		}
 	}
 	$check( $hit_429, 'POST /profile/face-print enforces rate limit (429)' );
+
+	$GLOBALS['aq_test_transients'] = [];
+	$hit_sim_429                   = false;
+	for ( $i = 0; $i < 65; $i++ ) {
+		$sr = \AQ\FacePrint::similar( new T_FacePrint_Request( '/aq/v1/profile/similar', [ 'slug' => 'alice' ] ) );
+		if ( $sr instanceof WP_REST_Response && $sr->get_status() === 429 ) {
+			$hit_sim_429 = true;
+			break;
+		}
+	}
+	$check( $hit_sim_429, 'GET /profile/similar enforces rate limit (429)' );
 
 	$blocked_db = \AQ\FacePrint::block_public_table_read( null, null, new T_FacePrint_Request( '/aq/v1/db', [ 'table' => 'wp_aq_face_prints' ] ) );
 	$check( $blocked_db instanceof WP_REST_Response && $blocked_db->get_status() === 404, 'public /db read of aq_face_prints blocked with 404' );

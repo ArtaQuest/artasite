@@ -25,20 +25,34 @@ final class FacePrint {
 
 	const META_OPT_OUT = 'aq_face_print_opt_out';
 
-	const DIM             = 128;
-	const BYTES           = 512; // 128 * 4 bytes (little-endian float32)
-	const MODEL_MAX_LEN   = 64;
-	const DEFAULT_LIMIT   = 12;
-	const MAX_LIMIT       = 30;
-	const DUP_THRESHOLD   = 0.363; // OpenCV SFace cosine similarity threshold
-	const DUP_LIMIT       = 50;
-	const DUP_MAX_LIMIT   = 200;
-	const MAX_SCAN_ROWS   = 5000;
-	const THROTTLE_LIMIT  = 30;
-	const THROTTLE_WINDOW = 3600;
+	const AVATAR_META_KEYS = [
+		'aq_avatar_url',
+		'aq_typology_pic',
+		'aq_season',
+		'aq_birthday',
+		'_aq_birthday',
+	];
+
+	const DIM                     = 128;
+	const BYTES                   = 512; // 128 * 4 bytes (little-endian float32)
+	const MODEL_MAX_LEN           = 64;
+	const DEFAULT_LIMIT           = 12;
+	const MAX_LIMIT               = 30;
+	const DUP_THRESHOLD           = 0.363; // OpenCV SFace cosine similarity threshold
+	const DUP_LIMIT               = 50;
+	const DUP_MAX_LIMIT           = 200;
+	const DUP_MAX_SCAN            = 500;   // bounds O(N^2) pairwise scan in admin_duplicates()
+	const MAX_SCAN_ROWS           = 5000;
+	const THROTTLE_LIMIT          = 30;
+	const THROTTLE_WINDOW         = 3600;
+	const SIMILAR_THROTTLE_LIMIT  = 60;
+	const SIMILAR_THROTTLE_WINDOW = 60;
 
 	/** @var bool whether ensure_table() has already verified the table in this request */
 	private static $table_ready = false;
+
+	/** @var int|null optional test seam overriding DUP_MAX_SCAN */
+	public static $dup_max_scan = null;
 
 	/** Register avatar-change invalidation, user-deletion cleanup, and DB-explorer privacy filters. */
 	public static function hooks() {
@@ -56,7 +70,8 @@ final class FacePrint {
 
 	/** Reset per-request state (used by unit tests). */
 	public static function reset_cache() {
-		self::$table_ready = false;
+		self::$table_ready  = false;
+		self::$dup_max_scan = null;
 	}
 
 	/** Self-install the aq_face_prints table (portable across MySQL and SQLite). */
@@ -98,8 +113,24 @@ final class FacePrint {
 		self::$table_ready = true;
 	}
 
+	/** Batch-prime WP user and usermeta object caches for a list of candidate user IDs. */
+	private static function prime_user_caches( array $user_ids ) {
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $user_ids ), static function ( $id ) {
+			return $id > 0;
+		} ) ) );
+		if ( empty( $ids ) ) {
+			return;
+		}
+		if ( function_exists( 'cache_users' ) ) {
+			cache_users( $ids );
+		}
+		if ( function_exists( 'update_meta_cache' ) ) {
+			update_meta_cache( 'user', $ids );
+		}
+	}
+
 	/** True when $uid is an existing, non-suspended human member (excludes bots and deleted accounts). */
-	public static function is_person( $uid ) {
+	public static function is_person( $uid, $user = null ) {
 		$uid = (int) $uid;
 		if ( $uid <= 0 ) {
 			return false;
@@ -111,7 +142,7 @@ final class FacePrint {
 		if ( ! empty( $is_bot ) && '0' !== (string) $is_bot ) {
 			return false;
 		}
-		$u = get_userdata( $uid );
+		$u = is_object( $user ) ? $user : get_userdata( $uid );
 		if ( ! $u ) {
 			return false;
 		}
@@ -416,9 +447,13 @@ final class FacePrint {
 	 * GET /wp-json/aq/v1/profile/similar?slug=<slug>&limit=12 (auth: public)
 	 *
 	 * Default limit 12, max 30. Returns { items: [...], status: 'ok'|'unavailable' }.
+	 * Rate-limited via Rest::throttle and batch-primes user/usermeta caches to avoid N+1 DB DoS.
 	 * Never returns raw embeddings.
 	 */
 	public static function similar( $req ) {
+		if ( Rest::throttle( 'face_similar', self::SIMILAR_THROTTLE_LIMIT, self::SIMILAR_THROTTLE_WINDOW ) ) {
+			return Rest::err( 'rate_limited', 'Too many requests. Please try again later.', 429 );
+		}
 		self::ensure_table();
 		$slug = trim( (string) ( $req ? $req->get_param( 'slug' ) : '' ) );
 		if ( '' === $slug ) {
@@ -444,7 +479,7 @@ final class FacePrint {
 			return [ 'items' => [], 'status' => 'unavailable' ];
 		}
 		$target_uid = (int) $target_user->ID;
-		if ( ! self::is_person( $target_uid ) || self::is_opted_out( $target_uid ) ) {
+		if ( ! self::is_person( $target_uid, $target_user ) || self::is_opted_out( $target_uid ) ) {
 			return [ 'items' => [], 'status' => 'unavailable' ];
 		}
 
@@ -473,13 +508,23 @@ final class FacePrint {
 			[ $target_uid, self::MAX_SCAN_ROWS ]
 		);
 
+		$cand_ids = [];
+		foreach ( $rows as $r ) {
+			$cid = (int) ( $r['user_id'] ?? 0 );
+			if ( $cid > 0 && $cid !== $target_uid ) {
+				$cand_ids[] = $cid;
+			}
+		}
+		self::prime_user_caches( $cand_ids );
+
 		$scored = [];
 		foreach ( $rows as $r ) {
 			$cid = (int) ( $r['user_id'] ?? 0 );
 			if ( $cid <= 0 || $cid === $target_uid ) {
 				continue;
 			}
-			if ( ! self::is_person( $cid ) || self::is_opted_out( $cid ) ) {
+			$u = get_userdata( $cid );
+			if ( ! $u || ! self::is_person( $cid, $u ) || self::is_opted_out( $cid ) ) {
 				continue;
 			}
 			$cand_current = self::current_avatar( $cid );
@@ -489,10 +534,6 @@ final class FacePrint {
 			}
 			$cand_vec = self::unpack_embedding( $r['embedding'] ?? '' );
 			if ( null === $cand_vec ) {
-				continue;
-			}
-			$u = get_userdata( $cid );
-			if ( ! $u ) {
 				continue;
 			}
 			$sim      = self::cosine_similarity( $target_vec, $cand_vec );
@@ -513,9 +554,9 @@ final class FacePrint {
 
 		$items = [];
 		foreach ( array_slice( $scored, 0, $limit ) as $entry ) {
-			$cid   = $entry['id'];
-			$u     = $entry['user'];
-			$happy = self::happy_for_user( $cid );
+			$cid     = $entry['id'];
+			$u       = $entry['user'];
+			$happy   = self::happy_for_user( $cid );
 			$items[] = [
 				'id'           => $cid,
 				'name'         => (string) $u->display_name,
@@ -537,8 +578,9 @@ final class FacePrint {
 	 * GET /wp-json/aq/v1/admin/face-duplicates?threshold=0.363 (auth: admin)
 	 *
 	 * Moderator review signal listing member pairs whose current profile avatars
-	 * exceed the cosine similarity threshold. Advisory only — never auto-bans.
-	 * Never returns raw embeddings.
+	 * exceed the cosine similarity threshold. Bounded to DUP_MAX_SCAN rows to prevent
+	 * O(N^2) PHP execution timeouts; returns `scanned` and `truncated` metadata.
+	 * Advisory only — never auto-bans. Never returns raw embeddings.
 	 */
 	public static function admin_duplicates( $req ) {
 		$via_token = class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token();
@@ -570,17 +612,39 @@ final class FacePrint {
 			$limit = self::DUP_MAX_LIMIT;
 		}
 
+		$cap = ( null !== self::$dup_max_scan && (int) self::$dup_max_scan > 0 )
+			? (int) self::$dup_max_scan
+			: self::DUP_MAX_SCAN;
+
 		self::ensure_table();
 		$rows = Data::all(
 			'SELECT user_id, embedding, avatar FROM ' . Data::t( self::TABLE )
 			. ' ORDER BY user_id ASC LIMIT %d',
-			[ self::MAX_SCAN_ROWS ]
+			[ $cap + 1 ]
 		);
+
+		$truncated = count( $rows ) > $cap;
+		if ( $truncated ) {
+			$rows = array_slice( $rows, 0, $cap );
+		}
+
+		$cand_ids = [];
+		foreach ( $rows as $r ) {
+			$uid = (int) ( $r['user_id'] ?? 0 );
+			if ( $uid > 0 ) {
+				$cand_ids[] = $uid;
+			}
+		}
+		self::prime_user_caches( $cand_ids );
 
 		$valid = [];
 		foreach ( $rows as $r ) {
 			$uid = (int) ( $r['user_id'] ?? 0 );
-			if ( $uid <= 0 || ! self::is_person( $uid ) || self::is_opted_out( $uid ) ) {
+			if ( $uid <= 0 ) {
+				continue;
+			}
+			$u = get_userdata( $uid );
+			if ( ! $u || ! self::is_person( $uid, $u ) || self::is_opted_out( $uid ) ) {
 				continue;
 			}
 			$current = self::current_avatar( $uid );
@@ -590,10 +654,6 @@ final class FacePrint {
 			}
 			$vec = self::unpack_embedding( $r['embedding'] ?? '' );
 			if ( null === $vec ) {
-				continue;
-			}
-			$u = get_userdata( $uid );
-			if ( ! $u ) {
 				continue;
 			}
 			$valid[] = [
@@ -642,6 +702,8 @@ final class FacePrint {
 
 		return [
 			'threshold' => $threshold,
+			'scanned'   => $count,
+			'truncated' => $truncated,
 			'pairs'     => array_slice( $pairs, 0, $limit ),
 		];
 	}
@@ -658,9 +720,9 @@ final class FacePrint {
 		self::delete_row( $uid );
 	}
 
-	/** WordPress usermeta hook: delete stored fingerprint whenever aq_avatar_url or aq_typology_pic changes. */
+	/** WordPress usermeta hook: delete stored fingerprint whenever avatar-affecting user meta changes. */
 	public static function on_avatar_meta_change( $meta_id, $object_id, $meta_key, $meta_value = null ) {
-		if ( 'aq_avatar_url' === $meta_key || 'aq_typology_pic' === $meta_key ) {
+		if ( in_array( (string) $meta_key, self::AVATAR_META_KEYS, true ) ) {
 			self::invalidate_user( (int) $object_id );
 		}
 	}
