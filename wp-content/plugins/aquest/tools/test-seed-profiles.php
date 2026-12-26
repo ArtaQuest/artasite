@@ -147,7 +147,13 @@ namespace {
 	function clean_user_cache( $uid ) {}
 	function get_avatar_url( $uid, $args = [] ) { return 'https://artaquest.com/avatar/' . (int) $uid . '.png'; }
 	function get_option( $k, $default = false ) { return array_key_exists( $k, $GLOBALS['__aq_options'] ) ? $GLOBALS['__aq_options'][ $k ] : $default; }
-	function update_option( $k, $v ) { $GLOBALS['__aq_options'][ $k ] = $v; return true; }
+	function update_option( $k, $v ) {
+		$GLOBALS['__aq_options'][ $k ] = $v;
+		if ( strpos( (string) $k, '_transient_' ) === 0 ) {
+			$GLOBALS['__aq_transients'][ substr( (string) $k, 11 ) ] = $v;
+		}
+		return true;
+	}
 	function get_transient( $k ) { return $GLOBALS['__aq_transients'][ $k ] ?? false; }
 	function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['__aq_transients'][ $k ] = $v; return true; }
 	function delete_transient( $k ) { unset( $GLOBALS['__aq_transients'][ $k ] ); return true; }
