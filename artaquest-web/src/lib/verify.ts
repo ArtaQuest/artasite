@@ -19,9 +19,46 @@ export type VerifyStatus = {
    *  granted badge does not unlock cash-out — `verified` (the ID check) still does. */
   badge?: boolean; badge_granted?: boolean;
 };
+
+/** Advisory on-device face-match telemetry (never carries embeddings or raw images). */
+export type EdgeFaceCheck = {
+  id_vs_selfie: number | null;
+  selfie_vs_profile: number | null;
+  model: string;
+  liveness_passed: boolean;
+};
+
 export type VerifyResult = { ok?: boolean; verified?: boolean; reason?: string; error?: string; message?: string };
 
-async function req<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
+export type SimilarProfileItem = {
+  id: number;
+  name: string;
+  slug: string;
+  avatar: string;
+  happy_score?: number | null;
+  happy_status?: string | null;
+  similarity: number;
+  nameLtr?: string;
+  nameRtl?: string;
+  name_ltr?: string;
+  name_rtl?: string;
+};
+
+export type SimilarProfilesResponse = {
+  items: SimilarProfileItem[];
+  status?: string;
+  error?: string;
+  message?: string;
+};
+
+export type FacePrintToggleResponse = {
+  ok?: boolean;
+  opt_out?: boolean;
+  error?: string;
+  message?: string;
+};
+
+async function req<T>(path: string, method: "GET" | "POST" | "DELETE", body?: unknown): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
     method,
     credentials: "include",
@@ -68,8 +105,18 @@ export const VerifyApi = {
       `/identity/check-handle?handle=${encodeURIComponent(handle)}`, "GET"),
   // Save the "fine-tune" birth time (minutes past local midnight) that positions the member's long-term goal.
   setBirthTime: (min: number) => req<{ ok?: boolean; min?: number }>("/identity/birthtime", "POST", { min }),
-  verify: (imgs: { profile_pic: string; id_front: string; id_back: string; selfie: string }) =>
+  verify: (imgs: { profile_pic: string; id_front: string; id_back: string; selfie: string; edge_face_check?: EdgeFaceCheck }) =>
     req<VerifyResult>("/verify/identity", "POST", imgs),
+  // Public similar-profile-pics lookup (issue #370 / #371). Never returns raw embeddings.
+  similarProfiles: (slug: string, limit = 12) =>
+    req<SimilarProfilesResponse>(
+      `/profile/similar?slug=${encodeURIComponent(slug)}&limit=${encodeURIComponent(String(limit))}`,
+      "GET",
+    ),
+  // Facial fingerprint opt-out / opt-in for the signed-in member's public profile avatar (#370 / #371).
+  optOutFacePrint: () => req<FacePrintToggleResponse>("/profile/face-print", "DELETE"),
+  setFacePrintOptOut: (optOut: boolean) =>
+    req<FacePrintToggleResponse>("/profile/face-print", "POST", { opt_out: optOut }),
   // Change ONLY the avatar — no ID-verify, free. Independent of the blue check.
   setPhoto: (image: string) =>
     req<{ ok?: boolean; avatar?: string; error?: string; message?: string }>("/profile/photo", "POST", { image }),
