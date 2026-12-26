@@ -62,6 +62,9 @@ namespace {
 	function sanitize_text_field( $s ) {
 		return trim( strip_tags( (string) $s ) );
 	}
+	function wp_strip_all_tags( $s ) {
+		return trim( strip_tags( (string) $s ) );
+	}
 	function esc_url_raw( $u ) {
 		return trim( (string) $u );
 	}
