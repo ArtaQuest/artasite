@@ -331,7 +331,7 @@ namespace {
 	$ok( ! empty( $c1['job']['id'] ) && ! empty( $c1['job']['claim_token'] ), 'Worker claims pending job with claim_token' );
 	$ok( (string) ( $c1['job']['status'] ?? '' ) === 'processing', 'Claimed job transitions to processing' );
 	$c2 = AQ\DistroKid::rest_claim( new T_DK_Req( [ 'worker_id' => 'box-2' ] ) );
-	$ok( null === ( $c2['job'] ?? 'not-null' ), 'Second concurrent claim returns null when queue empty' );
+	$ok( array_key_exists( 'job', $c2 ) && null === $c2['job'], 'Second concurrent claim returns null when queue empty' );
 
 	$job_id = (int) $c1['job']['id'];
 	$tok1   = (string) $c1['job']['claim_token'];
@@ -354,7 +354,7 @@ namespace {
 	$ok( ( $paused['job']['status'] ?? '' ) === 'needs_verification', 'Job pauses cleanly as needs_verification' );
 	$wpdb->update( AQ\Data::t( AQ\DistroKid::TABLE ), [ 'claimed_at' => 1 ], [ 'id' => $job_id ] );
 	$c3 = AQ\DistroKid::rest_claim( new T_DK_Req( [ 'worker_id' => 'box-1' ] ) );
-	$ok( null === ( $c3['job'] ?? 'not-null' ), 'needs_verification job is NEVER auto-reclaimed' );
+	$ok( array_key_exists( 'job', $c3 ) && null === $c3['job'], 'needs_verification job is NEVER auto-reclaimed' );
 
 	// 9. Admin retry re-queues needs_verification -> pending.
 	$retried = AQ\DistroKid::rest_retry( new T_DK_Req( [ 'id' => $job_id ] ) );
