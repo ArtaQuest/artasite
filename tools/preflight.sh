@@ -402,6 +402,7 @@ run_aq_php_test "Alumni — per-platform follows and refollow"          test-alu
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
 run_aq_php_test "AutoPublishAdapters — ArtaQuest targets, adapters, author tags & collab" test-autopublish-adapters.php
+run_aq_php_test "AutoPublishE2E — outbox, kill switch, mocked publish, owner scope, revenue" test-autopublish-e2e.php
 run_aq_php_test "AutoPublishOutbox — AI flag, studio publish hooks, idempotency" test-autopublish-outbox.php
 run_aq_php_test "AutoPublishQueue — idempotent worker, leases, backoff, kill switch" test-autopublish-queue.php
 run_aq_php_test "Calendar — agenda, sorting, cal URLs, VEVENT, gcal"  test-calendar.php
@@ -532,6 +533,7 @@ run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
 run_web_unit_test "happy score"    src/lib/happy-score.test.ts
 run_web_unit_test "distrokid status" src/lib/distrokid-status.test.ts
+run_web_unit_test "autopublish"    src/lib/autopublish.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
