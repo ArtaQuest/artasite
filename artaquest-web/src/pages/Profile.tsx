@@ -11,11 +11,13 @@ import { useParams } from "react-router-dom";
 import { listNotebooks, normalizeNbKind, type NbKind, type NotebookCard } from "../lib/api";
 import { NB_KIND_META, NbCard } from "../components/nbview";
 import { BlueCheck, BlueCheckButton } from "../components/BlueCheck";
-import { Avatar, Button, EmptyState, HeartGlyph, Input, LoadMoreButton, Pill, StatusNote, cx } from "../components/ui";
+import { ClaimOnboarding } from "../components/ClaimOnboarding";
+import { Avatar, Button, EmptyState, ErrorNote, HeartGlyph, Input, LoadMoreButton, Pill, StatusNote, cx } from "../components/ui";
 import {
   currentUser, fmtBirthday, followUser, getFollows, getProfile, isLoggedIn, lastSeenLabel, localePath, relAgo,
   type FollowRow, type Profile as ProfileData,
 } from "../lib/wp";
+import { getProfileClaimMeta } from "../lib/auth";
 import { CoinMark } from "../lib/currency";
 import { sendCoins } from "../lib/api";
 import { isArta } from "../lib/arta";
@@ -30,6 +32,13 @@ import {
   resolveProfileCover,
 } from "./profile-cover";
 import { PROFILE_AD_REL, resolveProfileAd } from "./profile-ad";
+import {
+  buildInstagramAuthUrl,
+  buildProfilePath,
+  isUnclaimedProfile,
+  parseClaimCallback,
+  type ProfileClaimMeta,
+} from "./profile-claim";
 import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
 /** The feed API filters by author (GET /notebooks?author=<slug>); the shared params type
@@ -184,7 +193,7 @@ function FollowPanel({ slug, dir, count, onClose }: {
           return (
             <li key={`${r.slug || "gone"}-${r.at}-${i}`}>
               {r.slug ? (
-                <a href={localePath(`/u/${r.slug}/`)} className="flex items-center gap-3 rounded-card px-2 py-2 transition-colors hover:bg-veil/5">{body}</a>
+                <a href={localePath(buildProfilePath(r.slug))} className="flex items-center gap-3 rounded-card px-2 py-2 transition-colors hover:bg-veil/5">{body}</a>
               ) : (
                 /* Deleted account — the follow row persists but there is no profile to open. */
                 <span className="flex items-center gap-3 px-2 py-2 opacity-70">{body}</span>
@@ -303,6 +312,23 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
 export default function Profile() {
   const { slug = "" } = useParams();
   const [p, setP] = useState<ProfileData | null>(null);
+  const [claimMeta, setClaimMeta] = useState<ProfileClaimMeta | null>(null);
+
+  const search = typeof window !== "undefined" ? window.location.search : "";
+  const claimCallback = parseClaimCallback(search);
+  const [claimDismissed, setClaimDismissed] = useState(false);
+
+  const dismissClaimFlow = useCallback(() => {
+    setClaimDismissed(true);
+    setClaimMeta((prev) => (prev ? { ...prev, claimStatus: "claimed" } : prev));
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("claim");
+      url.searchParams.delete("ig_login");
+      url.searchParams.delete("claim_error");
+      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    }
+  }, []);
 
   // What this member has NOT said yet — used only on their own profile, to turn a sparse header into
   // one tap. Order matches the settings form so the prompt reads like a to-do list. The website is
@@ -322,13 +348,16 @@ export default function Profile() {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    setP(null); setMissing(false); setFailed(false);
+    setP(null); setClaimMeta(null); setMissing(false); setFailed(false); setClaimDismissed(false);
     const attempt = (n: number) => {
       getProfile(slug)
         .then((d) => { if (!live) return; if (d) setP(d); else setMissing(true); })
         .catch(() => { if (!live) return; if (n < 2) setTimeout(() => attempt(n + 1), 800 * (n + 1)); else setFailed(true); });
     };
     attempt(0);
+    getProfileClaimMeta(slug).then((meta) => {
+      if (live) setClaimMeta(meta);
+    });
     return () => { live = false; };
   }, [slug]);
 
@@ -438,6 +467,9 @@ export default function Profile() {
   }
 
   const isOwn = !!slug && currentUser()?.slug === slug;
+  const unclaimed = isUnclaimedProfile(claimMeta);
+  const claimHref = buildInstagramAuthUrl(claimMeta?.igHandle || p?.slug || slug);
+
   const toggleFollow = async () => {
     if (!p || followBusy) return;
     setFollowBusy(true);
@@ -501,6 +533,17 @@ export default function Profile() {
     </a>
   ) : null;
 
+  const claimButton = unclaimed && !isOwn ? (
+    <Button
+      href={claimHref}
+      variant="primary"
+      className="h-9 px-4 text-[13px] font-semibold sm:h-10 sm:px-5 sm:text-[13.5px]"
+      title="Verify with Instagram to claim or remove this profile"
+    >
+      Claim this profile
+    </Button>
+  ) : null;
+
   const cover = resolveProfileCover(p?.banner, import.meta.env.BASE_URL || "/");
   const showCoverImg = !!cover.src && failedCoverSrc !== cover.src;
 
@@ -515,6 +558,18 @@ export default function Profile() {
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 py-6">
+      {!claimDismissed && claimCallback.kind === "success" && (
+        <ClaimOnboarding
+          slug={p?.slug || slug}
+          igHandle={claimMeta?.igHandle}
+          source={claimCallback.source}
+          onDone={dismissClaimFlow}
+        />
+      )}
+      {!claimDismissed && claimCallback.kind === "error" && (
+        <ErrorNote>{claimCallback.message}</ErrorNote>
+      )}
+
       {/* ── Identity header ── */}
       {!p ? <HeaderSkeleton /> : (
         <header className="overflow-hidden rounded-card border border-line bg-space-2 shadow-[0_1px_0_rgba(255,255,255,0.03)_inset]">
@@ -611,6 +666,7 @@ export default function Profile() {
                     </>
                   ) : isLoggedIn() ? (
                     <>
+                      {claimButton}
                       {adButton}
                       {bookButton}
                       <Button type="button" onClick={toggleFollow} disabled={followBusy}
@@ -628,6 +684,7 @@ export default function Profile() {
                     </>
                   ) : (
                     <>
+                      {claimButton}
                       {adButton}
                       {bookButton}
                       <Button href={loginHref} variant="primaryYin" className="h-9 px-4 text-[13.5px] font-semibold sm:h-10 sm:px-5 sm:text-[14px]">Follow</Button>
@@ -652,6 +709,11 @@ export default function Profile() {
               <h1 className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[20px] font-extrabold leading-[1.15] tracking-tight sm:text-[24px]">
                 <span className="min-w-0 wrap-anywhere" data-ay-skip="1" dir={displayDir}>{displayName}</span>
                 {p.verified && <BlueCheckButton size={18} via={p.verifiedVia} own={isOwn} className="translate-y-px sm:scale-105" />}
+                {unclaimed && (
+                  <Pill className="border-yang/40 bg-yang/10 px-2.5 py-0.5 text-[11.5px] font-semibold text-yang-ink">
+                    Unclaimed profile
+                  </Pill>
+                )}
               </h1>
               <p className="mt-0.5 text-[14px] leading-snug text-ink-3 wrap-anywhere sm:text-[14.5px]">
                 <span className="break-all" data-ay-skip="1">@{p.slug}</span>
@@ -660,6 +722,20 @@ export default function Profile() {
                 )}
               </p>
             </div>
+
+            {unclaimed && !isOwn && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-card border border-yang/30 bg-space-1 px-3.5 py-2.5 text-start">
+                <p className="text-[13px] leading-snug text-ink-2">
+                  Is this your Instagram profile? Sign in with Instagram to claim or remove it.
+                </p>
+                <a
+                  href={claimHref}
+                  className="shrink-0 text-[13px] font-semibold text-yang-ink hover:underline"
+                >
+                  Claim this profile
+                </a>
+              </div>
+            )}
 
             {/* SOCIALS — left-aligned under the handle, always four + "+N". */}
             {networks.length > 0 && (
