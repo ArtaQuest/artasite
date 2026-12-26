@@ -111,7 +111,7 @@ export default function Happy() {
                     aria-label={happyScoreAriaLabel(score)}
                     data-ay-skip="1"
                     className={cx(
-                      "w-16 shrink-0 text-end text-base font-extrabold tabular-nums",
+                      "w-20 shrink-0 text-end text-base font-extrabold tabular-nums",
                       row.rank === 1 ? "text-yang-ink" : "text-ink-2",
                     )}
                   >

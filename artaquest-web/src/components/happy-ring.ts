@@ -14,15 +14,22 @@ export type HappyProps = {
 /** Dispatched on `window` when the signed-in member's happy score or opt-out state changes. */
 export const HAPPY_UPDATED_EVENT = "aq:happy-updated";
 
+/** Strict open-interval upper cap so a happy score can never reach or display 100%. */
+export const HAPPY_SCORE_MAX = 99.9999;
+const HAPPY_DISPLAY_MAX = 99.99;
+
 export type HappyUpdatedDetail = {
   score: number | null;
   status: HappyStatus;
 };
 
-/** Clamp a numeric happy score into the integer range 0–100. */
+/**
+ * Clamp a continuous float happy score into `[0, 99.9999]` (strictly `< 100`),
+ * preserving full floating-point precision for tie-free leaderboard ranking.
+ */
 export function clampHappyScore(score: number): number {
-  if (!Number.isFinite(score)) return 0;
-  return Math.round(Math.min(100, Math.max(0, score)));
+  if (!Number.isFinite(score) || score <= 0) return 0;
+  return Math.min(HAPPY_SCORE_MAX, score);
 }
 
 /**
@@ -108,16 +115,20 @@ export function currentUiLocale(): string {
   return "en";
 }
 
-/** Locale-formatted integer percentage (e.g. "73%" in en, "۷۳٪" in fa). */
+/**
+ * Locale-formatted 2-decimal percentage strictly below 100% (e.g. "73.46%", "99.80%", never "100.00%").
+ */
 export function formatHappyPercent(score: number, locale?: string): string {
   const clamped = clampHappyScore(score);
+  const displayPct = Math.min(HAPPY_DISPLAY_MAX, Math.round(clamped * 100) / 100);
   try {
     return new Intl.NumberFormat(locale || currentUiLocale(), {
       style: "percent",
-      maximumFractionDigits: 0,
-    }).format(clamped / 100);
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(displayPct / 100);
   } catch {
-    return `${clamped}%`;
+    return `${displayPct.toFixed(2)}%`;
   }
 }
 
@@ -139,8 +150,8 @@ export type HappyLeaderboardItem = {
 };
 
 /**
- * Filter to scored members and sort deterministically by `happy_score DESC, id ASC`
- * (matching the backend contract), assigning sequential 1-based ranks.
+ * Filter to scored members and sort deterministically by full float `happy_score DESC, id ASC`
+ * (matching the backend contract), preserving full float precision and assigning sequential 1-based ranks.
  */
 export function normalizeHappyLeaderboard(
   items: readonly HappyLeaderboardItem[] | null | undefined,
