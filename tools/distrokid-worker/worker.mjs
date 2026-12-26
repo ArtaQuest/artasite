@@ -30,6 +30,18 @@ export const DISTROKID_SIGNIN_URL = 'https://distrokid.com/signin/';
 export const MAX_AUDIO_BYTES = 150 * 1024 * 1024; // 150 MB
 export const MAX_COVER_BYTES = 20 * 1024 * 1024;  // 20 MB
 
+export const DISTROKID_SELECTORS = {
+  artist: 'input[name="artistName"], #artistName',
+  title: 'input[name="title"], input[name="songTitle1"], #songTitle1',
+  language: 'select[name="language"], #language, select[name="albumLanguage"]',
+  genre: 'select[name="genrePrimary"], #genrePrimary, select[name="genre"], #genre',
+  songwriter: 'input[name="songwriter1"], input[name="writer1"]',
+  explicit: 'input[name="explicit1"][value="1"], input[name="explicit"][value="yes"]',
+  cover: 'input[type="file"][accept*="image"], #artwork',
+  audio: 'input[type="file"][accept*="audio"], #audioFile1',
+  submit: 'button[type="submit"], input[type="submit"], #doneButton',
+};
+
 const VERIFICATION_URL_RE = /\/(twofactor|2fa|verify|verification|challenge|captcha|security-check)\b/i;
 const VERIFICATION_TEXT_RE = /\b(two[- ]factor|2fa|verification code|security code|enter the code|check your email|confirm it['’]s you|captcha|human verification|one[- ]time code)\b/i;
 const UNCONFIRMED_DK_PATH_RE = /^\/(new|signin)(\/|$)/i;
@@ -281,6 +293,110 @@ function guessExt(url, mime, fallback) {
 }
 
 /**
+ * Select a DistroKid `<select>` option by visible label first, then value, then
+ * case-insensitive option text/value match so human-readable labels like "Japanese"
+ * or "J-Pop" work even when DistroKid backs options with numeric IDs.
+ */
+async function selectDropdownOption(page, selector, target) {
+  const value = String(target || '').trim();
+  if (!value) return false;
+  const loc = page.locator(selector);
+  if (!(await loc.count())) return false;
+  const first = typeof loc.first === 'function' ? loc.first() : loc;
+
+  if (typeof first.selectOption === 'function') {
+    try {
+      await first.selectOption({ label: value });
+      return true;
+    } catch {
+      try {
+        await first.selectOption({ value });
+        return true;
+      } catch {
+        // Fall through to case-insensitive option lookup below.
+      }
+    }
+    if (typeof first.evaluate === 'function') {
+      const matched = await first
+        .evaluate((el, want) => {
+          const norm = String(want || '').trim().toLowerCase();
+          const opts = Array.from(el?.options || []);
+          const hit = opts.find(
+            (o) =>
+              String(o.text || '').trim().toLowerCase() === norm ||
+              String(o.value || '').trim().toLowerCase() === norm
+          );
+          return hit ? hit.value : null;
+        }, value)
+        .catch(() => null);
+      if (matched !== null && matched !== undefined) {
+        await first.selectOption(String(matched));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (typeof page.selectOption === 'function') {
+    try {
+      await page.selectOption(selector, { label: value });
+      return true;
+    } catch {
+      await page.selectOption(selector, { value });
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Populate DistroKid's `/new/` upload form fields from release metadata, including
+ * `artist_name`, `title`, `language`, primary `genre`, songwriter credits, explicit flag,
+ * optional cover artwork, and required audio file.
+ */
+export async function fillDistroKidUploadForm(page, release, { audioPath = '', coverPath = null } = {}) {
+  const artistName = String(release?.artist_name || '').trim() || 'ArtaQuest';
+  const title = String(release?.title || '').trim() || 'Untitled';
+  const language = String(release?.language || '').trim() || 'English';
+  const genre = String(release?.genre || '').trim() || 'Electronic';
+  const songwriterCredits = String(release?.songwriter_credits || '').trim();
+
+  if (await page.locator(DISTROKID_SELECTORS.artist).count()) {
+    await page.fill(DISTROKID_SELECTORS.artist, artistName);
+  }
+  if (await page.locator(DISTROKID_SELECTORS.title).count()) {
+    await page.fill(DISTROKID_SELECTORS.title, title);
+  }
+  await selectDropdownOption(page, DISTROKID_SELECTORS.language, language);
+  await selectDropdownOption(page, DISTROKID_SELECTORS.genre, genre);
+
+  if (songwriterCredits && (await page.locator(DISTROKID_SELECTORS.songwriter).count())) {
+    await page.fill(DISTROKID_SELECTORS.songwriter, songwriterCredits);
+  }
+  if (release?.explicit) {
+    if (await page.locator(DISTROKID_SELECTORS.explicit).count()) {
+      await page.check(DISTROKID_SELECTORS.explicit);
+    }
+  }
+  if (coverPath) {
+    const coverInput = page.locator(DISTROKID_SELECTORS.cover);
+    if (await coverInput.count()) {
+      await coverInput.first().setInputFiles(coverPath);
+    }
+  }
+  if (audioPath) {
+    const audioInput = page.locator(DISTROKID_SELECTORS.audio);
+    if (!(await audioInput.count())) {
+      throw Object.assign(
+        new Error('DistroKid upload form is missing the required audio file input'),
+        { code: 'missing_upload_control' }
+      );
+    }
+    await audioInput.first().setInputFiles(audioPath);
+  }
+}
+
+/**
  * Default Playwright browser driver for DistroKid's web upload form.
  * Loaded lazily so unit tests run with zero browser dependencies.
  */
@@ -345,40 +461,9 @@ export class PlaywrightDistroKidDriver {
         await fs.chmod(this.storageStatePath, 0o600).catch(() => {});
       }
 
-      const artistSel = 'input[name="artistName"], #artistName';
-      if (await page.locator(artistSel).count()) {
-        await page.fill(artistSel, String(release.artist_name || 'ArtaQuest'));
-      }
-      const titleSel = 'input[name="title"], input[name="songTitle1"], #songTitle1';
-      if (await page.locator(titleSel).count()) {
-        await page.fill(titleSel, String(release.title || 'Untitled'));
-      }
-      const songwriterSel = 'input[name="songwriter1"], input[name="writer1"]';
-      if (release.songwriter_credits && (await page.locator(songwriterSel).count())) {
-        await page.fill(songwriterSel, String(release.songwriter_credits));
-      }
-      if (release.explicit) {
-        const expSel = 'input[name="explicit1"][value="1"], input[name="explicit"][value="yes"]';
-        if (await page.locator(expSel).count()) {
-          await page.check(expSel);
-        }
-      }
-      if (coverPath) {
-        const coverInput = page.locator('input[type="file"][accept*="image"], #artwork');
-        if (await coverInput.count()) {
-          await coverInput.first().setInputFiles(coverPath);
-        }
-      }
-      const audioInput = page.locator('input[type="file"][accept*="audio"], #audioFile1');
-      if (!(await audioInput.count())) {
-        throw Object.assign(
-          new Error('DistroKid upload form is missing the required audio file input'),
-          { code: 'missing_upload_control' }
-        );
-      }
-      await audioInput.first().setInputFiles(audioPath);
+      await fillDistroKidUploadForm(page, release, { audioPath, coverPath });
 
-      const submitBtn = page.locator('button[type="submit"], input[type="submit"], #doneButton');
+      const submitBtn = page.locator(DISTROKID_SELECTORS.submit);
       if (!(await submitBtn.count())) {
         throw Object.assign(
           new Error('DistroKid upload form is missing the required submit button'),

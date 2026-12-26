@@ -158,12 +158,33 @@ final class DistroKid {
 
 	/** Build the structured DistroKid release payload from a track row + author profile + overrides. */
 	public static function build_release_payload( array $track, array $author = [], array $overrides = [] ) {
+		$meta = [];
+		if ( isset( $overrides['meta_json'] ) ) {
+			if ( is_array( $overrides['meta_json'] ) ) {
+				$meta = $overrides['meta_json'];
+			} elseif ( is_string( $overrides['meta_json'] ) && trim( $overrides['meta_json'] ) !== '' ) {
+				$dec = Data::dec( $overrides['meta_json'] );
+				if ( is_array( $dec ) ) {
+					$meta = $dec;
+				}
+			}
+		} elseif ( isset( $overrides['meta'] ) && is_array( $overrides['meta'] ) ) {
+			$meta = $overrides['meta'];
+		}
+
 		$track_id    = (int) ( $track['id'] ?? $overrides['track_id'] ?? 0 );
 		$title       = self::clip_text( (string) ( $overrides['title'] ?? $track['title'] ?? '' ), 255 );
-		$artist_name = self::clip_text( (string) ( $overrides['artist_name'] ?? $author['name'] ?? '' ), 120 );
-		if ( $artist_name === '' ) {
-			$artist_name = 'ArtaQuest';
-		}
+		$artist_name = self::first_non_empty(
+			[
+				$overrides['artist_name'] ?? '',
+				$meta['artist_name'] ?? '',
+				$track['artist_name'] ?? '',
+				$author['name'] ?? '',
+				$author['display_name'] ?? '',
+			],
+			120,
+			'ArtaQuest'
+		);
 		$artist_slug = self::clip_text( (string) ( $overrides['artist_slug'] ?? $author['slug'] ?? '' ), 100 );
 		$audio_url   = self::clean_url( (string) ( $overrides['audio_url'] ?? $track['audio_url'] ?? '' ) );
 		$audio_mime  = self::clip_text( (string) ( $overrides['audio_mime'] ?? $track['audio_mime'] ?? 'audio/mpeg' ), 40 );
@@ -171,21 +192,35 @@ final class DistroKid {
 			$audio_mime = 'audio/mpeg';
 		}
 		$cover_url = self::clean_url( (string) ( $overrides['cover_url'] ?? $track['cover'] ?? '' ) );
-		$credits   = self::clip_text(
-			(string) ( $overrides['songwriter_credits'] ?? ( $artist_name . ' (AI-assisted via ArtaSound)' ) ),
-			255
+		$credits   = self::first_non_empty(
+			[
+				$overrides['songwriter_credits'] ?? '',
+				$meta['songwriter_credits'] ?? '',
+			],
+			255,
+			$artist_name . ' (AI-assisted via ArtaSound)'
 		);
-		$language = self::clip_text( (string) ( $overrides['language'] ?? 'English' ), 64 );
-		if ( $language === '' ) {
-			$language = 'English';
-		}
+		$language = self::first_non_empty(
+			[
+				$overrides['language'] ?? '',
+				$meta['language'] ?? '',
+				$track['language'] ?? '',
+			],
+			64,
+			'English'
+		);
 		$explicit = array_key_exists( 'explicit', $overrides )
 			? AutoPublishOutbox::is_truthy_flag( $overrides['explicit'] )
 			: false;
-		$genre = self::clip_text( (string) ( $overrides['genre'] ?? 'Electronic' ), 64 );
-		if ( $genre === '' ) {
-			$genre = 'Electronic';
-		}
+		$genre = self::first_non_empty(
+			[
+				$overrides['genre'] ?? '',
+				$meta['genre'] ?? '',
+				$track['genre'] ?? '',
+			],
+			64,
+			'Electronic'
+		);
 		$ai_model   = self::clip_text( (string) ( $overrides['ai_model'] ?? $track['ai_model'] ?? 'artasound' ), 120 );
 		$public_url = self::clean_url(
 			(string) ( $overrides['public_url'] ?? ( $track_id > 0 ? AutoPublishOutbox::public_url( '/listen/' . $track_id . '/' ) : '' ) )
@@ -245,6 +280,28 @@ final class DistroKid {
 			}
 
 			self::ensure_table();
+
+			if ( $outbox_id > 0 ) {
+				$needs_meta = false;
+				foreach ( [ 'artist_name', 'language', 'genre' ] as $mk ) {
+					if ( ! isset( $meta[ $mk ] ) || ! is_scalar( $meta[ $mk ] ) || self::clip_text( (string) $meta[ $mk ], 120 ) === '' ) {
+						$needs_meta = true;
+						break;
+					}
+				}
+				if ( $needs_meta ) {
+					$outbox_meta = self::load_outbox_meta( $outbox_id );
+					foreach ( [ 'artist_name', 'language', 'genre' ] as $mk ) {
+						$has_val = isset( $meta[ $mk ] ) && is_scalar( $meta[ $mk ] ) && self::clip_text( (string) $meta[ $mk ], 120 ) !== '';
+						if ( ! $has_val && isset( $outbox_meta[ $mk ] ) && is_scalar( $outbox_meta[ $mk ] ) ) {
+							$v = self::clip_text( (string) $outbox_meta[ $mk ], 120 );
+							if ( $v !== '' ) {
+								$meta[ $mk ] = $v;
+							}
+						}
+					}
+				}
+			}
 
 			$author  = self::load_author( $creator_id );
 			$payload = self::build_release_payload( $track, $author, $meta );
@@ -696,6 +753,8 @@ final class DistroKid {
 			'attempts'          => (int) ( $row['attempts'] ?? 0 ),
 			'title'             => (string) ( $release['title'] ?? '' ),
 			'artist_name'       => (string) ( $release['artist_name'] ?? '' ),
+			'language'          => (string) ( $release['language'] ?? '' ),
+			'genre'             => (string) ( $release['genre'] ?? '' ),
 			'public_url'        => (string) ( $release['public_url'] ?? '' ),
 			'album_uuid'        => (string) ( $row['album_uuid'] ?? '' ),
 			'hyperfollow_url'   => (string) ( $row['hyperfollow_url'] ?? '' ),
@@ -743,6 +802,30 @@ final class DistroKid {
 		return is_array( $row ) ? $row : null;
 	}
 
+	private static function load_outbox_meta( $outbox_id ) {
+		$outbox_id = (int) $outbox_id;
+		if ( $outbox_id <= 0 ) {
+			return [];
+		}
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return [];
+		}
+		$prev = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
+		$raw  = Data::col(
+			'SELECT meta_json FROM ' . Data::t( AutoPublishOutbox::TABLE ) . ' WHERE id = %d LIMIT 1',
+			[ $outbox_id ]
+		);
+		if ( method_exists( $wpdb, 'suppress_errors' ) ) {
+			$wpdb->suppress_errors( $prev );
+		}
+		if ( ! is_string( $raw ) || trim( $raw ) === '' ) {
+			return [];
+		}
+		$dec = Data::dec( $raw );
+		return is_array( $dec ) ? $dec : [];
+	}
+
 	private static function load_author( $creator_id ) {
 		if ( is_callable( self::$author_loader ) ) {
 			$res = call_user_func( self::$author_loader, (int) $creator_id );
@@ -758,6 +841,19 @@ final class DistroKid {
 			}
 		}
 		return [];
+	}
+
+	private static function first_non_empty( array $candidates, $max, $fallback ) {
+		foreach ( $candidates as $candidate ) {
+			if ( ! is_scalar( $candidate ) ) {
+				continue;
+			}
+			$clipped = self::clip_text( (string) $candidate, $max );
+			if ( $clipped !== '' ) {
+				return $clipped;
+			}
+		}
+		return $fallback;
 	}
 
 	private static function clip_text( $text, $max ) {
