@@ -46,6 +46,7 @@ function OwnerStudio({ film, reload }: { film: Film; reload: () => void }) {
           </div>
         </div>
       )}
+      {film.status === "published" && <AutoPublishItemStatusCard kind="film" itemId={film.id} />}
       <div className="mt-1 border-t border-line pt-3">
         <LinkButton onClick={() => { if (window.confirm("Delete this film? This cannot be undone.")) act("del", () => deleteFilm(film.id)); }} disabled={!!busy} className="text-rose-400">Delete this film</LinkButton>
       </div>
@@ -93,7 +94,6 @@ export default function FilmPage() {
         )}
       </article>
       {film.is_owner && <OwnerStudio film={film} reload={load} />}
-      {film.is_owner && film.status === "published" && <AutoPublishItemStatusCard kind="film" itemId={Number(film.id)} />}
       {!!film.reviews?.length && <ReviewRecord reviews={film.reviews} kind="film" />}
     </div>
   );

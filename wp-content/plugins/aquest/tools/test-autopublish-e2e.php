@@ -75,12 +75,14 @@ namespace {
 		class WP_REST_Response {
 			public $data;
 			public $status;
+			public $headers = [];
 			public function __construct( $data = null, $status = 200 ) {
 				$this->data   = $data;
 				$this->status = (int) $status;
 			}
 			public function get_status() { return $this->status; }
 			public function get_data() { return $this->data; }
+			public function header( $k, $v ) { $this->headers[ $k ] = $v; }
 		}
 	}
 
@@ -233,8 +235,8 @@ namespace {
 	// Provide minimal aq_coin_ledger, aq_points_ledger, aq_counters, aq_standing tables for Economy.
 	$wpdb->query( 'CREATE TABLE wp_aq_coin_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, delta INTEGER, reason TEXT, ref TEXT, created INTEGER)' );
 	$wpdb->query( 'CREATE TABLE wp_aq_points_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, delta INTEGER, track TEXT, ref TEXT, created INTEGER)' );
-	$wpdb->query( 'CREATE TABLE wp_aq_counters (name TEXT PRIMARY KEY, value INTEGER)' );
-	$wpdb->query( 'CREATE TABLE wp_aq_standing (user_id INTEGER, track TEXT, points INTEGER, PRIMARY KEY (user_id, track))' );
+	$wpdb->query( 'CREATE TABLE wp_aq_counters (name TEXT PRIMARY KEY, value INTEGER, updated INTEGER DEFAULT 0)' );
+	$wpdb->query( 'CREATE TABLE wp_aq_standing (user_id INTEGER, track TEXT, points INTEGER, updated INTEGER DEFAULT 0, PRIMARY KEY (user_id, track))' );
 
 	// Ensure outbox table exists via real AutoPublishOutbox::ensure_table().
 	\AQ\AutoPublishOutbox::ensure_table();
@@ -426,6 +428,7 @@ namespace {
 		'user_id' => $creator_a,
 		'track'   => 'all',
 		'points'  => 1500,
+		'updated' => $now,
 	] );
 
 	$import_revenue_once = function ( $kind, $item_id, $creator_id, $period, $platform, $net_coins ) use ( $wpdb, $now ) {

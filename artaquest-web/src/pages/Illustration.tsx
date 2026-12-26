@@ -104,6 +104,7 @@ function OwnerStudio({ art, reload, onDeleted }: { art: Illustration; reload: ()
           </div>
         </div>
       )}
+      {art.status === "published" && <AutoPublishItemStatusCard kind="illustration" itemId={art.id} />}
       <div className="mt-1 border-t border-line pt-3">
         <LinkButton onClick={() => { if (window.confirm("Delete this illustration? This cannot be undone.")) act("del", () => deleteIllustration(art.id)); }} disabled={!!busy} className="text-rose-400">Delete this illustration</LinkButton>
       </div>
@@ -163,7 +164,6 @@ export default function IllustrationPage() {
       </article>
       <Improvements rounds={rounds} />
       {art.is_owner && <OwnerStudio art={art} reload={load} onDeleted={() => nav(localePath("/illustrations/"))} />}
-      {art.is_owner && art.status === "published" && <AutoPublishItemStatusCard kind="illustration" itemId={Number(art.id)} />}
     </div>
   );
 }

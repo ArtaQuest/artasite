@@ -84,8 +84,6 @@ export default function Library() {
         ) : undefined}
       />
 
-      {logged && mine && <CreatorAutoPublishPanel compact />}
-
       {err && items && items.length > 0 ? <StatusNote error>{err}</StatusNote> : null}
 
       {items === null ? (
@@ -110,6 +108,12 @@ export default function Library() {
           </ul>
           {next != null ? <LoadMoreButton onClick={loadMore} loading={more} /> : null}
         </>
+      )}
+
+      {logged && mine && (
+        <section className="mt-4 border-t border-line pt-6">
+          <CreatorAutoPublishPanel compact />
+        </section>
       )}
     </div>
   );
