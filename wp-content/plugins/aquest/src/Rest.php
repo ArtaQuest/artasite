@@ -29,7 +29,7 @@ final class Rest {
 		[ 'POST',   'media/(?P<id>[0-9]+)/part',      'Media::part',      'user' ],
 		[ 'POST',   'media/(?P<id>[0-9]+)/commit',    'Media::commit',    'user' ],
 		[ 'DELETE', 'media/(?P<id>[0-9]+)',           'Media::remove',    'user' ],
-		[ 'GET',    'media/of/(?P<slug>[a-zA-Z0-9-]+)', 'Media::of_member', 'public' ],
+		[ 'GET',    'media/of/(?P<slug>[a-zA-Z0-9._-]+)', 'Media::of_member', 'public' ],
 
 		// ── Courses / LMS ─────────────────────────────────────────────────────
 		[ 'GET',  'courses',                       'Courses::list',     'public' ],
@@ -185,6 +185,17 @@ final class Rest {
 		[ 'POST', 'profile-update',                'Auth::profile_update', 'user' ],
 		[ 'GET',  'username/check',                'Auth::username_check', 'public' ], // live availability for the settings form
 
+		// ── Instagram OAuth + unclaimed profile claiming (SeedProfiles.php, InstagramAuth.php) ─
+		[ 'POST', 'admin/seed-profiles',           'SeedProfiles::seed_rest',       'admin'  ],
+		[ 'POST', 'profile/claim/remove',          'SeedProfiles::remove_rest',     'admin'  ],
+		[ 'GET',  'auth/instagram/start',          'InstagramAuth::start',          'public' ],
+		[ 'GET',  'auth/instagram/callback',       'InstagramAuth::callback',       'public' ],
+		[ 'POST', 'profile/claim/complete',        'InstagramAuth::claim_complete', 'user'   ],
+		[ 'POST', 'profile/claim/bio-start',       'InstagramAuth::bio_start',      'public' ],
+		[ 'POST', 'profile/claim/bio-verify',      'InstagramAuth::bio_verify',     'public' ],
+		[ 'POST', 'follow/import-instagram',       'InstagramAuth::import_instagram', 'user' ],
+		[ 'GET',  'follow/recommendations',        'InstagramAuth::recommendations', 'user'  ],
+
 		// ── Account security (active sign-in sessions) ────────────────────────
 		[ 'GET',  'me/sessions',                   'Sessions::list',          'user' ],
 		[ 'POST', 'me/sessions/revoke',            'Sessions::revoke',        'user' ],
@@ -192,9 +203,12 @@ final class Rest {
 		[ 'POST', 'auth/logout',                   'Sessions::logout',        'user' ],
 		// Delete account — irreversible profile purge, gated by an emailed re-auth code + a typed
 		// confirmation (Account.php). request = email the code; confirm = verify code + phrase, then purge.
-		[ 'POST', 'me/delete/request',             'Account::delete_request', 'user' ],
-		[ 'POST', 'me/delete/confirm',             'Account::delete_confirm', 'user' ],
-		[ 'GET',  'me/footprint',                  'Account::footprint',      'user' ], // what a purge destroys, counted — the confirm screen reads it
+		[ 'POST',   'me/delete/request',           'Account::delete_request',   'user' ],
+		[ 'POST',   'me/delete/confirm',           'Account::delete_confirm',   'user' ],
+		// Immediate KVKK-compliant self-service account deletion (archives to Drive first, then purges).
+		[ 'POST',   'account/delete',              'Account::delete_immediate', 'user' ],
+		[ 'DELETE', 'account',                     'Account::delete_immediate', 'user' ],
+		[ 'GET',    'me/footprint',                'Account::footprint',        'user' ], // what a purge destroys, counted — the confirm screen reads it
 		// Destroy everything the member MADE and keep their account — 'unpublish me', not 'erase me'.
 		[ 'POST', 'me/content/purge/request',       'Account::content_purge_request', 'user' ],
 		[ 'POST', 'me/content/purge/confirm',       'Account::content_purge_confirm', 'user' ],
@@ -582,14 +596,14 @@ final class Rest {
 		[ 'POST', 'artacast/final/youtube',        'CastLive::final_youtube', 'user' ], // host: {id, privacy?, reset?} upload (or advance) the finished Kaggle master onto YouTube
 		[ 'POST', 'artacast/iso',                  'Cast::iso',           'user'   ], // a guest: {meet, media_id} my own camera track — attach it to the episode
 		// YouTube Live on the ArtaFather channel (src/CastLive.php) — host/operator checks inside
-		[ 'GET',  'artacast/live/state',           'CastLive::state',           'user'   ], // ?id=<request> → broadcast state; advances starting → live
-		[ 'POST', 'artacast/live/start',           'CastLive::start',           'user'   ], // {id, privacy?, thumb?} Go live: sealed relay ticket ({r, e} — no stream key)
-		[ 'POST', 'artacast/live/audio-ticket',    'CastLive::audio_ticket',    'user'   ], // {id} per-participant raw-audio ticket ({r, uid, role, e, kind:"raw-audio"})
-		[ 'POST', 'artacast/live/stop',            'CastLive::stop',            'user'   ], // {id, wpm_avg?, transcript?, vtt?, thumb?} End live
+		[ 'GET',  'artacast/live/state',           'CastLive::state',           'user' ], // ?id=<request> → broadcast state; advances starting → live
+		[ 'POST', 'artacast/live/start',           'CastLive::start',           'user' ], // {id, privacy?, thumb?} Go live: sealed relay ticket ({r, e} — no stream key)
+		[ 'POST', 'artacast/live/audio-ticket',    'CastLive::audio_ticket',    'user' ], // {id} per-participant raw-audio ticket ({r, uid, role, e, kind:"raw-audio"})
+		[ 'POST', 'artacast/live/stop',            'CastLive::stop',            'user' ], // {id, wpm_avg?, transcript?, vtt?, thumb?} End live
 		[ 'POST', 'artacast/live/ingest',          'CastLive::relay_ingest',    'cast_relay' ], // {id|meet} relay-only RTMPS ingest lookup (Bearer CAST_LIVE_RELAY_SECRET)
-		[ 'POST', 'artacast/live/thumb',           'CastLive::thumb',           'user'   ], // {id|meet, thumb} upload 1280x720 thumbnail to YouTube
-		[ 'GET',  'artacast/live/transcript',      'CastLive::transcript_get',  'user'   ], // ?id=|meet= → saved transcript + wpm_avg
-		[ 'POST', 'artacast/live/transcript',      'CastLive::transcript_save', 'user'   ], // {id|meet, transcript, wpm_avg?, vtt?} save transcript + upload YouTube captions
+		[ 'POST', 'artacast/live/thumb',           'CastLive::thumb',           'user' ], // {id|meet, thumb} upload 1280x720 thumbnail to YouTube
+		[ 'GET',  'artacast/live/transcript',      'CastLive::transcript_get',  'user' ], // ?id=|meet= → saved transcript + wpm_avg
+		[ 'POST', 'artacast/live/transcript',      'CastLive::transcript_save', 'user' ], // {id|meet, transcript, wpm_avg?, vtt?} save transcript + upload YouTube captions
 		[ 'POST', 'artacast/relay/tick',           'CastRelay::rest_tick', 'public' ], // the outside ticker (Azure Logic App, 5 min): run the relay VM schedule; no input, ticks < 45 s apart dropped
 		// The audience room: chat, questions, votes (src/CastQA.php) — read by anyone, written by members
 		[ 'GET',  'artacast/live/room',            'CastQA::room_info',   'public' ], // ?key= → the episode, the stream, may I write
@@ -882,6 +896,8 @@ final class Rest {
 		'Auth::me',
 		'Auth::profile_update',   // display name / handle / bio — never blocks stating a birthday
 		'Auth::request_code', 'Auth::verify_code', 'Auth::google', // sign in / switch account
+		'InstagramAuth::claim_complete', // post-claim DOB completion alias for Verify::set_identity
+		'InstagramAuth::import_instagram', // post-login follower import before DOB is finished
 		'Extra::stripe_webhook',  // signature-verified, sessionless — never a member action
 		'Sessions::logout',
 		// TAKING ACCESS AWAY is never gated. If an account is compromised, the owner must be able to
@@ -895,6 +911,7 @@ final class Rest {
 		'Passkey::revoke',
 		'Account::delete_request',
 		'Account::delete_confirm',
+		'Account::delete_immediate',
 		'I18n::resolve', 'I18n::translate', 'I18n::save', // the translation mesh gates first paint
 		'Notify::mark_read',
 		// Turning OFF a notification must never be gated. An account that predates the birthday

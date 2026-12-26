@@ -71,11 +71,16 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `YOUTUBE_LIVE_CLIENT_SECRET` | Google | standard | annual | optional | — |
 | `YOUTUBE_LIVE_REFRESH_TOKEN` | Google | standard | annual | optional | — |
 | `YOUTUBE_API_KEY` | Google | low | annual | or `YOUTUBE_SERVICE_ACCOUNT_JSON` | — |
+| `DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON` | Google | standard | annual | optional | — |
+| `DRIVE_ARCHIVE_FOLDER_ID` | Google | none | — | optional | — |
+| `DRIVE_ARCHIVE_FAIL_MODE` | Google | none | — | optional | — |
 | `KAGGLE_TOKEN` | Integrations | low | annual | optional | — |
 | `KAGGLE_API_KEY` | Integrations | standard | annual | optional | `KAGGLE_KEY` |
 | `KAGGLE_USERNAME` | Integrations | none | — | optional | — |
 | `GITHUB_GIST_TOKEN` | Integrations | low | annual | optional | — |
 | `ZENODO_TOKEN` | Integrations | low | annual | optional | — |
+| `INSTAGRAM_APP_ID` | Integrations | none | — | optional | — |
+| `INSTAGRAM_APP_SECRET` | Integrations | standard | annual | optional | — |
 | `X_BEARER_TOKEN` | Feeds | low | annual | optional | — |
 | `REDDIT_CLIENT_ID` | Feeds | none | — | optional | — |
 | `REDDIT_CLIENT_SECRET` | Feeds | low | annual | optional | — |
@@ -524,6 +529,33 @@ Google sign-in and YouTube.
 - **Need:** this or `YOUTUBE_SERVICE_ACCOUNT_JSON`
 - **If missing:** Marketplace videos are hidden; YouTube features need the service account.
 
+### `DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON`
+
+- **Purpose:** Google Drive service-account JSON key used to archive a user's account data before permanent deletion.
+- **Used by:** DriveArchive.php, Account.php, SeedProfiles.php · account deletion and unclaimed-profile takedown
+- **Get / rotate:** console.cloud.google.com → IAM & Admin → Service accounts → create/select the archive service account → Keys → Add key (JSON). Share the target Drive folder with the service account email (Editor).
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** Account deletion skips Drive archival when DRIVE_ARCHIVE_FAIL_MODE is open (default), or aborts with 503 when fail_closed.
+
+### `DRIVE_ARCHIVE_FOLDER_ID`
+
+- **Purpose:** Google Drive folder ID where account-deletion archive bundles are uploaded.
+- **Used by:** DriveArchive.php · account deletion and unclaimed-profile takedown
+- **Get / rotate:** drive.google.com → open the archive folder → copy the folder ID from the URL.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** As DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON.
+
+### `DRIVE_ARCHIVE_FAIL_MODE`
+
+- **Purpose:** Failure mode when Drive archival is unavailable during account deletion: "fail_open" (default) or "fail_closed" (abort deletion with 503).
+- **Used by:** DriveArchive.php
+- **Get / rotate:** Set to fail_closed in AQ Security to require archival before purge; leave unset for fail_open.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** Defaults to fail_open.
+
 ## Integrations
 
 Publishing our work to Kaggle, GitHub gists and Zenodo.
@@ -573,6 +605,24 @@ Publishing our work to Kaggle, GitHub gists and Zenodo.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (low)
 - **Need:** optional
 - **If missing:** Published work gets no DOI.
+
+### `INSTAGRAM_APP_ID`
+
+- **Purpose:** Instagram OAuth app ID for "Continue with Instagram" and unclaimed-profile claiming.
+- **Used by:** InstagramAuth.php · GET /aq/v1/auth/instagram/start, GET /aq/v1/auth/instagram/callback
+- **Get / rotate:** developers.facebook.com → the Meta app → Instagram → API setup with Instagram login → App ID.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** Instagram OAuth redirects back with claim_error=unavailable; bio-code claiming remains available.
+
+### `INSTAGRAM_APP_SECRET`
+
+- **Purpose:** Instagram OAuth app secret (pairs with INSTAGRAM_APP_ID).
+- **Used by:** InstagramAuth.php · GET /aq/v1/auth/instagram/callback
+- **Get / rotate:** developers.facebook.com → the Meta app → Instagram → API setup with Instagram login → App secret.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** As INSTAGRAM_APP_ID.
 
 ## Feeds
 

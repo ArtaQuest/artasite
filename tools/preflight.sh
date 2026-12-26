@@ -430,6 +430,7 @@ run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-sea
 run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-seasons.php
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "Secrets — resolution order, aliases, empty, source"  test-secrets.php
+run_aq_php_test "SeedProfiles — unclaimed, IG claim, DOB, KVKK purge" test-seed-profiles.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
