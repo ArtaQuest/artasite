@@ -389,6 +389,9 @@ final class Verify {
 		if ( $name !== '' ) { update_user_meta( $uid, 'aq_full_name', $name ); }
 		if ( $bday !== self::birthday( $uid ) ) { self::stamp( $uid, 'aq_birthday' ); }
 		self::store_birthday( $uid, $bday );
+		if ( class_exists( '\\AQ\\SeedProfiles' ) ) {
+			SeedProfiles::finalize_claim_if_ready( $uid );
+		}
 		// Retired facets are DELETED here, not merely ignored: dropping a field while leaving its meta
 		// in place would keep publishing it, in a database served in full at /data/, with no surface
 		// left to take it back from. Place of birth (removed 2026-08-11) and gender (removed 2026-08-18,
@@ -566,7 +569,7 @@ final class Verify {
 
 	// ── images ──────────────────────────────────────────────────────────────────
 	/** Parse a base64 data URL → [ 'mime'=>…, 'bytes'=>… ]; null if not a valid small image. */
-	private static function parse_image( $dataurl ) {
+	public static function parse_image( $dataurl ) {
 		if ( ! preg_match( '#^data:(image/(?:jpeg|jpg|png|webp));base64,#i', $dataurl, $m ) ) { return null; }
 		$bytes = base64_decode( substr( $dataurl, strlen( $m[0] ) ), true );
 		if ( $bytes === false || strlen( $bytes ) < 64 || strlen( $bytes ) > self::MAX_BYTES ) { return null; }
@@ -575,7 +578,7 @@ final class Verify {
 	}
 
 	/** Persist a profile photo as the member's public avatar (replaces any prior one). Returns the URL ('' on failure). */
-	private static function set_avatar( $uid, $bytes, $mime ) {
+	public static function set_avatar( $uid, $bytes, $mime ) {
 		$ext  = $mime === 'image/png' ? 'png' : ( $mime === 'image/webp' ? 'webp' : 'jpg' );
 		$prev = (string) get_user_meta( $uid, 'aq_avatar_file', true );
 		if ( $prev && @file_exists( $prev ) ) { @unlink( $prev ); }
