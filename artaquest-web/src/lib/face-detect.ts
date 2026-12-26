@@ -15,8 +15,14 @@
  *    right_mouth_x, right_mouth_y, left_mouth_x, left_mouth_y]
  * where landmark 0 is the person's anatomical right eye (viewer's left on un-mirrored photos).
  *
+ * Orientation note: YuNet (`face_detection_yunet_2023mar.onnx`) is trained primarily on upright
+ * and moderately tilted faces (roughly ±45° in-plane roll). Severely sideways or upside-down
+ * photos (`±90°` / `180°`) may miss detection unless the browser applies EXIF orientation first
+ * (which `createImageBitmap` and modern `<img>` decoding handle automatically).
+ *
  * Weights are fetched from the platform's public Kaggle dataset (`artafather/aq-models`) with a
- * same-origin `/wp-content/uploads/aq-models/` fallback and cached via the browser Cache API.
+ * same-origin `/wp-content/uploads/aq-models/` fallback, verified against pinned SHA-256 digests
+ * via Web Crypto (`crypto.subtle.digest`), and cached via the browser Cache API.
  * Zero runtime requests to huggingface.co.
  */
 
@@ -128,6 +134,65 @@ export type DecodedDrawable = {
 /** Ordered candidate URLs for YuNet weights: public Kaggle dataset first, same-origin fallback second. */
 export function yunetModelUrls(): readonly [string, string] {
   return [kaggleFile(YUNET_MODEL.kaggleDataset, YUNET_MODEL.logicalPath), YUNET_MODEL.sameOriginFallback];
+}
+
+/**
+ * Compute lowercase hex SHA-256 digest of a byte array using Web Crypto (`crypto.subtle.digest`).
+ * Copies into a fresh ArrayBuffer so strict TypeScript `BufferSource` checks pass cleanly.
+ */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  if (typeof crypto === "undefined" || !crypto.subtle) {
+    throw new Error("Web Crypto subtle.digest unavailable for SHA-256 verification");
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", copy.buffer);
+  const hashBytes = new Uint8Array(digest);
+  let hex = "";
+  for (let i = 0; i < hashBytes.length; i++) {
+    hex += hashBytes[i].toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+/** Verify model bytes against an expected 64-hex SHA-256 digest; throws on mismatch. */
+export async function verifyBytesSha256(
+  bytes: Uint8Array,
+  expectedSha256: string | undefined,
+  label: string,
+): Promise<void> {
+  if (!expectedSha256) return;
+  const actual = await sha256Hex(bytes);
+  if (actual !== expectedSha256.toLowerCase()) {
+    throw new Error(
+      `${label} SHA-256 mismatch: expected ${expectedSha256.toLowerCase()}, got ${actual}`,
+    );
+  }
+}
+
+/**
+ * Decode a base64 `data:` URL into a Blob purely in JS (`atob` -> `Uint8Array` -> `Blob`)
+ * without calling `fetch(dataUrl)`, which violates production CSP `connect-src`.
+ */
+export function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const comma = dataUrl.indexOf(",");
+    if (!dataUrl.startsWith("data:") || comma < 5) return null;
+    const header = dataUrl.slice(5, comma);
+    if (!header.includes(";base64")) return null;
+    const mime = header.split(";")[0] || "application/octet-stream";
+    const base64 = dataUrl.slice(comma + 1).replace(/\s+/g, "");
+    if (!base64) return null;
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    if (bytes.byteLength === 0) return null;
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
 }
 
 /** Aspect-preserving top-left letterbox plan into YuNet's fixed 640x640 input canvas. */
@@ -434,10 +499,14 @@ export async function loadOrt(): Promise<OrtModule> {
   return ortPromise;
 }
 
-/** Fetch an ONNX model binary from Cache API or ordered candidate URLs (Kaggle -> same-origin). */
+/**
+ * Fetch an ONNX model binary from Cache API or ordered candidate URLs (Kaggle -> same-origin),
+ * verifying SHA-256 via Web Crypto before caching and evicting any corrupted cache hits.
+ */
 export async function fetchCachedModelBytes(
   urls: readonly string[],
   label: string,
+  expectedSha256?: string,
 ): Promise<Uint8Array> {
   const cache = typeof caches !== "undefined" ? await caches.open(MODEL_CACHE_NAME).catch(() => null) : null;
 
@@ -446,7 +515,17 @@ export async function fetchCachedModelBytes(
       const hit = await cache.match(url).catch(() => undefined);
       if (hit && hit.ok) {
         const buf = await hit.arrayBuffer();
-        if (buf.byteLength > 0) return new Uint8Array(buf);
+        if (buf.byteLength > 0) {
+          const bytes = new Uint8Array(buf);
+          try {
+            await verifyBytesSha256(bytes, expectedSha256, label);
+            return bytes;
+          } catch {
+            await cache.delete(url).catch(() => {
+              /* non-fatal cache eviction failure */
+            });
+          }
+        }
       }
     }
   }
@@ -454,22 +533,31 @@ export async function fetchCachedModelBytes(
   let lastErr: unknown = null;
   for (const url of urls) {
     try {
-      const res = await fetch(url, { mode: "cors", credentials: "omit" });
+      const isRelativeSameOrigin = url.startsWith("/");
+      const res = await fetch(
+        url,
+        isRelativeSameOrigin
+          ? { mode: "same-origin", credentials: "same-origin" }
+          : { mode: "cors", credentials: "omit" },
+      );
       if (!res.ok) {
         lastErr = new Error(`Model fetch failed (${res.status}) for ${url}`);
         continue;
       }
-      if (cache) {
-        await cache.put(url, res.clone()).catch(() => {
-          /* cache quota or opaque storage error — non-fatal */
-        });
-      }
+      const resClone = cache ? res.clone() : null;
       const buf = await res.arrayBuffer();
       if (buf.byteLength === 0) {
         lastErr = new Error(`Empty model response for ${url}`);
         continue;
       }
-      return new Uint8Array(buf);
+      const bytes = new Uint8Array(buf);
+      await verifyBytesSha256(bytes, expectedSha256, label);
+      if (cache && resClone) {
+        await cache.put(url, resClone).catch(() => {
+          /* cache quota or opaque storage error — non-fatal */
+        });
+      }
+      return bytes;
     } catch (err) {
       lastErr = err;
     }
@@ -484,7 +572,7 @@ export async function getYunetSession(): Promise<OrtSession> {
   yunetSessionPromise = (async () => {
     const [ort, bytes] = await Promise.all([
       loadOrt(),
-      fetchCachedModelBytes(yunetModelUrls(), "YuNet detector"),
+      fetchCachedModelBytes(yunetModelUrls(), "YuNet detector", YUNET_MODEL.sha256),
     ]);
     return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
   })().catch((err) => {

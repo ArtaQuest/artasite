@@ -5,6 +5,9 @@ import {
   SMALL_FACE_REFINE_RATIO,
   YUNET_MODEL,
   yunetModelUrls,
+  sha256Hex,
+  verifyBytesSha256,
+  dataUrlToBlob,
   shouldRefineFace,
   computeRefinementCrop,
   mapRefinedFaceToSource,
@@ -56,7 +59,7 @@ function makeRawEmbedding(seed: number, dim = SFACE_EMBEDDING_DIM): Float32Array
   return out;
 }
 
-describe("face-embed model hosting and provenance", () => {
+describe("face-embed model hosting, SHA-256 verification, and CSP-safe dataUrlToBlob", () => {
   it("resolves Kaggle aq-models flat URLs and same-origin fallback with zero huggingface.co hosts", () => {
     const [kaggleUrl, fallbackUrl] = sfaceModelUrls();
     assert.equal(
@@ -70,13 +73,44 @@ describe("face-embed model hosting and provenance", () => {
     assert.equal(kaggleUrl.includes("huggingface.co"), false);
     assert.equal(fallbackUrl.includes("huggingface.co"), false);
     assert.equal(SFACE_MODEL.license, "Apache-2.0");
-    assert.equal(SFACE_MODEL.sha256.length, 64);
+    assert.match(SFACE_MODEL.sha256, /^[0-9a-f]{64}$/);
     assert.equal(FACE_MATCH_THRESHOLD, 0.363);
 
     const [yunetKaggle, yunetFallback] = yunetModelUrls();
     assert.ok(yunetKaggle.includes("artafather/aq-models/happy__face_detection_yunet_2023mar.onnx"));
     assert.equal(yunetFallback.includes("huggingface.co"), false);
-    assert.equal(YUNET_MODEL.sha256.length, 64);
+    assert.match(YUNET_MODEL.sha256, /^[0-9a-f]{64}$/);
+  });
+
+  it("verifies SHA-256 digests and throws on mismatch", async () => {
+    const sample = new TextEncoder().encode("sface-model-integrity-check");
+    const expected = await sha256Hex(sample);
+    assert.match(expected, /^[0-9a-f]{64}$/);
+    await verifyBytesSha256(sample, expected, "SFace recognizer");
+    await assert.rejects(
+      () => verifyBytesSha256(sample, "f".repeat(64), "SFace recognizer"),
+      /SHA-256 mismatch/,
+    );
+  });
+
+  it("decodes base64 data URLs purely in JS without calling fetch (CSP-safe)", () => {
+    const origFetch = globalThis.fetch;
+    let fetchCalled = false;
+    globalThis.fetch = (async () => {
+      fetchCalled = true;
+      throw new Error("fetch must not be called for data URLs");
+    }) as typeof fetch;
+    try {
+      const blob = dataUrlToBlob("data:image/jpeg;base64,/9j/4AAQ");
+      assert.ok(blob !== null);
+      assert.equal(blob.type, "image/jpeg");
+      assert.equal(blob.size, 6);
+      assert.equal(fetchCalled, false);
+      assert.equal(dataUrlToBlob("https://example.com/avatar.jpg"), null);
+      assert.equal(dataUrlToBlob("data:image/png;base64,"), null);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
 
@@ -178,6 +212,37 @@ describe("face-embed 5-point Umeyama similarity alignment", () => {
       assert.ok(Math.abs(px - SFACE_TEMPLATE[i][0]) < 1e-5);
       assert.ok(Math.abs(py - SFACE_TEMPLATE[i][1]) < 1e-5);
     }
+  });
+
+  it("handles large rotations (±90 deg) and noisy landmarks with strictly positive determinant (no reflection)", () => {
+    for (const deg of [90, -90]) {
+      const rad = (deg * Math.PI) / 180;
+      const c = Math.cos(rad);
+      const s = Math.sin(rad);
+      const rotPts: Point2D[] = SFACE_TEMPLATE.map(([x, y]) => [c * x - s * y + 300, s * x + c * y + 200]);
+      const m = estimateUmeyamaSimilarity(rotPts, SFACE_TEMPLATE);
+      const det = m.a * m.a + m.b * m.b;
+      assert.ok(det > 0, "proper similarity matrix determinant must stay strictly positive");
+      assert.ok(Math.abs(m.scale - 1) < 1e-6);
+      assert.ok(Math.abs(m.angleRad + rad) < 1e-6);
+      for (let i = 0; i < SFACE_TEMPLATE.length; i++) {
+        const [px, py] = applySimilarityTransform(m, rotPts[i][0], rotPts[i][1]);
+        assert.ok(Math.abs(px - SFACE_TEMPLATE[i][0]) < 1e-5);
+        assert.ok(Math.abs(py - SFACE_TEMPLATE[i][1]) < 1e-5);
+      }
+    }
+
+    // Noisy landmarks still produce a proper similarity (det = a^2 + b^2 > 0, never reflected)
+    const noisy: Point2D[] = [
+      [39.8, 50.1],
+      [71.9, 53.0],
+      [57.5, 70.2],
+      [40.1, 93.8],
+      [72.2, 90.9],
+    ];
+    const mNoisy = estimateUmeyamaSimilarity(noisy, SFACE_TEMPLATE);
+    assert.ok(mNoisy.a * mNoisy.a + mNoisy.b * mNoisy.b > 0);
+    assert.ok(mNoisy.scale > 0.8 && mNoisy.scale < 1.2);
   });
 
   it("rejects degenerate or non-finite landmarks", () => {

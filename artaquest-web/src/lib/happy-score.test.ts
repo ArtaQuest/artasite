@@ -8,6 +8,9 @@ import {
   EMOTION_INPUT_SIZE,
   MIN_FACE_PX,
   happyModelUrls,
+  sha256Hex,
+  verifyBytesSha256,
+  dataUrlToBlob,
   softmax,
   happyScoreFromLogits,
   computeLetterbox,
@@ -41,7 +44,7 @@ function makeFace(x: number, y: number, w: number, h: number, score = 0.92): Fac
   };
 }
 
-describe("happy-score model hosting", () => {
+describe("happy-score model hosting, SHA-256 verification, and CSP-safe dataUrlToBlob", () => {
   it("resolves Kaggle aq-models flat URLs and same-origin fallbacks with zero huggingface.co hosts", () => {
     for (const which of ["detector", "classifier"] as const) {
       const [kaggleUrl, fallbackUrl] = happyModelUrls(which);
@@ -50,7 +53,39 @@ describe("happy-score model hosting", () => {
       assert.equal(kaggleUrl.includes("huggingface.co"), false);
       assert.equal(fallbackUrl.includes("huggingface.co"), false);
     }
-    assert.equal(HAPPY_MODELS.detector.sha256.length, 64);
+    assert.match(HAPPY_MODELS.detector.sha256, /^[0-9a-f]{64}$/);
+    assert.match(HAPPY_MODELS.classifier.sha256, /^[0-9a-f]{64}$/);
+  });
+
+  it("verifies SHA-256 digests and rejects mismatches", async () => {
+    const sample = new TextEncoder().encode("artaquest-onnx-check");
+    const expected = await sha256Hex(sample);
+    assert.match(expected, /^[0-9a-f]{64}$/);
+    await verifyBytesSha256(sample, expected, "test model");
+    await assert.rejects(
+      () => verifyBytesSha256(sample, "0".repeat(64), "test model"),
+      /SHA-256 mismatch/,
+    );
+  });
+
+  it("decodes base64 data URLs purely in JS without calling fetch (CSP-safe)", async () => {
+    const origFetch = globalThis.fetch;
+    let fetchCalled = false;
+    globalThis.fetch = (async () => {
+      fetchCalled = true;
+      throw new Error("fetch must not be called for data URLs");
+    }) as typeof fetch;
+    try {
+      const blob = dataUrlToBlob("data:image/png;base64,iVBORw0KGgo=");
+      assert.ok(blob !== null);
+      assert.equal(blob.type, "image/png");
+      assert.equal(blob.size, 8);
+      assert.equal(fetchCalled, false);
+      assert.equal(dataUrlToBlob("https://example.com/a.png"), null);
+      assert.equal(dataUrlToBlob("data:text/plain,not-base64"), null);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
 

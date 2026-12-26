@@ -8,8 +8,8 @@
  *   4. Softmax over 8 AffectNet classes -> `round(100 * p_happy)` clamped to [0, 100]
  *
  * Weights are fetched from the platform's public Kaggle dataset (`artafather/aq-models`) with a
- * same-origin `/wp-content/uploads/aq-models/` fallback and cached via the browser Cache API.
- * Zero runtime requests to huggingface.co.
+ * same-origin `/wp-content/uploads/aq-models/` fallback, verified via Web Crypto SHA-256, and
+ * cached via the browser Cache API. Zero runtime requests to huggingface.co.
  */
 
 import { kaggleFile } from "./model-host.ts";
@@ -20,6 +20,7 @@ import {
   YUNET_NMS_THRESHOLD,
   YUNET_SCORE_THRESHOLD,
   computeLetterbox,
+  dataUrlToBlob,
   decodeImage,
   decodeYunetOutputs,
   detectFaces,
@@ -30,6 +31,8 @@ import {
   makeCanvas,
   mapFaceToSource,
   rgbaToYunetBgrTensor,
+  sha256Hex,
+  verifyBytesSha256,
   type DetectedFace,
   type FaceBox,
   type FaceImageInput,
@@ -44,11 +47,14 @@ export {
   YUNET_NMS_THRESHOLD,
   YUNET_SCORE_THRESHOLD,
   computeLetterbox,
+  dataUrlToBlob,
   decodeYunetOutputs,
   detectFaces,
   filterAndSelectLargestFace,
   mapFaceToSource,
   rgbaToYunetBgrTensor,
+  sha256Hex,
+  verifyBytesSha256,
   type DetectedFace,
   type FaceBox,
   type LetterboxPlan,
@@ -65,7 +71,9 @@ export const HAPPY_MODELS = {
     kaggleDataset: "aq-models",
     sameOriginFallback: "/wp-content/uploads/aq-models/happy/enet_b0_8_best_vgaf.onnx",
     license: "Apache-2.0",
-    sourceUrl: "https://github.com/av-savchenko/hsemotion-onnx",
+    sizeBytes: 16039595,
+    sha256: "fa07e841fd06c7a67ee651ea4e6e4a3a2bb5695f47b37a7da50492526f59c898",
+    sourceUrl: "https://github.com/av-savchenko/face-emotion-recognition/blob/main/models/affectnet_emotions/onnx/enet_b0_8_best_vgaf.onnx",
   },
 } as const;
 
@@ -260,7 +268,11 @@ async function getClassifierSession(): Promise<OrtSession> {
   classifierSessionPromise = (async () => {
     const [ort, bytes] = await Promise.all([
       loadOrt(),
-      fetchCachedModelBytes(happyModelUrls("classifier"), "HSEmotion classifier"),
+      fetchCachedModelBytes(
+        happyModelUrls("classifier"),
+        "HSEmotion classifier",
+        HAPPY_MODELS.classifier.sha256,
+      ),
     ]);
     return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
   })().catch((err) => {
@@ -385,17 +397,6 @@ async function loadAvatarBlob(url: string): Promise<Blob | null> {
   }
 }
 
-async function dataUrlToBlob(dataUrl: string): Promise<Blob | null> {
-  try {
-    const res = await fetch(dataUrl);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return blob.size > 0 ? blob : null;
-  } catch {
-    return null;
-  }
-}
-
 async function postHappyPayload(payload: HappySavePayload): Promise<boolean> {
   const nonce = wpNonce();
   const res = await fetch(`${API_BASE}/profile/happy`, {
@@ -430,7 +431,7 @@ export async function scoreAndSaveOwnAvatar(
 
     let imageInput: HappyImageInput | null = opts?.image ?? null;
     if (!imageInput && opts?.imageDataUrl) {
-      imageInput = await dataUrlToBlob(opts.imageDataUrl);
+      imageInput = dataUrlToBlob(opts.imageDataUrl);
     }
     if (!imageInput) {
       imageInput = await loadAvatarBlob(avatar);
@@ -442,9 +443,14 @@ export async function scoreAndSaveOwnAvatar(
     const result = await scoreHappy(imageInput);
     const payload = buildHappySavePayload(result, avatar);
     if (payload) {
-      await postHappyPayload(payload).catch(() => {
-        /* best-effort save; never fail caller */
-      });
+      const saved = await postHappyPayload(payload).catch(() => false);
+      if (saved && typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("aq:happy-updated", {
+            detail: { score: payload.score, status: payload.status },
+          }),
+        );
+      }
     }
     return result;
   } catch {

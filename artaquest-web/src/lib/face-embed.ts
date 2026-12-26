@@ -8,13 +8,14 @@
  *   4. L2-normalized 128-d Float32Array embedding + safe `cosineSimilarity()` with `FACE_MATCH_THRESHOLD = 0.363`
  *
  * Weights are fetched from the platform's public Kaggle dataset (`artafather/aq-models`) with a
- * same-origin `/wp-content/uploads/aq-models/` fallback and cached via the browser Cache API.
- * Zero runtime requests to huggingface.co.
+ * same-origin `/wp-content/uploads/aq-models/` fallback, verified via Web Crypto SHA-256, and
+ * cached via the browser Cache API. Zero runtime requests to huggingface.co.
  */
 
 import { kaggleFile } from "./model-host.ts";
 import {
   MIN_FACE_PX,
+  dataUrlToBlob,
   decodeImage,
   detectFacesInDrawable,
   fetchCachedModelBytes,
@@ -317,7 +318,7 @@ async function getSfaceSession(): Promise<OrtSession> {
   sfaceSessionPromise = (async () => {
     const [ort, bytes] = await Promise.all([
       loadOrt(),
-      fetchCachedModelBytes(sfaceModelUrls(), "SFace recognizer"),
+      fetchCachedModelBytes(sfaceModelUrls(), "SFace recognizer", SFACE_MODEL.sha256),
     ]);
     return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
   })().catch((err) => {
@@ -448,17 +449,6 @@ async function loadAvatarBlob(url: string): Promise<Blob | null> {
   }
 }
 
-async function dataUrlToBlob(dataUrl: string): Promise<Blob | null> {
-  try {
-    const res = await fetch(dataUrl);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return blob.size > 0 ? blob : null;
-  } catch {
-    return null;
-  }
-}
-
 async function postFacePrintPayload(payload: FacePrintSavePayload): Promise<boolean> {
   const nonce = wpNonce();
   const res = await fetch(`${API_BASE}/profile/face-print`, {
@@ -499,7 +489,7 @@ export async function computeAndSaveOwnFacePrint(
 
     let imageInput: FaceImageInput | null = opts?.image ?? null;
     if (!imageInput && opts?.imageDataUrl) {
-      imageInput = await dataUrlToBlob(opts.imageDataUrl);
+      imageInput = dataUrlToBlob(opts.imageDataUrl);
     }
     if (!imageInput) {
       imageInput = await loadAvatarBlob(avatar);
