@@ -8,18 +8,20 @@
  *  - X OAuth 2.0 refresh flow (public + confidential Basic auth), rotated refresh token persistence,
  *    refresh failure scrubbing, and backward compatibility with direct X_PUBLISH_ACCESS_TOKEN
  *  - TikTok Content Posting API v2 (init -> PUT -> status/fetch polling -> PUBLISH_COMPLETE,
+ *    chunk_size === video_size for 10-15 MiB single-slice merge and exact 15 MiB two-slice split,
  *    missing token -> not_connected, failed/timed-out never reports published, https upload_url guard, secret scrub)
  *  - SoundCloud track upload API (audio_bytes + optional artwork, missing token -> not_connected,
  *    missing audio_bytes -> failed without HTTP, platform error + secret scrub)
  *  - LinkedIn organization-only Posts/Videos API (rejects urn:li:person:* with zero HTTP calls,
  *    never accepts read-only LINKEDIN_ACCESS_TOKEN, video init/upload/finalize/post + text/article post,
- *    missing x-restli-id -> failed, secret scrub)
+ *    current non-sunset LinkedIn-Version header, missing x-restli-id -> failed, secret scrub)
  *  - SecretRegistry registers all 10 new Social publishing slots cleanly
  *  - Author handle resolution (per-platform override, $author_resolver seam, ArtaQuest @handle fallback,
  *    YouTube UC... channel ID fallback), caption tagging across all 9 platforms without duplication and
  *    preserving tags under X 280 / Bluesky 300 char caps
- *  - Instagram Reels collaborator invite (`collaborators: ["artaceo"]`), graceful retry fallback when
- *    Instagram rejects a collaborator, and skipping self-invite for @artaquest
+ *  - Instagram Reels collaborator invite (`collaborators: ["artaceo"]`), graceful retry fallback on any
+ *    HTTP 400 (including generic Invalid parameter without "collab") while excluding 401/403, and
+ *    skipping self-invite for @artaquest
  *
  * Run: php wp-content/plugins/aquest/tools/test-autopublish-adapters.php
  * Exit codes: 0 = pass, 1 = fail.
@@ -291,6 +293,70 @@ $check(
 	'TikTok completes init -> PUT -> status polling -> PUBLISH_COMPLETE with live URL'
 );
 
+// TikTok chunk sizing: 12 MiB merges into 1 slice with chunk_size === video_size; exact 15 MiB splits into 2 slices (10 MiB + 5 MiB).
+$tt_init_info = [];
+$tt_put_ranges = [];
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$tt_init_info, &$tt_put_ranges ) {
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/video/init/' ) !== false ) {
+		$j            = json_decode( (string) ( $args['body'] ?? '' ), true );
+		$tt_init_info = $j['source_info'] ?? [];
+		return [
+			200,
+			json_encode( [
+				'data'  => [ 'publish_id' => 'tt_chunk_ok', 'upload_url' => 'https://open-upload.tiktokapis.com/upload/chunk' ],
+				'error' => [ 'code' => 'ok' ],
+			] ),
+			[],
+		];
+	}
+	if ( strpos( $url, 'open-upload.tiktokapis.com/upload/chunk' ) !== false ) {
+		$tt_put_ranges[] = (string) ( $args['headers']['Content-Range'] ?? '' );
+		return [ 206, '', [] ];
+	}
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/status/fetch/' ) !== false ) {
+		return [
+			200,
+			json_encode( [
+				'data'  => [ 'status' => 'PUBLISH_COMPLETE', 'publicaly_available_post_id' => [ '7450000000000000999' ] ],
+				'error' => [ 'code' => 'ok' ],
+			] ),
+			[],
+		];
+	}
+	return [ 500, '{}', [] ];
+};
+$tt_12m_len   = 12 * 1024 * 1024;
+$tt_12m_bytes = str_repeat( 'A', $tt_12m_len );
+$tt_12m_res   = LyricVideoPublisher::publish( 'tiktok', [ 'video_bytes' => $tt_12m_bytes, 'title' => '12MiB' ], $tt_res );
+unset( $tt_12m_bytes );
+$check(
+	( $tt_12m_res['status'] ?? '' ) === 'published'
+	&& ( $tt_init_info['video_size'] ?? 0 ) === $tt_12m_len
+	&& ( $tt_init_info['total_chunk_count'] ?? 0 ) === 1
+	&& ( $tt_init_info['chunk_size'] ?? 0 ) === $tt_12m_len
+	&& count( $tt_put_ranges ) === 1
+	&& $tt_put_ranges[0] === 'bytes 0-' . ( $tt_12m_len - 1 ) . '/' . $tt_12m_len,
+	'TikTok 12 MiB video merges to 1 chunk with chunk_size === video_size'
+);
+
+$tt_init_info  = [];
+$tt_put_ranges = [];
+$tt_15m_len    = 15 * 1024 * 1024;
+$tt_15m_bytes  = str_repeat( 'B', $tt_15m_len );
+$tt_15m_res    = LyricVideoPublisher::publish( 'tiktok', [ 'video_bytes' => $tt_15m_bytes, 'title' => '15MiB' ], $tt_res );
+unset( $tt_15m_bytes );
+$check(
+	( $tt_15m_res['status'] ?? '' ) === 'published'
+	&& ( $tt_init_info['video_size'] ?? 0 ) === $tt_15m_len
+	&& ( $tt_init_info['total_chunk_count'] ?? 0 ) === 2
+	&& ( $tt_init_info['chunk_size'] ?? 0 ) === LyricVideoPublisher::TIKTOK_CHUNK_BYTES
+	&& $tt_put_ranges === [
+		'bytes 0-' . ( LyricVideoPublisher::TIKTOK_CHUNK_BYTES - 1 ) . '/' . $tt_15m_len,
+		'bytes ' . LyricVideoPublisher::TIKTOK_CHUNK_BYTES . '-' . ( $tt_15m_len - 1 ) . '/' . $tt_15m_len,
+	],
+	'TikTok exact 15 MiB video splits into 2 chunks (10 MiB + 5 MiB) without over-merging'
+);
+
 // TikTok FAILED status never reports published and scrubs token.
 LyricVideoPublisher::$http = function ( $method, $url ) {
 	if ( strpos( $url, 'post/publish/video/init/' ) !== false ) {
@@ -409,12 +475,14 @@ $check(
 );
 
 // LinkedIn organization video upload + post.
-$li_author_seen = '';
-$li_init_owner  = '';
-LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$li_author_seen, &$li_init_owner ) {
+$li_author_seen  = '';
+$li_init_owner   = '';
+$li_version_seen = '';
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$li_author_seen, &$li_init_owner, &$li_version_seen ) {
 	if ( strpos( $url, 'api.linkedin.com/rest/videos?action=initializeUpload' ) !== false ) {
-		$body          = json_decode( (string) ( $args['body'] ?? '' ), true );
-		$li_init_owner = (string) ( $body['initializeUploadRequest']['owner'] ?? '' );
+		$body            = json_decode( (string) ( $args['body'] ?? '' ), true );
+		$li_init_owner   = (string) ( $body['initializeUploadRequest']['owner'] ?? '' );
+		$li_version_seen = (string) ( $args['headers']['LinkedIn-Version'] ?? '' );
 		return [
 			200,
 			json_encode( [
@@ -456,8 +524,9 @@ $check(
 	&& ( $li_vid_ok['id'] ?? '' ) === 'urn:li:share:7280000000000000355'
 	&& ( $li_vid_ok['url'] ?? '' ) === 'https://www.linkedin.com/feed/update/' . rawurlencode( 'urn:li:share:7280000000000000355' ) . '/'
 	&& $li_init_owner === 'urn:li:organization:105555555'
-	&& $li_author_seen === 'urn:li:organization:105555555',
-	'LinkedIn publishes organization video via initializeUpload -> PUT -> finalizeUpload -> /rest/posts'
+	&& $li_author_seen === 'urn:li:organization:105555555'
+	&& $li_version_seen === '202611',
+	'LinkedIn publishes organization video via initializeUpload -> PUT -> finalizeUpload -> /rest/posts with current LinkedIn-Version'
 );
 
 // LinkedIn text/article post without video also succeeds.
@@ -681,7 +750,7 @@ $check(
 	'Instagram Reels publish sends collaborators: ["artaceo"] alongside caption tag and reports collaborator_status=invited'
 );
 
-// Graceful fallback when Instagram rejects the collaborator invite.
+// Graceful fallback when Instagram rejects with generic HTTP 400 (e.g. code 100 "Invalid parameter" without "collab").
 $ig_fallback_attempts = 0;
 LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_fallback_attempts ) {
 	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media_publish' ) !== false ) {
@@ -691,7 +760,7 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_f
 		$ig_fallback_attempts++;
 		$j = json_decode( (string) ( $args['body'] ?? '' ), true );
 		if ( ! empty( $j['collaborators'] ) ) {
-			return [ 400, json_encode( [ 'error' => [ 'message' => 'Invalid collaborator username for Reels' ] ] ), [] ];
+			return [ 400, json_encode( [ 'error' => [ 'code' => 100, 'message' => 'Invalid parameter' ] ] ), [] ];
 		}
 		return [ 200, json_encode( [ 'id' => 'IG_CFB', 'uri' => 'https://rupload.facebook.com/ig-api-upload/IG_CFB' ] ), [] ];
 	}
@@ -712,8 +781,23 @@ $check(
 	&& $ig_fallback_attempts === 2
 	&& ( $ig_fb['author_tag'] ?? '' ) === '@artaceo'
 	&& ( $ig_fb['collaborator_status'] ?? '' ) === 'failed'
-	&& strpos( (string) ( $ig_fb['collaborator_error'] ?? '' ), 'collaborator' ) !== false,
-	'Instagram retries container init without collaborators when invite is rejected and still publishes with @artaceo tag'
+	&& strpos( (string) ( $ig_fb['collaborator_error'] ?? '' ), 'Invalid parameter' ) !== false,
+	'Instagram retries container init without collaborators on generic HTTP 400 and still publishes with @artaceo tag'
+);
+
+// Auth errors (401/403) MUST NOT retry without collaborators.
+$ig_auth_attempts = 0;
+LyricVideoPublisher::$http = function ( $method, $url ) use ( &$ig_auth_attempts ) {
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+		$ig_auth_attempts++;
+		return [ 401, json_encode( [ 'error' => [ 'message' => 'Invalid OAuth access token' ] ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$ig_auth_fail = LyricVideoPublisher::publish( 'instagram', $base_media, $all_secrets );
+$check(
+	( $ig_auth_fail['status'] ?? '' ) === 'failed' && $ig_auth_attempts === 1,
+	'Instagram does not retry without collaborators on HTTP 401 auth errors'
 );
 
 // Self-invite guard: @artaquest author skips collaborator invite on @artaquest page.

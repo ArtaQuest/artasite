@@ -315,27 +315,28 @@ add_action( 'plugins_loaded', function () {
 	if ( ! wp_next_scheduled( 'aq_retriage' ) )      { wp_schedule_event( time() + 240, 'aq_15min', 'aq_retriage' ); }
 	// ArtaMod moderation queue (subscription-only): drain queued section comments through the relay.
 	if ( ! wp_next_scheduled( 'aq_moderate' ) )      { wp_schedule_event( time() + 120, 'aq_5min', 'aq_moderate' ); }
-	// ArtaMeet: every 5 minutes, send 24h reminders and expire unconfirmed bookings past the hold.
-	if ( ! wp_next_scheduled( 'aq_meet_tick' ) )     { wp_schedule_event( time() + 60, 'aq_5min', 'aq_meet_tick' ); }
-	if ( ! wp_next_scheduled( 'aq_cast_relay_tick' ) ) { wp_schedule_event( time() + 90, 'aq_5min', 'aq_cast_relay_tick' ); }
-	// Cold-start seeding: every 15 minutes, pick up to 5 video boards with no comments yet and seed
-	// them with the video's top YouTube comment so the first visitor sees a real conversation.
-	if ( ! wp_next_scheduled( 'aq_seed_boards' ) )   { wp_schedule_event( time() + 180, 'aq_15min', 'aq_seed_boards' ); }
-	// Purge + Discover + Prune (operator 2026-06-14, 2026-06-15): keep the library alive and high-signal.
-	//   aq_purge_zero_rate — daily: remove any video measured at 0 comments/day (and empty courses).
-	//   aq_discover        — hourly: one rotating search.list query (~100 units/hr = 2,400/day, well under
-	//                        10,000), tracking promising new candidates into aq_video_candidates.
-	//   aq_settle_candidates — hourly: once a candidate has >= 2 samples over >= 18h, promote it into a
-	//                        course iff its measured rate >= the library baseline (or drop it).
-	//   aq_prune           — daily: for any course with > 5 videos, drop videos whose rate has been below
-	//                        mean − 2σ for 3 consecutive days (never the last 5 videos).
-	if ( ! wp_next_scheduled( 'aq_purge_zero_rate' ) )   { wp_schedule_event( time() + 600,  'daily',  'aq_purge_zero_rate' ); }
-	if ( ! wp_next_scheduled( 'aq_discover' ) )          { wp_schedule_event( time() + 240,  'hourly', 'aq_discover' ); }
-	if ( ! wp_next_scheduled( 'aq_settle_candidates' ) ) { wp_schedule_event( time() + 420,  'hourly', 'aq_settle_candidates' ); }
-	if ( ! wp_next_scheduled( 'aq_prune' ) )             { wp_schedule_event( time() + 900,  'daily',  'aq_prune' ); }
+	// ArtaMeet: end-of-meeting disposal AND the reminders before one starts. Registered here
+	// because a tick() nobody calls is a sweep that never sweeps — the room disposal shipped last
+	// week with no cron behind it, which is a promise kept only in the tests.
+	if ( ! wp_next_scheduled( 'aq_meet_tick' ) )     { wp_schedule_event( time() + 150, 'aq_5min', 'aq_meet_tick' ); }
+	// The ArtaCast relay VM's schedule (AQ\CastRelay) — every minute when WP-Cron gets to run.
+	if ( ! wp_next_scheduled( 'aq_cast_relay_tick' ) ) { wp_schedule_event( time() + 60, 'aq_1min', 'aq_cast_relay_tick' ); }
+	// Discussion seeder: give each video's board a starter referencing its top YouTube comment.
+	if ( ! wp_next_scheduled( 'aq_seed_boards' ) )   { wp_schedule_event( time() + 360, 'aq_15min', 'aq_seed_boards' ); }
+	if ( ! wp_next_scheduled( 'aq_purge_zero_rate' ) ) { wp_schedule_event( time() + 420, 'daily', 'aq_purge_zero_rate' ); }
+		// DATA-API DISCOVERY + CHURN (operator 2026-06-21 — "search all topics each cycle, add promising
+		// candidates, drop the persistent lows; maximise #videos × avg discussion rate"). A self-budgeting
+		// search.list crawler rotates across every published course (hard cap YouTube::DISCOVER_DAILY_CAP/day so
+		// it can never exhaust the 10k quota the rate monitor depends on); a prove-then-add settle adds only a
+		// candidate whose measured 24h rate ≥ the course's baseline; a daily prune drops a >5-video course's
+		// persistent lows (rate below mean−2σ, floored). These OWN the video lifecycle now (the engine's LLM
+		// grow/settle were retired in favour of this deterministic, comprehensive, quota-aware pipeline).
+		if ( ! wp_next_scheduled( 'aq_discover' ) )          { wp_schedule_event( time() + 480, 'hourly', 'aq_discover' ); }
+		if ( ! wp_next_scheduled( 'aq_settle_candidates' ) ) { wp_schedule_event( time() + 540, 'hourly', 'aq_settle_candidates' ); }
+		if ( ! wp_next_scheduled( 'aq_prune' ) )             { wp_schedule_event( time() + 660, 'daily', 'aq_prune' ); }
 } );
-aq_cron_on( 'aq_video_refresh', 'aq_video_refresh', [ 'AQ\\YouTube', 'refresh_due' ], 1800 );
-aq_cron_on( 'aq_video_sync', 'aq_video_sync', [ 'AQ\\YouTube', 'sync_registry' ], 1800 );
+aq_cron_on( 'aq_video_refresh', 'aq_video_refresh', [ 'AQ\\YouTube', 'refresh_due' ], 1800 );       // fetch due videos' YouTube comment counts
+aq_cron_on( 'aq_video_sync', 'aq_video_sync', [ 'AQ\\YouTube', 'sync_registry' ], 1800 );          // keep aq_videos in lockstep with the lessons
 aq_cron_on( 'aq_video_sync', 'aq_video_sync:compact', [ 'AQ\\YouTube', 'compact_stats' ], 1800 );  // fold old hourly history buckets to daily
 aq_cron_on( 'aq_trend_sweep', 'aq_trend_sweep', [ 'AQ\\YouTube', 'recompute_all_trends' ], 1800 ); // hourly safety re-score of every course
 aq_cron_on( 'aq_retriage', 'aq_retriage', [ 'AQ\\Assistant', 'retriage_stale' ], 900 );

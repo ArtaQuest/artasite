@@ -47,7 +47,7 @@ final class LyricVideoPublisher {
 	const TIKTOK_API             = 'https://open.tiktokapis.com/v2/';
 	const SOUNDCLOUD_API         = 'https://api.soundcloud.com/';
 	const LINKEDIN_API           = 'https://api.linkedin.com/rest/';
-	const LINKEDIN_VERSION       = '202501';
+	const LINKEDIN_VERSION       = '202611';
 	const X_CHUNK_BYTES          = 4194304;  // 4 MiB per X APPEND chunk
 	const TIKTOK_CHUNK_BYTES     = 10485760; // 10 MiB per TikTok upload chunk
 	const TIKTOK_MIN_CHUNK_BYTES = 5242880;  // 5 MiB minimum trailing chunk before merge
@@ -625,26 +625,23 @@ final class LyricVideoPublisher {
 		$container_id = (string) ( $j1['id'] ?? '' );
 		$upload_uri   = (string) ( $j1['uri'] ?? '' );
 
-		// If Instagram rejects the collaborator invite (e.g., private account or collab permissions),
-		// retry container init once without `collaborators` so the Reel still publishes with @handle tag.
+		// If Instagram rejects container init with HTTP 400 while `collaborators` is set (e.g., private
+		// account, collab permissions, or generic Meta code 100 "Invalid parameter"), retry once without
+		// `collaborators` so the Reel still publishes with the @handle tag (auth 401/403 excluded).
 		if (
 			( $c1 < 200 || $c1 >= 300 || $container_id === '' || ! self::is_https_url( $upload_uri ) )
 			&& $collab_handle !== ''
-			&& $c1 >= 400
-			&& $c1 < 500
+			&& $c1 === 400
 		) {
-			$meta_err = self::meta_error( $c1, $j1 );
-			if ( stripos( $meta_err, 'collab' ) !== false ) {
-				$collab_status = 'failed';
-				$collab_error  = $meta_err;
-				unset( $init_payload['collaborators'] );
-				[ $c1, $j1 ] = self::http_full( 'POST', $init_url, [
-					'headers' => $init_headers,
-					'body'    => wp_json_encode( $init_payload ),
-				] );
-				$container_id = (string) ( $j1['id'] ?? '' );
-				$upload_uri   = (string) ( $j1['uri'] ?? '' );
-			}
+			$collab_status = 'failed';
+			$collab_error  = self::meta_error( $c1, $j1 );
+			unset( $init_payload['collaborators'] );
+			[ $c1, $j1 ] = self::http_full( 'POST', $init_url, [
+				'headers' => $init_headers,
+				'body'    => wp_json_encode( $init_payload ),
+			] );
+			$container_id = (string) ( $j1['id'] ?? '' );
+			$upload_uri   = (string) ( $j1['uri'] ?? '' );
 		}
 
 		if ( $c1 < 200 || $c1 >= 300 || $container_id === '' || ! self::is_https_url( $upload_uri ) ) {
@@ -1188,16 +1185,16 @@ final class LyricVideoPublisher {
 			? 'PUBLIC_TO_EVERYONE'
 			: 'SELF_ONLY';
 
-		// Build chunk slices (TikTok v2: single chunk <= 10 MiB, else 10 MiB chunks merging trailing < 5 MiB).
-		$chunk_size = min( $total, self::TIKTOK_CHUNK_BYTES );
-		$slices     = [];
+		// Build chunk slices (TikTok v2: single chunk <= 10 MiB, else 10 MiB chunks merging trailing < 5 MiB;
+		// when merged into 1 slice, chunk_size MUST equal video_size).
+		$slices = [];
 		if ( $total <= self::TIKTOK_CHUNK_BYTES ) {
 			$slices[] = [ 0, $total - 1 ];
 		} else {
 			$off = 0;
 			while ( $off < $total ) {
 				$rem = $total - $off;
-				if ( $rem <= self::TIKTOK_CHUNK_BYTES + self::TIKTOK_MIN_CHUNK_BYTES ) {
+				if ( $rem < self::TIKTOK_CHUNK_BYTES + self::TIKTOK_MIN_CHUNK_BYTES ) {
 					$slices[] = [ $off, $total - 1 ];
 					break;
 				}
@@ -1206,6 +1203,7 @@ final class LyricVideoPublisher {
 				$off      = $end + 1;
 			}
 		}
+		$chunk_size = count( $slices ) === 1 ? $total : self::TIKTOK_CHUNK_BYTES;
 
 		// 1. Initialize direct-post upload session.
 		[ $c1, $j1 ] = self::http_full( 'POST', self::TIKTOK_API . 'post/publish/video/init/', [
