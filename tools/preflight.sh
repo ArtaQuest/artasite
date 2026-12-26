@@ -124,7 +124,7 @@ if [ "$rows" -lt 100 ]; then
   fail "only $rows route rows matched — the pattern is broken, not the routes"; mark
 else
   miss=0
-  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'$" | tr -d "'" | sort -u > /tmp/aq-handlers.$$
+  grep -oE "$pat" "$src/Rest.php" | grep -oE "'[A-Z][A-Za-z0-9_]+::[a-z0-9_]+'"$ | tr -d "'" | sort -u > /tmp/aq-handlers.$$
   while IFS= read -r h; do
     c="${h%%::*}"; m="${h##*::}"
     if [ ! -f "$src/$c.php" ]; then fail "Rest::ROUTES names $h but $src/$c.php does not exist"; miss=1; continue; fi
@@ -401,6 +401,8 @@ run_aq_php_test "Alumni — generic platforms and follower counts"      test-alu
 run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
+run_aq_php_test "AutoPublishAdapters — ArtaQuest targets, adapters, author tags & collab" test-autopublish-adapters.php
+run_aq_php_test "AutoPublishOutbox — AI flag, studio publish hooks, idempotency" test-autopublish-outbox.php
 run_aq_php_test "Calendar — agenda, sorting, cal URLs, VEVENT, gcal"  test-calendar.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
@@ -701,6 +703,12 @@ if [ -f tools/test-neon-creds.sh ]; then
   if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
 else skip "test-neon-creds.sh missing"; fi
+# tools/mcp-tokens.sh: A-F minting, --only F byte-identical preservation of A-E, --hashes, --rotate.
+step "MCP tokens script — A-F minting and --only preservation"
+if [ -f tools/test-mcp-tokens.sh ]; then
+  if out=$(bash tools/test-mcp-tokens.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-mcp-tokens.sh failed"; mark; fi
+else fail "test-mcp-tokens.sh missing"; mark; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"

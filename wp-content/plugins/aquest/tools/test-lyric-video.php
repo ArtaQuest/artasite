@@ -1,6 +1,6 @@
 <?php
 /**
- * Standalone unit-test harness for AQ\LyricVideo & AQ\LyricVideoPublisher (#323, #349).
+ * Standalone unit-test harness for AQ\LyricVideo & AQ\LyricVideoPublisher (#323, #349, #355).
  *
  * Verifies:
  *  - Public routes (config, track, render_spec, stt) work for anonymous/non-admin callers
@@ -11,16 +11,17 @@
  *    per-line/total lyric array caps, title/artist caps, MIME validation (400), Gemini key rotation &
  *    429 failover, BYOK support, and zero secret leakage in responses/errors
  *  - Zero unreleased lyrics bundled (runtime lyrics required for render_spec)
- *  - Official social publish (#349):
+ *  - Official social publish (#349, #355):
  *      * Requires rendered video media (rejects missing video / bad MIME; maps .mov -> video/quicktime)
  *      * App-only X_BEARER_TOKEN and read-only IG_ACCESS_TOKEN are never treated as publish credentials
+ *      * YouTube uses dedicated YOUTUBE_ARTAQUEST_* (never YOUTUBE_LIVE_* / @artafather)
  *      * Mocked end-to-end API uploads for YouTube, YouTube Shorts, Instagram Reels, Facebook Page,
  *        X (chunked INIT/APPEND/FINALIZE/STATUS + tweet), and Bluesky (session + didDoc PDS + aud=did:web:<pds-host>
  *        + uploadVideo + unauthenticated getJobStatus + PDS createRecord + HTTP 409 already_exists)
  *      * YouTube 308 non-advancing Range guard & https:// upload_uri validation
  *      * Missing credentials return not_connected while other selected platforms still publish
  *      * Platform API errors return failed with both vault secrets and dynamically minted tokens scrubbed
- *      * TikTok & SoundCloud remain local_export_required
+ *      * TikTok & SoundCloud are server_api platforms and return not_connected when credentials are unset
  *
  * Run: php wp-content/plugins/aquest/tools/test-lyric-video.php
  * Exit codes: 0 = pass, 1 = fail.
@@ -313,7 +314,7 @@ $check( $ps_tok instanceof \WP_REST_Response && $ps_tok->get_status() === 403, '
 $check( $p_tok instanceof \WP_REST_Response && $p_tok->get_status() === 403, 'publish rejects AQ\\Api::via_token() === true with 403 even for admin' );
 $api_token_prop->setValue( null, null );
 
-// ── 6. Official publish validation & credential separation (#349) ────────────
+// ── 6. Official publish validation & credential separation (#349, #355) ──────
 $aq_test_logged_in = true;
 $aq_test_is_admin  = true;
 
@@ -329,11 +330,14 @@ $bad_vid_mime = LyricVideo::publish( $req( [
 ] ) );
 $check( $bad_vid_mime instanceof \WP_REST_Response && $bad_vid_mime->get_status() === 400 && ( $bad_vid_mime->get_data()['error'] ?? '' ) === 'invalid_video_mime', 'publish rejects unsupported video MIME type (400 invalid_video_mime)' );
 
-// Read-only marketplace tokens (X_BEARER_TOKEN, IG_ACCESS_TOKEN) must NOT mark platforms connected.
+// Read-only marketplace tokens (X_BEARER_TOKEN, IG_ACCESS_TOKEN) and @artafather YOUTUBE_LIVE_* must NOT mark platforms connected.
 $test_secrets = [
-	'X_BEARER_TOKEN'  => 'readonly_x_bearer_1234',
-	'IG_ACCESS_TOKEN' => 'readonly_ig_token_1234',
-	'IG_USER_ID'      => 'ig_user_99',
+	'X_BEARER_TOKEN'             => 'readonly_x_bearer_1234',
+	'IG_ACCESS_TOKEN'            => 'readonly_ig_token_1234',
+	'IG_USER_ID'                 => 'ig_user_99',
+	'YOUTUBE_LIVE_CLIENT_ID'     => 'artafather_cid',
+	'YOUTUBE_LIVE_CLIENT_SECRET' => 'artafather_csec',
+	'YOUTUBE_LIVE_REFRESH_TOKEN' => 'artafather_rtok',
 ];
 $ps_ro = LyricVideo::publish_status( $req() );
 $check(
@@ -343,23 +347,26 @@ $check(
 	&& $ps_ro['platforms']['facebook']['configured'] === false
 	&& $ps_ro['platforms']['bsky']['configured'] === false
 	&& $ps_ro['platforms']['youtube']['configured'] === false
-	&& $ps_ro['platforms']['tiktok']['mode'] === 'local_export'
-	&& $ps_ro['platforms']['soundcloud']['mode'] === 'local_export',
-	'publish/status never treats read-only X_BEARER_TOKEN or IG_ACCESS_TOKEN as publish credentials'
+	&& $ps_ro['platforms']['shorts']['configured'] === false
+	&& $ps_ro['platforms']['tiktok']['mode'] === 'server_api'
+	&& $ps_ro['platforms']['tiktok']['configured'] === false
+	&& $ps_ro['platforms']['soundcloud']['mode'] === 'server_api'
+	&& $ps_ro['platforms']['soundcloud']['configured'] === false,
+	'publish/status never treats read-only tokens or YOUTUBE_LIVE_* as ArtaQuest publish credentials'
 );
 
-// ── 7. Mocked real API publish across all 5 platforms + Shorts + local export ─
+// ── 7. Mocked real API publish across all 5 platforms + Shorts + unconfigured TikTok ─
 $test_secrets = [
-	'YOUTUBE_LIVE_CLIENT_ID'     => 'yt_cid_secret_1',
-	'YOUTUBE_LIVE_CLIENT_SECRET' => 'yt_csec_secret_2',
-	'YOUTUBE_LIVE_REFRESH_TOKEN' => 'yt_rtok_secret_3',
-	'IG_PUBLISH_ACCESS_TOKEN'    => 'ig_pub_secret_4',
-	'IG_USER_ID'                 => '17841400001',
-	'FB_PAGE_ID'                 => '109900002',
-	'FB_PAGE_ACCESS_TOKEN'       => 'fb_page_secret_5',
-	'X_PUBLISH_ACCESS_TOKEN'     => 'x_user_secret_6',
-	'BLUESKY_HANDLE'             => 'artaquest.bsky.social',
-	'BLUESKY_APP_PASSWORD'       => 'bsky_app_secret_7',
+	'YOUTUBE_ARTAQUEST_CLIENT_ID'     => 'yt_cid_secret_1',
+	'YOUTUBE_ARTAQUEST_CLIENT_SECRET' => 'yt_csec_secret_2',
+	'YOUTUBE_ARTAQUEST_REFRESH_TOKEN' => 'yt_rtok_secret_3',
+	'IG_PUBLISH_ACCESS_TOKEN'         => 'ig_pub_secret_4',
+	'IG_USER_ID'                      => '17841400001',
+	'FB_PAGE_ID'                      => '109900002',
+	'FB_PAGE_ACCESS_TOKEN'            => 'fb_page_secret_5',
+	'X_PUBLISH_ACCESS_TOKEN'          => 'x_user_secret_6',
+	'BLUESKY_HANDLE'                  => 'artaquest.bsky.social',
+	'BLUESKY_APP_PASSWORD'            => 'bsky_app_secret_7',
 ];
 
 $ps_all = LyricVideo::publish_status( $req() );
@@ -371,7 +378,7 @@ $check(
 	&& $ps_all['platforms']['x']['configured'] === true
 	&& $ps_all['platforms']['bsky']['configured'] === true
 	&& $ps_all['platforms']['tiktok']['configured'] === false,
-	'publish/status marks YouTube, Shorts, Instagram, Facebook, X, and Bluesky configured when vault keys exist'
+	'publish/status marks YouTube (ArtaQuest), Shorts, Instagram, Facebook, X, and Bluesky configured when vault keys exist'
 );
 $check( strpos( json_encode( $ps_all ), 'yt_rtok_secret_3' ) === false && strpos( json_encode( $ps_all ), 'bsky_app_secret_7' ) === false, 'publish/status never exposes vault credentials' );
 
@@ -514,7 +521,7 @@ $pub_all = LyricVideo::publish( $req(
 @unlink( $tmp_vid );
 @unlink( $tmp_thumb );
 
-$check( ! empty( $pub_all['ok'] ) && ( $pub_all['summary']['published'] ?? 0 ) === 6 && ( $pub_all['summary']['local_export'] ?? 0 ) === 1, 'one-click publish succeeds across all 5 API platforms + Shorts while keeping TikTok local_export' );
+$check( ! empty( $pub_all['ok'] ) && ( $pub_all['summary']['published'] ?? 0 ) === 6 && ( $pub_all['summary']['not_connected'] ?? 0 ) === 1, 'one-click publish succeeds across 6 configured platforms while unconfigured TikTok returns not_connected' );
 $check( ( $pub_all['results']['youtube']['status'] ?? '' ) === 'published' && ( $pub_all['results']['youtube']['url'] ?? '' ) === 'https://www.youtube.com/watch?v=YT_VID_349' && ! empty( $pub_all['results']['youtube']['thumbnail_uploaded'] ), 'YouTube returns published + watch URL + thumbnail uploaded' );
 $check( ( $pub_all['results']['shorts']['status'] ?? '' ) === 'published' && ( $pub_all['results']['shorts']['url'] ?? '' ) === 'https://www.youtube.com/shorts/YT_VID_349', 'YouTube Shorts returns published + /shorts/ URL' );
 $check( ( $pub_all['results']['instagram']['status'] ?? '' ) === 'published' && ( $pub_all['results']['instagram']['url'] ?? '' ) === 'https://www.instagram.com/reel/MOCKREEL349/' && $ig_polls === 2, 'Instagram Reels completes resumable upload + status poll + publish + permalink' );
@@ -523,7 +530,7 @@ $check( ( $pub_all['results']['x']['status'] ?? '' ) === 'published' && ( $pub_a
 $check( ( $pub_all['results']['bsky']['status'] ?? '' ) === 'published' && ( $pub_all['results']['bsky']['url'] ?? '' ) === 'https://bsky.app/profile/artaquest.bsky.social/post/3lbmock349' && $bsky_polls === 1, 'Bluesky completes session + PDS service auth + uploadVideo + poll + post URL' );
 $check( strpos( $bsky_svc_auth_url, 'aud=' . rawurlencode( 'did:web:' . $bsky_pds_host ) ) !== false && strpos( $bsky_create_url, 'https://' . $bsky_pds_host . '/xrpc/com.atproto.repo.createRecord' ) === 0, 'Bluesky getServiceAuth uses aud=did:web:<pds-host> and calls PDS for getServiceAuth & createRecord' );
 $check( ! array_key_exists( 'Authorization', $bsky_status_hdrs ), 'Bluesky getJobStatus omits uploadBlob-scoped Authorization header' );
-$check( ( $pub_all['results']['tiktok']['status'] ?? '' ) === 'local_export_required', 'TikTok remains local_export_required' );
+$check( ( $pub_all['results']['tiktok']['status'] ?? '' ) === 'not_connected', 'TikTok returns not_connected when TIKTOK_ACCESS_TOKEN is unset' );
 
 // ── 7b. QuickTime .mov fallback MIME + Bluesky 409 already_exists + IG fallback ─
 $tmp_mov = tempnam( sys_get_temp_dir(), 'aq_lv_mov_' );
