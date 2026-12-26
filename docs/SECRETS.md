@@ -82,12 +82,22 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `IG_ACCESS_TOKEN` | Feeds | low | annual | optional | — |
 | `IG_USER_ID` | Feeds | none | — | optional | — |
 | `LINKEDIN_ACCESS_TOKEN` | Feeds | low | annual | optional | — |
+| `YOUTUBE_ARTAQUEST_CLIENT_ID` | Social publishing | none | — | optional | — |
+| `YOUTUBE_ARTAQUEST_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
+| `YOUTUBE_ARTAQUEST_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
 | `IG_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `FB_PAGE_ID` | Social publishing | none | — | optional | — |
 | `FB_PAGE_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `X_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `X_PUBLISH_CLIENT_ID` | Social publishing | none | — | optional | — |
+| `X_PUBLISH_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
+| `X_PUBLISH_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
 | `BLUESKY_HANDLE` | Social publishing | none | — | optional | — |
 | `BLUESKY_APP_PASSWORD` | Social publishing | standard | annual | optional | — |
+| `TIKTOK_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `SOUNDCLOUD_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `LINKEDIN_ORG_URN` | Social publishing | none | — | optional | — |
+| `LINKEDIN_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `BOT_ARTA_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTA_REPLY_TOKEN` |
 | `BOT_ARTAMAIL_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTAMAIL_TOKEN` |
 | `MCP_NEON_TOKEN_HASHES` | Bot tokens | standard | annual | optional | — |
@@ -499,11 +509,11 @@ Google sign-in and YouTube.
 ### `YOUTUBE_LIVE_REFRESH_TOKEN`
 
 - **Purpose:** Refresh token for the ArtaFather channel (scope youtube) — written by "Connect YouTube", never typed by hand.
-- **Used by:** CastLive.php, LyricVideoPublisher.php · booking, Go live / End live, Lyric Video Studio YouTube publish
+- **Used by:** CastLive.php · booking, Go live / End live
 - **Get / rotate:** wp-admin → AQ Security → ArtaCast Live → Connect YouTube, signed in as the channel owner. Revoke at myaccount.google.com → Security → Third-party access.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
-- **If missing:** New ArtaCast bookings get no broadcast; Lyric Video Studio YouTube publishing returns not_connected.
+- **If missing:** New ArtaCast bookings get no broadcast.
 
 ### `YOUTUBE_API_KEY`
 
@@ -624,7 +634,34 @@ Optional social feeds for the marketplace page. Dormant until set.
 
 ## Social publishing
 
-Admin-only credentials for one-click video publishing to official ArtaQuest social accounts (YouTube reuses YOUTUBE_LIVE_* in Google; IG_USER_ID is shared from Feeds).
+Admin-only and auto-publish credentials for official ArtaQuest pages/channels only (never @artafather YOUTUBE_LIVE_* or personal accounts; IG_USER_ID is shared from Feeds).
+
+### `YOUTUBE_ARTAQUEST_CLIENT_ID`
+
+- **Purpose:** OAuth client ID (Web) for the official ArtaQuest YouTube channel (separate from ArtaCast Live YOUTUBE_LIVE_CLIENT_ID on @artafather).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** console.cloud.google.com → APIs & Services → Credentials → OAuth 2.0 Client IDs (Web), with YouTube Data API v3 enabled.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** YouTube and YouTube Shorts auto-publishing returns not_connected (never falls back to YOUTUBE_LIVE_*).
+
+### `YOUTUBE_ARTAQUEST_CLIENT_SECRET`
+
+- **Purpose:** OAuth client secret for YOUTUBE_ARTAQUEST_CLIENT_ID (official ArtaQuest YouTube channel).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Same OAuth client (see YOUTUBE_ARTAQUEST_CLIENT_ID) → Client secrets → Add secret; then delete the old one.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** As YOUTUBE_ARTAQUEST_CLIENT_ID.
+
+### `YOUTUBE_ARTAQUEST_REFRESH_TOKEN`
+
+- **Purpose:** OAuth refresh token (scope youtube.upload) for the official ArtaQuest YouTube channel only (never @artafather).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Authorize YOUTUBE_ARTAQUEST_CLIENT_ID signed in as the official ArtaQuest channel owner with offline access; revoke at myaccount.google.com → Security → Third-party access.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** YouTube and YouTube Shorts auto-publishing returns not_connected (never falls back to YOUTUBE_LIVE_*).
 
 ### `IG_PUBLISH_ACCESS_TOKEN`
 
@@ -660,7 +697,34 @@ Admin-only credentials for one-click video publishing to official ArtaQuest soci
 - **Get / rotate:** developer.x.com → Projects & Apps → User authentication settings (OAuth 2.0 with Read and Write + media.write) → authorize the official account.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
-- **If missing:** One-click X video publishing returns not_connected.
+- **If missing:** Falls back to X_PUBLISH_REFRESH_TOKEN + X_PUBLISH_CLIENT_ID; with neither set, X publishing returns not_connected.
+
+### `X_PUBLISH_CLIENT_ID`
+
+- **Purpose:** X (Twitter) OAuth 2.0 client ID for refreshing the official ArtaQuest X publishing token (pairs with X_PUBLISH_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developer.x.com → Projects & Apps → the app → Keys and tokens → OAuth 2.0 Client ID.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** X OAuth refresh is off; falls back to short-lived X_PUBLISH_ACCESS_TOKEN if set.
+
+### `X_PUBLISH_CLIENT_SECRET`
+
+- **Purpose:** Optional X (Twitter) OAuth 2.0 client secret for confidential apps (sent via HTTP Basic auth during refresh; leave unset for public PKCE apps).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developer.x.com → Projects & Apps → the app → Keys and tokens → OAuth 2.0 Client Secret.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** X token refresh sends client_id without Basic auth (public client mode).
+
+### `X_PUBLISH_REFRESH_TOKEN`
+
+- **Purpose:** X (Twitter) OAuth 2.0 refresh token with offline.access, tweet.write, tweet.read, users.read, and media.write scopes. Rotated tokens are persisted back to AQ Security automatically.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Authorize X_PUBLISH_CLIENT_ID as the official ArtaQuest X account with offline.access scope.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** X publishing cannot refresh expired access tokens; falls back to X_PUBLISH_ACCESS_TOKEN if set, else returns not_connected.
 
 ### `BLUESKY_HANDLE`
 
@@ -679,6 +743,42 @@ Admin-only credentials for one-click video publishing to official ArtaQuest soci
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
 - **If missing:** One-click Bluesky video publishing returns not_connected.
+
+### `TIKTOK_ACCESS_TOKEN`
+
+- **Purpose:** TikTok Content Posting API v2 OAuth 2.0 access token (video.publish scope) for the official ArtaQuest TikTok account.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developers.tiktok.com → the app → Content Posting API → authorize the official ArtaQuest account with video.publish scope.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** TikTok publishing returns not_connected.
+
+### `SOUNDCLOUD_ACCESS_TOKEN`
+
+- **Purpose:** SoundCloud OAuth 2.1 bearer token for uploading audio tracks to the official ArtaQuest SoundCloud account.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** soundcloud.com/you/apps → authorize the official ArtaQuest SoundCloud account and store the OAuth token here.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** SoundCloud audio publishing returns not_connected.
+
+### `LINKEDIN_ORG_URN`
+
+- **Purpose:** Official ArtaQuest LinkedIn organization URN (must match urn:li:organization:<id>; personal urn:li:person:* profiles are rejected).
+- **Used by:** LyricVideoPublisher.php · auto-publish
+- **Get / rotate:** linkedin.com → ArtaQuest Company Page Admin URL (numeric organization ID) formatted as urn:li:organization:<id>.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** LinkedIn organization publishing returns not_connected.
+
+### `LINKEDIN_PUBLISH_ACCESS_TOKEN`
+
+- **Purpose:** LinkedIn OAuth 2.0 access token with w_organization_social scope (pairs with LINKEDIN_ORG_URN). Separate from read-only LINKEDIN_ACCESS_TOKEN.
+- **Used by:** LyricVideoPublisher.php · auto-publish
+- **Get / rotate:** linkedin.com/developers → the app → Auth → OAuth 2.0 token with w_organization_social for an ArtaQuest Company Page admin.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** LinkedIn organization publishing returns not_connected.
 
 ## Bot tokens
 
