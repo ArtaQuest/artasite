@@ -5,13 +5,80 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  DISTROKID_SELECTORS,
   DistroKidWorker,
   detectVerificationChallenge,
   scrubSecrets,
   sanitizeDistroKidUrl,
   isConfirmedDistroKidPublish,
   downloadReleaseAssets,
+  fillDistroKidUploadForm,
 } from './worker.mjs';
+
+function makeMockPage({ present = Object.values(DISTROKID_SELECTORS), selectOptions = {} } = {}) {
+  const presentSet = new Set(present);
+  const fills = [];
+  const selects = [];
+  const checks = [];
+  const files = [];
+
+  const page = {
+    fills,
+    selects,
+    checks,
+    files,
+    async fill(selector, value) {
+      fills.push({ selector, value });
+    },
+    async check(selector) {
+      checks.push(selector);
+    },
+    locator(selector) {
+      const exists = presentSet.has(selector);
+      const opts = selectOptions[selector] || null;
+      const item = {
+        async count() {
+          return exists ? 1 : 0;
+        },
+        first() {
+          return item;
+        },
+        async setInputFiles(filePath) {
+          files.push({ selector, filePath });
+        },
+        async selectOption(arg) {
+          if (opts) {
+            if (typeof arg === 'string') {
+              const hit = opts.find((o) => o.value === arg);
+              if (!hit) throw new Error(`Option value not found: ${arg}`);
+              selects.push({ selector, option: arg, resolved: hit });
+              return [hit.value];
+            }
+            if (arg && typeof arg.label === 'string') {
+              const hit = opts.find((o) => o.text === arg.label);
+              if (!hit) throw new Error(`Option label not found: ${arg.label}`);
+              selects.push({ selector, option: arg, resolved: hit });
+              return [hit.value];
+            }
+            if (arg && typeof arg.value === 'string') {
+              const hit = opts.find((o) => o.value === arg.value);
+              if (!hit) throw new Error(`Option value not found: ${arg.value}`);
+              selects.push({ selector, option: arg, resolved: hit });
+              return [hit.value];
+            }
+          }
+          selects.push({ selector, option: arg });
+          return [];
+        },
+        async evaluate(fn, arg) {
+          return fn({ options: opts || [] }, arg);
+        },
+      };
+      return item;
+    },
+  };
+  return page;
+}
 
 test('detectVerificationChallenge flags 2FA URLs and prompts, ignores normal upload page', () => {
   assert.equal(detectVerificationChallenge('https://distrokid.com/new/', 'Upload your music').needed, false);
@@ -47,6 +114,99 @@ test('scrubSecrets redacts worker token, passwords, and bearer tokens', () => {
   assert.ok(cleaned.includes('[REDACTED]'));
 });
 
+test('fillDistroKidUploadForm fills ArtaSong artist, Japanese language, and custom genre', async () => {
+  const page = makeMockPage({
+    selectOptions: {
+      [DISTROKID_SELECTORS.language]: [
+        { value: 'en', text: 'English' },
+        { value: 'ja', text: 'Japanese' },
+      ],
+      [DISTROKID_SELECTORS.genre]: [
+        { value: '14', text: 'Electronic' },
+        { value: '27', text: 'J-Pop' },
+      ],
+    },
+  });
+
+  await fillDistroKidUploadForm(
+    page,
+    {
+      artist_name: 'ArtaSong',
+      title: 'Sakura Horizon',
+      language: 'Japanese',
+      genre: 'J-Pop',
+      songwriter_credits: 'ArtaSong (AI-assisted via ArtaSound)',
+      explicit: false,
+    },
+    { audioPath: '/tmp/track.mp3', coverPath: '/tmp/cover.jpg' }
+  );
+
+  assert.deepEqual(page.fills, [
+    { selector: DISTROKID_SELECTORS.artist, value: 'ArtaSong' },
+    { selector: DISTROKID_SELECTORS.title, value: 'Sakura Horizon' },
+    { selector: DISTROKID_SELECTORS.songwriter, value: 'ArtaSong (AI-assisted via ArtaSound)' },
+  ]);
+  assert.deepEqual(
+    page.selects.map((s) => ({ selector: s.selector, option: s.option, value: s.resolved?.value })),
+    [
+      { selector: DISTROKID_SELECTORS.language, option: { label: 'Japanese' }, value: 'ja' },
+      { selector: DISTROKID_SELECTORS.genre, option: { label: 'J-Pop' }, value: '27' },
+    ]
+  );
+  assert.deepEqual(page.checks, []);
+  assert.deepEqual(page.files, [
+    { selector: DISTROKID_SELECTORS.cover, filePath: '/tmp/cover.jpg' },
+    { selector: DISTROKID_SELECTORS.audio, filePath: '/tmp/track.mp3' },
+  ]);
+});
+
+test('fillDistroKidUploadForm falls back to defaults and supports case-insensitive dropdown matching', async () => {
+  const page = makeMockPage({
+    selectOptions: {
+      [DISTROKID_SELECTORS.language]: [
+        { value: 'en', text: 'English' },
+        { value: 'ja', text: 'Japanese' },
+      ],
+      [DISTROKID_SELECTORS.genre]: [
+        { value: '14', text: 'Electronic' },
+        { value: '27', text: 'J-Pop' },
+      ],
+    },
+  });
+
+  await fillDistroKidUploadForm(
+    page,
+    {
+      artist_name: '   ',
+      title: '',
+      language: 'japanese',
+      genre: 'j-pop',
+      explicit: true,
+    },
+    { audioPath: '/tmp/track.mp3' }
+  );
+
+  assert.deepEqual(page.fills, [
+    { selector: DISTROKID_SELECTORS.artist, value: 'ArtaQuest' },
+    { selector: DISTROKID_SELECTORS.title, value: 'Untitled' },
+  ]);
+  assert.deepEqual(
+    page.selects.map((s) => ({ selector: s.selector, value: s.resolved?.value })),
+    [
+      { selector: DISTROKID_SELECTORS.language, value: 'ja' },
+      { selector: DISTROKID_SELECTORS.genre, value: '27' },
+    ]
+  );
+  assert.deepEqual(page.checks, [DISTROKID_SELECTORS.explicit]);
+
+  const defaultsPage = makeMockPage();
+  await fillDistroKidUploadForm(defaultsPage, {}, { audioPath: '/tmp/track.mp3' });
+  assert.deepEqual(defaultsPage.selects, [
+    { selector: DISTROKID_SELECTORS.language, option: { label: 'English' } },
+    { selector: DISTROKID_SELECTORS.genre, option: { label: 'Electronic' } },
+  ]);
+});
+
 test('DistroKidWorker.runOnce returns idle when queue is empty', async () => {
   const reports = [];
   const worker = new DistroKidWorker({
@@ -64,7 +224,7 @@ test('DistroKidWorker.runOnce returns idle when queue is empty', async () => {
   assert.equal(reports.length, 0);
 });
 
-test('DistroKidWorker.runOnce publishes release, reports HyperFollow URL, and cleans temp dir', async () => {
+test('DistroKidWorker.runOnce publishes release, forwards artist/language/genre, and cleans temp dir', async () => {
   const reports = [];
   let capturedTmpDir = '';
 
@@ -73,13 +233,14 @@ test('DistroKidWorker.runOnce publishes release, reports HyperFollow URL, and cl
     track_id: 101,
     claim_token: 'lease_abc123',
     release: {
-      title: 'Midnight Signal',
-      artist_name: 'Arash',
-      audio_url: 'https://artaquest.com/uploads/music/midnight.mp3',
+      title: 'Sakura Signal',
+      artist_name: 'ArtaSong',
+      audio_url: 'https://artaquest.com/uploads/music/sakura.mp3',
       audio_mime: 'audio/mpeg',
-      cover_url: 'https://artaquest.com/uploads/music/midnight.jpg',
-      songwriter_credits: 'Arash (AI-assisted via ArtaSound)',
-      language: 'English',
+      cover_url: 'https://artaquest.com/uploads/music/sakura.jpg',
+      songwriter_credits: 'ArtaSong (AI-assisted via ArtaSound)',
+      language: 'Japanese',
+      genre: 'J-Pop',
       explicit: false,
     },
   };
@@ -99,13 +260,16 @@ test('DistroKidWorker.runOnce publishes release, reports HyperFollow URL, and cl
     },
     driver: {
       async submitRelease({ release, audioPath, coverPath }) {
-        assert.equal(release.title, 'Midnight Signal');
+        assert.equal(release.title, 'Sakura Signal');
+        assert.equal(release.artist_name, 'ArtaSong');
+        assert.equal(release.language, 'Japanese');
+        assert.equal(release.genre, 'J-Pop');
         assert.ok(audioPath.endsWith('track.mp3'));
         assert.ok(coverPath.endsWith('cover.jpg'));
         return {
           status: 'published',
           album_uuid: 'DK-ALBUM-998877',
-          hyperfollow_url: 'https://distrokid.com/hyperfollow/arash/midnight-signal',
+          hyperfollow_url: 'https://distrokid.com/hyperfollow/artasong/sakura-signal',
           distrokid_url: 'https://distrokid.com/dashboard/album/?albumuuid=DK-ALBUM-998877',
         };
       },
@@ -121,7 +285,7 @@ test('DistroKidWorker.runOnce publishes release, reports HyperFollow URL, and cl
     claim_token: 'lease_abc123',
     status: 'published',
     album_uuid: 'DK-ALBUM-998877',
-    hyperfollow_url: 'https://distrokid.com/hyperfollow/arash/midnight-signal',
+    hyperfollow_url: 'https://distrokid.com/hyperfollow/artasong/sakura-signal',
     distrokid_url: 'https://distrokid.com/dashboard/album/?albumuuid=DK-ALBUM-998877',
   });
 
