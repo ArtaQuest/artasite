@@ -15,6 +15,9 @@ import { cityLabel } from "../lib/api";
 import { nameClass } from "../lib/fmt";
 import { AD_LABEL_MAX, AD_URL_MAX, validateProfileAdDraft } from "./profile-ad";
 import { PROFILE_NAME_MAX, profileNamesPatch, resolveProfileName } from "../lib/profile-names";
+import { FacePrintToggle } from "../components/FacePrintToggle";
+import { LiveSelfieCapture } from "../components/LiveSelfieCapture";
+import { runEdgeIdPreCheck, type EdgeIdPreCheckResult } from "../lib/id-verify-edge";
 
 /** code → LangMeta, built once: the picker and the chips both resolve names, and availableLangs()
  *  rebuilds an array of 132 on every call. */
@@ -1402,8 +1405,13 @@ function IdentityVerification() {
   const [idSaving, setIdSaving] = useState(false);
   const [idMsg, setIdMsg] = useState("");
   const [imgs, setImgs] = useState<{ profile_pic?: string; id_front?: string; id_back?: string; selfie?: string }>({});
+  const [checking, setChecking] = useState(false);
+  const [preCheck, setPreCheck] = useState<EdgeIdPreCheckResult | null>(null);
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [livenessPassed, setLivenessPassed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [vmsg, setVmsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const canLiveCamera = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   // No nationality here since 2026-10-08 (operator: "I want the nationality removed") — it is not
   // asked anywhere on the platform, and the blue check no longer reads it.
   const load = () => VerifyApi.status().then((s) => {
@@ -1425,15 +1433,45 @@ function IdentityVerification() {
   }
   async function pick(kind: "profile_pic" | "id_front" | "id_back" | "selfie", file: File | null) {
     if (!file) return;
-    try { const url = await fileToImage(file); setImgs((p) => ({ ...p, [kind]: url })); } catch { setVmsg({ ok: false, text: "Couldn't read that image." }); }
+    try {
+      const url = await fileToImage(file);
+      setImgs((p) => ({ ...p, [kind]: url }));
+      setPreCheck(null);
+      if (kind === "selfie") setLivenessPassed(false);
+    } catch { setVmsg({ ok: false, text: "Couldn't read that image." }); }
   }
   async function submit() {
     if (!imgs.profile_pic || !imgs.id_front || !imgs.id_back || !imgs.selfie) { setVmsg({ ok: false, text: "Attach all four photos first." }); return; }
-    setBusy(true); setVmsg(null);
-    const r = await VerifyApi.verify({ profile_pic: imgs.profile_pic, id_front: imgs.id_front, id_back: imgs.id_back, selfie: imgs.selfie });
+    setChecking(true); setPreCheck(null); setVmsg(null);
+    const check = await runEdgeIdPreCheck(
+      { id_front: imgs.id_front, selfie: imgs.selfie, profile_pic: imgs.profile_pic },
+      { livenessPassed },
+    );
+    setChecking(false);
+    setPreCheck(check);
+    if (check.status === "retake") {
+      setVmsg({ ok: false, text: check.message });
+      return;
+    }
+
+    setBusy(true);
+    const r = await VerifyApi.verify({
+      profile_pic: imgs.profile_pic,
+      id_front: imgs.id_front,
+      id_back: imgs.id_back,
+      selfie: imgs.selfie,
+      ...(check.telemetry ? { edge_face_check: check.telemetry } : {}),
+    });
     setBusy(false);
-    if (r.verified) { setVmsg({ ok: true, text: "Verified — you've earned the blue check." }); setImgs({}); }
-    else { setVmsg({ ok: false, text: r.reason || r.message || "We couldn't verify your identity." }); }
+    if (r.verified) {
+      setVmsg({ ok: true, text: "Verified — you've earned the blue check." });
+      setImgs({});
+      setPreCheck(null);
+      setLivenessPassed(false);
+      setLiveOpen(false);
+    } else {
+      setVmsg({ ok: false, text: r.reason || r.message || "We couldn't verify your identity." });
+    }
     load();
   }
 
@@ -1494,18 +1532,50 @@ function IdentityVerification() {
         ) : (
           <>
             <h3 className="text-[16px] font-bold">Get the blue check</h3>
-            <p className="text-[13px] text-ink-3">Verifying is free. Add a clear photo of your face (it becomes your profile picture), the front and back of a government photo ID from any country — a passport, national ID card, driver licence or residence permit — and a selfie. An AI vision check confirms the ID is genuine and that the name (given name and surname) and date of birth on it are yours, and that the same face appears on the ID, the selfie and your photo. Your ID and selfie are used only for this check and are never stored.</p>
+            <p className="text-[13px] text-ink-3">Verifying is free. Add a clear photo of your face (it becomes your profile picture), the front and back of a government photo ID from any country — a passport, national ID card, driver licence or residence permit — and a selfie. A quick on-device face check helps catch blurry or mismatched photos before submitting; our server vision check then confirms the ID is genuine and that the name (given name and surname) and date of birth on it are yours. Your ID and selfie are used only for this check and are never stored.</p>
             {/* A 59px preview of a passport at 1100 was not a preview. 8rem minimum. */}
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
               <PhotoTile label="Profile photo" hint="your face" value={imgs.profile_pic} onPick={(f) => pick("profile_pic", f)} />
               <PhotoTile label="ID front" hint="government ID" value={imgs.id_front} onPick={(f) => pick("id_front", f)} />
               <PhotoTile label="ID back" hint="government ID" value={imgs.id_back} onPick={(f) => pick("id_back", f)} />
-              <PhotoTile label="Selfie" hint="holding still" value={imgs.selfie} onPick={(f) => pick("selfie", f)} />
+              <PhotoTile label="Selfie" hint={livenessPassed ? "live check ✓" : "holding still"} value={imgs.selfie} onPick={(f) => pick("selfie", f)} />
             </div>
+            {canLiveCamera && (
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setLiveOpen((v) => !v)}
+                    disabled={checking || busy}
+                    className="h-9 px-3.5 text-[13px]"
+                  >
+                    {liveOpen ? "Hide live camera" : "Use live camera for selfie (optional)"}
+                  </Button>
+                  {livenessPassed && imgs.selfie && (
+                    <Pill className="px-2.5 py-0.5 text-[11.5px] text-yang">Live pose check passed</Pill>
+                  )}
+                </div>
+                {liveOpen && (
+                  <LiveSelfieCapture
+                    onCapture={(dataUrl, passed) => {
+                      setImgs((p) => ({ ...p, selfie: dataUrl }));
+                      setLivenessPassed(passed);
+                      setPreCheck(null);
+                      setLiveOpen(false);
+                    }}
+                    onCancel={() => setLiveOpen(false)}
+                  />
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={submit} disabled={busy || !ready} className="h-10 px-5 text-[14px]">
-                {busy ? "Verifying…" : "Verify"}
+              <Button onClick={submit} disabled={checking || busy || !ready} className="h-10 px-5 text-[14px]">
+                {checking ? "Checking photos on device…" : busy ? "Verifying…" : "Verify"}
               </Button>
+              {preCheck && preCheck.status === "pass" && busy && (
+                <span className="text-[12.5px] text-ink-3">{preCheck.message}</span>
+              )}
             </div>
           </>
         )}
@@ -1964,6 +2034,8 @@ export default function Account() {
       <ParticipationCerts />
 
       <PalmBackPhoto user={d.user} onChange={(palm) => setD((prev) => (prev ? { ...prev, user: { ...prev.user, palm } } : prev))} />
+
+      <FacePrintToggle />
 
       <IdentityVerification />
 
