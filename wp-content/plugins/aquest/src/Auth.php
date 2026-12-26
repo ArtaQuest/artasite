@@ -95,7 +95,11 @@ final class Auth {
 		// This does mean the refusal differs for a known and an unknown address once the ceiling is
 		// tripped. That leaks nothing: every member's email address is already published in full by
 		// the Data explorer. Enumeration is not a threat model on a platform with a public database.
-		$known = (bool) get_user_by( 'email', $email );
+		$known_user = get_user_by( 'email', $email );
+		if ( $known_user && class_exists( '\\AQ\\SeedProfiles' ) && SeedProfiles::is_unclaimed( $known_user->ID ) ) {
+			return Rest::err( 'unclaimed_profile', 'This profile has not been claimed yet. Claim it by signing in with Instagram.', 403 );
+		}
+		$known = (bool) $known_user;
 		if ( ! $known && self::over_global_send_cap() ) {
 			Watchdog::alert(
 				'auth_mail_ceiling',
@@ -157,6 +161,10 @@ final class Auth {
 		$email = sanitize_email( (string) Rest::p( $req, 'email', '' ) );
 		$code  = preg_replace( '/\D/', '', (string) Rest::p( $req, 'code', '' ) );
 		if ( ! is_email( $email ) || strlen( $code ) !== 6 ) { return Rest::err( 'bad_input', 'Invalid email or code' ); }
+		$existing = get_user_by( 'email', $email );
+		if ( $existing && class_exists( '\\AQ\\SeedProfiles' ) && SeedProfiles::is_unclaimed( $existing->ID ) ) {
+			return Rest::err( 'unclaimed_profile', 'This profile has not been claimed yet. Claim it by signing in with Instagram.', 403 );
+		}
 		if ( Rest::throttle( 'verify_' . $email, 20, 600 ) || Rest::throttle( 'verify_ip', self::VERIFY_IP_PER_10M, 600 ) ) {
 			return Rest::err( 'rate_limited', 'Too many attempts. Try again shortly.', 400 );
 		}
@@ -288,6 +296,10 @@ final class Auth {
 			'banner'       => Verify::banner_url( $uid ),    // the profile banner; '' when unset
 			'ad_label'     => $ad['label'],                  // optional profile ad button label (issue #336)
 			'ad_url'       => $ad['url'],                    // optional profile ad button http(s) URL (issue #336)
+			'claim_status'      => class_exists( '\\AQ\\SeedProfiles' ) ? SeedProfiles::claim_status( $uid ) : 'claimed',
+			'ig_handle'         => class_exists( '\\AQ\\SeedProfiles' ) ? SeedProfiles::ig_handle( $uid ) : null,
+			'ig_url'            => class_exists( '\\AQ\\SeedProfiles' ) ? SeedProfiles::ig_url( $uid ) : null,
+			'claim_pending_dob' => class_exists( '\\AQ\\SeedProfiles' ) && SeedProfiles::is_pending_dob( $uid ),
 		] ];
 	}
 
@@ -834,6 +846,9 @@ final class Auth {
 			}
 			$res = wp_update_user( array( 'ID' => $uid, 'user_nicename' => $uname ) );
 			if ( is_wp_error( $res ) ) { return Rest::err( 'username_failed', 'Could not change your username — try another.' ); }
+			if ( strpos( $uname, '.' ) !== false || strpos( $uname, '_' ) !== false ) {
+				self::set_exact_nicename( $uid, $uname );
+			}
 			$slug_changed = true;
 		}
 
@@ -930,6 +945,28 @@ final class Auth {
 		return self::username_problem( (string) $username, (int) $uid );
 	}
 
+	/** Normalize a profile handle slug while preserving Instagram-style dots and underscores (#383). */
+	public static function normalize_slug( $raw ) {
+		$s = strtolower( trim( (string) $raw ) );
+		if ( preg_match( '/^[a-z0-9_][a-z0-9._-]{1,28}[a-z0-9_]$/', $s ) && strpos( $s, '..' ) === false ) {
+			return $s;
+		}
+		return sanitize_title( $s );
+	}
+
+	/** Persist an exact user_nicename containing dots or underscores that WP's sanitize_title strips. */
+	public static function set_exact_nicename( $uid, $handle ) {
+		global $wpdb;
+		$uid    = (int) $uid;
+		$handle = strtolower( trim( (string) $handle ) );
+		if ( $uid <= 0 || ! preg_match( '/^[a-z0-9_][a-z0-9._-]{1,28}[a-z0-9_]$/', $handle ) || strpos( $handle, '..' ) !== false ) {
+			return false;
+		}
+		$wpdb->update( $wpdb->users, [ 'user_nicename' => $handle ], [ 'ID' => $uid ] );
+		clean_user_cache( $uid );
+		return true;
+	}
+
 	// Handles that must never be claimable — operator/bot identities and impersonation magnets.
 	// (Real users' handles are already protected by the taken-checks below; this covers names
 	// that don't exist as accounts.)
@@ -940,14 +977,15 @@ final class Auth {
 
 	/**
 	 * Why $username can't become $uid's handle — ['code','msg'] — or null when it's free to claim.
-	 * Format is strict (3–30 chars, a-z 0-9 hyphen, alphanumeric at both ends) so a handle is always
-	 * URL-safe as-is and survives WP's sanitize_title untouched. Taken-checks cover BOTH columns:
-	 * another member's nicename (their live handle) and another member's login — /u/<login> also
-	 * resolves via the theme's legacy fallback, so a handle equal to someone's login would shadow them.
+	 * Format is 3–30 chars: lowercase letters, numbers, dots, underscores, and hyphens (alphanumeric
+	 * or underscore at both ends, no consecutive dots) so Instagram handles match verbatim (#383).
+	 * Taken-checks cover BOTH columns: another member's nicename (their live handle) and another
+	 * member's login — /u/<login> also resolves via the theme's legacy fallback, so a handle equal
+	 * to someone's login would shadow them.
 	 */
 	private static function username_problem( $username, $uid ) {
-		if ( ! preg_match( '/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/', $username ) ) {
-			return array( 'code' => 'invalid', 'msg' => 'Usernames are 3–30 characters: lowercase letters, numbers, and hyphens (no hyphen at the ends).' );
+		if ( ! preg_match( '/^[a-z0-9_][a-z0-9._-]{1,28}[a-z0-9_]$/', $username ) || strpos( $username, '..' ) !== false ) {
+			return array( 'code' => 'invalid', 'msg' => 'Usernames are 3–30 characters: lowercase letters, numbers, dots, underscores, and hyphens (no dot/hyphen at the ends or consecutive dots).' );
 		}
 		if ( in_array( $username, self::RESERVED_USERNAMES, true ) || Arta::is_reserved( $username ) ) {
 			return array( 'code' => 'reserved', 'msg' => 'That username is reserved.' );
