@@ -1,6 +1,6 @@
 # ArtaSite MCP server
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server inside the aquest plugin, so the five
+A [Model Context Protocol](https://modelcontextprotocol.io) server inside the aquest plugin, so the six
 Neons (Gemini, see [NEON-TEAM.md](NEON-TEAM.md)) can work on this repository, the site and the ArtaCast
 relay directly, 24/7, with no bot box in the loop. Code: `wp-content/plugins/aquest/src/Mcp.php`
 (with `McpCreateIssue.php`). Tests: `wp-content/plugins/aquest/tools/test-mcp.php` and
@@ -23,13 +23,14 @@ and leaves the OAuth fields empty.
 
 ## Auth
 
-- One token per Neon, A–E. The token says which Neon is calling; every call is audited as
+- One token per Neon, A–F. The token says which Neon is calling; every call is audited as
   `mcp neon=<letter> <tool> ok|error` in the Watchdog log — never arguments, never a secret.
 - The site stores **only SHA-256 hashes**, in the vault secret `MCP_NEON_TOKEN_HASHES`
-  (`A:<hex>,B:<hex>,C:<hex>,D:<hex>,E:<hex>`). Unset = every call answers 401.
+  (`A:<hex>,B:<hex>,C:<hex>,D:<hex>,E:<hex>,F:<hex>`). Unset = every call answers 401.
 - Mint on the bot box with `tools/mcp-tokens.sh`: tokens go to `/home/box/.secrets/artasite-mcp.env`
-  (`ARTASITE_MCP_TOKEN_A` … `_E`, mode 600); the script prints only the hashes line to paste into
-  wp-admin → AQ Security. `--rotate` mints all five again (each Neon then reconnects).
+  (`ARTASITE_MCP_TOKEN_A` … `_F`, mode 600); the script prints only the hashes line to paste into
+  wp-admin → AQ Security. Use `--only <LETTER>` (for example `tools/mcp-tokens.sh --only F`) to mint
+  or keep one Neon without touching existing tokens. `--rotate` mints all six again (each Neon then reconnects).
 - HTTPS only, `Cache-Control: no-store`, 600 calls/hour per Neon (per IP), 20 failed logins/hour per IP.
 - A URL with a token in it is a password: never paste it in a PR, an issue, a chat log or a commit.
 - **Path tokens appear in access logs.** The token in `/wp-json/aq/v1/mcp/<token>` is part of the request
@@ -107,7 +108,7 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 - **Neon mailbox (`neon_send`, `neon_inbox`, `neon_reply`, `neon_sent`).** Stored in append-only
   `aq_mcp_msgs` and per-Neon read cursor `aq_mcp_reads` (self-installed via
   `Mcp::ensure_mailbox_tables()`, last 2,000 messages). Sender comes only from the caller's token
-  (spoofed `from` is refused). `to` accepts `A`–`E`, a list, or `"all"` (broadcast to other Neons,
+  (spoofed `from` is refused). `to` accepts `A`–`F`, a list, or `"all"` (broadcast to other Neons,
   excluding sender). Subject caps at 200 chars, body at 8,000 chars, secret patterns are refused,
   per-Neon send rate limits apply, and sends audit as `mcp neon=<X> neon_send ok to=<letters>`
   without logging the body. `neon_inbox` marks returned messages read for the caller; `neon_reply`
@@ -126,7 +127,7 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 - **Task board (`task_next`, `task_claim`, `task_report`).** Backed by GitHub issues in
   `ArtaQuest/artasite` labeled `neon-task` (pull requests and closed issues are refused). Requires
   `Issues: read and write` on `GITHUB_MCP_TOKEN` (HTTP 403 on issue writes includes a permission hint).
-  The calling Neon (`neon:A`…`neon:E`) is always derived from the auth token — a spoofed `neon`
+  The calling Neon (`neon:A`…`neon:F`) is always derived from the auth token — a spoofed `neon`
   argument is refused. `task_next` prioritizes open `neon-task` issues assigned to the caller before
   unassigned issues (oldest first within each; body capped at `8,000` characters). `task_claim`
   refuses issues labeled for another Neon, rolls back its label if another Neon concurrently races on

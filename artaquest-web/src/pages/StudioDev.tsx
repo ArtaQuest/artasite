@@ -5,8 +5,8 @@ import { Button, PageHero, SignInGate, SkeletonGrid } from "../components/ui";
 import NotFound from "./NotFound";
 
 /**
- * Admin-only Dev Dashboard (/studio/dev) for monitoring Neon A–E MCP activity
- * and token-per-hour production over time (issue #320).
+ * Admin-only Dev Dashboard (/studio/dev) for monitoring Neon A–F MCP activity
+ * and token-per-hour production over time (issue #320, #352).
  */
 export default function StudioDev() {
   const [status, setStatus] = useState<CreatorStatus | null | undefined>(undefined);
@@ -28,7 +28,7 @@ export default function StudioDev() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageHero
           title="Dev Dashboard"
-          lede="Monitor Neon A–E token production per hour, call throughput, error rates, and idle alerts."
+          lede="Monitor Neon A–F token production per hour, call throughput, error rates, and idle alerts."
         />
         <Button variant="outline" size="sm" href={localePath("/console/")}>
           ← Operator console

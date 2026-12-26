@@ -125,6 +125,8 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `NEON_GOOGLE_U3_PASSWORD` | Neon logins | standard | annual | optional | — |
 | `NEON_GOOGLE_U4_EMAIL` | Neon logins | none | — | optional | — |
 | `NEON_GOOGLE_U4_PASSWORD` | Neon logins | standard | annual | optional | — |
+| `NEON_GOOGLE_U5_EMAIL` | Neon logins | none | — | optional | — |
+| `NEON_GOOGLE_U5_PASSWORD` | Neon logins | standard | annual | optional | — |
 | `NEON_GITHUB_LOGINS` | Neon logins | none | — | optional | — |
 | `TASK_SYNC_KEY` | Encryption | none | — | optional | `AQ_TASK_SYNC_KEY` |
 | `FLAG_CASHOUT_FROZEN` | Flags | none | — | optional | `AQ_CASHOUT_FROZEN` |
@@ -804,9 +806,9 @@ Tokens WE mint (openssl rand -hex 32). Each unlocks one set of routes for one ou
 
 ### `MCP_NEON_TOKEN_HASHES`
 
-- **Purpose:** SHA-256 hashes of the five Neon tokens for the ArtaSite MCP server, as "A:<hex>,B:<hex>,C:<hex>,D:<hex>,E:<hex>". Hashes only: the plaintext tokens stay on the manager's machine. Unset = the MCP server refuses everyone.
+- **Purpose:** SHA-256 hashes of the six Neon tokens for the ArtaSite MCP server, as "A:<hex>,B:<hex>,C:<hex>,D:<hex>,E:<hex>,F:<hex>". Hashes only: the plaintext tokens stay on the manager's machine. Unset = the MCP server refuses everyone.
 - **Used by:** Mcp.php · POST /aq/v1/mcp · the Neons' Gemini MCP connections
-- **Get / rotate:** Mint on the bot box: tools/mcp-tokens.sh (writes the tokens to /home/box/.secrets/artasite-mcp.env, mode 600, and prints only this hashes line). Paste the line here. Re-run to rotate; every Neon then reconnects with its new URL.
+- **Get / rotate:** Mint on the bot box: tools/mcp-tokens.sh (or --only <LETTER> to add one Neon without touching existing tokens; writes to /home/box/.secrets/artasite-mcp.env, mode 600, and prints only this hashes line). Paste the line here. Re-run with --rotate to rotate all six; every Neon then reconnects with its new URL.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
 - **If missing:** Every MCP call answers 401.
@@ -950,13 +952,13 @@ Where Arta turns and ArtaShell sessions are sent (endpoints, not credentials) an
 
 ## Neon logins
 
-The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-ARTACAST.md §7.1. Stored here as the master copy; a GitHub-authenticated bot machine reads them through ONE route, tools/neon-creds.sh.
+The six Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-ARTACAST.md §7.1. Stored here as the master copy; a GitHub-authenticated bot machine reads them through ONE route, tools/neon-creds.sh.
 
 ### `NEON_GOOGLE_U0_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U0 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U0 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -972,9 +974,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U1_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U1 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U1 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -990,9 +992,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U2_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U2 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U2 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -1008,9 +1010,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U3_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U3 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U3 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -1026,9 +1028,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U4_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U4 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U4 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -1036,6 +1038,24 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 ### `NEON_GOOGLE_U4_PASSWORD`
 
 - **Purpose:** Google password for the account in NEON_GOOGLE_U4_EMAIL. Never printed, logged or committed.
+- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
+- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
+
+### `NEON_GOOGLE_U5_EMAIL`
+
+- **Purpose:** Google account email in Neon slot U5 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** That Neon login is missing from the route reply.
+
+### `NEON_GOOGLE_U5_PASSWORD`
+
+- **Purpose:** Google password for the account in NEON_GOOGLE_U5_EMAIL. Never printed, logged or committed.
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
 - **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
