@@ -51,6 +51,7 @@ const DATASETS = [
       "texify2/* is Xenova/texify2 — equation OCR. " +
       "happy/face_detection_yunet_2023mar.onnx is OpenCV Zoo YuNet (MIT) — edge face detection. " +
       "happy/enet_b0_8_best_vgaf.onnx is HSEmotion EfficientNet-B0 AffectNet-8 (Apache-2.0) — facial expression classification. " +
+      "happy/face_recognition_sface_2021dec.onnx is OpenCV Zoo SFace (Apache-2.0) — 128-d facial recognition embedding. " +
       "Mirrored verbatim; the upstream repos are the origin and keep their own licences.",
     files: [
       ["onnx-community/Florence-2-base-ft", "onnx/vision_encoder_fp16.onnx", "florence2/onnx/vision_encoder_fp16.onnx"],
@@ -61,6 +62,7 @@ const DATASETS = [
       ["Xenova/texify2", "onnx/decoder_model_merged_quantized.onnx", "texify2/onnx/decoder_model_merged_quantized.onnx"],
       ["opencv/face_detection_yunet", "face_detection_yunet_2023mar.onnx", "happy/face_detection_yunet_2023mar.onnx"],
       ["https://github.com/av-savchenko/hsemotion-onnx/raw/main/models/affectnet_emotions/onnx/enet_b0_8_best_vgaf.onnx", "", "happy/enet_b0_8_best_vgaf.onnx"],
+      ["opencv/face_recognition_sface", "face_recognition_sface_2021dec.onnx", "happy/face_recognition_sface_2021dec.onnx"],
     ],
     // transformers.js resolves these BESIDE the weights; without them from_pretrained throws before
     // a single weight byte is read.

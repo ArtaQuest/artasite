@@ -58,6 +58,14 @@ function triggerOwnAvatarHappyScore(opts: { avatar?: string; imageDataUrl?: stri
     });
 }
 
+function triggerOwnAvatarFacePrint(opts: { avatar?: string; imageDataUrl?: string }): void {
+  void import("./face-embed")
+    .then((m) => m.computeAndSaveOwnFacePrint({ ...opts, force: true }))
+    .catch(() => {
+      /* face print is best-effort and must never fail an avatar upload */
+    });
+}
+
 export const VerifyApi = {
   status: () => req<VerifyStatus>("/verify/status", "GET"),
   // The date of birth — the whole sign-up step since 2026-10-08 — and, optionally, the full legal
@@ -80,6 +88,7 @@ export const VerifyApi = {
     const r = await req<VerifyResult>("/verify/identity", "POST", imgs);
     if (r?.verified) {
       triggerOwnAvatarHappyScore({ imageDataUrl: imgs.profile_pic });
+      triggerOwnAvatarFacePrint({ imageDataUrl: imgs.profile_pic });
     }
     return r;
   },
@@ -88,6 +97,7 @@ export const VerifyApi = {
     const r = await req<{ ok?: boolean; avatar?: string; error?: string; message?: string }>("/profile/photo", "POST", { image });
     if (r?.avatar) {
       triggerOwnAvatarHappyScore({ avatar: r.avatar, imageDataUrl: image });
+      triggerOwnAvatarFacePrint({ avatar: r.avatar, imageDataUrl: image });
     }
     return r;
   },
