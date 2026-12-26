@@ -70,6 +70,20 @@ final class ExternalRevenue {
 		'course'       => [ 'aq_courses', 'author_id' ],
 	];
 
+	/** Explicit allowlist of optional table keys probed by table_exists(). */
+	const ALLOWED_LOOKUP_TABLES = [
+		'aq_autopublish_jobs',
+		'aq_autopublish_outbox',
+		'aq_tracks',
+		'aq_films',
+		'aq_animations',
+		'aq_illustrations',
+		'aq_documents',
+		'aq_notebooks',
+		'aq_courses',
+		'aq_external_revenue',
+	];
+
 	/** Test seams (null in production). */
 	public static $clock_fn               = null;
 	public static $distribution_lookup_fn = null;
@@ -806,6 +820,7 @@ final class ExternalRevenue {
 	/**
 	 * GET /external-revenue/mine (signed-in creator).
 	 * Returns only the authenticated member's own external revenue rows + summary totals.
+	 * Supports optional platform, period, kind, and item_id filters.
 	 */
 	public static function rest_mine( $req ) {
 		$uid = Rest::uid();
@@ -826,6 +841,16 @@ final class ExternalRevenue {
 		if ( $period !== '' ) {
 			$where[] = 'period = %s';
 			$args[]  = $period;
+		}
+		$kind = self::clean_kind( Rest::p( $req, 'kind', '' ) );
+		if ( $kind !== '' ) {
+			$where[] = 'kind = %s';
+			$args[]  = $kind;
+		}
+		$item_id = Rest::pint( $req, 'item_id', 0 );
+		if ( $item_id > 0 ) {
+			$where[] = 'item_id = %d';
+			$args[]  = $item_id;
 		}
 
 		$cursor = max( 0, Rest::pint( $req, 'cursor', 0 ) );
@@ -935,6 +960,9 @@ final class ExternalRevenue {
 			if ( is_int( $raw ) ) {
 				return $raw >= 0 ? $raw : null;
 			}
+			if ( is_float( $raw ) && is_finite( $raw ) && $raw >= 0.0 && $raw <= 10000000000.0 && floor( $raw ) === $raw ) {
+				return (int) $raw;
+			}
 			if ( is_string( $raw ) && preg_match( '/^\d+$/', trim( $raw ) ) ) {
 				return (int) trim( $raw );
 			}
@@ -1008,8 +1036,11 @@ final class ExternalRevenue {
 		);
 	}
 
-	/** Check whether an optional table exists without erroring on MySQL or SQLite. */
+	/** Check whether an optional allowlisted table exists without erroring on MySQL or SQLite. */
 	private static function table_exists( $key ) {
+		if ( ! in_array( (string) $key, self::ALLOWED_LOOKUP_TABLES, true ) ) {
+			return false;
+		}
 		global $wpdb;
 		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 			return false;
@@ -1018,7 +1049,7 @@ final class ExternalRevenue {
 		$prev = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
 		$hit  = false;
 		try {
-			$res = $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM ' . $t . ' LIMIT 1', [] ) );
+			$res = $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$t} WHERE 1 = %d LIMIT 1", 1 ) );
 			// In MySQL/SQLite, a valid empty table returns null with no error; a missing table throws or sets last_error.
 			$err = property_exists( $wpdb, 'last_error' ) ? (string) $wpdb->last_error : '';
 			$hit = ( $err === '' && $res !== false );
