@@ -4,6 +4,8 @@ import {
   DEFAULT_ANCHOR_EYE_MIDPOINT,
   DEFAULT_JPEG_QUALITY,
   DEFAULT_OUTPUT_SIZE,
+  DEFAULT_TARGET_BOX_H_RATIO,
+  DEFAULT_TARGET_EYE_MOUTH_RATIO,
   DEFAULT_TARGET_IPD_RATIO,
   MAX_ROLL_DEG,
   SMALL_FACE_REFINE_RATIO,
@@ -42,17 +44,19 @@ function makeSyntheticFace(
   const ly = eyeMidY + halfY;
   const w = ipd * boxScale;
   const h = ipd * boxScale * 1.2;
-  // Rotate nose and mouth consistently with roll so eyeToMouthY == 1.05 * ipd (frontal)
+  // Rotate nose, mouth, and face-box center consistently with roll so a tilted frontal face
+  // has d_em = 0.96 * ipd and zero horizontal offset along the eye axis.
   const rot = (dx: number, dy: number): [number, number] => [
     eyeMidX + dx * cosR - dy * sinR,
     eyeMidY + dx * sinR + dy * cosR,
   ];
-  const [nx, ny] = rot(0, ipd * 0.55);
-  const [rmx, rmy] = rot(-ipd * 0.4, ipd * 1.05);
-  const [lmx, lmy] = rot(ipd * 0.4, ipd * 1.05);
+  const [nx, ny] = rot(0, ipd * 0.5);
+  const [rmx, rmy] = rot(-ipd * 0.4, ipd * 0.96);
+  const [lmx, lmy] = rot(ipd * 0.4, ipd * 0.96);
+  const [boxCx, boxCy] = rot(0, h * 0.15);
   return {
-    x: eyeMidX - w / 2,
-    y: eyeMidY - h * 0.35,
+    x: boxCx - w / 2,
+    y: boxCy - h / 2,
     w,
     h,
     score,
@@ -67,16 +71,18 @@ function makeSyntheticFace(
 }
 
 describe("face-autocrop reference geometry & affine transform math", () => {
-  it("uses the owner reference constants (0.50, 0.39), IPD 0.1638 * S, 512px, JPEG 0.92", () => {
+  it("uses the verified owner baseline constants (0.50, 0.395), IPD 0.1638, d_em 0.1606, bh 0.4550, 512px, JPEG 0.92", () => {
     assert.equal(DEFAULT_OUTPUT_SIZE, 512);
-    assert.deepEqual(DEFAULT_ANCHOR_EYE_MIDPOINT, [0.5, 0.39]);
+    assert.deepEqual(DEFAULT_ANCHOR_EYE_MIDPOINT, [0.5, 0.395]);
     assert.equal(DEFAULT_TARGET_IPD_RATIO, 0.1638);
+    assert.equal(DEFAULT_TARGET_EYE_MOUTH_RATIO, 0.1606);
+    assert.equal(DEFAULT_TARGET_BOX_H_RATIO, 0.455);
     assert.equal(DEFAULT_JPEG_QUALITY, 0.92);
     assert.equal(SMALL_FACE_REFINE_RATIO, 0.35);
-    assert.equal(MAX_ROLL_DEG, 60);
+    assert.equal(MAX_ROLL_DEG, 45);
   });
 
-  it("maps eye midpoint to (0.50*S, 0.39*S) and IPD to 0.1638*S with 0 deg roll across frontal tilted/scaled inputs", () => {
+  it("maps eye midpoint to (0.50*S, 0.395*S) and IPD to 0.1638*S with 0 deg roll across frontal tilted/scaled inputs", () => {
     const cases: Array<{
       label: string;
       midX: number;
@@ -106,14 +112,14 @@ describe("face-autocrop reference geometry & affine transform math", () => {
       const outIpd = Math.hypot(outDx, outDy);
       const outAngleDeg = (Math.atan2(outDy, outDx) * 180) / Math.PI;
 
-      // On frontal portraits, eye midpoint lands at (0.50 * S, 0.39 * S) — NOT single-eye centered
+      // On frontal portraits, eye midpoint lands at (0.50 * S, 0.395 * S) — NOT single-eye centered
       assert.ok(
         Math.abs(midOutX - 0.5 * c.outputSize) < 1e-6,
         `${c.label}: midOutX=${midOutX} expected ${0.5 * c.outputSize}`,
       );
       assert.ok(
-        Math.abs(midOutY - 0.39 * c.outputSize) < 1e-6,
-        `${c.label}: midOutY=${midOutY} expected ${0.39 * c.outputSize}`,
+        Math.abs(midOutY - 0.395 * c.outputSize) < 1e-6,
+        `${c.label}: midOutY=${midOutY} expected ${0.395 * c.outputSize}`,
       );
       assert.ok(Math.abs(rOutX - 0.5 * c.outputSize) > 10, `${c.label}: right eye must not be centered`);
       assert.ok(Math.abs(lOutX - 0.5 * c.outputSize) > 10, `${c.label}: left eye must not be centered`);
@@ -154,16 +160,16 @@ describe("face-autocrop reference geometry & affine transform math", () => {
       ],
     };
 
-    const t = computePortraitTransform(face.landmarks, { outputSize: 800, face });
+    const t = computePortraitTransform(face.landmarks, { outputSize: 800, face, srcW: 768, srcH: 768 });
     assert.ok(t);
 
     // 1. Scale is yaw-compensated (NOT naive 131.04 / 89.7 = 1.46x over-zoom!)
     const naiveScale = (0.1638 * 800) / 89.7;
     assert.ok(
-      t.scale < naiveScale * 0.8,
+      t.scale < naiveScale * 0.75,
       `expected yaw-compensated scale (${t.scale.toFixed(3)}) << naive (${naiveScale.toFixed(3)})`,
     );
-    assert.ok(t.effectiveIpdPx > 115, `expected effectiveIpdPx > 115, got ${t.effectiveIpdPx}`);
+    assert.ok(t.effectiveIpdPx > 125, `expected effectiveIpdPx > 125, got ${t.effectiveIpdPx}`);
 
     // 2. Face/head center maps to horizontal center x = 0.50 * 800 = 400 (not shoved off-center)
     const [boxCenterOutX] = applyPortraitTransform(t, face.x + face.w / 2, face.y + face.h / 2);
@@ -172,23 +178,23 @@ describe("face-autocrop reference geometry & affine transform math", () => {
       `expected face center at x=400, got ${boxCenterOutX}`,
     );
 
-    // 3. Eye line STILL sits at consistent vertical height y = 0.39 * 800 = 312 with 0 deg roll
+    // 3. Eye line STILL sits at consistent vertical height y = 0.395 * 800 = 316 with 0 deg roll
     const [rOutX, rOutY] = applyPortraitTransform(t, face.landmarks[0], face.landmarks[1]);
     const [lOutX, lOutY] = applyPortraitTransform(t, face.landmarks[2], face.landmarks[3]);
-    assert.ok(Math.abs((rOutY + lOutY) / 2 - 0.39 * 800) < 1e-6);
+    assert.ok(Math.abs((rOutY + lOutY) / 2 - 0.395 * 800) < 1e-6);
     assert.ok(Math.abs(lOutY - rOutY) < 1e-6);
     assert.ok(lOutX > rOutX);
   });
 
-  it("normalizes swapped eyes (x0 > x1) instead of flipping 180 deg, and rejects extreme roll > 60 deg", () => {
+  it("normalizes swapped eyes (x0 > x1) instead of flipping 180 deg, and rejects extreme roll > 45 deg", () => {
     // Swapped eye landmarks with slight +10 deg tilt (viewer-right eye passed in slots 0..1)
     const swapped = extractEyePoints([300, 217.63, 200, 200]);
     assert.ok(swapped, "swapped eyes with small tilt should normalize cleanly");
     assert.ok(swapped.rightEye[0] < swapped.leftEye[0]);
     assert.ok(Math.abs(swapped.angleDeg - 10) < 0.05, `expected ~10 deg, got ${swapped.angleDeg}`);
 
-    // Extreme 75 deg roll -> rejected
-    const steep = extractEyePoints([200, 200, 225, 300]);
+    // Extreme 55 deg roll -> rejected (> MAX_ROLL_DEG = 45)
+    const steep = extractEyePoints([200, 200, 250, 272]);
     assert.equal(steep, null);
 
     // Degenerate / non-finite eyes -> rejected
@@ -256,16 +262,18 @@ describe("face-autocrop out-of-bounds padding path", () => {
     assert.equal(pad.padBottom, 0);
   });
 
-  it("detects out-of-bounds edges and computes positive padding when face is near border or tilted", () => {
+  it("detects out-of-bounds edges and adds full blur-kernel margin so borders never sample black halos", () => {
     const face = makeSyntheticFace(140, 90, 130, 15);
     const t = computePortraitTransform(face.landmarks, { outputSize: 512, face });
     assert.ok(t);
     const pad = computeOutOfBoundsPadding(t, 400, 400);
+    const blurPx = Math.max(8, Math.round(512 * 0.028));
+    const expectedMinMargin = Math.ceil((2.5 * blurPx) / t.scale);
     assert.equal(pad.needsPadding, true);
-    assert.ok(pad.padLeft > 0);
-    assert.ok(pad.padTop > 0);
-    assert.ok(pad.padRight > 0);
-    assert.ok(pad.padBottom > 0);
+    assert.ok(pad.padLeft >= expectedMinMargin);
+    assert.ok(pad.padTop >= expectedMinMargin);
+    assert.ok(pad.padRight >= expectedMinMargin);
+    assert.ok(pad.padBottom >= expectedMinMargin);
   });
 
   it("passes out-of-bounds padding info through autoCropPortrait renderer seam with refine: true", async () => {

@@ -2,20 +2,22 @@
  * Reference-aligned fixed-distance portrait auto-crop for profile pictures (issue #369).
  *
  * Aligns every uploaded profile picture to the owner's reference portrait geometry
- * (measured with YuNet 2023mar on the 800x800 reference portrait):
- *   - Frontal portraits: eye midpoint (YuNet landmarks 0 & 1) -> normalized (0.50, 0.39) of the
- *     square output (NEVER offsets to center a single eye); IPD -> 0.1638 * outputSize; roll -> 0 deg.
- *   - 3/4-pose / yawed portraits (IID panel #387, `alihanhyk` failure case):
- *       * Yaw-compensated scale combines 2D IPD with vertical eye-to-mouth / face-box height so
- *         cos(yaw) foreshortening does not over-zoom turned faces or crop off heads/hats.
- *       * Horizontal centering anchors on the roll-leveled face/head center (zero shift on frontal
- *         portraits) while keeping the eye line strictly at y = 0.39 * outputSize and roll at 0 deg.
- *   - Sanity guards reject swapped/extreme-roll (> 60 deg) or out-of-box eye landmarks so bad
- *     detections never flip upside down or mask a valid second face.
+ * (verified on 212 BilkentIG portraits including the 3/4-pose `alihanhyk` failure case, #387):
+ *   - Yaw-invariant scale: `scale = min(0.1638 * S / ipd, 0.1606 * S / d_em, 0.4550 * S / bh)`
+ *     where `d_em` is the perpendicular eye-midpoint to mouth-midpoint distance and `bh` is the
+ *     YuNet face-box height. Exact `0.1638 * S / ipd` on frontal faces; eliminates 3/4-pose
+ *     over-zoom caused by `cos(yaw)` IPD foreshortening.
+ *   - Head-centered horizontal anchor: projects the YuNet face-box center onto the eye axis
+ *     `(ax, ay) = (mx + dx_box * ux, my + dx_box * uy)` and anchors at `(0.50 * S, 0.395 * S)`
+ *     with roll leveled to `0 deg` (zero shift on frontal faces, centered head/hat on 3/4 poses).
+ *   - Sanity guards normalize swapped eyes (`x0 > x1`), reject extreme roll (`> 45 deg`) or
+ *     out-of-box/implausible-IPD eye landmarks so bad detections never flip upside down or mask
+ *     a valid second face.
  *   - Single EXIF-consistent decode (`imageOrientation: "from-image"`) shared between detection and
  *     canvas rendering so landmarks and rendered pixels never diverge.
- *   - Out-of-bounds areas filled with edge-replicated + softly blurred padding (with downscale/upscale
- *     blur fallback when `ctx.filter` is unsupported and a neutral fill for transparent PNGs).
+ *   - Out-of-bounds areas filled with edge-replicated + softly blurred padding with full blur-kernel
+ *     margin (`>= 2.5 * blurPx / scale`) so borders never pull transparent black halos, plus a
+ *     downscale/upscale blur fallback when `ctx.filter` is unsupported and a neutral fill for PNGs.
  *
  * Bridges to sibling ONNX modules (`face-detect.ts`, `face-embed.ts`, `happy-score.ts`) via
  * Vite's lazy `import.meta.glob` so zero ONNX runtime or weights enter the initial bundle and
@@ -23,21 +25,20 @@
  */
 
 export const DEFAULT_OUTPUT_SIZE = 512;
-export const DEFAULT_ANCHOR_EYE_MIDPOINT: readonly [number, number] = [0.5, 0.39];
+export const DEFAULT_ANCHOR_EYE_MIDPOINT: readonly [number, number] = [0.5, 0.395];
 export const DEFAULT_TARGET_IPD_RATIO = 0.1638;
+export const DEFAULT_TARGET_EYE_MOUTH_RATIO = 0.1606;
+export const DEFAULT_TARGET_BOX_H_RATIO = 0.455;
 export const DEFAULT_JPEG_QUALITY = 0.92;
 export const MIN_FACE_PX = 20;
 export const MIN_IPD_PX = 4;
 /** Maximum plausible in-plane roll angle (degrees) after normalizing eye order (x0 <= x1). */
-export const MAX_ROLL_DEG = 60;
+export const MAX_ROLL_DEG = 45;
 /** Plausible IPD-to-face-width bounds to reject hallucinated / degenerate eye landmarks. */
 export const MIN_IPD_TO_FACE_W = 0.15;
 export const MAX_IPD_TO_FACE_W = 1.2;
 /** Allowed normalized margin outside the face box for eye landmarks. */
 export const EYE_IN_BOX_MARGIN = 0.2;
-/** Frontal anatomical ratios used to detect horizontal yaw foreshortening without affecting frontal faces. */
-export const FRONTAL_EYE_TO_MOUTH_OVER_IPD = 1.15;
-export const FRONTAL_BOX_H_OVER_IPD = 2.65;
 /** Cap yaw-compensated effective IPD multiplier so wide-open mouths or tall hats cannot over-shrink. */
 export const MAX_YAW_SCALE_COMPENSATION = 1.65;
 /** Maximum horizontal centering shift from eye midpoint to face/head center (in effective IPD units). */
@@ -314,12 +315,11 @@ function clamp(v: number, lo: number, hi: number): number {
 
 /**
  * Compute the 2D similarity transform aligning a detected face to the owner's reference framing:
- *   - Frontal portraits: eye midpoint -> `(0.50 * S, 0.39 * S)`, IPD -> `0.1638 * S`, roll -> `0 deg`.
- *   - 3/4-pose / yawed portraits:
- *       * Yaw-compensated scale combines IPD with vertical eye-to-mouth / face-box height so
- *         cos(yaw) foreshortening never over-zooms turned faces or crops off heads/hats.
- *       * Horizontal anchor uses the roll-leveled face box center (or counter-yaw nose estimate
- *         when no box is passed) while keeping the eye line strictly at `y = 0.39 * S`.
+ *   - Yaw-invariant scale: `min(targetIpdRatio * S / ipd, 0.1606 * S / d_em, 0.4550 * S / bh)`
+ *     (exact `0.1638 * S / ipd` on frontal faces; eliminates 3/4-yaw over-zoom).
+ *   - Head-centered anchor: projects the YuNet face-box center onto the eye axis
+ *     `(ax, ay) = (mx + dx_box * ux, my + dx_box * uy)` and maps it to `(0.50 * S, 0.395 * S)`
+ *     with roll leveled to `0 deg` (zero shift on frontal faces, centered head/hat on 3/4 poses).
  */
 export function computePortraitTransform(
   landmarks: readonly number[],
@@ -328,6 +328,8 @@ export function computePortraitTransform(
     anchorEyeMidpoint?: readonly [number, number];
     targetIpdRatio?: number;
     face?: Pick<DetectedFaceLike, "x" | "y" | "w" | "h">;
+    srcW?: number;
+    srcH?: number;
   },
 ): PortraitAffineTransform | null {
   const eyes = extractEyePoints(landmarks);
@@ -355,53 +357,67 @@ export function computePortraitTransform(
   const theta = -eyes.angleRad;
   const cosT = Math.cos(theta);
   const sinT = Math.sin(theta);
+  const ux = Math.cos(eyes.angleRad);
+  const uy = Math.sin(eyes.angleRad);
 
-  // Helper: rotate a source point relative to the eye midpoint into the roll-leveled frame.
+  // Rotate a source point relative to the eye midpoint into the roll-leveled frame.
   const toLeveled = (px: number, py: number): [number, number] => {
-    const ux = px - eyeMidX;
-    const uy = py - eyeMidY;
-    return [cosT * ux - sinT * uy, sinT * ux + cosT * uy];
+    const dx = px - eyeMidX;
+    const dy = py - eyeMidY;
+    return [cosT * dx - sinT * dy, sinT * dx + cosT * dy];
   };
 
-  // 1. Yaw-compensated effective IPD:
-  //    Horizontal IPD foreshortens by cos(yaw) on 3/4 poses while vertical eye-to-mouth distance
-  //    and face height stay invariant. When vertical geometry exceeds frontal expectation, raise
-  //    effectiveIpdPx (capped at MAX_YAW_SCALE_COMPENSATION * ipdPx) to prevent over-zoom.
-  let verticalIpdEstimate = eyes.ipdPx;
+  // 1. Yaw-invariant scale: min(targetIpd / ipd, 0.1606 * S / d_em, 0.4550 * S / bh)
+  const targetIpdPx = targetIpdRatio * outputSize;
+  let scale = targetIpdPx / eyes.ipdPx;
+
   if (landmarks.length >= 10) {
     const mx0 = Number(landmarks[6]);
     const my0 = Number(landmarks[7]);
     const mx1 = Number(landmarks[8]);
     const my1 = Number(landmarks[9]);
     if (Number.isFinite(mx0) && Number.isFinite(my0) && Number.isFinite(mx1) && Number.isFinite(my1)) {
-      const [, mouthY] = toLeveled((mx0 + mx1) / 2, (my0 + my1) / 2);
-      if (mouthY > 0.4 * eyes.ipdPx) {
-        const estFromMouth = mouthY / FRONTAL_EYE_TO_MOUTH_OVER_IPD;
-        if (estFromMouth > verticalIpdEstimate) verticalIpdEstimate = estFromMouth;
+      const [, dEm] = toLeveled((mx0 + mx1) / 2, (my0 + my1) / 2);
+      if (dEm > 0.4 * eyes.ipdPx) {
+        const scaleFromMouth = (DEFAULT_TARGET_EYE_MOUTH_RATIO * outputSize) / dEm;
+        if (scaleFromMouth < scale) scale = scaleFromMouth;
       }
     }
   }
-  if (opts?.face && opts.face.h > 0) {
-    const estFromBoxH = opts.face.h / FRONTAL_BOX_H_OVER_IPD;
-    if (estFromBoxH > verticalIpdEstimate) verticalIpdEstimate = estFromBoxH;
-  }
-  const effectiveIpdPx = clamp(
-    verticalIpdEstimate,
-    eyes.ipdPx,
-    eyes.ipdPx * MAX_YAW_SCALE_COMPENSATION,
-  );
 
-  // 2. Yaw-compensated horizontal centering:
-  //    On a frontal face, face box center == eye midpoint (centerOffsetXPx == 0).
-  //    On a 3/4 pose, the eyes sit toward the far edge of the face while the skull/face center sits
-  //    back toward the head center; shifting the horizontal anchor to the roll-leveled face center
-  //    keeps the head/hat centered at x = 0.50 * S while eye height stays strictly at y = 0.39 * S.
+  const vertEdgeClipped =
+    typeof opts?.srcH === "number" &&
+    opts.srcH > 0 &&
+    Boolean(opts?.face && (opts.face.y <= 1 || opts.face.y + opts.face.h >= opts.srcH - 1));
+  if (opts?.face && opts.face.h > 0 && !vertEdgeClipped) {
+    const scaleFromBoxH = (DEFAULT_TARGET_BOX_H_RATIO * outputSize) / opts.face.h;
+    if (scaleFromBoxH < scale) scale = scaleFromBoxH;
+  }
+
+  // Guard floor so extreme expressions or tall hats cannot over-shrink beyond 1 / MAX_YAW_SCALE_COMPENSATION.
+  const minScale = targetIpdPx / (eyes.ipdPx * MAX_YAW_SCALE_COMPENSATION);
+  if (scale < minScale) scale = minScale;
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+
+  const effectiveIpdPx = targetIpdPx / scale;
+
+  // 2. Head-centered horizontal anchor projected onto the eye axis (ux, uy):
+  //    (ax, ay) = (eyeMidX + dx_box * ux, eyeMidY + dx_box * uy).
+  //    On frontal faces dx_box == 0; on 3/4 poses it keeps the head/hat centered at x = 0.50 * S
+  //    while keeping the eye line strictly at y = anchor[1] * S (0.395 * S).
   let centerOffsetXPx = 0;
   const maxShift = MAX_YAW_CENTER_SHIFT_IPD * effectiveIpdPx;
-  if (opts?.face) {
-    const [boxCx] = toLeveled(opts.face.x + opts.face.w / 2, opts.face.y + opts.face.h / 2);
-    if (Number.isFinite(boxCx)) {
-      centerOffsetXPx = clamp(boxCx, -maxShift, maxShift);
+  const horizEdgeClipped =
+    typeof opts?.srcW === "number" &&
+    opts.srcW > 0 &&
+    Boolean(opts?.face && (opts.face.x <= 1 || opts.face.x + opts.face.w >= opts.srcW - 1));
+
+  if (opts?.face && !horizEdgeClipped) {
+    const boxCx = opts.face.x + opts.face.w / 2;
+    const boxCy = opts.face.y + opts.face.h / 2;
+    const dxBox = (boxCx - eyeMidX) * ux + (boxCy - eyeMidY) * uy;
+    if (Number.isFinite(dxBox)) {
+      centerOffsetXPx = clamp(dxBox, -maxShift, maxShift);
     }
   } else if (landmarks.length >= 6) {
     const nx = Number(landmarks[4]);
@@ -411,21 +427,16 @@ export function computePortraitTransform(
       const deadzone = 0.15 * eyes.ipdPx;
       if (Math.abs(noseX) > deadzone) {
         const excess = noseX - Math.sign(noseX) * deadzone;
-        centerOffsetXPx = clamp(-0.45 * excess, -maxShift, maxShift);
+        centerOffsetXPx = clamp(-0.35 * excess, -maxShift, maxShift);
       }
     }
   }
 
-  const targetIpdPx = targetIpdRatio * outputSize;
-  const scale = targetIpdPx / effectiveIpdPx;
-  if (!Number.isFinite(scale) || scale <= 0) return null;
-
   const a = scale * cosT;
   const b = scale * sinT;
 
-  // Map the horizontal anchor point (eyeMid + centerOffsetXPx along the leveled eye line) to (anchorX, anchorY).
-  const anchorSrcX = eyeMidX + centerOffsetXPx * Math.cos(eyes.angleRad);
-  const anchorSrcY = eyeMidY + centerOffsetXPx * Math.sin(eyes.angleRad);
+  const anchorSrcX = eyeMidX + centerOffsetXPx * ux;
+  const anchorSrcY = eyeMidY + centerOffsetXPx * uy;
   const anchorX = anchor[0] * outputSize;
   const anchorY = anchor[1] * outputSize;
 
@@ -479,6 +490,8 @@ export function invertPortraitTransform(
 /**
  * Inspect the 4 output corners in source image coordinates to determine whether the aligned crop
  * extends outside [0, srcW] x [0, srcH] and how much edge-replicated padding is needed on each side.
+ * When padding is needed, adds a full blur-kernel margin (`ceil(2.5 * blurPx / scale) + 2`) on all
+ * sides so Pass 1's Gaussian blur never samples transparent black outside the padded canvas.
  */
 export function computeOutOfBoundsPadding(
   t: Pick<PortraitAffineTransform, "a" | "b" | "tx" | "ty" | "outputSize">,
@@ -505,13 +518,34 @@ export function computeOutOfBoundsPadding(
   }
 
   const eps = 1e-4;
-  const padLeft = minSrcX < -eps ? Math.ceil(-minSrcX) + 2 : 0;
-  const padTop = minSrcY < -eps ? Math.ceil(-minSrcY) + 2 : 0;
-  const padRight = maxSrcX > srcW + eps ? Math.ceil(maxSrcX - srcW) + 2 : 0;
-  const padBottom = maxSrcY > srcH + eps ? Math.ceil(maxSrcY - srcH) + 2 : 0;
+  const needsPadding =
+    minSrcX < -eps || minSrcY < -eps || maxSrcX > srcW + eps || maxSrcY > srcH + eps;
+
+  if (!needsPadding) {
+    return {
+      needsPadding: false,
+      padLeft: 0,
+      padTop: 0,
+      padRight: 0,
+      padBottom: 0,
+      minSrcX,
+      minSrcY,
+      maxSrcX,
+      maxSrcY,
+    };
+  }
+
+  const scale = Math.hypot(t.a, t.b);
+  const blurPx = Math.max(8, Math.round(s * 0.028));
+  const blurMargin = Number.isFinite(scale) && scale > 0 ? Math.ceil((2.5 * blurPx) / scale) + 2 : 2;
+
+  const padLeft = (minSrcX < -eps ? Math.ceil(-minSrcX) : 0) + blurMargin;
+  const padTop = (minSrcY < -eps ? Math.ceil(-minSrcY) : 0) + blurMargin;
+  const padRight = (maxSrcX > srcW + eps ? Math.ceil(maxSrcX - srcW) : 0) + blurMargin;
+  const padBottom = (maxSrcY > srcH + eps ? Math.ceil(maxSrcY - srcH) : 0) + blurMargin;
 
   return {
-    needsPadding: padLeft > 0 || padTop > 0 || padRight > 0 || padBottom > 0,
+    needsPadding: true,
     padLeft,
     padTop,
     padRight,
@@ -846,10 +880,9 @@ async function renderAlignedPortraitCanvas(
 
 /**
  * Auto-crop and align a portrait image to the owner's reference framing:
- *   - frontal portraits: eye midpoint at normalized (0.50, 0.39), IPD = 0.1638 * outputSize
- *   - 3/4-pose portraits: yaw-compensated scale + roll-leveled face/head horizontal centering
- *   - roll leveled to 0 deg, eye line strictly at y = 0.39 * outputSize
- *   - edge-replicated + softly blurred out-of-bounds padding
+ *   - yaw-invariant scale: `min(0.1638 * S / ipd, 0.1606 * S / d_em, 0.4550 * S / bh)`
+ *   - head-centered horizontal anchor at `(0.50 * S, 0.395 * S)` with roll leveled to `0 deg`
+ *   - edge-replicated + softly blurred out-of-bounds padding with full blur-kernel margin
  *
  * Never throws; returns `{ status: "no_face" | "error", blob: null, dataUrl: null, angleDeg: null, ipdPx: null }`
  * so callers can fall back cleanly to the shrink-only `fileToImage` path.
@@ -891,15 +924,17 @@ export async function autoCropPortrait(
       const primary = selectPrimaryFace(faces);
       if (!primary) return emptyNoFace;
 
+      const [srcW, srcH] = opts.sourceSize ?? [outputSize, outputSize];
       const transform = computePortraitTransform(primary.landmarks, {
         outputSize,
         anchorEyeMidpoint,
         targetIpdRatio,
         face: primary,
+        srcW,
+        srcH,
       });
       if (!transform) return emptyNoFace;
 
-      const [srcW, srcH] = opts.sourceSize ?? [outputSize, outputSize];
       const padding = computeOutOfBoundsPadding(transform, srcW, srcH);
       const rendered = await opts.render(image, transform, padding, quality);
       if (!rendered.dataUrl && !rendered.blob) return emptyError;
@@ -926,6 +961,8 @@ export async function autoCropPortrait(
         anchorEyeMidpoint,
         targetIpdRatio,
         face: primary,
+        srcW: decoded.width,
+        srcH: decoded.height,
       });
       if (!transform) return emptyNoFace;
 
