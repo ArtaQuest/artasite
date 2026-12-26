@@ -15,6 +15,12 @@
  */
 
 import { refreshNonce, restNonce } from "./api";
+import {
+  normalizeFollowRecommendations,
+  normalizeProfileClaimMeta,
+  type FollowRecommendation,
+  type ProfileClaimMeta,
+} from "../pages/profile-claim";
 
 const BASE = "/wp-json/aq/v1";
 
@@ -145,4 +151,113 @@ export function isLoggedIn(): boolean {
   if (typeof window === "undefined") return false;
   const v = (window as unknown as { AQ_LOGGED_IN?: boolean }).AQ_LOGGED_IN;
   return v === undefined ? true : !!v;
+}
+
+// ── Unclaimed profile & Instagram claim helpers (#384) ───────────────────────────────────────────
+async function fetchWithFreshNonce(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const attempt = (n: string) =>
+    fetch(`${BASE}${path}`, {
+      ...init,
+      credentials: "include",
+      headers: {
+        ...(init.headers as Record<string, string> | undefined),
+        ...(n ? { "X-WP-Nonce": n } : {}),
+      },
+      signal: init.signal ?? AbortSignal.timeout(15000),
+    });
+  const n = restNonce();
+  const r = await attempt(n);
+  if (r.status !== 403 || !n) return r;
+  const j = (await r.clone().json().catch(() => null)) as { code?: string } | null;
+  if (j?.code !== "rest_cookie_invalid_nonce") return r;
+  const fresh = await refreshNonce();
+  return fresh ? attempt(fresh) : r;
+}
+
+/** Read `claim_status`, `ig_handle`, and `ig_url` for a profile slug without modifying shared wp.ts. */
+export async function getProfileClaimMeta(slug: string): Promise<ProfileClaimMeta | null> {
+  if (!slug.trim()) return null;
+  try {
+    const r = await fetch(`${BASE}/profile?slug=${encodeURIComponent(slug)}`, {
+      credentials: "include",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!r.ok) return null;
+    const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+    return normalizeProfileClaimMeta(j);
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch imported Instagram connections and recommended people to follow after claiming/signing in. */
+export async function getInstagramFollowRecommendations(): Promise<FollowRecommendation[]> {
+  try {
+    const r = await fetchWithFreshNonce("/follow/recommendations?source=instagram", {
+      method: "GET",
+    });
+    if (!r.ok) return [];
+    const j = await r.json().catch(() => null);
+    return normalizeFollowRecommendations(j);
+  } catch {
+    return [];
+  }
+}
+
+export type ClaimDeleteResult = {
+  ok: boolean;
+  archived?: boolean;
+  redirect?: string;
+  message?: string;
+};
+
+/**
+ * Immediate KVKK-compliant deletion for a claimed/signed-in account.
+ * Tries `POST /wp-json/aq/v1/account/delete` first, falling back to `DELETE /wp-json/aq/v1/account`
+ * if the route is registered under HTTP DELETE.
+ */
+export async function deleteClaimedAccount(): Promise<ClaimDeleteResult> {
+  const parse = async (r: Response): Promise<ClaimDeleteResult> => {
+    const j = (await r.json().catch(() => ({}))) as {
+      ok?: boolean;
+      archived?: boolean;
+      redirect?: string;
+      message?: string;
+      error?: string;
+    };
+    if (!r.ok || j.ok === false) {
+      return {
+        ok: false,
+        message: j.message || "Could not delete your account right now. Please try again.",
+      };
+    }
+    return {
+      ok: true,
+      archived: Boolean(j.archived),
+      redirect: typeof j.redirect === "string" && j.redirect ? j.redirect : homePath(),
+    };
+  };
+
+  try {
+    let r = await fetchWithFreshNonce("/account/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: "DELETE" }),
+    });
+    if (r.status === 404 || r.status === 405) {
+      r = await fetchWithFreshNonce("/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return await parse(r);
+  } catch {
+    return {
+      ok: false,
+      message: "Network error while deleting your account. Please try again.",
+    };
+  }
 }
