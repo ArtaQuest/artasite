@@ -721,7 +721,7 @@ final class Rest {
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/weights',        'Notebook::weights',        'public' ], // music: the trained model's permanent address → 302 to the CDN copy
 		[ 'POST', 'notebooks/(?P<id>[0-9]+)/heart',          'Notebook::heart',          'user'   ],
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/comments',       'Notebook::comments',       'public' ],
-		[ 'POST',  'notebooks/(?P<id>[0-9]+)/comments',       'Notebook::comment',        'user'   ],
+		[ 'POST', 'notebooks/(?P<id>[0-9]+)/comments',       'Notebook::comment',        'user'   ],
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/poll',           'Notebook::poll_get',       'public' ], // survey answer distributions
 		[ 'POST', 'notebooks/(?P<id>[0-9]+)/poll',           'Notebook::poll_answer',    'user'   ],
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/pick',           'Notebook::pick_get',       'public' ], // single-select typology tally
@@ -840,6 +840,11 @@ final class Rest {
 		[ 'POST',   'external-revenue/import',                   'ExternalRevenue::rest_import', 'admin'  ],
 		[ 'GET',    'external-revenue',                          'ExternalRevenue::rest_list',   'admin'  ],
 		[ 'GET',    'external-revenue/mine',                     'ExternalRevenue::rest_mine',   'user'   ],
+		// ── Auto-Publish Distribution Queue (src/AutoPublishQueue.php, #354) ─
+		[ 'GET',    'admin/autopublish/status',                  'AutoPublishQueue::rest_admin_status',   'admin' ],
+		[ 'POST',   'admin/autopublish/toggle',                  'AutoPublishQueue::rest_admin_toggle',   'admin' ],
+		[ 'POST',   'admin/autopublish/retry',                   'AutoPublishQueue::rest_admin_retry',    'admin' ],
+		[ 'GET',    'studio/autopublish/status',                 'AutoPublishQueue::rest_creator_status', 'user'  ],
 	];
 
 	public static function register() {
