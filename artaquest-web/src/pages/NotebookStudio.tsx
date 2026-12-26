@@ -23,16 +23,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
-  deleteNotebook, getNotebook, importKernel, kernelOutputs, myNotebooks, publishNotebook,
-  recheckNotebook, selectOutputs, Passkeys,
+  deleteNotebook, getNotebook, kernelOutputs, myNotebooks, publishNotebook,
+  recheckNotebook, Passkeys,
   NB_KINDS, type NbKind, type NotebookCard, type NotebookFull,
 } from "../lib/api";
+import { importKernelWithAi, selectOutputsWithAi } from "../lib/release-api";
 import { isLoggedIn } from "../lib/auth";
 import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 import { Checklist, KernelFacts } from "../components/checklist";
 import { NB_KIND_META } from "../components/nbview";
 import { ConfirmDialog,
-  BackLink, Button, Card, Chip, EmptyState, Field, Input, PageHero, SearchPill, Select, SignInGate,
+  BackLink, Button, Card, CheckField, Chip, EmptyState, Field, Input, PageHero, SearchPill, Select, SignInGate,
   SkeletonGrid, StatusNote, cx,
 } from "../components/ui";
 
@@ -124,6 +125,7 @@ function parseKaggleUrl(raw: string): { owner: string; slug: string } | null {
 
 function PasteBox({ onDone }: { onDone: (id: number) => void }) {
   const [url, setUrl] = useState("");
+  const [aiGenerated, setAiGenerated] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const parsed = useMemo(() => parseKaggleUrl(url), [url]);
@@ -133,7 +135,7 @@ function PasteBox({ onDone }: { onDone: (id: number) => void }) {
     if (!parsed || busy) return;
     setBusy(true);
     setErr("");
-    importKernel(url.trim())
+    importKernelWithAi(url.trim(), aiGenerated)
       .then((r) => onDone(r.id))
       .catch((e: unknown) => setErr(msg(e, "That link could not be read.")))
       .finally(() => setBusy(false));
@@ -165,6 +167,12 @@ function PasteBox({ onDone }: { onDone: (id: number) => void }) {
         <Button onClick={submit} disabled={busy || !parsed}>
           {busy ? "Reading it…" : "Continue"}
         </Button>
+      </div>
+
+      <div className="mt-3">
+        <CheckField checked={aiGenerated} onChange={setAiGenerated}>
+          AI-generated work (tag for auto-publish &amp; external revenue share)
+        </CheckField>
       </div>
 
       {/* Echo back what we understood, the moment it is understandable. */}
@@ -205,7 +213,7 @@ function PasteBox({ onDone }: { onDone: (id: number) => void }) {
 
 type OutFile = { name: string; class: string; ext: string };
 
-function FilePicker({ nb, selection, kind, onSaved }: { nb: number; selection: string[]; kind: string; onSaved: () => void }) {
+function FilePicker({ nb, selection, kind, initialAi = true, onSaved }: { nb: number; selection: string[]; kind: string; initialAi?: boolean; onSaved: () => void }) {
   const [files, setFiles] = useState<OutFile[] | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [all, setAll] = useState(0);
@@ -216,11 +224,13 @@ function FilePicker({ nb, selection, kind, onSaved }: { nb: number; selection: s
   const [onlyMedia, setOnlyMedia] = useState(true);
   const [picked, setPicked] = useState<string[]>(selection);
   const [pickKind, setPickKind] = useState<string>(kind);
+  const [aiGenerated, setAiGenerated] = useState<boolean>(initialAi);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => { setPicked(selection); }, [selection]);
   useEffect(() => { setPickKind(kind); }, [kind]);
+  useEffect(() => { setAiGenerated(initialAi); }, [initialAi]);
 
   const [debouncedQ, setDebouncedQ] = useState(q);
   useEffect(() => {
@@ -252,15 +262,19 @@ function FilePicker({ nb, selection, kind, onSaved }: { nb: number; selection: s
   const save = () => {
     setBusy(true);
     setErr("");
-    selectOutputs(nb, picked, pickKind || undefined)
+    selectOutputsWithAi(nb, picked, pickKind || undefined, aiGenerated)
       .then((r) => { onSaved(); if (r.voided) setErr("Your confirm link was cancelled because the published files changed — request publication again."); })
       .catch((e: unknown) => setErr(msg(e, "Could not save your choice.")))
       .finally(() => setBusy(false));
   };
 
   const dirty = useMemo(
-    () => picked.length !== selection.length || picked.some((p) => !selection.includes(p)) || pickKind !== kind,
-    [picked, selection, pickKind, kind],
+    () =>
+      picked.length !== selection.length ||
+      picked.some((p) => !selection.includes(p)) ||
+      pickKind !== kind ||
+      aiGenerated !== initialAi,
+    [picked, selection, pickKind, kind, aiGenerated, initialAi],
   );
 
   const shown = files ?? [];
@@ -386,6 +400,12 @@ function FilePicker({ nb, selection, kind, onSaved }: { nb: number; selection: s
         </div>
       )}
 
+      <div className="mt-4">
+        <CheckField checked={aiGenerated} onChange={setAiGenerated}>
+          AI-generated work (eligible for auto-publish &amp; external revenue share)
+        </CheckField>
+      </div>
+
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button onClick={save} disabled={busy || !dirty}>
           {busy ? "Saving…" : dirty ? "Save selection" : picked.length ? "Selection saved" : "Pick a file to continue"}
@@ -434,6 +454,8 @@ function WorkFlow({ id }: { id: number }) {
   const pending = nb.status === "pending";
   const published = nb.status === "published";
   const step = published || pending ? 4 : !selection.length ? 2 : nb.publishable ? 4 : 3;
+  const initialAi = (nb as NotebookFull & { ai_generated?: boolean | number }).ai_generated !== false
+    && (nb as NotebookFull & { ai_generated?: boolean | number }).ai_generated !== 0;
 
   const recheck = () => {
     setBusy("check");
@@ -519,7 +541,7 @@ function WorkFlow({ id }: { id: number }) {
       {err !== "" && <StatusNote error className="py-3 text-start">{err}</StatusNote>}
 
       <div className="mt-4 space-y-4">
-        {!published && <FilePicker nb={id} selection={selection} kind={nb.kind || ""} onSaved={load} />}
+        {!published && <FilePicker nb={id} selection={selection} kind={nb.kind || ""} initialAi={initialAi} onSaved={load} />}
 
         {checks && (
           <Card className="p-5">
@@ -641,6 +663,18 @@ function StudioHome() {
       <div className="mt-4">
         <PasteBox onDone={(id) => { window.location.href = `/studio/nb/${id}`; }} />
       </div>
+
+      <Card className="mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
+          <h2 className="text-[15px] font-bold text-ink">Finished music or video release?</h2>
+          <p className="mt-0.5 text-[13px] text-ink-3">
+            Upload finished audio (WAV/MP3), optional MP4 video, cover art, and notebook to publish at <code data-ay-skip="1">/listen/{"{id}"}/</code> and distribute in one click.
+          </p>
+        </div>
+        <Button href="/studio/release" variant="outline">
+          Upload a release
+        </Button>
+      </Card>
 
       <h2 className="mt-10 text-[17px] font-bold">Your submissions</h2>
       {items === null ? (
