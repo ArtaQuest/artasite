@@ -254,7 +254,7 @@ if [ -f tools/redaction-gate.php ]; then
   else printf '%s\n' "$out" | grep -E '^(FAIL|redaction-gate)' | sed 's/^/    /'; fail "redaction changed — a member datum is published, or the product was unpublished"; mark; fi
 else skip "tools/redaction-gate.php missing"; fi
 
-# ── 5d. The founder's note still matches its hand-written fa/ar ────────────────────────────────
+# ── 5d. The founder's note still matches its fa/ar ────────────────────────────────────────────
 # AboutI18n keys Persian and Arabic on md5 of the ENGLISH source, so editing one character of a
 # paragraph in About.tsx orphans its translation — silently, in English, with nothing failing. The
 # page would fall back to machine output in exactly the two languages the note was written for.
@@ -403,6 +403,7 @@ run_aq_php_test "Alumni — refollow detection"                         test-alu
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
 run_aq_php_test "AutoPublishAdapters — ArtaQuest targets, adapters, author tags & collab" test-autopublish-adapters.php
 run_aq_php_test "AutoPublishOutbox — AI flag, studio publish hooks, idempotency" test-autopublish-outbox.php
+run_aq_php_test "AutoPublishQueue — idempotent worker, leases, backoff, kill switch" test-autopublish-queue.php
 run_aq_php_test "Calendar — agenda, sorting, cal URLs, VEVENT, gcal"  test-calendar.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
