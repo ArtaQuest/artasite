@@ -250,6 +250,7 @@ namespace {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			kind TEXT NOT NULL,
 			item_id INTEGER NOT NULL,
+			creator_id INTEGER NOT NULL DEFAULT 0,
 			platform TEXT NOT NULL,
 			status TEXT NOT NULL DEFAULT "queued",
 			published_url TEXT NOT NULL DEFAULT "",
@@ -383,6 +384,7 @@ namespace {
 	$wpdb->insert( 'wp_aq_autopublish_jobs', [
 		'kind'             => 'track',
 		'item_id'          => 501,
+		'creator_id'       => $creator_a,
 		'platform'         => 'youtube',
 		'status'           => 'published',
 		'published_url'    => (string) ( $pub_res['url'] ?? '' ),
@@ -394,6 +396,7 @@ namespace {
 	$wpdb->insert( 'wp_aq_autopublish_jobs', [
 		'kind'       => 'track',
 		'item_id'    => 501,
+		'creator_id' => $creator_a,
 		'platform'   => 'x',
 		'status'     => 'not_connected',
 		'attempts'   => 0,
@@ -403,6 +406,7 @@ namespace {
 	$wpdb->insert( 'wp_aq_autopublish_jobs', [
 		'kind'       => 'track',
 		'item_id'    => 501,
+		'creator_id' => $creator_a,
 		'platform'   => 'tiktok',
 		'status'     => 'failed',
 		'attempts'   => 2,
@@ -412,6 +416,7 @@ namespace {
 	$wpdb->insert( 'wp_aq_autopublish_jobs', [
 		'kind'       => 'track',
 		'item_id'    => 501,
+		'creator_id' => $creator_a,
 		'platform'   => 'linkedin',
 		'status'     => 'skipped',
 		'attempts'   => 0,

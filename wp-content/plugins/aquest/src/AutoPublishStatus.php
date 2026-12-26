@@ -68,6 +68,12 @@ final class AutoPublishStatus {
 			$res->header( 'Cache-Control', 'private, no-store' );
 			return $res;
 		};
+		$is_cookie_user = static function () {
+			if ( class_exists( 'AQ\\Api' ) && method_exists( 'AQ\\Api', 'via_token' ) && Api::via_token() ) {
+				return false;
+			}
+			return function_exists( 'is_user_logged_in' ) && is_user_logged_in();
+		};
 		$is_admin = static function () {
 			if ( class_exists( 'AQ\\Api' ) && method_exists( 'AQ\\Api', 'via_token' ) && Api::via_token() ) {
 				return false;
@@ -80,9 +86,7 @@ final class AutoPublishStatus {
 			'callback'            => static function ( $req ) use ( $no_store ) {
 				return $no_store( self::mine( $req ) );
 			},
-			'permission_callback' => static function () {
-				return function_exists( 'is_user_logged_in' ) && is_user_logged_in();
-			},
+			'permission_callback' => $is_cookie_user,
 		] );
 
 		register_rest_route( 'aq/v1', '/autopublish/admin', [
@@ -330,40 +334,45 @@ final class AutoPublishStatus {
 			$outbox_rows = Data::all( $sql, $args );
 		}
 
-		// Load queue jobs for this creator's outbox items if the queue table exists.
+		// Load queue jobs for this creator in a single owner-scoped query if the queue table exists.
 		$jobs_by_item = [];
 		if ( $has_queue && ! empty( $outbox_rows ) ) {
 			$jt            = Data::t( self::JOBS_TABLE );
 			$secret_values = self::configured_secret_values();
-			foreach ( $outbox_rows as $orow ) {
-				$k   = (string) ( $orow['kind'] ?? '' );
-				$iid = (int) ( $orow['item_id'] ?? 0 );
-				if ( $k === '' || $iid <= 0 ) {
+			$jwhere        = [ 'creator_id = %d' ];
+			$jargs         = [ $uid ];
+			if ( $kind !== '' ) {
+				$jwhere[] = 'kind = %s';
+				$jargs[]  = $kind;
+			}
+			if ( $item_id > 0 ) {
+				$jwhere[] = 'item_id = %d';
+				$jargs[]  = $item_id;
+			}
+			$jrows = Data::all(
+				"SELECT kind, item_id, platform, status, published_url, platform_post_id, attempts, last_error, updated_at FROM {$jt} WHERE "
+					. implode( ' AND ', $jwhere ) . ' ORDER BY id ASC',
+				$jargs
+			);
+			foreach ( $jrows as $jr ) {
+				$k   = (string) ( $jr['kind'] ?? '' );
+				$iid = (int) ( $jr['item_id'] ?? 0 );
+				$pf  = strtolower( trim( (string) ( $jr['platform'] ?? '' ) ) );
+				if ( $k === '' || $iid <= 0 || $pf === '' ) {
 					continue;
 				}
-				$jrows = Data::all(
-					"SELECT platform, status, published_url, platform_post_id, attempts, last_error, updated_at FROM {$jt} WHERE kind = %s AND item_id = %d ORDER BY id ASC",
-					[ $k, $iid ]
-				);
-				$key                  = $k . ':' . $iid;
-				$jobs_by_item[ $key ] = [];
-				foreach ( $jrows as $jr ) {
-					$pf = strtolower( trim( (string) ( $jr['platform'] ?? '' ) ) );
-					if ( $pf === '' ) {
-						continue;
-					}
-					$raw_st = strtolower( trim( (string) ( $jr['status'] ?? 'pending' ) ) );
-					$jobs_by_item[ $key ][ $pf ] = [
-						'platform'         => $pf,
-						'status'           => self::normalize_status( $raw_st ),
-						'raw_status'       => $raw_st,
-						'url'              => self::safe_url( $jr['published_url'] ?? '' ),
-						'external_post_id' => (string) ( $jr['platform_post_id'] ?? '' ),
-						'attempts'         => (int) ( $jr['attempts'] ?? 0 ),
-						'updated_at'       => (int) ( $jr['updated_at'] ?? 0 ),
-						'error'            => self::safe_error( $jr['last_error'] ?? '', $secret_values ),
-					];
-				}
+				$key                         = $k . ':' . $iid;
+				$raw_st                      = strtolower( trim( (string) ( $jr['status'] ?? 'pending' ) ) );
+				$jobs_by_item[ $key ][ $pf ] = [
+					'platform'         => $pf,
+					'status'           => self::normalize_status( $raw_st ),
+					'raw_status'       => $raw_st,
+					'url'              => self::safe_url( $jr['published_url'] ?? '' ),
+					'external_post_id' => (string) ( $jr['platform_post_id'] ?? '' ),
+					'attempts'         => (int) ( $jr['attempts'] ?? 0 ),
+					'updated_at'       => (int) ( $jr['updated_at'] ?? 0 ),
+					'error'            => self::safe_error( $jr['last_error'] ?? '', $secret_values ),
+				];
 			}
 		}
 
