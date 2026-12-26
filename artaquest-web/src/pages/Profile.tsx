@@ -23,6 +23,7 @@ import ArtaBotProfile from "./ArtaBotProfile";
 import { nameClass } from "../lib/fmt";
 import { VerifyApi, fileToImage } from "../lib/verify";
 import { SocialLinks } from "../components/SocialLinks";
+import { SimilarProfiles } from "../components/SimilarProfiles";
 import { bareUrl } from "../lib/socials";
 import {
   PROFILE_COVER_CONTAINER_CLASS,
@@ -711,6 +712,9 @@ export default function Profile() {
           count={listDir === "followers" ? followers : p.stats?.following ?? 0}
           onClose={() => setListDir(null)} />
       )}
+
+      {/* ── Similar profile pics (issue #371) — independent async strip; never blocks profile load ── */}
+      {p && <SimilarProfiles slug={p.slug} isOwn={isOwn} />}
 
       {/* ── Stats over their posts ── */}
       {/* ── The posts ── */}

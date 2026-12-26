@@ -436,6 +436,7 @@ run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-top
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
 run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php
 run_aq_php_test "Verify — identity, birthday fallback, and blue check" test-verify.php
+run_aq_php_test "Verify edge — advisory telemetry, server authority"  test-verify-edge.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
@@ -520,6 +521,7 @@ run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
 run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
+run_web_unit_test "id verify edge" src/lib/id-verify-edge.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"

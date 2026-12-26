@@ -438,9 +438,72 @@ final class Verify {
 
 	// ── verify (blue check) ─────────────────────────────────────────────────────
 	/**
-	 * POST /verify/identity {profile_pic, id_front, id_back, selfie} (all base64 data URLs).
-	 * Uses the member's already-set full name + date of birth as the claim, asks the model
-	 * to confirm the ID, grants the check on success, and ALWAYS discards the ID + selfie images.
+	 * Sanitize optional client-side advisory `edge_face_check` telemetry (#371).
+	 * Whitelists ONLY the four scalar fields (`id_vs_selfie`, `selfie_vs_profile`, `model`,
+	 * `liveness_passed`) and strips any embeddings, images, or forged verdict keys.
+	 * Advisory only — never used to decide `aq_verified`.
+	 *
+	 * @param mixed $raw Raw request parameter.
+	 * @return array{id_vs_selfie:?float,selfie_vs_profile:?float,model:string,liveness_passed:bool}|null
+	 */
+	public static function sanitize_edge_face_check( $raw ) {
+		if ( ! is_array( $raw ) || empty( $raw ) ) { return null; }
+
+		$score = static function ( $key ) use ( $raw ) {
+			if ( ! array_key_exists( $key, $raw ) ) { return null; }
+			$v = $raw[ $key ];
+			if ( is_bool( $v ) || ! is_numeric( $v ) ) { return null; }
+			$f = (float) $v;
+			if ( ! is_finite( $f ) || $f < -1.0 || $f > 1.0 ) { return null; }
+			return round( $f, 4 );
+		};
+
+		$id_vs_selfie      = $score( 'id_vs_selfie' );
+		$selfie_vs_profile = $score( 'selfie_vs_profile' );
+		$model             = '';
+		if ( isset( $raw['model'] ) && is_string( $raw['model'] ) ) {
+			$model = preg_replace( '/[^a-zA-Z0-9._+:\/-]/', '', trim( $raw['model'] ) );
+			$model = substr( (string) $model, 0, 64 );
+		}
+		$liveness = array_key_exists( 'liveness_passed', $raw ) && is_bool( $raw['liveness_passed'] )
+			? $raw['liveness_passed']
+			: false;
+
+		if ( $id_vs_selfie === null && $selfie_vs_profile === null && $model === '' && ! $liveness ) {
+			return null;
+		}
+		return [
+			'id_vs_selfie'      => $id_vs_selfie,
+			'selfie_vs_profile' => $selfie_vs_profile,
+			'model'             => $model,
+			'liveness_passed'   => $liveness,
+		];
+	}
+
+	/** Compact, non-PII, non-biometric audit summary of sanitized edge telemetry, or '' when absent. */
+	public static function format_edge_audit_summary( ?array $edge ) {
+		if ( $edge === null ) { return ''; }
+		$parts = [];
+		if ( $edge['id_vs_selfie'] !== null ) {
+			$parts[] = 'id_vs_selfie=' . $edge['id_vs_selfie'];
+		}
+		if ( $edge['selfie_vs_profile'] !== null ) {
+			$parts[] = 'selfie_vs_profile=' . $edge['selfie_vs_profile'];
+		}
+		$parts[] = 'liveness=' . ( ! empty( $edge['liveness_passed'] ) ? '1' : '0' );
+		if ( ! empty( $edge['model'] ) ) {
+			$parts[] = 'model=' . $edge['model'];
+		}
+		return 'edge(' . implode( ',', $parts ) . ')';
+	}
+
+	/**
+	 * POST /verify/identity {profile_pic, id_front, id_back, selfie, edge_face_check?} (images are
+	 * base64 data URLs). Uses the member's already-set full name + date of birth as the claim, asks
+	 * the server vision model to confirm the ID, grants the check on success, and ALWAYS discards the
+	 * ID + selfie images (and never stores any embeddings). Optional `edge_face_check` is strictly
+	 * advisory telemetry logged in the verification note / watchdog audit — server vision remains the
+	 * sole authority for `aq_verified` and cash-out.
 	 * Free — no coin cost (ticket #109; the 1-coin-per-attempt fee was removed).
 	 */
 	public static function verify_identity( $req ) {
@@ -449,6 +512,11 @@ final class Verify {
 		if ( Rest::throttle( 'verify_id', 8, 3600 ) ) { return Rest::err( 'rate_limited', 'Too many attempts. Try again later.', 429 ); }
 		if ( ! Relay::available() ) { return Rest::err( 'offline', 'Verification is temporarily unavailable — please try again shortly.', 503 ); }
 		if ( ! self::has_identity( $uid ) || self::full_name( $uid ) === '' ) { return Rest::err( 'identity_required', 'Set your full legal name and date of birth first — verification checks them against your ID.', 400 ); }
+
+		// Optional advisory telemetry from on-device face pre-check (#371). Strictly sanitized; never
+		// trusted to grant or override `aq_verified`, and never retains embeddings or image bytes.
+		$edge         = self::sanitize_edge_face_check( Rest::p( $req, 'edge_face_check', null ) );
+		$edge_summary = self::format_edge_audit_summary( $edge );
 
 		// Decode the four images IN MEMORY. They are never written anywhere (the ID + selfie especially).
 		$profile = self::parse_image( (string) Rest::p( $req, 'profile_pic', '' ) );
@@ -469,7 +537,9 @@ final class Verify {
 			return Rest::err( 'upstream', 'The verification service hit a snag — please try again.', 502 );
 		}
 
-		$ok = ! empty( $verdict['verified'] );
+		// Server-side vision verdict is the sole authority for `aq_verified` and cash-out.
+		$ok     = ! empty( $verdict['verified'] );
+		$reason = '';
 		if ( $ok ) {
 			// Canonicalise the public name + date of birth to what is actually ON THE ID — the document
 			// is the source of truth, so a member who typed a nickname or a wrong year ends up with what
@@ -482,19 +552,25 @@ final class Verify {
 			if ( self::valid_birthday( $dob ) ) { self::store_birthday( $uid, $dob ); }
 			self::set_avatar( $uid, $profile_bytes, $profile_mime ); // the verified profile photo → public avatar
 			update_user_meta( $uid, 'aq_verified', time() );
-			update_user_meta( $uid, 'aq_verify_note', '' );
+			update_user_meta( $uid, 'aq_verify_note', $edge_summary );
 			Notify::push( $uid, 'security', 'You\'re verified', 'Your name and date of birth were confirmed against your ID — your profile now carries the blue check, and cash-out is unlocked.', '/account/' );
 		} else {
 			delete_user_meta( $uid, 'aq_verified' );
 			$reason = sanitize_text_field( (string) ( $verdict['reason'] ?: 'We couldn\'t confirm a match.' ) );
-			update_user_meta( $uid, 'aq_verify_note', $reason );
+			$note   = $edge_summary !== '' ? $reason . ' [' . $edge_summary . ']' : $reason;
+			update_user_meta( $uid, 'aq_verify_note', $note );
+		}
+		if ( $edge_summary !== '' && class_exists( '\\AQ\\Watchdog' ) && method_exists( '\\AQ\\Watchdog', 'note' ) ) {
+			$u   = get_userdata( $uid );
+			$who = $u && ! empty( $u->user_nicename ) ? '@' . $u->user_nicename : '#' . $uid;
+			Watchdog::note( sprintf( 'ID verify %s for %s (%s)', $ok ? 'passed' : 'failed', $who, $edge_summary ) );
 		}
 		unset( $profile_bytes ); // discard the profile bytes too once stored/decided
 
 		return [
 			'ok'       => true,
 			'verified' => $ok,
-			'reason'   => $ok ? 'Verified — welcome to the blue check.' : (string) get_user_meta( $uid, 'aq_verify_note', true ),
+			'reason'   => $ok ? 'Verified — welcome to the blue check.' : $reason,
 		];
 	}
 
