@@ -822,6 +822,11 @@ final class Rest {
 		[ 'POST',   'studio/lyric-video/render-spec',            'LyricVideo::render_spec',    'public' ],
 		[ 'GET',    'studio/lyric-video/publish/status',         'LyricVideo::publish_status', 'admin'  ],
 		[ 'POST',   'studio/lyric-video/publish',                'LyricVideo::publish',        'admin'  ],
+		// ── Auto-Publish Distribution Queue (src/AutoPublishQueue.php, #354) ─
+		[ 'GET',    'admin/autopublish/status',                  'AutoPublishQueue::rest_admin_status',   'admin' ],
+		[ 'POST',   'admin/autopublish/toggle',                  'AutoPublishQueue::rest_admin_toggle',   'admin' ],
+		[ 'POST',   'admin/autopublish/retry',                   'AutoPublishQueue::rest_admin_retry',    'admin' ],
+		[ 'GET',    'studio/autopublish/status',                 'AutoPublishQueue::rest_creator_status', 'user'  ],
 	];
 
 	public static function register() {
