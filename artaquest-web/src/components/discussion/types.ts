@@ -10,6 +10,8 @@ export type BoardComment = {
   authorRtl?: string;       // untranslated RTL profile name; '' -> falls back to LTR (issue #338)
   authorSlug?: string;      // section comments link the author to /u/<slug>; thread comments don't
   avatar?: string;
+  happyScore?: number | null;
+  happyStatus?: string | null;
   verified?: boolean;       // the blue check beside the name (Verify::has_badge)
   country?: string;         // stated nationality (ISO alpha-2) → avatar flag; absent when the payload carries none
   bodyHtml: string;         // ALWAYS html — the section adapter runs renderRich() on the raw body

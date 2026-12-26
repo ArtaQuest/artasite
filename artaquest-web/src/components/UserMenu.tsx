@@ -5,7 +5,8 @@ import { signOut } from "../lib/auth";
 import { CoinMark } from "../lib/currency";
 import { nameClass } from "../lib/fmt";
 import { resolveProfileName } from "../lib/profile-names";
-import { Avatar, FlagBadge, IconButton } from "./ui";
+import { Avatar, IconButton } from "./ui";
+import { HAPPY_UPDATED_EVENT, happyProps, type HappyUpdatedDetail } from "./happy-ring";
 import { Notifications as NotifyApi, type Notification } from "../lib/api";
 import { displayMentions } from "../lib/mentions";
 
@@ -60,8 +61,18 @@ export function UserMenu() {
     return () => el.removeAttribute("data-aq-modal");
   }, [open]);
   const [d, setD] = useState<Dashboard | null>(null);
+  const [happyOverride, setHappyOverride] = useState<HappyUpdatedDetail | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const onHappy = (e: Event) => {
+      const detail = (e as CustomEvent<HappyUpdatedDetail>).detail;
+      if (detail) setHappyOverride(detail);
+    };
+    window.addEventListener(HAPPY_UPDATED_EVENT, onHappy);
+    return () => window.removeEventListener(HAPPY_UPDATED_EVENT, onHappy);
+  }, []);
 
   // Notification centre — unread count drives the dot on the trigger; the list loads with the
   // dashboard and refreshes each time the drawer opens (cheap, user-scoped GET).
@@ -122,17 +133,16 @@ export function UserMenu() {
   const avatar = d?.user.avatar || me?.avatar;
   const slug = d?.user.slug || me?.slug;
   const country = d?.user.country || me?.country; // stated nationality → avatar flag (a claim; the blue check is the verification signal)
-  const initial = (name[0] || "A").toUpperCase();
-  // The avatar URL can 404 — a member with no uploaded photo and no gravatar (the backend asks
-  // gravatar for d=404 so the empty-ring placeholder never renders); fall back to the initial. (#113)
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const happy = happyOverride
+    ? { happyScore: happyOverride.score, happyStatus: happyOverride.status }
+    : happyProps(d?.user ?? me);
 
   // header user cell — links to the public profile when we know the slug, else inert.
   const headerBox = "flex min-w-0 flex-1 items-center gap-3 rounded-card border border-line px-3 py-2";
   const headerInner = (
     <>
       <span data-ay-skip="1" className="inline-flex shrink-0">
-        <Avatar src={avatar} name={name} country={country} className="h-8 w-8 text-[13px] text-ink ring-1 ring-yin-ink/50" />
+        <Avatar src={avatar} name={name} country={country} {...happy} className="h-8 w-8 text-[13px] text-ink ring-1 ring-yin-ink/50" />
       </span>
       <span data-ay-skip="1" className={`min-w-0 font-bold text-ink ${nameClass(name, 17)}`}>{name}</span>
     </>
@@ -148,12 +158,11 @@ export function UserMenu() {
         aria-haspopup="dialog"
         aria-controls="aq-account-drawer"
         aria-expanded={open}
-        className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-yin/20 text-sm font-bold text-ink ring-2 ring-yin-ink/60 transition-shadow hover:ring-yin-ink"
+        className="relative inline-flex shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yin-ink"
       >
-        {avatar && !avatarFailed ? <img src={avatar} alt="" onError={() => setAvatarFailed(true)} className="h-full w-full rounded-full object-cover" /> : initial}
-        <FlagBadge country={country} />
+        <Avatar src={avatar} name={name} country={country} {...happy} className="h-9 w-9 text-sm text-ink ring-2 ring-yin-ink/60 transition-shadow hover:ring-yin-ink" />
         {unread > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-yang px-1 text-[10px] font-bold leading-none text-on-accent ring-2 ring-space-1" aria-hidden>
+          <span className="absolute -right-0.5 -top-0.5 z-20 grid h-4 min-w-4 place-items-center rounded-full bg-yang px-1 text-[10px] font-bold leading-none text-on-accent ring-2 ring-space-1" aria-hidden>
             {unread > 9 ? "9+" : unread}
           </span>
         )}

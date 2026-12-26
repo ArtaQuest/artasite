@@ -27,6 +27,7 @@ import { fmtBytes } from "../lib/bytes";
 import { labRunUrl } from "../lib/pykernel";
 import { watchMath } from "../lib/math";
 import { ConfirmDialog, Avatar, Button, Chip, EmptyState, HeartGlyph, SectionHeader, Textarea, cx } from "../components/ui";
+import { happyProps } from "../components/happy-ring";
 import { BlueCheck } from "../components/BlueCheck";
 import { Checklist } from "../components/checklist";
 import { isLoggedIn } from "../lib/auth";
@@ -210,7 +211,7 @@ function CommentRow({ c, nbId, mine, onReply, onDeleted, depth }: { c: NbComment
   return (
     <div className={cx("flex gap-2.5", depth > 0 && "ms-9")}>
       <Link to={`/u/${c.author.slug}`} aria-label={authorName} data-ay-skip="1" className="shrink-0 self-start">
-        <Avatar name={authorName} src={c.author.avatar} className="h-8 w-8 text-[11px]" />
+        <Avatar name={authorName} src={c.author.avatar} {...happyProps(c.author)} className="h-8 w-8 text-[11px]" />
       </Link>
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2 text-[13px]">
@@ -444,7 +445,7 @@ export default function NotebookPage() {
         <div className="flex flex-wrap items-center gap-3">
           <Link to={`/u/${nb.author.slug}`} className="inline-flex items-center gap-2 text-sm text-ink-2 hover:text-ink">
             <span data-ay-skip="1" className="inline-flex shrink-0">
-              <Avatar name={authorName} src={nb.author.avatar} className="h-6 w-6 text-[10px]" />
+              <Avatar name={authorName} src={nb.author.avatar} {...happyProps(nb.author)} className="h-6 w-6 text-[10px]" />
             </span>
             <span data-ay-skip="1" dir={authorDir}>{authorName}</span>
             {nb.author.verified && <BlueCheck size={15} className="-ms-1" />}

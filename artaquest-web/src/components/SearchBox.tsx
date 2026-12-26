@@ -3,6 +3,7 @@ import { localePath } from "../lib/wp";
 import { listNotebooks, normalizeNbKind, searchMembers, type MemberCard } from "../lib/api";
 import { NB_KIND_META } from "./nb-kind-meta";
 import { Avatar } from "./ui";
+import { happyProps } from "./happy-ring";
 import { ArtaAvatar } from "./arta";
 import { Link } from "react-router-dom";
 import { BlueCheck } from "./BlueCheck";
@@ -68,7 +69,7 @@ function Group({ label, hits, cursor, base }: { label: string; hits: SearchHit[]
                 {/* A person is a face first — the same avatar the feed and the rail show, so one
                     member is recognisable in every list on the platform. */}
                 {h.person ? (
-                  <Avatar src={h.person.avatar} name={h.person.name}
+                  <Avatar src={h.person.avatar} name={h.person.name} {...happyProps(h.person)}
                     className="h-8 w-8 shrink-0 text-[12px] text-ink ring-1 ring-yin-ink/40" />
                 ) : null}
                 <span className="min-w-0 flex-1">
