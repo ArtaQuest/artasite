@@ -703,6 +703,12 @@ if [ -f tools/test-neon-creds.sh ]; then
   if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
 else skip "test-neon-creds.sh missing"; fi
+# tools/mcp-tokens.sh: A-F minting, --only F byte-identical preservation of A-E, --hashes, --rotate.
+step "MCP tokens script — A-F minting and --only preservation"
+if [ -f tools/test-mcp-tokens.sh ]; then
+  if out=$(bash tools/test-mcp-tokens.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-mcp-tokens.sh failed"; mark; fi
+else fail "test-mcp-tokens.sh missing"; mark; fi
 step "docs/SECRETS.md matches the secret registry"
 if [ -f wp-content/plugins/aquest/tools/secrets-doc.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/secrets-doc.php --check 2>&1); then ok "$out"
