@@ -351,7 +351,7 @@ export type TrackPoints = {
 const ZERO_TRACKS: TrackPoints = { learn: 0, donate: 0, volunteer: 0, outreach: 0 };
 export type EnrolledCourse = { id?: number; value: string; url: string; resume?: string; image?: string; lessons?: number; pct?: number; cert?: boolean };
 export type Dashboard = {
-  user: { name: string; fullName?: string; nameLtr?: string; nameRtl?: string; avatar: string; slug?: string; bio?: string; country?: string; palm?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; location?: string; category?: string; languages?: string[]; adLabel?: string; adUrl?: string };
+  user: { name: string; fullName?: string; nameLtr?: string; nameRtl?: string; avatar: string; slug?: string; bio?: string; country?: string; palm?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; location?: string; category?: string; languages?: string[]; adLabel?: string; adUrl?: string; face_print_opt_out?: boolean };
   coins: number; points: number;
   tier: { label?: string; next: string | null; pct: number; remaining: number };
   stats: Stat[]; courses: EnrolledCourse[];
@@ -362,12 +362,12 @@ export async function getDashboard(): Promise<Dashboard | null> {
   try {
     const [d, me] = await Promise.all([
       get<{ courses: EnrolledCourse[]; points: number; coins: number }>(`${AQ}/dashboard`),
-      get<{ user: ({ name: string; full_name?: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country?: string; palm?: string; tier: string; bio?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; location?: string; category?: string; languages?: string[]; ad_label?: string; ad_url?: string; completed?: number; works?: number; progress?: { label: string; next: string | null; pct: number; remaining: number } }) | null }>(`${AQ}/me`),
+      get<{ user: ({ name: string; full_name?: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country?: string; palm?: string; tier: string; bio?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; location?: string; category?: string; languages?: string[]; ad_label?: string; ad_url?: string; face_print_opt_out?: boolean; completed?: number; works?: number; progress?: { label: string; next: string | null; pct: number; remaining: number } }) | null }>(`${AQ}/me`),
     ]);
     const u = me.user;
     const courses = d.courses || [];
     return {
-      user: { name: u?.name || "Quester", fullName: u?.full_name || "", nameLtr: u?.name_ltr || "", nameRtl: u?.name_rtl || "", avatar: u?.avatar || "", slug: u?.slug, bio: u?.bio || "", country: u?.country || "", palm: u?.palm || "", links: u?.links, socials: Array.isArray(u?.socials) ? u.socials : [], linksOrder: Array.isArray(u?.links_order) ? u.links_order : [], location: u?.location || "", category: u?.category || "", languages: u?.languages ?? [], adLabel: u?.ad_label || "", adUrl: u?.ad_url || "" },
+      user: { name: u?.name || "Quester", fullName: u?.full_name || "", nameLtr: u?.name_ltr || "", nameRtl: u?.name_rtl || "", avatar: u?.avatar || "", slug: u?.slug, bio: u?.bio || "", country: u?.country || "", palm: u?.palm || "", links: u?.links, socials: Array.isArray(u?.socials) ? u.socials : [], linksOrder: Array.isArray(u?.links_order) ? u.links_order : [], location: u?.location || "", category: u?.category || "", languages: u?.languages ?? [], adLabel: u?.ad_label || "", adUrl: u?.ad_url || "", ...(typeof u?.face_print_opt_out === "boolean" ? { face_print_opt_out: u.face_print_opt_out } : {}) },
       coins: d.coins, points: d.points,
       // Real rank-ring progress, computed server-side (Economy::tier_progress) — was hardcoded next:null/pct:0.
       tier: u?.progress ?? { label: u?.tier || "Quester", next: null, pct: 0, remaining: 0 },
