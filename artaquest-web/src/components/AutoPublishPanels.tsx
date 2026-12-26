@@ -72,7 +72,7 @@ function PlatformStatusChip({ entry }: { entry: AutoPublishPlatformEntry }) {
         <a
           href={liveUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="inline-flex items-center gap-1 font-semibold text-yin-ink underline-offset-2 hover:underline"
         >
           <span>View post</span>
@@ -643,7 +643,7 @@ export function AdminAutoPublishPanel() {
                               <a
                                 href={liveUrl}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="font-medium text-yin-ink hover:underline"
                               >
                                 Live link <span aria-hidden="true" className="inline-block rtl:-scale-x-100">↗</span>

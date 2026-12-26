@@ -28,6 +28,7 @@ import {
   NB_KINDS, type NbKind, type NotebookCard, type NotebookFull,
 } from "../lib/api";
 import { isLoggedIn } from "../lib/auth";
+import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 import { Checklist, KernelFacts } from "../components/checklist";
 import { NB_KIND_META } from "../components/nbview";
 import { ConfirmDialog,
@@ -549,17 +550,20 @@ function WorkFlow({ id }: { id: number }) {
         )}
 
         {published ? (
-          <Card className="p-5">
-            <h2 className="text-[17px] font-bold">Published</h2>
-            <p className="mt-1 text-[14px] leading-relaxed text-ink-2">
-              This work is live, and its files are in the Library for any member to attach to a post.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-3">
-              <Button href={`/nb/${nb.id}/${nb.slug}/`}>Open the work</Button>
-              <Button variant="outline" href={`/nb/${nb.id}/${nb.slug}/book`}>Read as a book</Button>
-              {nb.doi_link !== "" && <Button variant="ghost" href={nb.doi_link}>Cite it</Button>}
-            </div>
-          </Card>
+          <>
+            <Card className="p-5">
+              <h2 className="text-[17px] font-bold">Published</h2>
+              <p className="mt-1 text-[14px] leading-relaxed text-ink-2">
+                This work is live, and its files are in the Library for any member to attach to a post.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Button href={`/nb/${nb.id}/${nb.slug}/`}>Open the work</Button>
+                <Button variant="outline" href={`/nb/${nb.id}/${nb.slug}/book`}>Read as a book</Button>
+                {nb.doi_link !== "" && <Button variant="ghost" href={nb.doi_link}>Cite it</Button>}
+              </div>
+            </Card>
+            <AutoPublishItemStatusCard kind="notebook" itemId={nb.id} />
+          </>
         ) : (
           <Card className="p-5">
             <h2 className="text-[17px] font-bold">Publish</h2>
