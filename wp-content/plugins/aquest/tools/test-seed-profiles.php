@@ -237,12 +237,12 @@ $check = function ( $ok, $what ) use ( &$fails, &$n ) {
 };
 
 // ── 1. IG-handle usernames (. and _) & Arta @handle extraction ───────────────
-$check( Auth::username_problem( 'bilkent.cs_2026' ) === null, 'username_problem allows dots and underscores' );
-$check( Auth::username_problem( 'a_b.c-1' ) === null, 'username_problem allows mixed . _ -' );
-$check( Auth::username_problem( '.leading' ) !== null, 'username_problem rejects leading dot' );
-$check( Auth::username_problem( 'trailing.' ) !== null, 'username_problem rejects trailing dot' );
-$check( Auth::username_problem( 'two..dots' ) !== null, 'username_problem rejects consecutive dots' );
-$check( Auth::username_problem( 'ab' ) !== null, 'username_problem rejects <3 chars' );
+$check( Auth::handle_problem( 'bilkent.cs_2026', 0 ) === null, 'handle_problem allows dots and underscores' );
+$check( Auth::handle_problem( 'a_b.c-1', 0 ) === null, 'handle_problem allows mixed . _ -' );
+$check( Auth::handle_problem( '.leading', 0 ) !== null, 'handle_problem rejects leading dot' );
+$check( Auth::handle_problem( 'trailing.', 0 ) !== null, 'handle_problem rejects trailing dot' );
+$check( Auth::handle_problem( 'two..dots', 0 ) !== null, 'handle_problem rejects consecutive dots' );
+$check( Auth::handle_problem( 'ab', 0 ) !== null, 'handle_problem rejects <3 chars' );
 $check( Auth::normalize_slug( '  @Bilkent.CS_2026 ' ) === 'bilkent.cs_2026', 'normalize_slug preserves . and _ in lowercase' );
 
 $handles = Arta::extract_handles( 'Hi @bilkent.cs_2026 and @ali.veli. Email foo@bar.com ignored.' );
