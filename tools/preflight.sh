@@ -408,6 +408,7 @@ run_aq_php_test "ArtaCast — primary host resolution"                  test-cas
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
 run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-credits.php
 run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
+run_aq_php_test "DistroKid — outbox enqueue, worker claim/status, 2FA pause, retry" test-distrokid-worker.php
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
@@ -450,6 +451,11 @@ if [ -f "$RELAY/test.mjs" ] && command -v node >/dev/null 2>&1; then
     else printf '%s\n' "$out" | grep -E '^FAIL|✗' | sed 's/^/    /'; fail "relay test failed"; mark; fi
   else skip "relay: npm ci failed (offline?)"; fi
 else skip "relay test or node missing"; fi
+if [ -f tools/distrokid-worker/worker.test.mjs ] && command -v node >/dev/null 2>&1; then
+  dk=$(node --test tools/distrokid-worker/worker.test.mjs 2>&1); dkrc=$?
+  if [ $dkrc -eq 0 ]; then ok "distrokid worker: $(printf '%s' "$dk" | tail -1)"
+  else printf '%s\n' "$dk" | grep -E 'not ok|fail' | sed 's/^/    /'; fail "distrokid worker tests failed"; mark; fi
+fi
 if [ -f artaquest-web/src/features/golive/neonCStats.test.ts ] && command -v node >/dev/null 2>&1; then
   pace=$(node --test artaquest-web/src/features/golive/neonCStats.test.ts 2>&1); prc=$?
   if [ $prc -eq 0 ]; then ok "pace meters: $(printf '%s' "$pace" | tail -1)"
@@ -521,6 +527,7 @@ run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
 run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
+run_web_unit_test "distrokid status" src/lib/distrokid-status.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
