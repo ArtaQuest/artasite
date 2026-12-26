@@ -6,7 +6,9 @@ import { SocialIcon } from "../components/SocialLinks";
 import { SocialOrder, PROFILE_SHOW } from "../components/SocialOrder";
 import { Sessions, Funds, BURSARY_GROUPS, Account as AccountApi, ApiError, ApiTokens, KaggleIds, Passkeys, ShellAccount, UsageApi, myParticipation, type PasskeyItem, type ApiTokenItem, type ApiTokenScope, type KaggleIdItem, type SessionItem, type ShellInfo, type ShellKey, type UsageInfo, type BursaryResult, type BursaryStatus, type ShareKit , type Footprint } from "../lib/api";
 import { signOut } from "../lib/auth";
-import { VerifyApi, fileToImage, type VerifyStatus } from "../lib/verify";
+import { VerifyApi, fileToImage, prepareProfilePhoto, triggerAvatarMlHooks, type VerifyStatus } from "../lib/verify";
+import { shouldAutoCropPhotoKind } from "../lib/face-autocrop";
+import { AvatarCropPreview } from "../components/AvatarCropPreview";
 import { BlueCheck } from "../components/BlueCheck";
 import { Avatar, Button, Card, CertBadge, Chip, ErrorNote, Field, Input, Pill, Select, SignInGate, StatusNote, Textarea } from "../components/ui";
 import { availableLangs } from "../lib/i18n";
@@ -202,7 +204,7 @@ function SettingsForm({ user, onSaved }: { user: Dashboard["user"]; onSaved: (na
             />
           </div>
           <span className="text-[12px] font-normal text-ink-3">
-            Your public profile lives at /u/{username || "…"}/ — you can change it at any time, but links to your old address will stop working.
+            Your public profile lives at /u/{username || "…"} — you can change it at any time, but links to your old address will stop working.
           </span>
           {usernameChanged && check && (
             <span role="status" className={`text-[12px] font-normal ${check.available ? "text-yang" : "text-rose-300"}`}>
@@ -1332,7 +1334,7 @@ function PhotoTile({ label, hint, value, onPick }: { label: string; hint: string
       <span className="text-[13px] font-semibold">{label}{value ? " ✓" : ""}</span>
       <span className="text-[11px] text-ink-2">{hint}</span>
       <input ref={ref} type="file" accept="image/*" capture="environment" className="hidden"
-        onChange={(e) => onPick(e.target.files?.[0] ?? null)} />
+        onChange={(e) => { onPick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
     </button>
   );
 }
@@ -1402,6 +1404,8 @@ function IdentityVerification() {
   const [idSaving, setIdSaving] = useState(false);
   const [idMsg, setIdMsg] = useState("");
   const [imgs, setImgs] = useState<{ profile_pic?: string; id_front?: string; id_back?: string; selfie?: string }>({});
+  const [profileCrop, setProfileCrop] = useState<{ cropped: string; original: string; useCropped: boolean } | null>(null);
+  const [profileNotice, setProfileNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [vmsg, setVmsg] = useState<{ ok: boolean; text: string } | null>(null);
   // No nationality here since 2026-10-08 (operator: "I want the nationality removed") — it is not
@@ -1425,14 +1429,44 @@ function IdentityVerification() {
   }
   async function pick(kind: "profile_pic" | "id_front" | "id_back" | "selfie", file: File | null) {
     if (!file) return;
-    try { const url = await fileToImage(file); setImgs((p) => ({ ...p, [kind]: url })); } catch { setVmsg({ ok: false, text: "Couldn't read that image." }); }
+    try {
+      // Auto-crop ONLY the profile photo tile; NEVER auto-crop government ID front/back or liveness selfie.
+      if (shouldAutoCropPhotoKind(kind)) {
+        setProfileNotice("");
+        const prepared = await prepareProfilePhoto(file, kind, 1600, 0.85);
+        if (prepared.status === "cropped" && prepared.cropped) {
+          setProfileCrop({ cropped: prepared.cropped, original: prepared.original, useCropped: true });
+          setImgs((p) => ({ ...p, profile_pic: prepared.cropped! }));
+        } else {
+          setProfileCrop(null);
+          setImgs((p) => ({ ...p, profile_pic: prepared.original }));
+          setProfileNotice(
+            prepared.status === "no_face"
+              ? "No face detected — using your original photo."
+              : "Auto-crop unavailable — using your original photo.",
+          );
+        }
+        return;
+      }
+      const url = await fileToImage(file);
+      setImgs((p) => ({ ...p, [kind]: url }));
+    } catch {
+      setVmsg({ ok: false, text: "Couldn't read that image." });
+    }
   }
   async function submit() {
     if (!imgs.profile_pic || !imgs.id_front || !imgs.id_back || !imgs.selfie) { setVmsg({ ok: false, text: "Attach all four photos first." }); return; }
+    const submittedProfilePic = imgs.profile_pic;
     setBusy(true); setVmsg(null);
     const r = await VerifyApi.verify({ profile_pic: imgs.profile_pic, id_front: imgs.id_front, id_back: imgs.id_back, selfie: imgs.selfie });
     setBusy(false);
-    if (r.verified) { setVmsg({ ok: true, text: "Verified — you've earned the blue check." }); setImgs({}); }
+    if (r.verified) {
+      setVmsg({ ok: true, text: "Verified — you've earned the blue check." });
+      setImgs({});
+      setProfileCrop(null);
+      setProfileNotice("");
+      void triggerAvatarMlHooks(undefined, submittedProfilePic);
+    }
     else { setVmsg({ ok: false, text: r.reason || r.message || "We couldn't verify your identity." }); }
     load();
   }
@@ -1502,6 +1536,25 @@ function IdentityVerification() {
               <PhotoTile label="ID back" hint="government ID" value={imgs.id_back} onPick={(f) => pick("id_back", f)} />
               <PhotoTile label="Selfie" hint="holding still" value={imgs.selfie} onPick={(f) => pick("selfie", f)} />
             </div>
+            {profileCrop && (
+              <AvatarCropPreview
+                compact
+                cropped={profileCrop.cropped}
+                original={profileCrop.original}
+                useCropped={profileCrop.useCropped}
+                busy={busy}
+                onToggle={(useCropped) => {
+                  setProfileCrop((prev) => (prev ? { ...prev, useCropped } : prev));
+                  setImgs((p) => ({
+                    ...p,
+                    profile_pic: useCropped ? profileCrop.cropped : profileCrop.original,
+                  }));
+                }}
+              />
+            )}
+            {profileNotice && (
+              <p role="status" className="text-[12.5px] text-ink-3">{profileNotice}</p>
+            )}
             <div className="flex flex-wrap items-center gap-3">
               <Button onClick={submit} disabled={busy || !ready} className="h-10 px-5 text-[14px]">
                 {busy ? "Verifying…" : "Verify"}
@@ -1851,21 +1904,51 @@ export default function Account() {
     else { setLoaded(true); }
   }, []);
 
-  // Change just the avatar — one click on the camera badge, pick a file, done.
-  // No identity re-verify (the blue check is name+birthday+realness, independent
-  // of the photo). The header updates immediately on success.
+  // Change just the avatar — one click on the camera badge, pick a file, preview auto-cropped
+  // vs original framing, and save. Falls back cleanly to shrink-only upload on no_face/error.
   const photoRef = useRef<HTMLInputElement>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoErr, setPhotoErr] = useState("");
+  const [photoNotice, setPhotoNotice] = useState("");
+  const [pendingPhoto, setPendingPhoto] = useState<{ cropped: string; original: string; useCropped: boolean } | null>(null);
+
+  async function uploadAvatarImage(imageDataUrl: string, notice = "") {
+    const r = await VerifyApi.setPhoto(imageDataUrl);
+    if (r?.avatar) {
+      setD((prev) => (prev ? { ...prev, user: { ...prev.user, avatar: r.avatar! } } : prev));
+      setPendingPhoto(null);
+      setPhotoNotice(notice);
+      void triggerAvatarMlHooks(r.avatar, imageDataUrl);
+    } else {
+      setPhotoErr(r?.message || r?.error || "Couldn't update your photo.");
+    }
+  }
+
   async function changePhoto(file: File | null) {
     if (!file) return;
-    setPhotoBusy(true); setPhotoErr("");
+    setPhotoBusy(true); setPhotoErr(""); setPhotoNotice("");
     try {
-      const image = await fileToImage(file, 512, 0.9);
-      const r = await VerifyApi.setPhoto(image);
-      if (r?.avatar) setD((prev) => (prev ? { ...prev, user: { ...prev.user, avatar: r.avatar! } } : prev));
-      else setPhotoErr(r?.message || r?.error || "Couldn't update your photo.");
+      const prepared = await prepareProfilePhoto(file, "avatar", 512, 0.9);
+      if (prepared.status === "cropped" && prepared.cropped) {
+        setPendingPhoto({ cropped: prepared.cropped, original: prepared.original, useCropped: true });
+      } else {
+        const notice =
+          prepared.status === "no_face"
+            ? "No face detected — uploaded your original photo."
+            : "Auto-crop unavailable — uploaded your original photo.";
+        await uploadAvatarImage(prepared.original, notice);
+      }
     } catch { setPhotoErr("Couldn't read that image."); }
+    finally { setPhotoBusy(false); }
+  }
+
+  async function savePendingPhoto() {
+    if (!pendingPhoto || photoBusy) return;
+    setPhotoBusy(true); setPhotoErr(""); setPhotoNotice("");
+    try {
+      const chosen = pendingPhoto.useCropped ? pendingPhoto.cropped : pendingPhoto.original;
+      await uploadAvatarImage(chosen);
+    } catch { setPhotoErr("Couldn't update your photo."); }
     finally { setPhotoBusy(false); }
   }
 
@@ -1896,11 +1979,12 @@ export default function Account() {
                 ? <svg viewBox="0 0 24 24" width="13" height="13" className="animate-spin" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M21 12a9 9 0 1 1-6.2-8.5" strokeLinecap="round" /></svg>
                 : <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>}
             </button>
-            <input ref={photoRef} type="file" accept="image/*" className="hidden" onChange={(e) => changePhoto(e.target.files?.[0] || null)} />
+            <input ref={photoRef} type="file" accept="image/*" className="hidden" onChange={(e) => { void changePhoto(e.target.files?.[0] || null); e.target.value = ""; }} />
           </div>
           <div className="min-w-0">
             <h1 data-ay-skip="1" className="text-[26px] font-bold leading-tight tracking-tight wrap-anywhere">{displayName}</h1>
             {photoErr && <p className="mt-0.5 text-[12px] text-yin-ink">{photoErr}</p>}
+            {photoNotice && !photoErr && <p role="status" className="mt-0.5 text-[12px] text-ink-3">{photoNotice}</p>}
             <div className="mt-1 flex items-center gap-2">
               {d.tier.next
                 ? <Pill className="px-3 py-0.5 text-[13px]">{d.tier.pct}% to {d.tier.next}</Pill>
@@ -1917,6 +2001,18 @@ export default function Account() {
           <Button variant="outline" onClick={() => void signOut()} className="h-10 px-4 text-[14px] hover:text-rose-300">Log out</Button>
         </div>
       </header>
+
+      {pendingPhoto && (
+        <AvatarCropPreview
+          cropped={pendingPhoto.cropped}
+          original={pendingPhoto.original}
+          useCropped={pendingPhoto.useCropped}
+          busy={photoBusy}
+          onToggle={(useCropped) => setPendingPhoto((prev) => (prev ? { ...prev, useCropped } : prev))}
+          onConfirm={() => void savePendingPhoto()}
+          onCancel={() => setPendingPhoto(null)}
+        />
+      )}
 
       {/* "Apply for a bursary" buttons across the app link here (?ay_acct=bursary) —
           surface the application form so the goal is actually reachable. */}
