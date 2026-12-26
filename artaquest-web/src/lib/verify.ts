@@ -28,6 +28,8 @@ export type EdgeFaceCheck = {
   liveness_passed: boolean;
 };
 
+export type EdgeFaceCheckTelemetry = EdgeFaceCheck;
+
 export type VerifyResult = { ok?: boolean; verified?: boolean; reason?: string; error?: string; message?: string };
 
 export type SimilarProfileItem = {
