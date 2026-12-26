@@ -582,7 +582,13 @@ final class HappyScore {
 		if ( 'me' === $sub ) {
 			if ( isset( $data['user'] ) && is_array( $data['user'] ) ) {
 				$data['user'] = self::enrich_card( $data['user'], true );
-				$changed      = true;
+				$me_uid       = self::resolve_uid( $data['user'], true );
+				$me_status    = (string) ( $data['user']['happy_status'] ?? self::STATUS_UNSCORED );
+				$me_avatar    = ( $me_uid > 0 && ( self::STATUS_SCORED === $me_status || self::STATUS_NO_FACE === $me_status ) )
+					? trim( (string) get_user_meta( $me_uid, self::META_AVATAR, true ) )
+					: '';
+				$data['user']['happy_avatar'] = '' !== $me_avatar ? $me_avatar : null;
+				$changed                      = true;
 			}
 		} elseif ( 'profile' === $sub || 'chat/peer' === $sub ) {
 			if ( array_key_exists( 'avatar', $data ) ) {

@@ -332,7 +332,7 @@ final class Account {
 
 		// 6. The rest of the member's own rows: bursary grants, the follow graph (both directions),
 		//    contribution tickets + their message threads, the Arta conversation, issue reports, grant
-		//    claims, peer endorsements (given + received), notifications, and happy-score data.
+		//    claims, peer endorsements (given + received), notifications, and happy score.
 		$wpdb->delete( Data::t( 'aq_bursary' ), [ 'user_id' => $uid ] );
 		$wpdb->delete( Data::t( 'aq_follows' ), [ 'follower_id' => $uid ] );
 		$wpdb->delete( Data::t( 'aq_follows' ), [ 'target_id' => $uid ] );
@@ -392,7 +392,15 @@ final class Account {
 		$uid = (int) $uid;
 		Notebook::ensure_tables();
 
-		// Works — every status, drafts included. purge_work takes
+		// Works — every status, drafts included. purge_work takes the Library rows, CDN objects,
+		// comments, hearts, entries and the auto-post with each; a DOI'd work leaves its tombstone.
+		foreach ( Data::all( 'SELECT * FROM ' . Data::t( 'aq_notebooks' ) . ' WHERE author_id = %d', [ $uid ] ) as $r ) {
+			Notebook::purge_work( $r );
+		}
+		// Posts the member wrote (reposts and quotes included), each with its attachments + hearts.
+		foreach ( Data::all( 'SELECT * FROM ' . Data::t( 'aq_posts' ) . ' WHERE author_id = %d', [ $uid ] ) as $post ) {
+			Notebook::purge_post( $post );
+		}
 		// Hearts the member CAST. The retired platform kept a departed member's upvotes so nobody
 		// lost a season standing retroactively; the operator's rule for THIS platform is that all of a
 		// member's activity goes. The target's denormalised counter follows, so counts stay exact.
