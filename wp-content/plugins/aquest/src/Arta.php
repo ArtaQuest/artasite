@@ -91,20 +91,22 @@ final class Arta {
 
 	/**
 	 * The @handles a text addresses, lower-cased, de-duplicated, in order of first appearance,
-	 * capped at MAX_HANDLES. A handle is 3–30 of [a-z0-9-] with no hyphen at either end (the
-	 * username rule in Auth::username_problem). An "@" glued to a preceding word character is an
-	 * email address or a path, never a mention: "me@arta.org" mentions nobody.
+	 * capped at MAX_HANDLES. A handle is 3–30 of [a-z0-9._-] with no dot or hyphen at either end
+	 * and no consecutive dots (the username rule in Auth::username_problem). An "@" glued to a
+	 * preceding word character is an email address or a path, never a mention: "me@arta.org"
+	 * mentions nobody; domain-like strings like "@arta.com" are likewise ignored.
 	 */
 	public static function extract_handles( $text ) {
 		$text = (string) $text;
 		if ( strpos( $text, '@' ) === false ) { return []; }
-		if ( ! preg_match_all( '/(?<![A-Za-z0-9_@.\/+-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,28}[A-Za-z0-9])?)(?![A-Za-z0-9_-]|@|\.[A-Za-z0-9])/u', $text, $m ) ) {
+		if ( ! preg_match_all( '/(?<![A-Za-z0-9_@.\/+-])@([A-Za-z0-9_](?:[A-Za-z0-9._-]{0,28}[A-Za-z0-9_])?)(?![A-Za-z0-9_-]|@|\.[A-Za-z0-9_])/u', $text, $m ) ) {
 			return [];
 		}
 		$out = [];
 		foreach ( $m[1] as $h ) {
 			$h = strtolower( $h );
-			if ( strlen( $h ) < 3 || in_array( $h, $out, true ) ) { continue; }
+			if ( strlen( $h ) < 3 || strpos( $h, '..' ) !== false || in_array( $h, $out, true ) ) { continue; }
+			if ( preg_match( '/\.(?:com|org|net|edu|gov|io|co|tr|uk|de|fr|ai|app|dev|xyz|info|biz|me|tv|gg|ly)$/', $h ) ) { continue; }
 			$out[] = $h;
 			if ( count( $out ) >= self::MAX_HANDLES ) { break; }
 		}
@@ -141,7 +143,7 @@ final class Arta {
 	 * unambiguous signal and always wins.
 	 */
 	public static function is_bug_prefix( $text ) {
-		$t = preg_replace( '/^(\s*(hey|hi|hello)?[\s,]*@[A-Za-z0-9-]+[\s,:]*)+/iu', '', (string) $text );
+		$t = preg_replace( '/^(\s*(hey|hi|hello)?[\s,]*@[A-Za-z0-9._-]+[\s,:]*)+/iu', '', (string) $text );
 		return (bool) preg_match( '/^\s*(bug\s*[:\-–—]|#bug\b|\[bug\])/iu', (string) $t );
 	}
 
