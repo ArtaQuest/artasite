@@ -4,9 +4,9 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Neon MCP activity telemetry & Admin Dev Dashboard API (issue #320).
+ * Neon MCP activity telemetry & Admin Dev Dashboard API (issue #320, #352).
  *
- * Records per-Neon (A–E) MCP tool call counts, byte volumes, and estimated token
+ * Records per-Neon (A–F) MCP tool call counts, byte volumes, and estimated token
  * production into an hourly rollup table (`aq_neon_activity`). Never logs raw
  * arguments, file contents, or secrets — only counts and metadata.
  *
@@ -17,7 +17,7 @@ final class NeonActivity {
 
 	const TABLE            = 'aq_neon_activity';
 	const TABLE_VERSION    = '1';
-	const LETTERS          = [ 'A', 'B', 'C', 'D', 'E' ];
+	const LETTERS          = [ 'A', 'B', 'C', 'D', 'E', 'F' ];
 	const RANGES           = [ '24h' => 24, '7d' => 168, '30d' => 720 ];
 	const IDLE_THRESHOLD_S = 3600; // 60 minutes
 
@@ -473,7 +473,7 @@ final class NeonActivity {
 			$sum_x2 += $x * $x;
 		}
 
-		// Jain's fairness index across the 5 Neons (0 when no activity, 1.0 when perfectly balanced).
+		// Jain's fairness index across the 6 Neons (0 when no activity, 1.0 when perfectly balanced).
 		$n_neons    = count( self::LETTERS );
 		$uniformity = ( $sum_x > 0 && $sum_x2 > 0 )
 			? round( ( $sum_x * $sum_x ) / ( $n_neons * $sum_x2 ), 4 )
