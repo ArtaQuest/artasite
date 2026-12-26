@@ -7,6 +7,13 @@
  * vision check; the originals never leave the device beyond the single verification call).
  */
 
+import {
+  autoCropPortrait,
+  notifyAvatarUploadedHooks,
+  shouldAutoCropPhotoKind,
+  type PhotoUploadKind,
+} from "./face-autocrop";
+
 const BASE = "/wp-json/aq/v1";
 const NONCE =
   (typeof window !== "undefined" && (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE) || "";
@@ -20,6 +27,15 @@ export type VerifyStatus = {
   badge?: boolean; badge_granted?: boolean;
 };
 export type VerifyResult = { ok?: boolean; verified?: boolean; reason?: string; error?: string; message?: string };
+
+export type PreparedPhotoUpload = {
+  kind: PhotoUploadKind;
+  original: string;
+  cropped: string | null;
+  status: "cropped" | "no_face" | "error" | "skipped";
+  angleDeg: number | null;
+  ipdPx: number | null;
+};
 
 async function req<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
@@ -115,4 +131,46 @@ export async function fileToImage(file: File, maxDim = 1600, quality = 0.85): Pr
   if (!ctx) return dataUrl;
   ctx.drawImage(img, 0, 0, w, h);
   return c.toDataURL("image/jpeg", quality);
+}
+
+/**
+ * Prepare an uploaded image for either profile avatar or verification tiles.
+ * - Always computes the existing shrink-only `original` via `fileToImage`.
+ * - Runs reference-aligned `autoCropPortrait` ONLY for `avatar` and `profile_pic`.
+ * - Strictly skips auto-crop for `id_front`, `id_back`, `selfie`, `palm`, and `banner`.
+ */
+export async function prepareProfilePhoto(
+  file: File,
+  kind: PhotoUploadKind,
+  maxDim = 512,
+  quality = 0.9,
+): Promise<PreparedPhotoUpload> {
+  const original = await fileToImage(file, maxDim, quality);
+  if (!shouldAutoCropPhotoKind(kind)) {
+    return { kind, original, cropped: null, status: "skipped", angleDeg: null, ipdPx: null };
+  }
+  const res = await autoCropPortrait(file);
+  if (res.status === "cropped" && res.dataUrl) {
+    return {
+      kind,
+      original,
+      cropped: res.dataUrl,
+      status: "cropped",
+      angleDeg: res.angleDeg,
+      ipdPx: res.ipdPx,
+    };
+  }
+  return {
+    kind,
+    original,
+    cropped: null,
+    status: res.status === "no_face" ? "no_face" : "error",
+    angleDeg: null,
+    ipdPx: null,
+  };
+}
+
+/** Best-effort trigger for happy-score and face-print hooks on a newly uploaded avatar. */
+export function triggerAvatarMlHooks(avatar: string | undefined, imageDataUrl: string): Promise<void> {
+  return notifyAvatarUploadedHooks({ avatar, imageDataUrl });
 }
