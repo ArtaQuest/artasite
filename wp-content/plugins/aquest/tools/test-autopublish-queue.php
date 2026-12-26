@@ -6,17 +6,19 @@
  *   1. Self-installed `aq_autopublish_jobs` table with UNIQUE(kind, item_id, platform).
  *   2. Admin kill switch (`aq_autopublish_enabled`) defaults OFF; stops claiming/dispatching until enabled.
  *   3. Outbox expansion dedupes per (kind, item_id, platform), skips `unpublished` outbox rows,
- *      and marks queued/retry jobs `skipped` if their outbox row becomes `unpublished`.
+ *      expands past `$limit` without starvation, and marks queued/retry jobs `skipped` if unpublished.
  *   4. Concurrent claim safety: two workers cannot claim the same due job.
  *   5. Lease expiration & checkpoint recovery: a crash after `checkpoint_post()` lets a second
- *      worker reclaim the expired lease and finalize to `published` WITHOUT uploading twice.
+ *      worker reclaim the expired lease and finalize to `published` WITHOUT uploading twice
+ *      (including at `attempts >= MAX_ATTEMPTS`), while expired uncheckpointed jobs at MAX_ATTEMPTS
+ *      are swept to `dead`.
  *   6. Exponential backoff schedule (60, 120, 240, 480) and dead-letter (`dead`) after MAX_ATTEMPTS (5).
  *   7. Missing credentials -> `not_connected` (not retried forever), while configured platforms succeed.
- *   8. Per-platform media mapping: audio track -> SoundCloud only (video platforms `skipped`);
- *      non-video/audio kinds (illustration/book/notebook) -> `skipped` with explicit reason, never fake success.
+ *   8. Per-platform media mapping & safe local upload reads (uploads-dir realpath containment + byte cap).
  *   9. Secret scrubbing: `last_error` is scrubbed through `LyricVideoPublisher::scrub_secrets()`.
  *  10. REST auth & contracts: admin status/toggle/retry reject non-admin and API-token callers with 403,
- *      never expose secret values, refuse retry on published jobs (409), and creator status returns only caller's items.
+ *      never expose secret values, refuse retry on published/running/checkpointed jobs (409), omit
+ *      `claim_token` on retry response, and creator status returns only caller's items.
  *  11. `aquest.php` + `Rest.php` wiring (eager load, ensure_table, aq_cron_on, deactivation hook, routes).
  *
  * Run: php wp-content/plugins/aquest/tools/test-autopublish-queue.php
@@ -236,11 +238,13 @@ namespace {
 	$ok( $tick_off['enabled'] === false && $tick_off['claimed'] === 0 && $tick_off['processed'] === 0, 'tick() does nothing while kill switch is OFF' );
 	$ok( \AQ\AutoPublishQueue::claim_next( 5 ) === [], 'claim_next() returns empty while kill switch is OFF' );
 
-	// 3. Outbox expansion dedupes per (kind, item_id, platform) and ignores unpublished outbox rows.
-	$exp1 = \AQ\AutoPublishQueue::expand_outbox( 50, [ 'youtube', 'instagram', 'soundcloud' ] );
-	$ok( $exp1['outbox_seen'] === 3 && $exp1['jobs_created'] === 9, 'expand_outbox creates 3x3=9 jobs for 3 pending items (ignoring unpublished)' );
-	$exp2 = \AQ\AutoPublishQueue::expand_outbox( 50, [ 'youtube', 'instagram', 'soundcloud' ] );
-	$ok( $exp2['jobs_created'] === 0, 're-running expand_outbox creates 0 duplicate jobs' );
+	// 3. Outbox expansion dedupes per (kind, item_id, platform), ignores unpublished rows, and advances past $limit without starvation.
+	$exp_batch1 = \AQ\AutoPublishQueue::expand_outbox( 2, [ 'youtube', 'instagram', 'soundcloud' ] );
+	$ok( $exp_batch1['outbox_seen'] === 2 && $exp_batch1['jobs_created'] === 6, 'expand_outbox(2) expands first 2 pending items (6 jobs)' );
+	$exp_batch2 = \AQ\AutoPublishQueue::expand_outbox( 2, [ 'youtube', 'instagram', 'soundcloud' ] );
+	$ok( $exp_batch2['outbox_seen'] === 1 && $exp_batch2['jobs_created'] === 3, 'second expand_outbox(2) advances to 3rd pending item without starvation (3 jobs)' );
+	$exp_batch3 = \AQ\AutoPublishQueue::expand_outbox( 2, [ 'youtube', 'instagram', 'soundcloud' ] );
+	$ok( $exp_batch3['outbox_seen'] === 0 && $exp_batch3['jobs_created'] === 0, 'third expand_outbox(2) sees 0 unexpanded rows and creates 0 duplicates' );
 	$ok( \AQ\AutoPublishQueue::get_job_by_key( 'film', 104, 'youtube' ) === null, 'unpublished outbox row never gets a job' );
 
 	// 4. Enable kill switch; test concurrent claim isolation (two workers cannot claim the same job).
@@ -376,6 +380,24 @@ namespace {
 		}
 	}
 
+	// 7b. Expired running lease at attempts >= MAX_ATTEMPTS:
+	//     - with checkpointed platform_post_id -> reclaimed & finalized to published without re-upload
+	//     - without checkpointed platform_post_id -> swept to dead
+	\AQ\AutoPublishOutbox::record( 'film', 107, 11, [ 'ai_generated' => true, 'studio' => 'artafilm', 'title' => 'Final Attempt Checkpointed', 'public_url' => 'https://artaquest.com/film/107/' ] );
+	\AQ\AutoPublishOutbox::record( 'film', 108, 11, [ 'ai_generated' => true, 'studio' => 'artafilm', 'title' => 'Final Attempt Crashed', 'public_url' => 'https://artaquest.com/film/108/' ] );
+	\AQ\AutoPublishQueue::expand_outbox( 50, [ 'youtube' ] );
+	$j107 = \AQ\AutoPublishQueue::get_job_by_key( 'film', 107, 'youtube' );
+	$j108 = \AQ\AutoPublishQueue::get_job_by_key( 'film', 108, 'youtube' );
+	$pdo->exec( "UPDATE wp_aq_autopublish_jobs SET status = 'running', attempts = 5, lease_until = " . ( $now - 5 ) . ", claim_token = 'old107', platform_post_id = 'ext_final_107', published_url = 'https://example.test/yt/107' WHERE id = " . (int) $j107['id'] );
+	$pdo->exec( "UPDATE wp_aq_autopublish_jobs SET status = 'running', attempts = 5, lease_until = " . ( $now - 5 ) . ", claim_token = 'old108', platform_post_id = '' WHERE id = " . (int) $j108['id'] );
+	$reclaimed_max = \AQ\AutoPublishQueue::claim_next( 5, 'maxSweepWorker' );
+	$j108_after    = \AQ\AutoPublishQueue::get_job( (int) $j108['id'] );
+	$ok( $j108_after['status'] === 'dead', 'expired running job at MAX_ATTEMPTS without checkpoint is swept to dead' );
+	$ok( count( $reclaimed_max ) === 1 && (int) $reclaimed_max[0]['id'] === (int) $j107['id'], 'expired running job at MAX_ATTEMPTS WITH checkpoint is reclaimed' );
+	$res_107 = \AQ\AutoPublishQueue::process_job( $reclaimed_max[0] );
+	$j107_after = \AQ\AutoPublishQueue::get_job( (int) $j107['id'] );
+	$ok( ! empty( $res_107['finalized_from_checkpoint'] ) && $j107_after['status'] === 'published', 'reclaimed MAX_ATTEMPTS checkpointed job finalizes to published' );
+
 	// 8. Mid-flight outbox unpublish marks queued/retry jobs skipped.
 	\AQ\AutoPublishOutbox::record( 'film', 106, 11, [ 'ai_generated' => true, 'studio' => 'artafilm', 'title' => 'Later Pulled', 'public_url' => 'https://artaquest.com/film/106/' ] );
 	\AQ\AutoPublishQueue::expand_outbox( 50, [ 'youtube' ] );
@@ -383,6 +405,35 @@ namespace {
 	$exp_unpub = \AQ\AutoPublishQueue::expand_outbox( 50, [ 'youtube' ] );
 	$j_unpub   = \AQ\AutoPublishQueue::get_job_by_key( 'film', 106, 'youtube' );
 	$ok( $exp_unpub['unpublished_skipped'] === 1 && $j_unpub['status'] === 'skipped', 'unpublishing outbox item skips queued job' );
+
+	// 8b. Safe local file reads in resolve_media(): enforces uploads-dir containment and byte cap.
+	$tmp_root   = sys_get_temp_dir() . '/aq_apq_test_' . bin2hex( random_bytes( 4 ) );
+	$upload_dir = $tmp_root . '/uploads';
+	mkdir( $upload_dir, 0700, true );
+	$inside_ok  = $upload_dir . '/ok.mp4';
+	$inside_big = $upload_dir . '/big.mp4';
+	$outside    = $tmp_root . '/secret.txt';
+	file_put_contents( $inside_ok, 'SAFE_VIDEO_DATA' );
+	file_put_contents( $inside_big, str_repeat( 'A', 64 ) );
+	file_put_contents( $outside, 'OUTSIDE_SECRET' );
+	\AQ\AutoPublishQueue::$uploads_dir = $upload_dir;
+
+	$ok( \AQ\AutoPublishQueue::read_safe_upload_bytes( $inside_ok, 1024 ) === 'SAFE_VIDEO_DATA', 'read_safe_upload_bytes reads valid file inside uploads dir' );
+	$ok( \AQ\AutoPublishQueue::read_safe_upload_bytes( $outside, 1024 ) === null, 'read_safe_upload_bytes rejects file outside uploads dir' );
+	$ok( \AQ\AutoPublishQueue::read_safe_upload_bytes( $upload_dir . '/../secret.txt', 1024 ) === null, 'read_safe_upload_bytes rejects path traversal escaping uploads dir' );
+	$ok( \AQ\AutoPublishQueue::read_safe_upload_bytes( $inside_big, 32 ) === null, 'read_safe_upload_bytes rejects file exceeding max_bytes cap' );
+
+	$resolved_bad = \AQ\AutoPublishQueue::resolve_media( [ 'kind' => 'film', 'item_id' => 999, 'creator_id' => 11, 'public_url' => '', 'meta_json' => json_encode( [ 'video_path' => $outside ] ) ], 'youtube' );
+	$ok( empty( $resolved_bad['video_bytes'] ), 'resolve_media refuses to load out-of-uploads video_path' );
+	$resolved_ok = \AQ\AutoPublishQueue::resolve_media( [ 'kind' => 'film', 'item_id' => 999, 'creator_id' => 11, 'public_url' => '', 'meta_json' => json_encode( [ 'video_path' => $inside_ok ] ) ], 'youtube' );
+	$ok( ( $resolved_ok['video_bytes'] ?? '' ) === 'SAFE_VIDEO_DATA', 'resolve_media loads in-uploads video_path' );
+
+	@unlink( $inside_ok );
+	@unlink( $inside_big );
+	@unlink( $outside );
+	@rmdir( $upload_dir );
+	@rmdir( $tmp_root );
+	\AQ\AutoPublishQueue::$uploads_dir = null;
 
 	// 9. REST auth & contracts.
 	// 9a. Non-admin caller rejected with 403.
@@ -400,11 +451,11 @@ namespace {
 	$r_token = \AQ\AutoPublishQueue::rest_admin_status( new T_Queue_Request() );
 	$ok( $r_token instanceof \WP_REST_Response && $r_token->get_status() === 403, 'admin/autopublish/status rejects API token with 403' );
 
-	// 9c. Admin cookie session succeeds, never leaks secret values, toggles kill switch, retries dead job, refuses retry on published job.
+	// 9c. Admin cookie session succeeds, never leaks secret values, toggles kill switch, retries dead job, refuses retry on published/running jobs.
 	$GLOBALS['aq_test_via_token'] = false;
 	$st      = \AQ\AutoPublishQueue::rest_admin_status( new T_Queue_Request() );
 	$st_json = json_encode( $st );
-	$ok( is_array( $st ) && $st['enabled'] === true && (int) $st['counts']['published'] === 2 && (int) $st['counts']['dead'] === 1, 'admin status returns accurate counts' );
+	$ok( is_array( $st ) && $st['enabled'] === true && (int) $st['counts']['published'] === 3 && (int) $st['counts']['dead'] === 2, 'admin status returns accurate counts' );
 	$ok( strpos( $st_json, 'yt-rtok-secret-333' ) === false && strpos( $st_json, 'sc-tok-secret-444' ) === false, 'admin status never leaks secret values' );
 
 	$tg = \AQ\AutoPublishQueue::rest_admin_toggle( new T_Queue_Request( [ 'enabled' => false ] ) );
@@ -413,8 +464,14 @@ namespace {
 	$retry_pub = \AQ\AutoPublishQueue::rest_admin_retry( new T_Queue_Request( [ 'id' => (int) $film_yt_job['id'] ] ) );
 	$ok( $retry_pub instanceof \WP_REST_Response && $retry_pub->get_status() === 409, 'admin retry refuses published job with 409' );
 
+	// Running job cannot be retried (409).
+	$pdo->exec( "UPDATE wp_aq_autopublish_jobs SET status = 'running', claim_token = 'active_tok', lease_until = " . ( $now + 300 ) . " WHERE id = " . (int) $j108['id'] );
+	$retry_run = \AQ\AutoPublishQueue::rest_admin_retry( new T_Queue_Request( [ 'id' => (int) $j108['id'] ] ) );
+	$ok( $retry_run instanceof \WP_REST_Response && $retry_run->get_status() === 409, 'admin retry refuses running job with 409' );
+	$pdo->exec( "UPDATE wp_aq_autopublish_jobs SET status = 'dead', claim_token = '', lease_until = 0 WHERE id = " . (int) $j108['id'] );
+
 	$retry_dead = \AQ\AutoPublishQueue::rest_admin_retry( new T_Queue_Request( [ 'id' => (int) $flaky_job['id'] ] ) );
-	$ok( is_array( $retry_dead ) && ! empty( $retry_dead['ok'] ) && $retry_dead['job']['status'] === 'queued' && (int) $retry_dead['job']['attempts'] === 0, 'admin retry re-queues dead job cleanly' );
+	$ok( is_array( $retry_dead ) && ! empty( $retry_dead['ok'] ) && $retry_dead['job']['status'] === 'queued' && (int) $retry_dead['job']['attempts'] === 0 && ! array_key_exists( 'claim_token', $retry_dead['job'] ), 'admin retry re-queues dead job cleanly and omits claim_token' );
 
 	// 9d. Creator-scoped status endpoint returns ONLY caller's own items.
 	$GLOBALS['aq_test_uid']      = 12;

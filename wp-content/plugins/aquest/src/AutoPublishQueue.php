@@ -16,6 +16,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   - Missing credentials mark a job `not_connected` (never retried forever; other platforms proceed).
  *   - Unsupported kind/platform media combinations or missing media bytes mark a job `skipped`
  *     with an explicit reason — never fakes success.
+ *   - Local media reads are strictly confined to the WordPress uploads directory via `realpath()`
+ *     and bounded by a byte cap before reading.
  *   - All persisted `last_error` messages are scrubbed through `LyricVideoPublisher::scrub_secrets()`.
  *   - Admin REST endpoints enforce cookie-session `manage_options` (rejecting API tokens); creator
  *     status endpoint returns only the caller's own items.
@@ -34,6 +36,8 @@ final class AutoPublishQueue {
 	const MAX_BACKOFF_S       = 3600;
 	const DEFAULT_BATCH_SIZE  = 10;
 	const MAX_BATCH_SIZE      = 50;
+	const MAX_MEDIA_BYTES     = 104857600; // 100 MiB cap for local video/audio reads
+	const MAX_THUMB_BYTES     = 10485760;  // 10 MiB cap for local thumbnail reads
 
 	const STATUS_QUEUED        = 'queued';
 	const STATUS_RUNNING       = 'running';
@@ -127,6 +131,11 @@ final class AutoPublishQueue {
 	 */
 	public static $after_checkpoint = null;
 
+	/**
+	 * Test seam: optional string overriding `wp_upload_dir()['basedir']` for local media containment checks.
+	 */
+	public static $uploads_dir = null;
+
 	/** Current Unix timestamp (supports deterministic tests via `$now_fn`). */
 	public static function now() {
 		return is_callable( self::$now_fn ) ? (int) call_user_func( self::$now_fn ) : time();
@@ -139,6 +148,7 @@ final class AutoPublishQueue {
 		self::$media_resolver   = null;
 		self::$now_fn           = null;
 		self::$after_checkpoint = null;
+		self::$uploads_dir      = null;
 	}
 
 	/** Self-installed job table — isolated from Schema::VERSION. */
@@ -265,6 +275,9 @@ final class AutoPublishQueue {
 	 * Expand `pending` rows from `aq_autopublish_outbox` into per-platform queued jobs
 	 * (idempotent via UNIQUE(kind, item_id, platform)), and skip still-queued/retry jobs
 	 * whose outbox row has been marked `unpublished`.
+	 *
+	 * Filters pending outbox rows to those still missing at least one target platform job so
+	 * items beyond `$limit` are never starved by older already-expanded outbox rows.
 	 */
 	public static function expand_outbox( $limit = 50, array $platforms = null ) {
 		global $wpdb;
@@ -316,21 +329,37 @@ final class AutoPublishQueue {
 			}
 		}
 
-		// 2. Materialize per-platform jobs for pending AI outbox rows (never duplicate).
-		$pending = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT id, kind, item_id, creator_id, ai_generated, studio, ai_model, public_url, meta_json, status
-				 FROM {$outbox_t}
-				 WHERE status = %s AND ai_generated = 1
-				 ORDER BY id ASC
-				 LIMIT %d",
-				AutoPublishOutbox::STATUS_PENDING,
-				$lim
-			),
-			ARRAY_A
-		);
-		if ( ! is_array( $pending ) ) {
-			$pending = [];
+		// 2. Materialize per-platform jobs for pending AI outbox rows still missing target jobs (never duplicate or starve).
+		$pending = [];
+		if ( ! empty( $targets ) ) {
+			$placeholders = implode( ', ', array_fill( 0, count( $targets ), '%s' ) );
+			$pending_args = array_merge(
+				[ AutoPublishOutbox::STATUS_PENDING ],
+				$targets,
+				[ count( $targets ), $lim ]
+			);
+			$pending = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT o.id, o.kind, o.item_id, o.creator_id, o.ai_generated, o.studio, o.ai_model, o.public_url, o.meta_json, o.status
+					 FROM {$outbox_t} o
+					 WHERE o.status = %s
+					   AND o.ai_generated = 1
+					   AND (
+					     SELECT COUNT(*)
+					     FROM {$jobs_t} j
+					     WHERE j.kind = o.kind
+					       AND j.item_id = o.item_id
+					       AND j.platform IN ({$placeholders})
+					   ) < %d
+					 ORDER BY o.id ASC
+					 LIMIT %d",
+					$pending_args
+				),
+				ARRAY_A
+			);
+			if ( ! is_array( $pending ) ) {
+				$pending = [];
+			}
 		}
 
 		$created = 0;
@@ -374,7 +403,10 @@ final class AutoPublishQueue {
 
 	/**
 	 * Atomically claim up to `$limit` due jobs (queued/retry with next_attempt_at <= now,
-	 * or running with expired lease_until < now). Returns [] immediately when kill switch is OFF.
+	 * or running with expired lease_until < now). Sweeps expired `running` jobs at
+	 * `attempts >= MAX_ATTEMPTS` without a checkpoint to `dead`, while still allowing
+	 * expired `running` jobs WITH a checkpointed `platform_post_id` to be reclaimed and
+	 * finalized without re-uploading. Returns [] immediately when kill switch is OFF.
 	 */
 	public static function claim_next( $limit = self::DEFAULT_BATCH_SIZE, $worker_id = '' ) {
 		if ( ! self::is_enabled() ) {
@@ -391,19 +423,42 @@ final class AutoPublishQueue {
 		$lim    = max( 1, min( self::MAX_BATCH_SIZE, (int) $limit ) );
 		$scan   = min( 200, $lim * 4 );
 
+		// Sweep expired `running` jobs that exhausted MAX_ATTEMPTS without checkpointing a post ID.
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$jobs_t}
+				 SET status = %s,
+				     lease_until = 0,
+				     claim_token = '',
+				     next_attempt_at = 0,
+				     last_error = CASE WHEN last_error = '' OR last_error IS NULL THEN %s ELSE last_error END,
+				     updated_at = %d
+				 WHERE status = 'running'
+				   AND lease_until > 0
+				   AND lease_until < %d
+				   AND attempts >= %d
+				   AND platform_post_id = ''",
+				self::STATUS_DEAD,
+				'Worker lease expired after max attempts.',
+				$now,
+				$now,
+				self::MAX_ATTEMPTS
+			)
+		);
+
 		$candidates = $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT id FROM {$jobs_t}
-				 WHERE attempts < %d
-				   AND (
-				     (status IN ('queued', 'retry') AND next_attempt_at <= %d)
-				     OR (status = 'running' AND lease_until > 0 AND lease_until < %d)
-				   )
+				 WHERE (
+				   (status IN ('queued', 'retry') AND attempts < %d AND next_attempt_at <= %d)
+				   OR (status = 'running' AND lease_until > 0 AND lease_until < %d AND (attempts < %d OR platform_post_id <> ''))
+				 )
 				 ORDER BY next_attempt_at ASC, id ASC
 				 LIMIT %d",
 				self::MAX_ATTEMPTS,
 				$now,
 				$now,
+				self::MAX_ATTEMPTS,
 				$scan
 			),
 			ARRAY_A
@@ -428,15 +483,14 @@ final class AutoPublishQueue {
 				$wpdb->prepare(
 					"UPDATE {$jobs_t}
 					 SET status = %s,
-					     attempts = attempts + 1,
+					     attempts = CASE WHEN platform_post_id = '' THEN attempts + 1 ELSE attempts END,
 					     lease_until = %d,
 					     claim_token = %s,
 					     updated_at = %d
 					 WHERE id = %d
-					   AND attempts < %d
 					   AND (
-					     (status IN ('queued', 'retry') AND next_attempt_at <= %d)
-					     OR (status = 'running' AND lease_until > 0 AND lease_until < %d)
+					     (status IN ('queued', 'retry') AND attempts < %d AND next_attempt_at <= %d)
+					     OR (status = 'running' AND lease_until > 0 AND lease_until < %d AND (attempts < %d OR platform_post_id <> ''))
 					   )",
 					self::STATUS_RUNNING,
 					$lease,
@@ -445,7 +499,8 @@ final class AutoPublishQueue {
 					$id,
 					self::MAX_ATTEMPTS,
 					$now,
-					$now
+					$now,
+					self::MAX_ATTEMPTS
 				)
 			);
 			if ( is_int( $rc ) && $rc === 1 ) {
@@ -561,8 +616,46 @@ final class AutoPublishQueue {
 	}
 
 	/**
+	 * Safely read local media bytes only if `$path` resolves inside the WordPress uploads directory
+	 * and does not exceed `$max_bytes`. Rejects path traversal, symlinks outside uploads, and oversized files.
+	 */
+	public static function read_safe_upload_bytes( $path, $max_bytes = self::MAX_MEDIA_BYTES ) {
+		$path = trim( (string) $path );
+		if ( $path === '' ) {
+			return null;
+		}
+		$base = is_string( self::$uploads_dir ) && self::$uploads_dir !== '' ? self::$uploads_dir : '';
+		if ( $base === '' && function_exists( 'wp_upload_dir' ) ) {
+			$u    = wp_upload_dir();
+			$base = is_array( $u ) ? (string) ( $u['basedir'] ?? '' ) : '';
+		}
+		if ( $base === '' ) {
+			return null;
+		}
+		$real_base = realpath( $base );
+		$real_file = realpath( $path );
+		if ( $real_base === false || $real_file === false ) {
+			return null;
+		}
+		$prefix = rtrim( $real_base, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+		if ( strpos( $real_file, $prefix ) !== 0 ) {
+			return null;
+		}
+		if ( ! is_file( $real_file ) || ! is_readable( $real_file ) ) {
+			return null;
+		}
+		$size = @filesize( $real_file );
+		if ( $size === false || $size <= 0 || $size > (int) $max_bytes ) {
+			return null;
+		}
+		$bytes = @file_get_contents( $real_file );
+		return ( is_string( $bytes ) && $bytes !== '' ) ? $bytes : null;
+	}
+
+	/**
 	 * Default production media resolver: builds a LyricVideoPublisher `$media` payload from
-	 * the outbox row's metadata and local upload file paths (if present). Never fakes bytes.
+	 * the outbox row's metadata and local upload file paths (if present inside wp_upload_dir).
+	 * Never fakes bytes or reads outside the uploads directory.
 	 */
 	public static function resolve_media( array $outbox_row, $platform ) {
 		$meta  = [];
@@ -593,32 +686,26 @@ final class AutoPublishQueue {
 			'author_id'  => (int) ( $outbox_row['creator_id'] ?? 0 ),
 		];
 
-		// Load local media bytes only if explicitly present on disk (never remote SSRF fetch here).
-		$video_path = (string) ( $meta['video_path'] ?? '' );
-		if ( $video_path !== '' && is_readable( $video_path ) && is_file( $video_path ) ) {
-			$bytes = @file_get_contents( $video_path );
-			if ( is_string( $bytes ) && $bytes !== '' ) {
-				$media['video_bytes'] = $bytes;
-				$media['video_mime']  = (string) ( $meta['video_mime'] ?? 'video/mp4' );
-				$media['video_name']  = basename( $video_path );
-			}
+		// Load local media bytes only if inside uploads dir and within size cap (never SSRF or arbitrary local read).
+		$video_path  = (string) ( $meta['video_path'] ?? '' );
+		$video_bytes = self::read_safe_upload_bytes( $video_path, self::MAX_MEDIA_BYTES );
+		if ( $video_bytes !== null ) {
+			$media['video_bytes'] = $video_bytes;
+			$media['video_mime']  = (string) ( $meta['video_mime'] ?? 'video/mp4' );
+			$media['video_name']  = basename( $video_path );
 		}
-		$audio_path = (string) ( $meta['audio_path'] ?? '' );
-		if ( $audio_path !== '' && is_readable( $audio_path ) && is_file( $audio_path ) ) {
-			$bytes = @file_get_contents( $audio_path );
-			if ( is_string( $bytes ) && $bytes !== '' ) {
-				$media['audio_bytes'] = $bytes;
-				$media['audio_mime']  = (string) ( $meta['audio_mime'] ?? 'audio/mpeg' );
-				$media['audio_name']  = basename( $audio_path );
-			}
+		$audio_path  = (string) ( $meta['audio_path'] ?? '' );
+		$audio_bytes = self::read_safe_upload_bytes( $audio_path, self::MAX_MEDIA_BYTES );
+		if ( $audio_bytes !== null ) {
+			$media['audio_bytes'] = $audio_bytes;
+			$media['audio_mime']  = (string) ( $meta['audio_mime'] ?? 'audio/mpeg' );
+			$media['audio_name']  = basename( $audio_path );
 		}
-		$thumb_path = (string) ( $meta['thumb_path'] ?? '' );
-		if ( $thumb_path !== '' && is_readable( $thumb_path ) && is_file( $thumb_path ) ) {
-			$bytes = @file_get_contents( $thumb_path );
-			if ( is_string( $bytes ) && $bytes !== '' ) {
-				$media['thumb_bytes'] = $bytes;
-				$media['thumb_mime']  = (string) ( $meta['thumb_mime'] ?? 'image/png' );
-			}
+		$thumb_path  = (string) ( $meta['thumb_path'] ?? '' );
+		$thumb_bytes = self::read_safe_upload_bytes( $thumb_path, self::MAX_THUMB_BYTES );
+		if ( $thumb_bytes !== null ) {
+			$media['thumb_bytes'] = $thumb_bytes;
+			$media['thumb_mime']  = (string) ( $meta['thumb_mime'] ?? 'image/png' );
 		}
 
 		return $media;
@@ -1025,12 +1112,16 @@ final class AutoPublishQueue {
 		if ( ! is_array( $job ) ) {
 			return Rest::err( 'not_found', 'Auto-publish job not found.', 404 );
 		}
-		if ( ( (string) ( $job['status'] ?? '' ) ) === self::STATUS_PUBLISHED || trim( (string) ( $job['platform_post_id'] ?? '' ) ) !== '' ) {
-			return Rest::err( 'already_published', 'Published jobs cannot be retried.', 409 );
+		$status = (string) ( $job['status'] ?? '' );
+		if ( $status === self::STATUS_PUBLISHED || trim( (string) ( $job['platform_post_id'] ?? '' ) ) !== '' ) {
+			return Rest::err( 'already_published', 'Published or checkpointed jobs cannot be retried.', 409 );
+		}
+		if ( $status === self::STATUS_RUNNING ) {
+			return Rest::err( 'job_running', 'Currently running jobs cannot be retried.', 409 );
 		}
 		$now    = self::now();
 		$jobs_t = Data::t( self::TABLE );
-		$wpdb->query(
+		$rc     = $wpdb->query(
 			$wpdb->prepare(
 				"UPDATE {$jobs_t}
 				 SET status = %s,
@@ -1040,16 +1131,25 @@ final class AutoPublishQueue {
 				     claim_token = '',
 				     last_error = '',
 				     updated_at = %d
-				 WHERE id = %d",
+				 WHERE id = %d
+				   AND status NOT IN ('published', 'running')
+				   AND platform_post_id = ''",
 				self::STATUS_QUEUED,
 				$now,
 				$now,
 				$job_id
 			)
 		);
+		if ( ! is_int( $rc ) || $rc !== 1 ) {
+			return Rest::err( 'retry_conflict', 'Job state changed concurrently and cannot be retried.', 409 );
+		}
+		$updated = self::get_job( $job_id );
+		if ( is_array( $updated ) ) {
+			unset( $updated['claim_token'] );
+		}
 		return [
 			'ok'  => true,
-			'job' => self::get_job( $job_id ),
+			'job' => $updated,
 		];
 	}
 
