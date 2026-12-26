@@ -1,6 +1,7 @@
 <?php
 /**
- * Standalone unit-test harness for Issue #355 auto-publish adapters & ArtaQuest page isolation.
+ * Standalone unit-test harness for Issue #355 auto-publish adapters, ArtaQuest page isolation,
+ * author handle tagging, and Instagram collaborator invites.
  *
  * Verifies:
  *  - YouTube / Shorts strictly use YOUTUBE_ARTAQUEST_* and NEVER fall back to YOUTUBE_LIVE_* (@artafather)
@@ -14,6 +15,11 @@
  *    never accepts read-only LINKEDIN_ACCESS_TOKEN, video init/upload/finalize/post + text/article post,
  *    missing x-restli-id -> failed, secret scrub)
  *  - SecretRegistry registers all 10 new Social publishing slots cleanly
+ *  - Author handle resolution (per-platform override, $author_resolver seam, ArtaQuest @handle fallback,
+ *    YouTube UC... channel ID fallback), caption tagging across all 9 platforms without duplication and
+ *    preserving tags under X 280 / Bluesky 300 char caps
+ *  - Instagram Reels collaborator invite (`collaborators: ["artaceo"]`), graceful retry fallback when
+ *    Instagram rejects a collaborator, and skipping self-invite for @artaquest
  *
  * Run: php wp-content/plugins/aquest/tools/test-autopublish-adapters.php
  * Exit codes: 0 = pass, 1 = fail.
@@ -473,6 +479,278 @@ $check(
 	&& strpos( json_encode( $li_err ), 'li_pub_secret_355' ) === false,
 	'LinkedIn error surfaces cleanly and scrubs publish token'
 );
+
+// ── 7. Author handle resolution, caption tagging across all 9 platforms ──────
+$check(
+	LyricVideoPublisher::resolve_author_handle( 'instagram', [
+		'author_handles'   => [ 'instagram' => '@artaceo', 'bluesky' => 'artaceo.bsky.social' ],
+		'author_aq_handle' => 'arash',
+	] ) === 'artaceo',
+	'Author handle resolver prefers platform-specific handle and strips leading @'
+);
+$check(
+	LyricVideoPublisher::resolve_author_handle( 'bsky', [
+		'author_handles'   => [ 'bluesky' => 'artaceo.bsky.social' ],
+		'author_aq_handle' => 'artaceo',
+	] ) === 'artaceo.bsky.social',
+	'Author handle resolver maps bsky platform key to bluesky social link key'
+);
+$check(
+	LyricVideoPublisher::resolve_author_handle( 'youtube', [
+		'author_handles'   => [ 'youtube' => 'UC1234567890123456789012' ],
+		'author_aq_handle' => 'artaceo',
+	] ) === 'artaceo',
+	'Author handle resolver skips raw YouTube UC... channel ID and falls back to ArtaQuest @handle'
+);
+
+LyricVideoPublisher::$author_resolver = static function ( $uid, $platform ) {
+	if ( (int) $uid === 7 ) {
+		if ( $platform === 'instagram' ) {
+			return [ 'handle' => 'artaceo', 'aq_handle' => 'artaceo' ];
+		}
+		if ( $platform === 'bsky' ) {
+			return [ 'handle' => 'artaceo.bsky.social', 'aq_handle' => 'artaceo' ];
+		}
+		return [ 'handle' => '', 'aq_handle' => 'artaceo' ];
+	}
+	return '';
+};
+$check(
+	LyricVideoPublisher::resolve_author_handle( 'tiktok', [ 'creator_id' => 7 ] ) === 'artaceo'
+	&& LyricVideoPublisher::resolve_author_handle( 'bsky', [ 'creator_id' => 7 ] ) === 'artaceo.bsky.social',
+	'Author handle resolver uses $author_resolver per-platform handle and falls back to ArtaQuest handle'
+);
+
+// Deduplication & length-limit preservation on X (280) and Bluesky (300).
+$check(
+	LyricVideoPublisher::apply_author_tag( 'New release by @ArtaCEO tonight', '@artaceo', 280 ) === 'New release by @ArtaCEO tonight',
+	'apply_author_tag does not double-tag when handle is already present (case-insensitive)'
+);
+$long_x = LyricVideoPublisher::apply_author_tag( str_repeat( 'A', 300 ), '@artaceo', 280 );
+$check(
+	strlen( $long_x ) === 280 && substr( $long_x, -8 ) === '@artaceo',
+	'apply_author_tag preserves @artaceo at the end when caption exceeds X 280-char limit'
+);
+
+// Verify all 9 social platforms include the resolved author tag in their published payload.
+$captured_texts = [];
+$ig_init_payloads = [];
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$captured_texts, &$ig_init_payloads ) {
+	$body_str = is_string( $args['body'] ?? null ) ? $args['body'] : '';
+	// YouTube / Shorts
+	if ( strpos( $url, 'oauth2.googleapis.com/token' ) !== false ) {
+		return [ 200, json_encode( [ 'access_token' => 'yt_tok' ] ), [] ];
+	}
+	if ( strpos( $url, 'upload/youtube/v3/videos?uploadType=resumable' ) !== false ) {
+		$j = json_decode( $body_str, true );
+		$k = stripos( (string) ( $j['snippet']['title'] ?? '' ), '#shorts' ) !== false ? 'shorts' : 'youtube';
+		$captured_texts[ $k ] = (string) ( $j['snippet']['description'] ?? '' );
+		return [ 200, '{}', [ 'Location' => 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=TAG1' ] ];
+	}
+	if ( strpos( $url, 'upload_id=TAG1' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'YT_TAG_1' ] ), [] ];
+	}
+	// Instagram
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media_publish' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_1' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+		$j = json_decode( $body_str, true );
+		$ig_init_payloads[] = $j;
+		$captured_texts['instagram'] = (string) ( $j['caption'] ?? '' );
+		return [ 200, json_encode( [ 'id' => 'IG_C1', 'uri' => 'https://rupload.facebook.com/ig-api-upload/IG_C1' ] ), [] ];
+	}
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/IG_C1' ) !== false ) {
+		return [ 200, json_encode( [ 'success' => true ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_C1?fields=status_code' ) !== false ) {
+		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_1?fields=permalink' ) !== false ) {
+		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/AQ355/' ] ), [] ];
+	}
+	// Facebook
+	if ( strpos( $url, 'graph-video.facebook.com/v21.0/9988/videos' ) !== false ) {
+		$captured_texts['facebook'] = $body_str;
+		return [ 200, json_encode( [ 'id' => 'FB_VID_1' ] ), [] ];
+	}
+	// X
+	if ( strpos( $url, 'api.x.com/2/media/upload/initialize' ) !== false ) {
+		return [ 202, json_encode( [ 'data' => [ 'id' => 'XM1' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'api.x.com/2/media/upload/XM1/append' ) !== false ) {
+		return [ 204, '', [] ];
+	}
+	if ( strpos( $url, 'api.x.com/2/media/upload/XM1/finalize' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'id' => 'XM1' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'api.x.com/2/tweets' ) !== false ) {
+		$j = json_decode( $body_str, true );
+		$captured_texts['x'] = (string) ( $j['text'] ?? '' );
+		return [ 201, json_encode( [ 'data' => [ 'id' => 'TW1' ] ] ), [] ];
+	}
+	// Bluesky
+	if ( strpos( $url, 'com.atproto.server.createSession' ) !== false ) {
+		return [ 200, json_encode( [ 'accessJwt' => 'bsky_jwt', 'did' => 'did:plc:artaquest', 'handle' => 'artaquest.bsky.social' ] ), [] ];
+	}
+	if ( strpos( $url, 'com.atproto.server.getServiceAuth' ) !== false ) {
+		return [ 200, json_encode( [ 'token' => 'bsky_svc' ] ), [] ];
+	}
+	if ( strpos( $url, 'app.bsky.video.uploadVideo' ) !== false ) {
+		return [ 200, json_encode( [ 'jobStatus' => [ 'jobId' => 'j1', 'state' => 'JOB_STATE_COMPLETED', 'blob' => [ '$type' => 'blob' ] ] ] ), [] ];
+	}
+	if ( strpos( $url, 'com.atproto.repo.createRecord' ) !== false ) {
+		$j = json_decode( $body_str, true );
+		$captured_texts['bsky'] = (string) ( $j['record']['text'] ?? '' );
+		return [ 200, json_encode( [ 'uri' => 'at://did:plc:artaquest/app.bsky.feed.post/rkey1' ] ), [] ];
+	}
+	// TikTok
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/video/init/' ) !== false ) {
+		$j = json_decode( $body_str, true );
+		$captured_texts['tiktok'] = (string) ( $j['post_info']['title'] ?? '' );
+		return [ 200, json_encode( [ 'data' => [ 'publish_id' => 'tp1', 'upload_url' => 'https://open-upload.tiktokapis.com/upload/tp1' ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'open-upload.tiktokapis.com/upload/tp1' ) !== false ) {
+		return [ 201, '', [] ];
+	}
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/status/fetch/' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'status' => 'PUBLISH_COMPLETE', 'publicaly_available_post_id' => [ '74500001' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
+	// SoundCloud
+	if ( strpos( $url, 'api.soundcloud.com/tracks' ) !== false ) {
+		$captured_texts['soundcloud'] = $body_str;
+		return [ 201, json_encode( [ 'id' => 888, 'permalink_url' => 'https://soundcloud.com/artaquest/tag-test' ] ), [] ];
+	}
+	// LinkedIn
+	if ( strpos( $url, 'api.linkedin.com/rest/posts' ) !== false ) {
+		$j = json_decode( $body_str, true );
+		$captured_texts['linkedin'] = (string) ( $j['commentary'] ?? '' );
+		return [ 201, '', [ 'x-restli-id' => 'urn:li:share:7280001' ] ];
+	}
+	return [ 500, '{}', [] ];
+};
+
+$all_secrets = $make_resolver( [
+	'YOUTUBE_ARTAQUEST_CLIENT_ID'     => 'yt_cid',
+	'YOUTUBE_ARTAQUEST_CLIENT_SECRET' => 'yt_csec',
+	'YOUTUBE_ARTAQUEST_REFRESH_TOKEN' => 'yt_rtok',
+	'IG_PUBLISH_ACCESS_TOKEN'         => 'ig_tok',
+	'IG_USER_ID'                      => '17841',
+	'FB_PAGE_ID'                      => '9988',
+	'FB_PAGE_ACCESS_TOKEN'            => 'fb_tok',
+	'X_PUBLISH_ACCESS_TOKEN'          => 'x_tok',
+	'BLUESKY_HANDLE'                  => 'artaquest.bsky.social',
+	'BLUESKY_APP_PASSWORD'            => 'bsky_pw',
+	'TIKTOK_ACCESS_TOKEN'             => 'tt_tok',
+	'SOUNDCLOUD_ACCESS_TOKEN'         => 'sc_tok',
+	'LINKEDIN_PUBLISH_ACCESS_TOKEN'   => 'li_tok',
+	'LINKEDIN_ORG_URN'                => 'urn:li:organization:105555555',
+] );
+
+$base_media = [
+	'video_bytes' => 'VID',
+	'audio_bytes' => 'AUD',
+	'title'       => 'Japanese Release',
+	'caption'     => 'Official release on ArtaQuest',
+	'creator_id'  => 7,
+];
+$all_9_tagged = true;
+$ig_collab_res = null;
+foreach ( [ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok', 'soundcloud', 'linkedin' ] as $plat ) {
+	$m = $plat === 'linkedin' ? [ 'title' => 'Japanese Release', 'caption' => 'Official release on ArtaQuest', 'creator_id' => 7 ] : $base_media;
+	$r = LyricVideoPublisher::publish( $plat, $m, $all_secrets );
+	if ( $plat === 'instagram' ) {
+		$ig_collab_res = $r;
+	}
+	$expected_tag = $plat === 'bsky' ? '@artaceo.bsky.social' : '@artaceo';
+	if (
+		( $r['status'] ?? '' ) !== 'published'
+		|| ( $r['author_tag'] ?? '' ) !== $expected_tag
+		|| strpos( (string) ( $captured_texts[ $plat ] ?? '' ), $expected_tag ) === false
+	) {
+		$all_9_tagged = false;
+	}
+}
+$check( $all_9_tagged, 'All 9 social adapters include the resolved author @handle tag in caption/description and return author_tag' );
+
+// ── 8. Instagram Reels collaborator invite + graceful fallback + self-skip ───
+$check(
+	( $ig_collab_res['collaborator_status'] ?? '' ) === 'invited'
+	&& ( $ig_collab_res['collaborator_invited'] ?? '' ) === '@artaceo'
+	&& ( $ig_init_payloads[0]['collaborators'] ?? [] ) === [ 'artaceo' ],
+	'Instagram Reels publish sends collaborators: ["artaceo"] alongside caption tag and reports collaborator_status=invited'
+);
+
+// Graceful fallback when Instagram rejects the collaborator invite.
+$ig_fallback_attempts = 0;
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_fallback_attempts ) {
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media_publish' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_FB' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+		$ig_fallback_attempts++;
+		$j = json_decode( (string) ( $args['body'] ?? '' ), true );
+		if ( ! empty( $j['collaborators'] ) ) {
+			return [ 400, json_encode( [ 'error' => [ 'message' => 'Invalid collaborator username for Reels' ] ] ), [] ];
+		}
+		return [ 200, json_encode( [ 'id' => 'IG_CFB', 'uri' => 'https://rupload.facebook.com/ig-api-upload/IG_CFB' ] ), [] ];
+	}
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/IG_CFB' ) !== false ) {
+		return [ 200, json_encode( [ 'success' => true ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CFB?fields=status_code' ) !== false ) {
+		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_FB?fields=permalink' ) !== false ) {
+		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/AQFB/' ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$ig_fb = LyricVideoPublisher::publish( 'instagram', $base_media, $all_secrets );
+$check(
+	( $ig_fb['status'] ?? '' ) === 'published'
+	&& $ig_fallback_attempts === 2
+	&& ( $ig_fb['author_tag'] ?? '' ) === '@artaceo'
+	&& ( $ig_fb['collaborator_status'] ?? '' ) === 'failed'
+	&& strpos( (string) ( $ig_fb['collaborator_error'] ?? '' ), 'collaborator' ) !== false,
+	'Instagram retries container init without collaborators when invite is rejected and still publishes with @artaceo tag'
+);
+
+// Self-invite guard: @artaquest author skips collaborator invite on @artaquest page.
+$ig_self_seen_collab = null;
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_self_seen_collab ) {
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media_publish' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_SELF' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+		$j = json_decode( (string) ( $args['body'] ?? '' ), true );
+		$ig_self_seen_collab = array_key_exists( 'collaborators', $j );
+		return [ 200, json_encode( [ 'id' => 'IG_CS', 'uri' => 'https://rupload.facebook.com/ig-api-upload/IG_CS' ] ), [] ];
+	}
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/IG_CS' ) !== false ) {
+		return [ 200, json_encode( [ 'success' => true ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CS?fields=status_code' ) !== false ) {
+		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_SELF?fields=permalink' ) !== false ) {
+		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/AQSELF/' ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$ig_self = LyricVideoPublisher::publish( 'instagram', [
+	'video_bytes'   => 'VID',
+	'title'         => 'Self Post',
+	'author_handle' => 'artaquest',
+], $all_secrets );
+$check(
+	( $ig_self['status'] ?? '' ) === 'published'
+	&& $ig_self_seen_collab === false
+	&& ( $ig_self['collaborator_status'] ?? '' ) === 'skipped',
+	'Instagram skips collaborator invite when author handle is @artaquest itself'
+);
+
+LyricVideoPublisher::$author_resolver = null;
 
 if ( $fails > 0 ) {
 	echo "FAILED: $fails of $n checks\n";

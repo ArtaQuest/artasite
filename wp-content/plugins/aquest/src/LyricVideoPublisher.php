@@ -10,6 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * or personal accounts):
  *   - youtube / shorts : YouTube Data API v3 resumable upload using dedicated YOUTUBE_ARTAQUEST_*
  *   - instagram        : Instagram Graph API v21.0 Reels resumable upload + media_publish
+ *                        (with optional Reels collaborator invite for the ArtaQuest author handle)
  *   - facebook         : Facebook Graph Video API v21.0 Page video upload (with optional thumbnail)
  *   - x                : X API v2 OAuth 2.0 refresh (offline.access + rotated token persistence) +
  *                        chunked media upload (INIT/APPEND/FINALIZE/STATUS) + POST /2/tweets
@@ -17,6 +18,16 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   - tiktok           : TikTok Content Posting API v2 (video/init + chunked PUT + status/fetch)
  *   - soundcloud       : SoundCloud POST /tracks multipart audio upload (with optional artwork)
  *   - linkedin         : LinkedIn organization-only Posts/Videos REST API (urn:li:organization:*)
+ *
+ * Author attribution & collaboration (#355):
+ *   - Resolves the ArtaQuest author's per-platform handle (from explicit media overrides or the
+ *     member's saved profile social links in AQ\Auth::socials() / aq_links user meta), falling back
+ *     to their ArtaQuest @handle (user_nicename) when a platform-specific handle is not set.
+ *   - Automatically includes the author @handle tag in every published post's caption/description
+ *     while respecting platform character limits.
+ *   - On Instagram Reels, sends a collaborator invite (`collaborators: [<handle>]`) alongside the
+ *     caption tag so the author account can accept the collaboration, retrying cleanly without the
+ *     collaborator parameter if Instagram rejects the invite.
  *
  * Security invariants:
  *   - Caller (AQ\LyricVideo::publish or distribution queue) enforces strict authorization.
@@ -42,6 +53,19 @@ final class LyricVideoPublisher {
 	const TIKTOK_MIN_CHUNK_BYTES = 5242880;  // 5 MiB minimum trailing chunk before merge
 	const MAX_POLLS              = 6;
 
+	/** Map publisher platform keys to AQ\Auth::LINKS keys. */
+	const AUTHOR_LINK_KEYS = [
+		'youtube'    => 'youtube',
+		'shorts'     => 'youtube',
+		'instagram'  => 'instagram',
+		'facebook'   => 'facebook',
+		'x'          => 'x',
+		'bsky'       => 'bluesky',
+		'tiktok'     => 'tiktok',
+		'soundcloud' => 'soundcloud',
+		'linkedin'   => 'linkedin',
+	];
+
 	/** Test seam: callable( $method, $url, $args ) => [ code, body, headers? ]. Null in production. */
 	public static $http = null;
 
@@ -50,6 +74,9 @@ final class LyricVideoPublisher {
 
 	/** Test seam: callable( $name, $value ) => bool. Null in production (uses AQ\Vault::set()). */
 	public static $persist_secret = null;
+
+	/** Test seam: callable( $user_id, $platform ) => string|array{handle?:string,aq_handle?:string}. Null in production. */
+	public static $author_resolver = null;
 
 	/** Check whether a platform has all required posting credentials configured. */
 	public static function is_configured( $platform, callable $get_secret ) {
@@ -128,11 +155,166 @@ final class LyricVideoPublisher {
 	}
 
 	/**
+	 * Resolve the ArtaQuest author's bare handle (no leading '@') for a target platform.
+	 *
+	 * Precedence:
+	 *   1. $media['author_handles'][ $platform ] or $media['author_handles'][ $link_key ]
+	 *   2. $media['author_handle']
+	 *   3. Platform-specific handle stored on the author's ArtaQuest profile (AQ\Auth::socials / aq_links)
+	 *      or $author_resolver test seam
+	 *   4. Fallback to the author's ArtaQuest @handle ($media['author_aq_handle'] or WP user_nicename)
+	 */
+	public static function resolve_author_handle( $platform, array $media ) {
+		$link_key = self::AUTHOR_LINK_KEYS[ $platform ] ?? (string) $platform;
+
+		if ( isset( $media['author_handles'] ) && is_array( $media['author_handles'] ) ) {
+			foreach ( array_unique( [ (string) $platform, $link_key ] ) as $k ) {
+				if ( isset( $media['author_handles'][ $k ] ) ) {
+					$cand = self::sanitize_author_handle( $media['author_handles'][ $k ], $platform );
+					if ( $cand !== '' ) {
+						return $cand;
+					}
+				}
+			}
+		}
+
+		if ( isset( $media['author_handle'] ) ) {
+			$cand = self::sanitize_author_handle( $media['author_handle'], $platform );
+			if ( $cand !== '' ) {
+				return $cand;
+			}
+		}
+
+		$uid = (int) ( $media['author_id'] ?? $media['creator_id'] ?? 0 );
+		if ( $uid <= 0 && empty( $media['author_aq_handle'] ) && function_exists( 'get_current_user_id' ) ) {
+			$uid = (int) get_current_user_id();
+		}
+
+		$seam_aq_fallback = '';
+		if ( $uid > 0 ) {
+			if ( is_callable( self::$author_resolver ) ) {
+				$resolved = call_user_func( self::$author_resolver, $uid, (string) $platform );
+				if ( is_string( $resolved ) ) {
+					$cand = self::sanitize_author_handle( $resolved, $platform );
+					if ( $cand !== '' ) {
+						return $cand;
+					}
+				} elseif ( is_array( $resolved ) ) {
+					if ( isset( $resolved['handle'] ) ) {
+						$cand = self::sanitize_author_handle( $resolved['handle'], $platform );
+						if ( $cand !== '' ) {
+							return $cand;
+						}
+					}
+					if ( isset( $resolved['aq_handle'] ) ) {
+						$seam_aq_fallback = (string) $resolved['aq_handle'];
+					}
+				}
+			} elseif ( function_exists( 'get_user_meta' ) ) {
+				$found = '';
+				if ( class_exists( '\\AQ\\Auth' ) && method_exists( '\\AQ\\Auth', 'socials' ) ) {
+					$socials = Auth::socials( $uid );
+					if ( is_array( $socials ) ) {
+						foreach ( $socials as $row ) {
+							if ( is_array( $row ) && ( (string) ( $row['key'] ?? '' ) ) === $link_key ) {
+								$found = (string) ( $row['handle'] ?? '' );
+								break;
+							}
+						}
+					}
+				}
+				if ( $found === '' ) {
+					$raw_links = get_user_meta( $uid, 'aq_links', true );
+					$links     = is_string( $raw_links ) ? json_decode( $raw_links, true ) : ( is_array( $raw_links ) ? $raw_links : [] );
+					if ( is_array( $links ) && isset( $links[ $link_key ] ) ) {
+						$found = (string) $links[ $link_key ];
+					}
+				}
+				$cand = self::sanitize_author_handle( $found, $platform );
+				if ( $cand !== '' ) {
+					return $cand;
+				}
+			}
+		}
+
+		foreach ( [ (string) ( $media['author_aq_handle'] ?? '' ), $seam_aq_fallback ] as $aq_raw ) {
+			$cand = self::sanitize_author_handle( $aq_raw, '' );
+			if ( $cand !== '' ) {
+				return $cand;
+			}
+		}
+
+		if ( $uid > 0 && function_exists( 'get_userdata' ) ) {
+			$u = get_userdata( $uid );
+			if ( is_object( $u ) && ! empty( $u->user_nicename ) ) {
+				$cand = self::sanitize_author_handle( (string) $u->user_nicename, '' );
+				if ( $cand !== '' ) {
+					return $cand;
+				}
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * Append the author's @handle tag to a post caption/description without duplicating it
+	 * and while preserving the tag under strict platform character limits.
+	 */
+	public static function apply_author_tag( $text, $author_tag, $max_chars ) {
+		$text       = trim( (string) $text );
+		$author_tag = trim( (string) $author_tag );
+		$max_chars  = max( 1, (int) $max_chars );
+
+		if ( $author_tag === '' ) {
+			return self::clip_utf8( $text, $max_chars );
+		}
+
+		$pattern = '/(?<![A-Za-z0-9._-])' . preg_quote( $author_tag, '/' ) . '(?![A-Za-z0-9._-])/i';
+		if ( $text !== '' && preg_match( $pattern, $text ) ) {
+			$clipped = self::clip_utf8( $text, $max_chars );
+			if ( preg_match( $pattern, $clipped ) ) {
+				return $clipped;
+			}
+		}
+
+		if ( $text === '' ) {
+			return self::clip_utf8( $author_tag, $max_chars );
+		}
+
+		$suffix = ' ' . $author_tag;
+		$avail  = $max_chars - self::utf8_len( $suffix );
+		if ( $avail <= 0 ) {
+			return self::clip_utf8( $author_tag, $max_chars );
+		}
+
+		$body = rtrim( self::clip_utf8( $text, $avail ) );
+		return $body !== '' ? ( $body . $suffix ) : self::clip_utf8( $author_tag, $max_chars );
+	}
+
+	/** Sanitize a bare platform or ArtaQuest handle (without leading '@'). */
+	private static function sanitize_author_handle( $raw, $platform = '' ) {
+		$h = ltrim( trim( (string) $raw ), '@' );
+		if ( $h === '' || strpos( $h, '://' ) !== false || strpos( $h, '/' ) !== false || preg_match( '/\s/', $h ) ) {
+			return '';
+		}
+		if ( ( $platform === 'youtube' || $platform === 'shorts' ) && preg_match( '/^UC[A-Za-z0-9_-]{22}$/', $h ) ) {
+			return '';
+		}
+		if ( ! preg_match( '/^[A-Za-z0-9._-]{1,64}$/', $h ) ) {
+			return '';
+		}
+		return $h;
+	}
+
+	/**
 	 * Publish rendered media to one official ArtaQuest platform account.
 	 *
 	 * @param string   $platform   Platform key (youtube|shorts|instagram|facebook|x|bsky|tiktok|soundcloud|linkedin).
 	 * @param array    $media      [ video_bytes, video_mime, video_name, audio_bytes, audio_mime, audio_name,
-	 *                               thumb_bytes, thumb_mime, title, caption, privacy, url ]
+	 *                               thumb_bytes, thumb_mime, title, caption, privacy, url,
+	 *                               creator_id, author_id, author_handle, author_handles, author_aq_handle,
+	 *                               invite_collaborator ]
 	 * @param callable $get_secret Secret resolver fn( string $name ): string
 	 * @return array   Structured per-platform result.
 	 */
@@ -192,33 +374,36 @@ final class LyricVideoPublisher {
 			];
 		}
 
+		$bare_author = self::resolve_author_handle( $platform, $media );
+		$author_tag  = $bare_author !== '' ? '@' . $bare_author : '';
+
 		$extra_secrets = [];
 		try {
 			switch ( $platform ) {
 				case 'youtube':
 				case 'shorts':
-					$res = self::publish_youtube( $platform, $media, $secrets, $extra_secrets );
+					$res = self::publish_youtube( $platform, $media, $secrets, $extra_secrets, $author_tag );
 					break;
 				case 'instagram':
-					$res = self::publish_instagram( $media, $secrets );
+					$res = self::publish_instagram( $media, $secrets, $author_tag, $bare_author );
 					break;
 				case 'facebook':
-					$res = self::publish_facebook( $media, $secrets );
+					$res = self::publish_facebook( $media, $secrets, $author_tag );
 					break;
 				case 'x':
-					$res = self::publish_x( $media, $secrets, $extra_secrets );
+					$res = self::publish_x( $media, $secrets, $extra_secrets, $author_tag );
 					break;
 				case 'bsky':
-					$res = self::publish_bsky( $media, $secrets, $extra_secrets );
+					$res = self::publish_bsky( $media, $secrets, $extra_secrets, $author_tag );
 					break;
 				case 'tiktok':
-					$res = self::publish_tiktok( $media, $secrets );
+					$res = self::publish_tiktok( $media, $secrets, $author_tag );
 					break;
 				case 'soundcloud':
-					$res = self::publish_soundcloud( $media, $secrets );
+					$res = self::publish_soundcloud( $media, $secrets, $author_tag );
 					break;
 				case 'linkedin':
-					$res = self::publish_linkedin( $media, $secrets );
+					$res = self::publish_linkedin( $media, $secrets, $author_tag );
 					break;
 				default:
 					$res = [ 'status' => 'failed', 'error' => 'Unsupported platform.' ];
@@ -234,6 +419,15 @@ final class LyricVideoPublisher {
 		if ( isset( $res['message'] ) ) {
 			$res['message'] = self::scrub_secrets( (string) $res['message'], $all_secrets );
 		}
+		if ( isset( $res['collaborator_error'] ) ) {
+			$res['collaborator_error'] = self::scrub_secrets( (string) $res['collaborator_error'], $all_secrets );
+		}
+		if ( ( $res['status'] ?? '' ) === 'published' && $author_tag !== '' ) {
+			$res['author_tag'] = $author_tag;
+			if ( ! isset( $res['collaborator_status'] ) && ( $media['invite_collaborator'] ?? true ) !== false ) {
+				$res['collaborator_status'] = 'unsupported';
+			}
+		}
 		$res['mode']      = 'server_api';
 		$res['launchUrl'] = $res['url'] ?? $launch_url;
 		return $res;
@@ -241,7 +435,7 @@ final class LyricVideoPublisher {
 
 	// ── YouTube / YouTube Shorts (official ArtaQuest channel ONLY, never @artafather) ──
 
-	private static function publish_youtube( $platform, array $media, array $secrets, array &$extra_secrets = [] ) {
+	private static function publish_youtube( $platform, array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
 		$prev_http = CastLive::$http;
 		if ( is_callable( self::$http ) && null === CastLive::$http ) {
 			CastLive::$http = self::$http;
@@ -272,7 +466,7 @@ final class LyricVideoPublisher {
 			} else {
 				$title = CastLive::yt_text( $title, 100 );
 			}
-			$desc    = CastLive::yt_text( (string) ( $media['caption'] ?? $title ), 4900 );
+			$desc    = self::apply_author_tag( CastLive::yt_text( (string) ( $media['caption'] ?? $title ), 4900 ), $author_tag, 4900 );
 			$privacy = (string) ( $media['privacy'] ?? 'unlisted' );
 			if ( ! in_array( $privacy, CastLive::PRIVACIES, true ) ) {
 				$privacy = 'unlisted';
@@ -391,34 +585,76 @@ final class LyricVideoPublisher {
 		}
 	}
 
-	// ── Instagram Reels (Graph API v21.0 resumable upload) ────────────────────
+	// ── Instagram Reels (Graph API v21.0 resumable upload + Reels Collab) ────
 
-	private static function publish_instagram( array $media, array $secrets ) {
+	private static function publish_instagram( array $media, array $secrets, $author_tag = '', $bare_author = '' ) {
 		$token   = $secrets['IG_PUBLISH_ACCESS_TOKEN'];
 		$ig_user = $secrets['IG_USER_ID'];
 		$bytes   = (string) ( $media['video_bytes'] ?? '' );
-		$caption = self::clip_utf8( (string) ( $media['caption'] ?? $media['title'] ?? '' ), 2200 );
+		$caption = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
 
-		// 1. Initialize resumable Reels media container.
-		[ $c1, $j1 ] = self::http_full( 'POST', self::META_API . rawurlencode( $ig_user ) . '/media', [
-			'headers' => [
-				'Authorization' => 'Bearer ' . $token,
-				'Content-Type'  => 'application/json',
-				'Accept'        => 'application/json',
-			],
-			'body' => wp_json_encode( [
-				'media_type'  => 'REELS',
-				'upload_type' => 'resumable',
-				'caption'     => $caption,
-			] ),
+		// 1. Initialize resumable Reels media container (with optional Reels collaborator invite).
+		$init_payload = [
+			'media_type'  => 'REELS',
+			'upload_type' => 'resumable',
+			'caption'     => $caption,
+		];
+		$want_collab   = ( $media['invite_collaborator'] ?? true ) !== false;
+		$collab_handle = '';
+		$collab_status = '';
+		$collab_error  = '';
+		if ( $want_collab && $bare_author !== '' ) {
+			if ( strtolower( $bare_author ) === 'artaquest' ) {
+				$collab_status = 'skipped';
+			} elseif ( preg_match( '/^[A-Za-z0-9._]{1,30}$/', $bare_author ) ) {
+				$collab_handle                 = $bare_author;
+				$init_payload['collaborators'] = [ $collab_handle ];
+			}
+		}
+
+		$init_url     = self::META_API . rawurlencode( $ig_user ) . '/media';
+		$init_headers = [
+			'Authorization' => 'Bearer ' . $token,
+			'Content-Type'  => 'application/json',
+			'Accept'        => 'application/json',
+		];
+		[ $c1, $j1 ] = self::http_full( 'POST', $init_url, [
+			'headers' => $init_headers,
+			'body'    => wp_json_encode( $init_payload ),
 		] );
 		$container_id = (string) ( $j1['id'] ?? '' );
 		$upload_uri   = (string) ( $j1['uri'] ?? '' );
+
+		// If Instagram rejects the collaborator invite (e.g., private account or collab permissions),
+		// retry container init once without `collaborators` so the Reel still publishes with @handle tag.
+		if (
+			( $c1 < 200 || $c1 >= 300 || $container_id === '' || ! self::is_https_url( $upload_uri ) )
+			&& $collab_handle !== ''
+			&& $c1 >= 400
+			&& $c1 < 500
+		) {
+			$meta_err = self::meta_error( $c1, $j1 );
+			if ( stripos( $meta_err, 'collab' ) !== false ) {
+				$collab_status = 'failed';
+				$collab_error  = $meta_err;
+				unset( $init_payload['collaborators'] );
+				[ $c1, $j1 ] = self::http_full( 'POST', $init_url, [
+					'headers' => $init_headers,
+					'body'    => wp_json_encode( $init_payload ),
+				] );
+				$container_id = (string) ( $j1['id'] ?? '' );
+				$upload_uri   = (string) ( $j1['uri'] ?? '' );
+			}
+		}
+
 		if ( $c1 < 200 || $c1 >= 300 || $container_id === '' || ! self::is_https_url( $upload_uri ) ) {
 			return [
 				'status' => 'failed',
 				'error'  => 'Instagram container init failed: ' . self::meta_error( $c1, $j1 ),
 			];
+		}
+		if ( $collab_handle !== '' && $collab_status === '' ) {
+			$collab_status = 'invited';
 		}
 
 		// 2. Upload video bytes to rupload endpoint.
@@ -501,21 +737,30 @@ final class LyricVideoPublisher {
 			$url = (string) $jp['permalink'];
 		}
 
-		return [
+		$out = [
 			'status'  => 'published',
 			'id'      => $media_id,
 			'url'     => $url,
 			'message' => 'Published to Instagram Reels.',
 		];
+		if ( $collab_status !== '' ) {
+			$out['collaborator_status'] = $collab_status;
+			if ( $collab_status === 'invited' ) {
+				$out['collaborator_invited'] = '@' . $collab_handle;
+			} elseif ( $collab_status === 'failed' && $collab_error !== '' ) {
+				$out['collaborator_error'] = $collab_error;
+			}
+		}
+		return $out;
 	}
 
 	// ── Facebook Page Video (Graph Video API v21.0) ───────────────────────────
 
-	private static function publish_facebook( array $media, array $secrets ) {
+	private static function publish_facebook( array $media, array $secrets, $author_tag = '' ) {
 		$page_id = $secrets['FB_PAGE_ID'];
 		$token   = $secrets['FB_PAGE_ACCESS_TOKEN'];
 		$title   = self::clip_utf8( (string) ( $media['title'] ?? '' ), 255 );
-		$desc    = self::clip_utf8( (string) ( $media['caption'] ?? $title ), 5000 );
+		$desc    = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 5000 );
 		$bytes   = (string) ( $media['video_bytes'] ?? '' );
 		$mime    = (string) ( $media['video_mime'] ?? 'video/mp4' );
 		$name    = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
@@ -574,7 +819,7 @@ final class LyricVideoPublisher {
 
 	// ── X (API v2 OAuth 2.0 refresh + chunked media upload + tweet) ───────────
 
-	private static function publish_x( array $media, array $secrets, array &$extra_secrets = [] ) {
+	private static function publish_x( array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
 		$rotated = false;
 		if ( ! empty( $secrets['X_PUBLISH_REFRESH_TOKEN'] ) && ! empty( $secrets['X_PUBLISH_CLIENT_ID'] ) ) {
 			$refresh = $secrets['X_PUBLISH_REFRESH_TOKEN'];
@@ -620,7 +865,7 @@ final class LyricVideoPublisher {
 		$total = strlen( $bytes );
 		$mime  = (string) ( $media['video_mime'] ?? 'video/mp4' );
 		$name  = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
-		$text  = self::clip_utf8( (string) ( $media['caption'] ?? $media['title'] ?? '' ), 280 );
+		$text  = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 280 );
 
 		// 1. INIT
 		[ $c1, $j1 ] = self::http_full( 'POST', self::X_API . 'media/upload/initialize', [
@@ -750,14 +995,14 @@ final class LyricVideoPublisher {
 
 	// ── Bluesky (AT Protocol video upload + createRecord) ─────────────────────
 
-	private static function publish_bsky( array $media, array $secrets, array &$extra_secrets = [] ) {
+	private static function publish_bsky( array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
 		$handle   = $secrets['BLUESKY_HANDLE'];
 		$password = $secrets['BLUESKY_APP_PASSWORD'];
 		$bytes    = (string) ( $media['video_bytes'] ?? '' );
 		$mime     = (string) ( $media['video_mime'] ?? 'video/mp4' );
 		$name     = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
 		$title    = self::clip_utf8( (string) ( $media['title'] ?? '' ), 160 );
-		$text     = self::clip_utf8( (string) ( $media['caption'] ?? $title ), 300 );
+		$text     = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 300 );
 
 		// 1. Authenticate session.
 		[ $c1, $j1 ] = self::http_full( 'POST', self::BSKY_PDS . 'com.atproto.server.createSession', [
@@ -927,7 +1172,7 @@ final class LyricVideoPublisher {
 
 	// ── TikTok (Content Posting API v2 FILE_UPLOAD) ───────────────────────────
 
-	private static function publish_tiktok( array $media, array $secrets ) {
+	private static function publish_tiktok( array $media, array $secrets, $author_tag = '' ) {
 		$token = $secrets['TIKTOK_ACCESS_TOKEN'];
 		$bytes = (string) ( $media['video_bytes'] ?? '' );
 		$total = strlen( $bytes );
@@ -938,7 +1183,7 @@ final class LyricVideoPublisher {
 			];
 		}
 		$mime    = (string) ( $media['video_mime'] ?? 'video/mp4' );
-		$title   = self::clip_utf8( (string) ( $media['caption'] ?? $media['title'] ?? '' ), 2200 );
+		$title   = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
 		$privacy = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' )
 			? 'PUBLIC_TO_EVERYONE'
 			: 'SELF_ONLY';
@@ -1081,7 +1326,7 @@ final class LyricVideoPublisher {
 
 	// ── SoundCloud (Track Upload API for audio items) ─────────────────────────
 
-	private static function publish_soundcloud( array $media, array $secrets ) {
+	private static function publish_soundcloud( array $media, array $secrets, $author_tag = '' ) {
 		$token = $secrets['SOUNDCLOUD_ACCESS_TOKEN'];
 		$bytes = (string) ( $media['audio_bytes'] ?? '' );
 		if ( strlen( $bytes ) <= 0 ) {
@@ -1093,7 +1338,7 @@ final class LyricVideoPublisher {
 		$mime    = (string) ( $media['audio_mime'] ?? 'audio/mpeg' );
 		$name    = (string) ( $media['audio_name'] ?? 'track.mp3' );
 		$title   = self::clip_utf8( (string) ( $media['title'] ?? 'ArtaQuest Track' ), 255 );
-		$desc    = self::clip_utf8( (string) ( $media['caption'] ?? $title ), 4000 );
+		$desc    = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 4000 );
 		$sharing = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' ) ? 'public' : 'private';
 
 		$fields = [
@@ -1151,7 +1396,7 @@ final class LyricVideoPublisher {
 
 	// ── LinkedIn (Organization-only Posts/Videos REST API) ────────────────────
 
-	private static function publish_linkedin( array $media, array $secrets ) {
+	private static function publish_linkedin( array $media, array $secrets, $author_tag = '' ) {
 		$token   = $secrets['LINKEDIN_PUBLISH_ACCESS_TOKEN'];
 		$org_urn = trim( $secrets['LINKEDIN_ORG_URN'] );
 
@@ -1171,7 +1416,7 @@ final class LyricVideoPublisher {
 		];
 
 		$title      = self::clip_utf8( (string) ( $media['title'] ?? '' ), 200 );
-		$commentary = self::clip_utf8( (string) ( $media['caption'] ?? $title ), 3000 );
+		$commentary = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 3000 );
 		$bytes      = (string) ( $media['video_bytes'] ?? '' );
 		$total      = strlen( $bytes );
 		$video_urn  = '';
@@ -1426,6 +1671,14 @@ final class LyricVideoPublisher {
 	private static function clip_err( $s ) {
 		$clean = trim( preg_replace( '/\s+/', ' ', strip_tags( (string) $s ) ) );
 		return self::clip_utf8( $clean, 240 );
+	}
+
+	private static function utf8_len( $s ) {
+		$s = (string) $s;
+		if ( function_exists( 'mb_strlen' ) ) {
+			return mb_strlen( $s, 'UTF-8' );
+		}
+		return strlen( $s );
 	}
 
 	private static function clip_utf8( $s, $max ) {
