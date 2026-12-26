@@ -4,7 +4,7 @@ import { ClaimOnboarding } from "../components/ClaimOnboarding";
 import { currentUser, googleClientId, googleSignIn, isLoggedIn, requestLoginCode, verifyLoginCode } from "../lib/auth";
 import { currentTheme, type Theme } from "../lib/theme";
 import { arta } from "../generated/arta/rig/arta";
-import { buildInstagramAuthUrl, parseClaimCallback } from "./profile-claim";
+import { buildInstagramAuthUrl, canRenderClaimOnboarding, parseClaimCallback } from "./profile-claim";
 
 // Passwordless sign-in. Enter your email, get a one-time 6-digit
 // code, you're in (the account is created on first use). Or "Continue with Google" / "Continue with Instagram".
@@ -92,14 +92,21 @@ export default function Login() {
   const [expiresIn, setExpiresIn] = useState(600); // code validity window (seconds) — server-driven
   const [googleErr, setGoogleErr] = useState("");
   const [switching, setSwitching] = useState(false);
-  const [showClaimOnboarding, setShowClaimOnboarding] = useState(
-    () => claimCallback.kind === "success",
-  );
+  const [claimDismissed, setClaimDismissed] = useState(false);
   const gbtn = useRef<HTMLDivElement>(null);
-  const alreadyIn = isLoggedIn() && !switching;
+  const loggedIn = isLoggedIn();
+  const alreadyIn = loggedIn && !switching;
+  const showClaimOnboarding =
+    !claimDismissed &&
+    canRenderClaimOnboarding({
+      callback: claimCallback,
+      loggedIn,
+      isOwn: true,
+      requireOwn: false,
+    });
 
   const dismissClaimOnboarding = useCallback(() => {
-    setShowClaimOnboarding(false);
+    setClaimDismissed(true);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.delete("claim");

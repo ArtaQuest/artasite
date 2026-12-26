@@ -119,6 +119,33 @@ export function parseClaimCallback(search: string): ClaimCallbackState {
   return { kind: "none" };
 }
 
+/**
+ * Auth and ownership gate for rendering post-claim / post-Instagram-login onboarding.
+ * Prevents URL query spoofing (`?claim=success` on another member's profile or while signed out)
+ * from showing DOB/KVKK-delete actions for the wrong account.
+ */
+export function canRenderClaimOnboarding(opts: {
+  callback: ClaimCallbackState;
+  loggedIn: boolean;
+  isOwn: boolean;
+  requireOwn: boolean;
+}): boolean {
+  if (opts.callback.kind !== "success") return false;
+  if (!opts.loggedIn) return false;
+  if (opts.requireOwn && !opts.isOwn) return false;
+  return true;
+}
+
+/** Restrict post-delete redirects to safe relative paths (blocks protocol-relative/external URLs). */
+export function safeClaimRedirect(raw: unknown, fallback = "/"): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\")) {
+    return trimmed;
+  }
+  return fallback;
+}
+
 /** Validate a required YYYY-MM-DD Date of Birth (real calendar date, age 13–120). */
 export function validateClaimDob(
   dob: string,

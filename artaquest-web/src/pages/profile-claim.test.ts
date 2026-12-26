@@ -7,11 +7,13 @@ import {
   IG_AUTH_START_PATH,
   buildInstagramAuthUrl,
   buildProfilePath,
+  canRenderClaimOnboarding,
   canSubmitClaimDelete,
   isUnclaimedProfile,
   normalizeFollowRecommendations,
   normalizeProfileClaimMeta,
   parseClaimCallback,
+  safeClaimRedirect,
   validateClaimDob,
 } from "./profile-claim.ts";
 
@@ -69,7 +71,7 @@ describe("unclaimed profile metadata & claim URLs", () => {
   });
 });
 
-describe("OAuth callback query parsing", () => {
+describe("OAuth callback query parsing & ownership guard", () => {
   it("detects claim=success and ig_login=success", () => {
     assert.deepEqual(parseClaimCallback("?claim=success"), {
       kind: "success",
@@ -93,6 +95,46 @@ describe("OAuth callback query parsing", () => {
     }
     const unknown = parseClaimCallback("?claim_error=weird_error");
     assert.equal(unknown.kind, "error");
+  });
+
+  it("gates ClaimOnboarding on authentication and profile ownership", () => {
+    const success = parseClaimCallback("?claim=success");
+    const none = parseClaimCallback("");
+    // Profile page requires both loggedIn AND isOwn
+    assert.equal(
+      canRenderClaimOnboarding({ callback: success, loggedIn: false, isOwn: false, requireOwn: true }),
+      false,
+    );
+    assert.equal(
+      canRenderClaimOnboarding({ callback: success, loggedIn: true, isOwn: false, requireOwn: true }),
+      false,
+    );
+    assert.equal(
+      canRenderClaimOnboarding({ callback: success, loggedIn: true, isOwn: true, requireOwn: true }),
+      true,
+    );
+    // Login page requires loggedIn (no specific profile ownership)
+    assert.equal(
+      canRenderClaimOnboarding({ callback: success, loggedIn: false, isOwn: true, requireOwn: false }),
+      false,
+    );
+    assert.equal(
+      canRenderClaimOnboarding({ callback: success, loggedIn: true, isOwn: false, requireOwn: false }),
+      true,
+    );
+    assert.equal(
+      canRenderClaimOnboarding({ callback: none, loggedIn: true, isOwn: true, requireOwn: true }),
+      false,
+    );
+  });
+
+  it("restricts post-delete redirects to safe relative paths", () => {
+    assert.equal(safeClaimRedirect("/"), "/");
+    assert.equal(safeClaimRedirect("/tr/"), "/tr/");
+    assert.equal(safeClaimRedirect("//evil.example/"), "/");
+    assert.equal(safeClaimRedirect("/\\evil.example"), "/");
+    assert.equal(safeClaimRedirect("https://evil.example/"), "/");
+    assert.equal(safeClaimRedirect(null, "/en/"), "/en/");
   });
 });
 
@@ -139,19 +181,21 @@ describe("follow recommendations normalization", () => {
 });
 
 describe("source wiring & i18n/RTL invariants", () => {
-  it("wires unclaimed badge, claim CTA, and ClaimOnboarding into Profile.tsx", () => {
+  it("wires unclaimed badge, claim CTA, ownership guard, and ClaimOnboarding into Profile.tsx", () => {
     assert.match(PROFILE_SRC, /Unclaimed profile/);
     assert.match(PROFILE_SRC, /Claim this profile/);
     assert.match(PROFILE_SRC, /ClaimOnboarding/);
     assert.match(PROFILE_SRC, /buildInstagramAuthUrl/);
     assert.match(PROFILE_SRC, /parseClaimCallback/);
+    assert.match(PROFILE_SRC, /canRenderClaimOnboarding/);
   });
 
-  it("wires Continue with Instagram and ClaimOnboarding into Login.tsx", () => {
+  it("wires Continue with Instagram, auth guard, and ClaimOnboarding into Login.tsx", () => {
     assert.match(LOGIN_SRC, /Continue with Instagram/);
     assert.match(LOGIN_SRC, /buildInstagramAuthUrl/);
     assert.match(LOGIN_SRC, /ClaimOnboarding/);
     assert.match(LOGIN_SRC, /parseClaimCallback/);
+    assert.match(LOGIN_SRC, /canRenderClaimOnboarding/);
   });
 
   it("wires DOB gate, follow recommendations, KVKK deletion, data-ay-skip, and RTL classes into ClaimOnboarding.tsx", () => {
@@ -167,5 +211,6 @@ describe("source wiring & i18n/RTL invariants", () => {
   it("wires Instagram recommendations and KVKK account delete endpoints in auth.ts", () => {
     assert.match(AUTH_SRC, /\/follow\/recommendations\?source=instagram/);
     assert.match(AUTH_SRC, /\/account\/delete/);
+    assert.match(AUTH_SRC, /safeClaimRedirect/);
   });
 });

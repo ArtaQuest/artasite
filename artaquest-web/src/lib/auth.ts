@@ -18,6 +18,7 @@ import { refreshNonce, restNonce } from "./api";
 import {
   normalizeFollowRecommendations,
   normalizeProfileClaimMeta,
+  safeClaimRedirect,
   type FollowRecommendation,
   type ProfileClaimMeta,
 } from "../pages/profile-claim";
@@ -216,8 +217,8 @@ export type ClaimDeleteResult = {
 
 /**
  * Immediate KVKK-compliant deletion for a claimed/signed-in account.
- * Tries `POST /wp-json/aq/v1/account/delete` first, falling back to `DELETE /wp-json/aq/v1/account`
- * if the route is registered under HTTP DELETE.
+ * Calls `POST /wp-json/aq/v1/account/delete` with `{ confirm: true }` (contract #383),
+ * falling back to `DELETE /wp-json/aq/v1/account` on 404/405.
  */
 export async function deleteClaimedAccount(): Promise<ClaimDeleteResult> {
   const parse = async (r: Response): Promise<ClaimDeleteResult> => {
@@ -237,7 +238,7 @@ export async function deleteClaimedAccount(): Promise<ClaimDeleteResult> {
     return {
       ok: true,
       archived: Boolean(j.archived),
-      redirect: typeof j.redirect === "string" && j.redirect ? j.redirect : homePath(),
+      redirect: safeClaimRedirect(j.redirect, homePath()),
     };
   };
 
@@ -245,7 +246,7 @@ export async function deleteClaimedAccount(): Promise<ClaimDeleteResult> {
     let r = await fetchWithFreshNonce("/account/delete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ confirm: "DELETE" }),
+      body: JSON.stringify({ confirm: true }),
     });
     if (r.status === 404 || r.status === 405) {
       r = await fetchWithFreshNonce("/account", {

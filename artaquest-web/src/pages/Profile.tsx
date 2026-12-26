@@ -35,6 +35,7 @@ import { PROFILE_AD_REL, resolveProfileAd } from "./profile-ad";
 import {
   buildInstagramAuthUrl,
   buildProfilePath,
+  canRenderClaimOnboarding,
   isUnclaimedProfile,
   parseClaimCallback,
   type ProfileClaimMeta,
@@ -318,9 +319,7 @@ export default function Profile() {
   const claimCallback = parseClaimCallback(search);
   const [claimDismissed, setClaimDismissed] = useState(false);
 
-  const dismissClaimFlow = useCallback(() => {
-    setClaimDismissed(true);
-    setClaimMeta((prev) => (prev ? { ...prev, claimStatus: "claimed" } : prev));
+  const clearClaimQueryParams = useCallback(() => {
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.delete("claim");
@@ -329,6 +328,17 @@ export default function Profile() {
       window.history.replaceState({}, "", url.pathname + url.search + url.hash);
     }
   }, []);
+
+  const dismissClaimFlow = useCallback(() => {
+    setClaimDismissed(true);
+    setClaimMeta((prev) => (prev ? { ...prev, claimStatus: "claimed" } : prev));
+    clearClaimQueryParams();
+  }, [clearClaimQueryParams]);
+
+  const dismissClaimError = useCallback(() => {
+    setClaimDismissed(true);
+    clearClaimQueryParams();
+  }, [clearClaimQueryParams]);
 
   // What this member has NOT said yet — used only on their own profile, to turn a sparse header into
   // one tap. Order matches the settings form so the prompt reads like a to-do list. The website is
@@ -466,9 +476,18 @@ export default function Profile() {
     );
   }
 
+  const loggedIn = isLoggedIn();
   const isOwn = !!slug && currentUser()?.slug === slug;
   const unclaimed = isUnclaimedProfile(claimMeta);
   const claimHref = buildInstagramAuthUrl(claimMeta?.igHandle || p?.slug || slug);
+  const showClaimOnboarding =
+    !claimDismissed &&
+    canRenderClaimOnboarding({
+      callback: claimCallback,
+      loggedIn,
+      isOwn,
+      requireOwn: true,
+    });
 
   const toggleFollow = async () => {
     if (!p || followBusy) return;
@@ -558,16 +577,26 @@ export default function Profile() {
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 py-6">
-      {!claimDismissed && claimCallback.kind === "success" && (
+      {showClaimOnboarding && (
         <ClaimOnboarding
           slug={p?.slug || slug}
           igHandle={claimMeta?.igHandle}
-          source={claimCallback.source}
+          source={claimCallback.kind === "success" ? claimCallback.source : "claim"}
           onDone={dismissClaimFlow}
         />
       )}
       {!claimDismissed && claimCallback.kind === "error" && (
-        <ErrorNote>{claimCallback.message}</ErrorNote>
+        <div className="flex items-start justify-between gap-3">
+          <ErrorNote className="flex-1">{claimCallback.message}</ErrorNote>
+          <button
+            type="button"
+            onClick={dismissClaimError}
+            aria-label="Dismiss error"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[17px] text-ink-3 transition-colors hover:bg-veil/10 hover:text-ink"
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {/* ── Identity header ── */}
@@ -664,7 +693,7 @@ export default function Profile() {
                         Edit profile
                       </a>
                     </>
-                  ) : isLoggedIn() ? (
+                  ) : loggedIn ? (
                     <>
                       {claimButton}
                       {adButton}
@@ -696,7 +725,7 @@ export default function Profile() {
 
             {/* SECONDARY ACTIONS — phones only, for a signed-in visitor. Keeps Message + Send coins
                 off the avatar baseline so they never orphan beside the portrait. */}
-            {!isOwn && isLoggedIn() ? (
+            {!isOwn && loggedIn ? (
               <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 sm:hidden">
                 <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
                   className="h-9 bg-space-2 px-3.5 text-[13.5px] font-semibold" title="Send a message">Message</Button>
