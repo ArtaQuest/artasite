@@ -1443,10 +1443,12 @@ function IdentityVerification() {
   async function submit() {
     if (!imgs.profile_pic || !imgs.id_front || !imgs.id_back || !imgs.selfie) { setVmsg({ ok: false, text: "Attach all four photos first." }); return; }
     setChecking(true); setPreCheck(null); setVmsg(null);
-    const check = await runEdgeIdPreCheck(
-      { id_front: imgs.id_front, selfie: imgs.selfie, profile_pic: imgs.profile_pic },
-      { livenessPassed },
-    );
+    const check = await runEdgeIdPreCheck({
+      idFront: imgs.id_front,
+      selfie: imgs.selfie,
+      profilePic: imgs.profile_pic,
+      livenessPassed,
+    });
     setChecking(false);
     setPreCheck(check);
     if (check.status === "retake") {
@@ -1558,13 +1560,13 @@ function IdentityVerification() {
                 </div>
                 {liveOpen && (
                   <LiveSelfieCapture
-                    onCapture={(dataUrl, passed) => {
+                    onCapture={({ dataUrl, livenessPassed: passed }) => {
                       setImgs((p) => ({ ...p, selfie: dataUrl }));
                       setLivenessPassed(passed);
                       setPreCheck(null);
                       setLiveOpen(false);
                     }}
-                    onCancel={() => setLiveOpen(false)}
+                    onClose={() => setLiveOpen(false)}
                   />
                 )}
               </div>

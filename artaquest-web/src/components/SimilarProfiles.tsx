@@ -126,7 +126,6 @@ export function SimilarProfiles({ slug, isOwn }: { slug: string; isOwn?: boolean
             const displayName = resolveProfileName(item);
             const dir = profileNameDir(item);
             const pct = clampSimilarityPercent(item.similarity);
-            const hasHappy = isHappyRingScored(item.happy_score, item.happy_status);
             const avatarEl = (
               <span data-ay-skip="1" className="inline-flex shrink-0">
                 <Avatar src={item.avatar} name={displayName} className="h-14 w-14 text-[18px]" />
@@ -138,7 +137,7 @@ export function SimilarProfiles({ slug, isOwn }: { slug: string; isOwn?: boolean
                   href={localePath(`/u/${encodeURIComponent(item.slug)}/`)}
                   className="group flex h-full flex-col items-center gap-2 rounded-card border border-line/70 bg-space-1/60 px-2.5 py-3 text-center transition-colors hover:border-yang/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yang"
                 >
-                  {hasHappy ? (
+                  {isHappyRingScored(item.happy_score, item.happy_status) ? (
                     <MiniHappyRing score={item.happy_score}>{avatarEl}</MiniHappyRing>
                   ) : (
                     avatarEl
@@ -148,7 +147,7 @@ export function SimilarProfiles({ slug, isOwn }: { slug: string; isOwn?: boolean
                     dir={dir}
                     className={cx(
                       "line-clamp-1 w-full font-semibold text-ink transition-colors group-hover:text-yang",
-                      nameClass(displayName, 13.5),
+                      nameClass(displayName, 13),
                     )}
                   >
                     {displayName}
