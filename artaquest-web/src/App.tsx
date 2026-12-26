@@ -327,6 +327,33 @@ function BootGate() {
   return null;
 }
 
+// Once per session for signed-in members, lazily check if their avatar is still unscored and run the
+// on-device happy-score classifier during browser idle time (issue #363). Never enters the initial
+// bundle; opt-out and already-scored profiles are skipped inside happy-score.ts.
+function HappyScoreBoot() {
+  useEffect(() => {
+    if (!isLoggedIn()) return;
+    let cancelled = false;
+    const run = () => {
+      if (cancelled) return;
+      void import("./lib/happy-score")
+        .then((m) => m.scheduleOwnAvatarScoreOnce())
+        .catch(() => { /* best-effort background check */ });
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(run, { timeout: 5000 });
+      return () => { cancelled = true; w.cancelIdleCallback?.(id); };
+    }
+    const t = window.setTimeout(run, 3000);
+    return () => { cancelled = true; window.clearTimeout(t); };
+  }, []);
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter basename={langBasename()}>
@@ -595,6 +622,7 @@ export default function App() {
           hiding it for visitors is presentation, not the guard). Its lid is Arta's home ledge. The
           private assistant stays retired: the dock's Arta row opens the public @artabot composer. */}
       {isLoggedIn() && <Suspense fallback={null}><ArtaChatDock /></Suspense>}
+      {isLoggedIn() && <HappyScoreBoot />}
       <ArtaTTS />
       <OfflineBanner />
       </I18nGate>
