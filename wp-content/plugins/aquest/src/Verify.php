@@ -502,8 +502,8 @@ final class Verify {
 	 * base64 data URLs). Uses the member's already-set full name + date of birth as the claim, asks
 	 * the server vision model to confirm the ID, grants the check on success, and ALWAYS discards the
 	 * ID + selfie images (and never stores any embeddings). Optional `edge_face_check` is strictly
-	 * advisory telemetry logged in the verification note / watchdog audit — server vision remains the
-	 * sole authority for `aq_verified` and cash-out.
+	 * advisory telemetry logged in `aq_verify_edge_note` and watchdog audit — server vision remains
+	 * the sole authority for `aq_verified` and cash-out.
 	 * Free — no coin cost (ticket #109; the 1-coin-per-attempt fee was removed).
 	 */
 	public static function verify_identity( $req ) {
@@ -552,13 +552,17 @@ final class Verify {
 			if ( self::valid_birthday( $dob ) ) { self::store_birthday( $uid, $dob ); }
 			self::set_avatar( $uid, $profile_bytes, $profile_mime ); // the verified profile photo → public avatar
 			update_user_meta( $uid, 'aq_verified', time() );
-			update_user_meta( $uid, 'aq_verify_note', $edge_summary );
+			update_user_meta( $uid, 'aq_verify_note', '' );
 			Notify::push( $uid, 'security', 'You\'re verified', 'Your name and date of birth were confirmed against your ID — your profile now carries the blue check, and cash-out is unlocked.', '/account/' );
 		} else {
 			delete_user_meta( $uid, 'aq_verified' );
 			$reason = sanitize_text_field( (string) ( $verdict['reason'] ?: 'We couldn\'t confirm a match.' ) );
-			$note   = $edge_summary !== '' ? $reason . ' [' . $edge_summary . ']' : $reason;
-			update_user_meta( $uid, 'aq_verify_note', $note );
+			update_user_meta( $uid, 'aq_verify_note', $reason );
+		}
+		if ( $edge_summary !== '' ) {
+			update_user_meta( $uid, 'aq_verify_edge_note', $edge_summary );
+		} else {
+			delete_user_meta( $uid, 'aq_verify_edge_note' );
 		}
 		if ( $edge_summary !== '' && class_exists( '\\AQ\\Watchdog' ) && method_exists( '\\AQ\\Watchdog', 'note' ) ) {
 			$u   = get_userdata( $uid );
