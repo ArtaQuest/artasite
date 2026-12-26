@@ -583,6 +583,9 @@ final class Verify {
 		if ( ! empty( $res['error'] ) || empty( $res['url'] ) ) { return ''; }
 		update_user_meta( $uid, 'aq_avatar_url', esc_url_raw( $res['url'] ) );
 		update_user_meta( $uid, 'aq_avatar_file', $res['file'] );
+		if ( class_exists( '\\AQ\\HappyScore' ) ) {
+			HappyScore::mark_stale( $uid );
+		}
 		return (string) $res['url'];
 	}
 

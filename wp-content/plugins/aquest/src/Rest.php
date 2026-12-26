@@ -90,6 +90,7 @@ final class Rest {
 		// coins rather than minting them (Economy::transfer_coins).
 		[ 'POST', 'wallet/transfer',               'Economy::transfer_rest', 'user'   ],
 		[ 'GET',  'leaderboard',                   'Economy::leaderboard', 'public' ],
+		[ 'GET',  'happy/leaderboard',             'HappyScore::leaderboard', 'public' ],
 		[ 'GET',  'reserve',                       'Economy::reserve',  'public' ],
 		[ 'GET',  'coins/price',                   'Economy::price',    'public' ],
 		[ 'POST', 'coins/buy',                     'Economy::buy',      'user'   ],
@@ -207,6 +208,7 @@ final class Rest {
 		[ 'POST', 'profile/photo',                 'Verify::set_photo',       'user' ], // change avatar only — no ID-verify, free
 		[ 'POST', 'profile/palm',                  'Verify::set_palm_photo',  'user' ], // palm "back photo" — opt-in self-verify, free
 		[ 'POST', 'profile/banner',                'Verify::set_banner_photo', 'user' ], // the profile banner — set or {remove:true}, free
+		[ 'POST', 'profile/happy',                 'HappyScore::update',      'user' ], // save own happy score or opt_out toggle (#364)
 		[ 'POST', 'verify/identity',               'Verify::verify_identity', 'user' ], // ID + selfie → AI check (free)
 
 		// ── Offline / "take it with you" (selective full-platform download) ───
@@ -707,11 +709,11 @@ final class Rest {
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/weights',        'Notebook::weights',        'public' ], // music: the trained model's permanent address → 302 to the CDN copy
 		[ 'POST', 'notebooks/(?P<id>[0-9]+)/heart',          'Notebook::heart',          'user'   ],
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/comments',       'Notebook::comments',       'public' ],
-		[ 'POST', 'notebooks/(?P<id>[0-9]+)/comments',       'Notebook::comment',        'user'   ],
+		[ 'POST',  'notebooks/(?P<id>[0-9]+)/comments',       'Notebook::comment',        'user'   ],
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/poll',           'Notebook::poll_get',       'public' ], // survey answer distributions
-		[ 'POST', 'notebooks/(?P<id>[0-9]+)/poll',           'Notebook::poll_answer',    'user'   ],
+		[ 'POST',  'notebooks/(?P<id>[0-9]+)/poll',           'Notebook::poll_answer',    'user'   ],
 		[ 'GET',  'notebooks/(?P<id>[0-9]+)/pick',           'Notebook::pick_get',       'public' ], // single-select typology tally
-		[ 'POST', 'notebooks/(?P<id>[0-9]+)/pick',           'Notebook::pick_answer',    'user'   ], // pick a character → sets your avatar
+		[ 'POST',  'notebooks/(?P<id>[0-9]+)/pick',           'Notebook::pick_answer',    'user'   ], // pick a character → sets your avatar
 		// Proving a member controls the Kaggle account they submit from (KaggleId.php). A one-time string
 		// goes in a public notebook under that handle and we read it back — so the proof is re-runnable
 		// by a stranger, not a claim we ask anyone to take on trust. The checklist's `owner_proven` BLOCK
@@ -911,6 +913,8 @@ final class Rest {
 		// harm the opt-out exemption above was written for. Mute/pin/archive ride along because they
 		// are the same kind of act: arranging your own inbox, creating nothing.
 		'Chat::relation',
+		// Opting out of (or saving) a happy score on one's own avatar must work even before DOB is set.
+		'HappyScore::update',
 	];
 
 	/**

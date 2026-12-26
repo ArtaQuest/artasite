@@ -332,7 +332,7 @@ final class Account {
 
 		// 6. The rest of the member's own rows: bursary grants, the follow graph (both directions),
 		//    contribution tickets + their message threads, the Arta conversation, issue reports, grant
-		//    claims, peer endorsements (given + received), and notifications.
+		//    claims, peer endorsements (given + received), notifications, and happy score.
 		$wpdb->delete( Data::t( 'aq_bursary' ), [ 'user_id' => $uid ] );
 		$wpdb->delete( Data::t( 'aq_follows' ), [ 'follower_id' => $uid ] );
 		$wpdb->delete( Data::t( 'aq_follows' ), [ 'target_id' => $uid ] );
@@ -345,6 +345,9 @@ final class Account {
 		$wpdb->delete( Data::t( 'aq_endorsements' ),     [ 'user_id' => $uid ] );   // endorsements the member GAVE
 		$wpdb->delete( Data::t( 'aq_endorsements' ),     [ 'target_id' => $uid ] ); // endorsements the member RECEIVED
 		$wpdb->delete( Data::t( 'aq_notifications' ),    [ 'user_id' => $uid ] );
+		if ( class_exists( '\\AQ\\HappyScore' ) ) {
+			HappyScore::purge_user( $uid );
+		}
 
 		// 7. Uploaded files — the avatar, the palm "back photo" and the banner on disk. wp_delete_user
 		//    clears the usermeta that points at them, but not the files wp_upload_bits wrote, so unlink
