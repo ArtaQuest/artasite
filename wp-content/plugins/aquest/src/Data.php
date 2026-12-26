@@ -48,7 +48,11 @@ final class Data {
 
 	public static function update( $key, $data, $where ) {
 		global $wpdb;
-		return $wpdb->update( self::t( $key ), $data, $where );
+		$res = $wpdb->update( self::t( $key ), $data, $where );
+		if ( false !== $res && class_exists( 'AQ\\AutoPublishOutbox' ) && method_exists( 'AQ\\AutoPublishOutbox', 'on_data_update' ) ) {
+			AutoPublishOutbox::on_data_update( $key, (array) $data, (array) $where, $res );
+		}
+		return $res;
 	}
 
 	/**
