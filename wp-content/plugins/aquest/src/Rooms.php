@@ -223,6 +223,20 @@ final class Rooms {
 		);
 	}
 
+	/** Cookie-authenticated site administrators may view any existing room read-only (#358).
+	 *  API token sessions are explicitly excluded (cookie auth only). */
+	private static function is_admin_reader( $uid ) {
+		$uid = (int) $uid;
+		if ( $uid <= 0 ) { return false; }
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return false;
+		}
+		if ( function_exists( 'user_can' ) ) {
+			return user_can( $uid, 'manage_options' );
+		}
+		return function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
+	}
+
 	/** Public membership check for sibling room endpoints (e.g. RoomWpm). */
 	public static function is_member( $room_id, $uid ) {
 		return (bool) self::member( $room_id, $uid );
@@ -258,7 +272,7 @@ final class Rooms {
 			$people[] = self::card( (int) $m['user_id'] ) + [ 'role' => (string) $m['role'] ];
 		}
 		$seen   = (int) ( $me['last_read'] ?? 0 );
-		$unread = (int) $room['last_id'] > $seen ? (int) Data::col(
+		$unread = ( $me && (int) $room['last_id'] > $seen ) ? (int) Data::col(
 			'SELECT COUNT(*) FROM ' . Data::t( 'aq_room_msgs' ) . ' WHERE room_id = %d AND id > %d AND sender_id != %d',
 			[ $rid, $seen, (int) $uid ]
 		) : 0;
@@ -266,19 +280,21 @@ final class Rooms {
 			// A room bound to a meeting is MANAGED — its guest list belongs to the meeting. The client
 			// needs to know, or it offers Leave and Invite on a room where one strands the member and
 			// the other now refuses with an error they cannot act on.
-			'managed'   => (int) ( $room['managed'] ?? 0 ) === 1,
-			'id'        => $rid,
-			'title'     => (string) $room['title'],
-			'personal'  => (int) $room['personal'] === 1,
-			'owner'     => (int) $room['owner_id'],
-			'epoch'     => (int) $room['key_epoch'],
-			'members'   => $people,
-			'count'     => count( $people ),
-			'unread'    => $unread,
-			'muted'     => (int) ( $me['muted'] ?? 0 ) === 1,
-			'last_at'   => (int) $room['last_at'],
-			'in_call'   => self::call_roster( $rid ),
-			'max_call'  => self::MESH_MAX,
+			'managed'     => (int) ( $room['managed'] ?? 0 ) === 1,
+			'id'          => $rid,
+			'title'       => (string) $room['title'],
+			'personal'    => (int) $room['personal'] === 1,
+			'owner'       => (int) $room['owner_id'],
+			'epoch'       => (int) $room['key_epoch'],
+			'members'     => $people,
+			'count'       => count( $people ),
+			'unread'      => $unread,
+			'muted'       => (int) ( $me['muted'] ?? 0 ) === 1,
+			'is_member'   => $me !== null,
+			'read_only'   => $me === null,
+			'last_at'     => (int) $room['last_at'],
+			'in_call'     => self::call_roster( $rid ),
+			'max_call'    => self::MESH_MAX,
 			'max_members' => self::MAX_MEMBERS,
 		];
 	}
@@ -434,10 +450,13 @@ final class Rooms {
 	/** GET rooms/get?id= — one room, for the header and the member list. */
 	public static function get( $req ) {
 		self::ensure_tables();
-		$uid  = Rest::uid();
+		$uid = Rest::uid();
+		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		$rid  = Rest::pint( $req, 'id', 0 );
 		$room = $rid ? self::room( $rid ) : null;
-		if ( ! $room || ! self::member( $rid, $uid ) ) { return Rest::err( 'not_found', 'No such room.', 404 ); }
+		if ( ! $room || ( ! self::member( $rid, $uid ) && ! self::is_admin_reader( $uid ) ) ) {
+			return Rest::err( 'not_found', 'No such room.', 404 );
+		}
 		return [ 'room' => self::payload( $room, $uid ), 'me' => $uid ];
 	}
 
@@ -527,11 +546,14 @@ final class Rooms {
 	 *  A row from before encryption was removed has no body: it ships as legacy, with nothing to read. */
 	public static function messages( $req ) {
 		self::ensure_tables();
-		$uid  = Rest::uid();
+		$uid = Rest::uid();
+		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
 		$rid  = Rest::pint( $req, 'id', 0 );
 		$room = $rid ? self::room( $rid ) : null;
 		$mine = $room ? self::member( $rid, $uid ) : null;
-		if ( ! $room || ! $mine ) { return Rest::err( 'not_found', 'No such room.', 404 ); }
+		if ( ! $room || ( ! $mine && ! self::is_admin_reader( $uid ) ) ) {
+			return Rest::err( 'not_found', 'No such room.', 404 );
+		}
 		$after = Rest::pint( $req, 'after', 0 );
 		$next  = null;
 		if ( $after > 0 ) {
@@ -547,13 +569,15 @@ final class Rooms {
 				'DESC', 'id', [ 'id', 'sender_id', 'body', 'att', 'created' ]
 			);
 		}
-		$max = 0;
-		foreach ( $items as $m ) { $max = max( $max, (int) $m['id'] ); }
-		if ( $max > (int) $mine['last_read'] ) {
-			Data::update( 'aq_room_members', [ 'last_read' => $max ], [ 'room_id' => $rid, 'user_id' => $uid ] );
+		if ( $mine ) {
+			$max = 0;
+			foreach ( $items as $m ) { $max = max( $max, (int) $m['id'] ); }
+			if ( $max > (int) $mine['last_read'] ) {
+				Data::update( 'aq_room_members', [ 'last_read' => $max ], [ 'room_id' => $rid, 'user_id' => $uid ] );
+			}
+			// Being here is being in the room — it is what the call roster and the "who is around" dot read.
+			set_transient( 'aq_room_seen_' . $rid . '_' . $uid, 1, self::PRESENCE_S );
 		}
-		// Being here is being in the room — it is what the call roster and the "who is around" dot read.
-		set_transient( 'aq_room_seen_' . $rid . '_' . $uid, 1, self::PRESENCE_S );
 		$mapped = array_map( fn( $m ) => [
 			'id'     => (int) $m['id'],
 			'sender' => (int) $m['sender_id'],
