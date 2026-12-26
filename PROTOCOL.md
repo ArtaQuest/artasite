@@ -21,7 +21,7 @@ This is not the reading-experiment write-up
 
 **2b.** Roles are fixed: builders never act as critics on the same assignment, and critic-managers never build. Critic-managers own the ship/no-ship decision.
 
-**2c.** A Neon may be actor on one assignment and critic on another, never both on the same assignment. A Neon is a Gemini session on one of the five Neon Google accounts, and the actor and critic of one assignment must be different Neon accounts (see [docs/NEON-TEAM.md](docs/NEON-TEAM.md)).
+**2c.** A Neon may be actor on one assignment and critic on another, never both on the same assignment. A Neon is a Gemini session on one of the six Neon Google accounts, and the actor and critic of one assignment must be different Neon accounts (see [docs/NEON-TEAM.md](docs/NEON-TEAM.md)).
 
 **3.** The critic reviews adversarially: MUST and SHOULD findings with exact fixes, then a verdict (Approve, Approve with fixes, or Reject) and a score out of 10.
 
