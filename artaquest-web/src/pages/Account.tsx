@@ -9,6 +9,8 @@ import { signOut } from "../lib/auth";
 import { VerifyApi, fileToImage, type VerifyStatus } from "../lib/verify";
 import { BlueCheck } from "../components/BlueCheck";
 import { Avatar, Button, Card, CertBadge, Chip, ErrorNote, Field, Input, Pill, Select, SignInGate, StatusNote, Textarea } from "../components/ui";
+import { formatHappyPercent, HAPPY_UPDATED_EVENT, happyProps, isHappyScored, type HappyUpdatedDetail } from "../components/happy-ring";
+import { setHappyOptOut } from "../lib/happy-api";
 import { availableLangs } from "../lib/i18n";
 import CitySelect from "../components/CitySelect";
 import { cityLabel } from "../lib/api";
@@ -1337,6 +1339,79 @@ function PhotoTile({ label, hint, value, onPick }: { label: string; hint: string
   );
 }
 
+// Happy score (issue #365): on-device profile-picture score + opt-out/opt-in toggle.
+function HappyScoreCard({
+  user,
+  onChange,
+}: {
+  user: Dashboard["user"];
+  onChange: (score: number | null, status: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const scored = isHappyScored(user.happyScore, user.happyStatus);
+  const optedOut = user.happyStatus === "opted_out";
+  const noFace = user.happyStatus === "no_face";
+
+  async function toggleOptOut() {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const nextOptOut = !optedOut;
+      const r = await setHappyOptOut(nextOptOut);
+      onChange(r.happy_score, r.happy_status);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not update your happy score setting.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="aq-happy-score-heading">
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <h2 id="aq-happy-score-heading" className="text-[18px] font-bold tracking-tight">Happy score</h2>
+              {scored ? (
+                <span data-ay-skip="1" className="rounded-full border border-yang/40 bg-yang/10 px-2.5 py-0.5 text-[13px] font-bold tabular-nums text-yang">
+                  {formatHappyPercent(user.happyScore as number)}
+                </span>
+              ) : (
+                <span className="text-[13px] font-medium text-ink-3">
+                  {optedOut ? "Opted out" : noFace ? "No face detected" : "Not scored yet"}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-[13.5px] text-ink-3">
+              Computed on-device from your profile picture. When enabled, your score appears as a ring around your avatar and on the{" "}
+              <a href={localePath("/happy/")} className="text-yang hover:underline">
+                Happy leaderboard <span aria-hidden className="inline-block rtl:-scale-x-100">→</span>
+              </a>
+              .
+            </p>
+            {err && <p className="mt-2 text-[13px] text-rose-300">{err}</p>}
+          </div>
+          <div className="shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={optedOut}
+              disabled={busy}
+              onClick={() => void toggleOptOut()}
+              className="h-9 px-4 text-[13px]"
+            >
+              {busy ? "Updating…" : optedOut ? "Opt back in" : "Opt out"}
+            </Button>
+          </div>
+        </div>
+      </Card>
+    </section>
+  );
+}
+
 // Palm "back photo" (ticket #94): an opt-in, public image of the member's open palm that flips into
 // view behind their profile picture — a human, self-chosen "I'm a real person" signal, separate from
 // the blue-check identity verification. Upload / replace / remove here; the header avatar (which the
@@ -1370,7 +1445,7 @@ function PalmBackPhoto({ user, onChange }: { user: Dashboard["user"]; onChange: 
     <section>
       <Card className="p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-6">
-          <Avatar src={user.avatar} name={user.name} palm={palm || undefined} className="h-20 w-20 shrink-0 ring-2 ring-line" />
+          <Avatar src={user.avatar} name={user.name} palm={palm || undefined} {...happyProps(user)} showHappyPct className="h-20 w-20 shrink-0 ring-2 ring-line" />
           <div className="min-w-0 flex-1">
             <h2 className="text-[18px] font-bold tracking-tight">Palm back photo</h2>
             <p className="mt-1 text-[14px] text-ink-3">
@@ -1851,6 +1926,17 @@ export default function Account() {
     else { setLoaded(true); }
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHappy = (ev: Event) => {
+      const detail = (ev as CustomEvent<HappyUpdatedDetail>).detail;
+      if (!detail) return;
+      setD((prev) => (prev ? { ...prev, user: { ...prev.user, happyScore: detail.score, happyStatus: detail.status } } : prev));
+    };
+    window.addEventListener(HAPPY_UPDATED_EVENT, onHappy);
+    return () => window.removeEventListener(HAPPY_UPDATED_EVENT, onHappy);
+  }, []);
+
   // Change just the avatar — one click on the camera badge, pick a file, done.
   // No identity re-verify (the blue check is name+birthday+realness, independent
   // of the photo). The header updates immediately on success.
@@ -1887,11 +1973,11 @@ export default function Account() {
         <div className="flex min-w-0 grow shrink basis-0 items-center gap-4 sm:basis-auto">
           <div className="relative shrink-0">
             <span data-ay-skip="1" className="inline-flex">
-              <Avatar src={d.user.avatar} name={displayName} palm={d.user.palm} className="h-16 w-16 ring-2 ring-line" />
+              <Avatar src={d.user.avatar} name={displayName} palm={d.user.palm} {...happyProps(d.user)} showHappyPct className="h-16 w-16 ring-2 ring-line" />
             </span>
             <button type="button" data-goal="change-photo" onClick={() => photoRef.current?.click()} disabled={photoBusy}
               aria-label="Change profile picture" title="Change profile picture"
-              className="absolute -bottom-1 -right-1 grid h-7 w-7 place-items-center rounded-full border border-line bg-space-2 text-ink-2 shadow-md transition-colors hover:border-yang/50 hover:text-yang disabled:opacity-50">
+              className="absolute -bottom-1 -end-1 z-20 grid h-7 w-7 place-items-center rounded-full border border-line bg-space-2 text-ink-2 shadow-md transition-colors hover:border-yang/50 hover:text-yang disabled:opacity-50">
               {photoBusy
                 ? <svg viewBox="0 0 24 24" width="13" height="13" className="animate-spin" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M21 12a9 9 0 1 1-6.2-8.5" strokeLinecap="round" /></svg>
                 : <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>}
@@ -1962,6 +2048,13 @@ export default function Account() {
       </section>
 
       <ParticipationCerts />
+
+      <HappyScoreCard
+        user={d.user}
+        onChange={(happyScore, happyStatus) =>
+          setD((prev) => (prev ? { ...prev, user: { ...prev.user, happyScore, happyStatus } } : prev))
+        }
+      />
 
       <PalmBackPhoto user={d.user} onChange={(palm) => setD((prev) => (prev ? { ...prev, user: { ...prev.user, palm } } : prev))} />
 
