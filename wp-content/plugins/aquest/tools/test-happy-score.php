@@ -515,7 +515,13 @@ namespace {
 		new T_Happy_Request( '/aq/v1/leaderboard' )
 	);
 	$lb_items = $lb_res->get_data()['items'] ?? [];
-	$check( ( $lb_items[0]['happy_score'] ?? null ) === 95 && ( $lb_items[1]['happy_score'] ?? 'x' ) === null && ( $lb_items[1]['happy_status'] ?? '' ) === 'unscored', '/leaderboard enriches person and keeps bot null/unscored' );
+	$check(
+		( $lb_items[0]['happy_score'] ?? null ) === 95
+		&& array_key_exists( 'happy_score', $lb_items[1] ?? [] )
+		&& $lb_items[1]['happy_score'] === null
+		&& ( $lb_items[1]['happy_status'] ?? '' ) === 'unscored',
+		'/leaderboard enriches person and keeps bot null/unscored'
+	);
 
 	// /feed (actor by slug)
 	$feed_res = \AQ\HappyScore::enrich_rest_response(
