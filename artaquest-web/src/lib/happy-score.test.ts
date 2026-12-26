@@ -8,6 +8,9 @@ import {
   EMOTION_INPUT_SIZE,
   MIN_FACE_PX,
   happyModelUrls,
+  sha256Hex,
+  verifyBytesSha256,
+  dataUrlToBlob,
   softmax,
   happyScoreFromLogits,
   computeLetterbox,
@@ -41,7 +44,7 @@ function makeFace(x: number, y: number, w: number, h: number, score = 0.92): Fac
   };
 }
 
-describe("happy-score model hosting", () => {
+describe("happy-score model hosting and integrity", () => {
   it("resolves Kaggle aq-models flat URLs and same-origin fallbacks with zero huggingface.co hosts", () => {
     for (const which of ["detector", "classifier"] as const) {
       const [kaggleUrl, fallbackUrl] = happyModelUrls(which);
@@ -49,8 +52,42 @@ describe("happy-score model hosting", () => {
       assert.ok(fallbackUrl.startsWith("/wp-content/uploads/aq-models/happy/"));
       assert.equal(kaggleUrl.includes("huggingface.co"), false);
       assert.equal(fallbackUrl.includes("huggingface.co"), false);
+      assert.match(HAPPY_MODELS[which].sha256, /^[0-9a-f]{64}$/);
     }
-    assert.equal(HAPPY_MODELS.detector.sha256.length, 64);
+  });
+
+  it("verifies SHA-256 digests and rejects mismatched bytes", async () => {
+    const bytes = new TextEncoder().encode("artaquest-happy-score");
+    const expected = await sha256Hex(bytes);
+    assert.ok(expected && expected.length === 64);
+    assert.equal(await verifyBytesSha256(bytes, expected), true);
+    assert.equal(await verifyBytesSha256(bytes, "0".repeat(64)), false);
+  });
+
+  it("decodes base64 and plain data URLs purely in JS without calling fetch()", async () => {
+    const origFetch = globalThis.fetch;
+    let fetchCalled = false;
+    globalThis.fetch = (async () => {
+      fetchCalled = true;
+      throw new Error("fetch must not be called by dataUrlToBlob");
+    }) as unknown as typeof fetch;
+    try {
+      const b64 = dataUrlToBlob("data:image/png;base64,iVBORw0KGgo=");
+      assert.ok(b64 instanceof Blob);
+      assert.equal(b64.type, "image/png");
+      assert.equal(b64.size, 8);
+      assert.equal(fetchCalled, false);
+
+      const plain = dataUrlToBlob("data:text/plain,hello%20world");
+      assert.ok(plain instanceof Blob);
+      assert.equal(await plain.text(), "hello world");
+
+      assert.equal(dataUrlToBlob("https://example.com/a.jpg"), null);
+      assert.equal(dataUrlToBlob("data:image/png;base64,"), null);
+      assert.equal(dataUrlToBlob("data:image/png;base64,!!!not-base64!!!"), null);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
 

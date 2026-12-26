@@ -60,7 +60,7 @@ const DATASETS = [
       ["Xenova/texify2", "onnx/encoder_model_quantized.onnx", "texify2/onnx/encoder_model_quantized.onnx"],
       ["Xenova/texify2", "onnx/decoder_model_merged_quantized.onnx", "texify2/onnx/decoder_model_merged_quantized.onnx"],
       ["opencv/face_detection_yunet", "face_detection_yunet_2023mar.onnx", "happy/face_detection_yunet_2023mar.onnx"],
-      ["https://github.com/av-savchenko/hsemotion-onnx/raw/main/models/affectnet_emotions/onnx/enet_b0_8_best_vgaf.onnx", "", "happy/enet_b0_8_best_vgaf.onnx"],
+      ["https://github.com/av-savchenko/face-emotion-recognition/raw/main/models/affectnet_emotions/onnx/enet_b0_8_best_vgaf.onnx", "", "happy/enet_b0_8_best_vgaf.onnx"],
     ],
     // transformers.js resolves these BESIDE the weights; without them from_pretrained throws before
     // a single weight byte is read.

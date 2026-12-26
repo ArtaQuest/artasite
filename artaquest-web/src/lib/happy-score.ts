@@ -8,8 +8,8 @@
  *   4. Softmax over 8 AffectNet classes -> `round(100 * p_happy)` clamped to [0, 100]
  *
  * Weights are fetched from the platform's public Kaggle dataset (`artafather/aq-models`) with a
- * same-origin `/wp-content/uploads/aq-models/` fallback and cached via the browser Cache API.
- * Zero runtime requests to huggingface.co.
+ * same-origin `/wp-content/uploads/aq-models/` fallback, verified against pinned SHA-256 digests,
+ * and cached via the browser Cache API. Zero runtime requests to huggingface.co.
  */
 
 import { kaggleFile } from "./model-host.ts";
@@ -23,8 +23,9 @@ export const HAPPY_MODELS = {
     kaggleDataset: "aq-models",
     sameOriginFallback: "/wp-content/uploads/aq-models/happy/face_detection_yunet_2023mar.onnx",
     license: "MIT",
+    sizeBytes: 232_589,
     sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
-    sourceUrl: "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet",
+    sourceUrl: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
   },
   classifier: {
     id: "enet_b0_8_best_vgaf",
@@ -32,7 +33,9 @@ export const HAPPY_MODELS = {
     kaggleDataset: "aq-models",
     sameOriginFallback: "/wp-content/uploads/aq-models/happy/enet_b0_8_best_vgaf.onnx",
     license: "Apache-2.0",
-    sourceUrl: "https://github.com/av-savchenko/hsemotion-onnx",
+    sizeBytes: 16_039_595,
+    sha256: "fa07e841fd06c7a67ee651ea4e6e4a3a2bb5695f47b37a7da50492526f59c898",
+    sourceUrl: "https://github.com/av-savchenko/face-emotion-recognition/raw/main/models/affectnet_emotions/onnx/enet_b0_8_best_vgaf.onnx",
   },
 } as const;
 
@@ -56,6 +59,8 @@ export const HAPPY_CLASS_INDEX = 4;
 
 export const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const;
 export const IMAGENET_STD = [0.229, 0.224, 0.225] as const;
+
+export const HAPPY_UPDATED_EVENT = "aq:happy-updated";
 
 const MODEL_CACHE_NAME = "aq-happy-models-v1";
 const SESSION_FLAG_KEY = "aq_happy_checked_v1";
@@ -155,6 +160,68 @@ type OrtModule = {
 export function happyModelUrls(which: keyof typeof HAPPY_MODELS): readonly [string, string] {
   const m = HAPPY_MODELS[which];
   return [kaggleFile(m.kaggleDataset, m.logicalPath), m.sameOriginFallback];
+}
+
+/** Compute lowercase hex SHA-256 digest via Web Crypto, or null if subtle crypto is unavailable. */
+export async function sha256Hex(bytes: Uint8Array): Promise<string | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== "function") return null;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await subtle.digest("SHA-256", copy.buffer);
+  const view = new Uint8Array(digest);
+  let hex = "";
+  for (let i = 0; i < view.length; i++) {
+    hex += view[i].toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+/** Verify downloaded/cached bytes against an expected 64-hex SHA-256 when Web Crypto is available. */
+export async function verifyBytesSha256(bytes: Uint8Array, expectedSha256?: string): Promise<boolean> {
+  if (!expectedSha256) return true;
+  const actual = await sha256Hex(bytes);
+  if (actual === null) return true;
+  return actual.toLowerCase() === expectedSha256.trim().toLowerCase();
+}
+
+/**
+ * Decode a `data:` URL into a Blob purely in JavaScript without calling `fetch()`.
+ * Production CSP `connect-src` does not allow `data:`, so `fetch(dataUrl)` would violate CSP.
+ */
+export function dataUrlToBlob(dataUrl: string): Blob | null {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:")) return null;
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx < 5) return null;
+  const header = dataUrl.slice(5, commaIdx);
+  const payload = dataUrl.slice(commaIdx + 1);
+  const parts = header.split(";").map((p) => p.trim()).filter(Boolean);
+  const isBase64 = parts.some((p) => p.toLowerCase() === "base64");
+  const mime = parts[0] && !parts[0].includes("=") && parts[0].toLowerCase() !== "base64"
+    ? parts[0]
+    : "application/octet-stream";
+
+  try {
+    let bytes: Uint8Array;
+    if (isBase64) {
+      const cleaned = payload.replace(/\s+/g, "");
+      if (cleaned.length === 0) return null;
+      const bin = atob(cleaned);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+    } else {
+      const decoded = decodeURIComponent(payload);
+      bytes = new TextEncoder().encode(decoded);
+    }
+    if (bytes.byteLength === 0) return null;
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    return new Blob([copy.buffer], { type: mime });
+  } catch {
+    return null;
+  }
 }
 
 /** Numerically stable softmax over raw class logits. */
@@ -483,6 +550,7 @@ async function loadOrt(): Promise<OrtModule> {
 
 async function fetchModelBytes(which: keyof typeof HAPPY_MODELS): Promise<Uint8Array> {
   const urls = happyModelUrls(which);
+  const expectedSha256 = HAPPY_MODELS[which].sha256;
   const cache = typeof caches !== "undefined" ? await caches.open(MODEL_CACHE_NAME).catch(() => null) : null;
 
   if (cache) {
@@ -490,7 +558,13 @@ async function fetchModelBytes(which: keyof typeof HAPPY_MODELS): Promise<Uint8A
       const hit = await cache.match(url).catch(() => undefined);
       if (hit && hit.ok) {
         const buf = await hit.arrayBuffer();
-        if (buf.byteLength > 0) return new Uint8Array(buf);
+        if (buf.byteLength > 0) {
+          const bytes = new Uint8Array(buf);
+          if (await verifyBytesSha256(bytes, expectedSha256)) {
+            return bytes;
+          }
+          await cache.delete(url).catch(() => {});
+        }
       }
     }
   }
@@ -498,22 +572,33 @@ async function fetchModelBytes(which: keyof typeof HAPPY_MODELS): Promise<Uint8A
   let lastErr: unknown = null;
   for (const url of urls) {
     try {
-      const res = await fetch(url, { mode: "cors", credentials: "omit" });
+      const isRelative = url.startsWith("/");
+      const res = await fetch(url, {
+        mode: isRelative ? "same-origin" : "cors",
+        credentials: isRelative ? "same-origin" : "omit",
+      });
       if (!res.ok) {
         lastErr = new Error(`Model fetch failed (${res.status}) for ${url}`);
         continue;
-      }
-      if (cache) {
-        await cache.put(url, res.clone()).catch(() => {
-          /* cache quota or opaque storage error — non-fatal */
-        });
       }
       const buf = await res.arrayBuffer();
       if (buf.byteLength === 0) {
         lastErr = new Error(`Empty model response for ${url}`);
         continue;
       }
-      return new Uint8Array(buf);
+      const bytes = new Uint8Array(buf);
+      if (!(await verifyBytesSha256(bytes, expectedSha256))) {
+        lastErr = new Error(`SHA-256 mismatch for ${url}`);
+        continue;
+      }
+      if (cache) {
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        await cache.put(url, new Response(copy.buffer, { status: 200 })).catch(() => {
+          /* cache quota or opaque storage error — non-fatal */
+        });
+      }
+      return bytes;
     } catch (err) {
       lastErr = err;
     }
@@ -732,17 +817,6 @@ async function loadAvatarBlob(url: string): Promise<Blob | null> {
   }
 }
 
-async function dataUrlToBlob(dataUrl: string): Promise<Blob | null> {
-  try {
-    const res = await fetch(dataUrl);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return blob.size > 0 ? blob : null;
-  } catch {
-    return null;
-  }
-}
-
 async function postHappyPayload(payload: HappySavePayload): Promise<boolean> {
   const nonce = wpNonce();
   const res = await fetch(`${API_BASE}/profile/happy`, {
@@ -755,6 +829,19 @@ async function postHappyPayload(payload: HappySavePayload): Promise<boolean> {
     body: JSON.stringify(payload),
   });
   return res.ok;
+}
+
+function dispatchHappyUpdated(payload: HappySavePayload): void {
+  if (typeof window === "undefined" || typeof CustomEvent === "undefined") return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(HAPPY_UPDATED_EVENT, {
+        detail: { score: payload.score, status: payload.status },
+      }),
+    );
+  } catch {
+    /* non-fatal */
+  }
 }
 
 /**
@@ -777,7 +864,7 @@ export async function scoreAndSaveOwnAvatar(
 
     let imageInput: HappyImageInput | null = opts?.image ?? null;
     if (!imageInput && opts?.imageDataUrl) {
-      imageInput = await dataUrlToBlob(opts.imageDataUrl);
+      imageInput = dataUrlToBlob(opts.imageDataUrl);
     }
     if (!imageInput) {
       imageInput = await loadAvatarBlob(avatar);
@@ -789,9 +876,10 @@ export async function scoreAndSaveOwnAvatar(
     const result = await scoreHappy(imageInput);
     const payload = buildHappySavePayload(result, avatar);
     if (payload) {
-      await postHappyPayload(payload).catch(() => {
-        /* best-effort save; never fail caller */
-      });
+      const ok = await postHappyPayload(payload).catch(() => false);
+      if (ok) {
+        dispatchHappyUpdated(payload);
+      }
     }
     return result;
   } catch {
