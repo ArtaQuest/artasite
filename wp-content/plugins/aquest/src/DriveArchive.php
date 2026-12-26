@@ -157,7 +157,7 @@ final class DriveArchive {
 	/**
 	 * Archive the user's account bundle (and avatar bytes if on disk) to Google Drive.
 	 *
-	 * @return array{ok: bool, archived: bool, skipped?: bool, file_id?: string, avatar_file_id?: string, error?: string}
+	 * @return array{ok: bool, archived: bool, skipped?: bool, file_id?: string, avatar_file_id?: string, error?: string}|\WP_Error
 	 */
 	public static function archive_user( $uid, array $context = [] ) {
 		$uid = (int) $uid;
@@ -218,7 +218,7 @@ final class DriveArchive {
 		if ( self::fail_mode() === 'log' ) {
 			return [ 'ok' => true, 'archived' => false, 'error' => $reason ];
 		}
-		return [ 'ok' => false, 'archived' => false, 'error' => $reason ];
+		return new \WP_Error( 'archive_failed', 'Could not archive your account data before deletion. Please try again later.', 503 );
 	}
 
 	private static function mint_access_token( array $sa ) {

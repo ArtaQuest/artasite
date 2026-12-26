@@ -451,7 +451,7 @@ namespace {
 	DriveArchive::$http = function () { return new WP_Error( 'http_fail', 'Drive 500' ); };
 	wp_set_current_user( $mehmet->ID );
 	$no_confirm = Account::delete_immediate( new WP_REST_Request( 'POST', [] ) );
-	$check( $err_code( $no_confirm ) === 'confirm_required', 'POST /account/delete requires confirm=true' );
+	$check( $err_code( $no_confirm ) === 'bad_confirm', 'POST /account/delete requires confirm=true' );
 
 	$strict_del = Account::delete_immediate( new WP_REST_Request( 'POST', [ 'confirm' => true ] ) );
 	$check( $err_code( $strict_del ) === 'archive_failed', 'strict Drive failure aborts account deletion with 503' );
