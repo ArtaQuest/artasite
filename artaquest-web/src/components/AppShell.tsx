@@ -16,6 +16,7 @@ import { getChatState, subscribeChat } from "../lib/chat-store";
 import { cartCount, onCartChange } from "../lib/cart";
 import { CHECKOUT_LIVE } from "../lib/wp";
 import { Avatar, Button, IconButton, Logo } from "./ui";
+import { HAPPY_UPDATED_EVENT, happyProps, type HappyUpdatedDetail } from "./happy-ring";
 import { ArtaAvatar } from "./arta";
 import { BlueCheck } from "./BlueCheck";
 
@@ -44,6 +45,7 @@ const I = {
   home: <path d="M3 11.5 12 4l9 7.5M5 10v10h14V10" />,
   book: <><path d="M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2Z" /><path d="M8 7h8M8 11h8" /></>,
   trophy: <><path d="M8 4h8v4a4 4 0 0 1-8 0Z" /><path d="M4 5h4v3a2 2 0 0 1-4 0Z" /><path d="M20 5h-4v3a2 2 0 0 0 4 0Z" /><path d="M9 14h6l-1 6h-4Z" /></>,
+  smile: <><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5a4 4 0 0 0 7 0" /><circle cx="9.2" cy="10" r=".9" fill="currentColor" stroke="none" /><circle cx="14.8" cy="10" r=".9" fill="currentColor" stroke="none" /></>,
   chat: <path d="M21 11.5a8.4 8.4 0 0 1-9.4 8.3L3 21l1.2-3.6A8.4 8.4 0 1 1 21 11.5Z" />,
   briefcase: <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></>,
   heart: <path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10Z" />,
@@ -208,6 +210,7 @@ const NAV: { label: string; href: string; icon: IconKey; divider?: boolean; exte
   // Outreach — the ArtaTask review queue + dashboard (pages/Outreach.tsx). ADMIN ONLY, server-enforced.
   { label: "Outreach", href: "/artaoutreach/", icon: "send", external: true, auth: true, outreach: true },
   { label: "Rankings", href: "/rankings/", icon: "trophy", external: true },
+  { label: "Happy", href: "/happy/", icon: "smile", external: true },
   // UNLISTED, not retired (operator 2026-08-03): /topics/ and /issues/ still resolve and still
   // render. They are reached from where they are actually needed — the seasons and cycles surfaces
   // link to Topics, Account and ArtaMod link to Contributions for reporting — they are simply off
@@ -362,12 +365,21 @@ function CreateMenu({ onNavigate }: { onNavigate: () => void }) {
  * stopPropagation + preventDefault on the trigger, which is why the dots are not simply an <a>.
  */
 function AccountRow({ me, labelShow, onNavigate }: {
-  me: { name: string; slug?: string; avatar: string; verified?: boolean };
+  me: { name: string; slug?: string; avatar: string; verified?: boolean; happy_score?: number | null; happy_status?: string | null };
   labelShow: string;
   onNavigate: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [happy, setHappy] = useState(() => happyProps(me));
   const wrap = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const onHappy = (e: Event) => {
+      const detail = (e as CustomEvent<HappyUpdatedDetail>).detail;
+      if (detail) setHappy({ happyScore: detail.score, happyStatus: detail.status });
+    };
+    window.addEventListener(HAPPY_UPDATED_EVENT, onHappy);
+    return () => window.removeEventListener(HAPPY_UPDATED_EVENT, onHappy);
+  }, []);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
@@ -394,7 +406,7 @@ function AccountRow({ me, labelShow, onNavigate }: {
       <a href={href} onClick={onNavigate} aria-label={`${me.name} — your profile`}
         className="mx-2 mb-3 mt-1 flex min-h-14 shrink-0 items-center rounded-pill py-1 transition-colors hover:bg-veil/[0.06]">
         <span className="grid w-[52px] shrink-0 place-items-center">
-          <Avatar src={me.avatar} name={me.name} className="h-9 w-9 text-[13px] text-ink ring-1 ring-yin-ink/50" />
+          <Avatar src={me.avatar} name={me.name} {...happy} className="h-9 w-9 text-[13px] text-ink ring-1 ring-yin-ink/50" />
         </span>
         {/* A NAME IS NEVER SHORTENED — nameClass wraps and steps the type down (lib/fmt). */}
         <span className={`min-w-0 flex-1 pe-1 transition-opacity duration-200 ${labelShow}`}>
