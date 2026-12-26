@@ -171,7 +171,7 @@ function PasteBox({ onDone }: { onDone: (id: number) => void }) {
 
       <div className="mt-3">
         <CheckField checked={aiGenerated} onChange={setAiGenerated}>
-          AI-generated release (marks this notebook for auto-publish &amp; revenue share)
+          AI-generated release (marks this notebook eligible for auto-publish &amp; revenue share)
         </CheckField>
       </div>
 
@@ -217,13 +217,13 @@ function FilePicker({
   nb,
   selection,
   kind,
-  aiGenerated,
+  initialAiGenerated,
   onSaved,
 }: {
   nb: number;
   selection: string[];
   kind: string;
-  aiGenerated: boolean;
+  initialAiGenerated: boolean;
   onSaved: () => void;
 }) {
   const [files, setFiles] = useState<OutFile[] | null>(null);
@@ -236,11 +236,13 @@ function FilePicker({
   const [onlyMedia, setOnlyMedia] = useState(true);
   const [picked, setPicked] = useState<string[]>(selection);
   const [pickKind, setPickKind] = useState<string>(kind);
+  const [aiGenerated, setAiGenerated] = useState<boolean>(initialAiGenerated);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => { setPicked(selection); }, [selection]);
   useEffect(() => { setPickKind(kind); }, [kind]);
+  useEffect(() => { setAiGenerated(initialAiGenerated); }, [initialAiGenerated]);
 
   const [debouncedQ, setDebouncedQ] = useState(q);
   useEffect(() => {
@@ -269,18 +271,32 @@ function FilePicker({
   const toggle = (name: string) =>
     setPicked((p) => (p.includes(name) ? p.filter((x) => x !== name) : p.length >= MAX_FILES ? p : [...p, name]));
 
-  const save = () => {
+  const save = async () => {
     setBusy(true);
     setErr("");
-    selectOutputsWithAi(nb, picked, pickKind || undefined, aiGenerated)
-      .then((r) => { onSaved(); if (r.voided) setErr("Your confirm link was cancelled because the published files changed — request publication again."); })
-      .catch((e: unknown) => setErr(msg(e, "Could not save your choice.")))
-      .finally(() => setBusy(false));
+    try {
+      const r = await selectOutputsWithAi(nb, picked, pickKind || undefined, aiGenerated);
+      if (aiGenerated !== initialAiGenerated) {
+        await saveNotebookWithAi(nb, { ai_generated: aiGenerated }).catch(() => { /* best-effort mirror */ });
+      }
+      onSaved();
+      if (r.voided) {
+        setErr("Your confirm link was cancelled because the published files changed — request publication again.");
+      }
+    } catch (e: unknown) {
+      setErr(msg(e, "Could not save your choice."));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const dirty = useMemo(
-    () => picked.length !== selection.length || picked.some((p) => !selection.includes(p)) || pickKind !== kind,
-    [picked, selection, pickKind, kind],
+    () =>
+      picked.length !== selection.length ||
+      picked.some((p) => !selection.includes(p)) ||
+      pickKind !== kind ||
+      aiGenerated !== initialAiGenerated,
+    [picked, selection, pickKind, kind, aiGenerated, initialAiGenerated],
   );
 
   const shown = files ?? [];
@@ -406,8 +422,14 @@ function FilePicker({
         </div>
       )}
 
+      <div className="mt-4">
+        <CheckField checked={aiGenerated} onChange={setAiGenerated}>
+          AI-generated release (eligible for auto-publish &amp; revenue share)
+        </CheckField>
+      </div>
+
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button onClick={save} disabled={busy || !dirty}>
+        <Button onClick={() => void save()} disabled={busy || !dirty}>
           {busy ? "Saving…" : dirty ? "Save selection" : picked.length ? "Selection saved" : "Pick a file to continue"}
         </Button>
         <span className="text-[13px] text-ink-3">
@@ -422,7 +444,6 @@ function FilePicker({
 
 function WorkFlow({ id }: { id: number }) {
   const [nb, setNb] = useState<NotebookFull | null>(null);
-  const [aiGenerated, setAiGenerated] = useState(true);
   // Delete-confirmation state lives up here with the rest: this component returns early while the
   // work is loading, and a hook declared after that return would run in a different order on the
   // first render than on the second.
@@ -438,13 +459,7 @@ function WorkFlow({ id }: { id: number }) {
 
   const load = useCallback(() => {
     getNotebook(id)
-      .then((n) => {
-        const full = n as NotebookFull & { ai_generated?: number | boolean };
-        setNb(full);
-        if (full.ai_generated !== undefined) {
-          setAiGenerated(Boolean(full.ai_generated));
-        }
-      })
+      .then((n) => setNb(n as NotebookFull))
       .catch(() => setErr("That submission could not be loaded."));
   }, [id]);
 
@@ -460,21 +475,9 @@ function WorkFlow({ id }: { id: number }) {
   const selection = nb.selection || [];
   const pending = nb.status === "pending";
   const published = nb.status === "published";
+  const nbAiFlag = (nb as NotebookFull & { ai_generated?: boolean | number }).ai_generated;
+  const initialAiGenerated = nbAiFlag === undefined ? true : Boolean(nbAiFlag);
   const step = published || pending ? 4 : !selection.length ? 2 : nb.publishable ? 4 : 3;
-
-  const toggleAi = (next: boolean) => {
-    setAiGenerated(next);
-    setBusy("ai");
-    setErr("");
-    setNote("");
-    saveNotebookWithAi(id, { ai_generated: next })
-      .then(() => { setNote(next ? "Marked as AI-generated release." : "Marked as non-AI work."); })
-      .catch((e: unknown) => {
-        setAiGenerated(!next);
-        setErr(msg(e, "Could not update AI-generated setting."));
-      })
-      .finally(() => setBusy(""));
-  };
 
   const recheck = () => {
     setBusy("check");
@@ -560,13 +563,15 @@ function WorkFlow({ id }: { id: number }) {
       {err !== "" && <StatusNote error className="py-3 text-start">{err}</StatusNote>}
 
       <div className="mt-4 space-y-4">
-        <Card className="p-4">
-          <CheckField checked={aiGenerated} onChange={toggleAi} disabled={busy === "ai"}>
-            AI-generated release (eligible for auto-publish &amp; revenue share)
-          </CheckField>
-        </Card>
-
-        {!published && <FilePicker nb={id} selection={selection} kind={nb.kind || ""} aiGenerated={aiGenerated} onSaved={load} />}
+        {!published && (
+          <FilePicker
+            nb={id}
+            selection={selection}
+            kind={nb.kind || ""}
+            initialAiGenerated={initialAiGenerated}
+            onSaved={load}
+          />
+        )}
 
         {checks && (
           <Card className="p-5">
@@ -683,21 +688,20 @@ function StudioHome() {
         lede="Write and run your notebook on Kaggle, then bring the link here. We check that anyone could open it, re-run it from public inputs, and get the files you are publishing."
       />
 
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button href="/studio/release" variant="outline" size="sm">
+          Upload a finished audio/video release
+        </Button>
+        <Button href="/studio/lyric-video" variant="ghost" size="sm">
+          Lyric Video Producer
+        </Button>
+      </div>
+
       <div className="mt-6"><StepRail at={1} /></div>
 
       <div className="mt-4">
         <PasteBox onDone={(id) => { window.location.href = `/studio/nb/${id}`; }} />
       </div>
-
-      <Card className="mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
-        <div>
-          <h2 className="text-[15px] font-bold text-ink">Finished music or video release?</h2>
-          <p className="mt-0.5 text-[13px] text-ink-3">
-            Upload mastered WAV/MP3 audio, optional MP4 lyric video, cover art, and notebook provenance, then distribute in one click.
-          </p>
-        </div>
-        <Button variant="outline" href="/studio/release">Upload release</Button>
-      </Card>
 
       <h2 className="mt-10 text-[17px] font-bold">Your submissions</h2>
       {items === null ? (

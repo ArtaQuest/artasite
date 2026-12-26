@@ -74,8 +74,8 @@ const NotebookPage = lazy(() => import("./pages/NotebookPage"));
 const NotebookBook = lazy(() => import("./pages/NotebookBook"));
 const NotebookStudio = lazy(() => import("./pages/NotebookStudio"));
 const LyricVideoStudio = lazy(() => import("./pages/LyricVideoStudio"));
-const Listen = lazy(() => import("./pages/Listen")); // restored /listen/:id track & distribution page (#417)
-const ReleaseUploadPage = lazy(() => import("./pages/ReleaseUploadPage")); // finished release upload studio (#417)
+const ReleaseUploadPage = lazy(() => import("./pages/ReleaseUploadPage"));
+const Listen = lazy(() => import("./pages/Listen"));
 const Lab = lazy(() => import("./pages/Lab")); // run + edit any notebook on-device (Pyodide)
 const Library = lazy(() => import("./pages/Library")); // every published file, attachable to any member's post
 
@@ -209,9 +209,9 @@ function isReactRoute(pathname: string): boolean {
   // a book" full-reloaded the whole SPA on every click).
   if (/^\/meet\/\d+$/.test(p)) return true;                 // one ArtaMeet meeting
   if (/^\/artacast\/live\/[A-Za-z0-9]+$/.test(p)) return true; // one ArtaCast audience room
-  if (isListenPath(p)) return true;                           // one ArtaSound track (#417)
   if (/^\/nb\/\d+(\/[^/]+)?(\/book)?$/.test(p)) return true;
   if (/^\/studio\/nb\/\d+(\/edit)?$/.test(p)) return true;       // the Studio editor for one notebook
+  if (isListenPath(p)) return true;                              // restored /listen/{id} track page (#417)
   return false;
 }
 

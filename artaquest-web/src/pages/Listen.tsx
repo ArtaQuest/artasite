@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { getCreatorStatus, isLoggedIn, uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath } from "../lib/wp";
 import {
-  getTrack, generateTrack, publishTrack, deleteTrack, addTrackSource, removeTrackSource,
+  getTrack, generateTrack, publishTrack, deleteTrack, addTrackSource, removeTrackSource, isOperator,
   type Track, type TrackReview, ApiError,
 } from "../lib/api";
 import { distributeRelease } from "../lib/release-api";
@@ -106,16 +106,16 @@ function ImprovementRounds({ reviews }: { reviews: TrackReview[] }) {
   );
 }
 
-/** Owner/admin one-click Distribute action (`POST /wp-json/aq/v1/releases/{id}/distribute`, #417). */
-function DistributePanel({ track, onQueued }: { track: Track; onQueued?: () => void }) {
+/** Owner / admin release distribution trigger calling POST /wp-json/aq/v1/releases/{id}/distribute (#417). */
+function ReleaseDistributeBox({ track, onQueued }: { track: Track; onQueued?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [res, setRes] = useState<ReleaseDistributeResponse | null>(null);
 
   const onDistribute = useCallback(async () => {
     if (busy) return;
-    setBusy(true);
     setErr("");
+    setBusy(true);
     try {
       const out = await distributeRelease(track.id);
       setRes(out);
@@ -127,20 +127,16 @@ function DistributePanel({ track, onQueued }: { track: Track; onQueued?: () => v
     }
   }, [busy, track.id, onQueued]);
 
-  if (track.kind === "audiobook") return null;
-
   return (
-    <div className="flex flex-col gap-3 rounded-md border border-yin-ink/30 bg-yin/[0.04] p-4 text-start">
+    <div className="flex flex-col gap-3 rounded-md border border-yang/30 bg-yang/[0.04] p-4 text-start">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-3">
-            Release distribution
-          </p>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-yang">Release distribution</p>
           <p className="mt-0.5 text-[13px] text-ink-2">
-            Queue this release for official ArtaQuest channels and DistroKid streaming distribution.
+            Queue this track for ArtaQuest official social channels and DistroKid streaming delivery.
           </p>
         </div>
-        <Button variant={res ? "outline" : "primaryYin"} size="sm" onClick={() => void onDistribute()} disabled={busy}>
+        <Button onClick={() => void onDistribute()} disabled={busy} size="sm">
           {busy ? "Queueing…" : res ? "Distribute again" : "Distribute"}
         </Button>
       </div>
@@ -149,9 +145,6 @@ function DistributePanel({ track, onQueued }: { track: Track; onQueued?: () => v
         <StatusNote>
           <span data-ay-skip="1">{formatDistributeSummary(res)}</span>
         </StatusNote>
-      )}
-      {(track.status === "published" || res !== null) && (
-        <AutoPublishItemStatusCard kind="track" itemId={track.id} />
       )}
     </div>
   );
@@ -217,7 +210,8 @@ function OwnerStudio({ track, reload }: { track: Track; reload: () => void }) {
           </div>
         </div>
       )}
-      <DistributePanel track={track} onQueued={reload} />
+      {track.kind !== "audiobook" && <ReleaseDistributeBox track={track} onQueued={reload} />}
+      {track.status === "published" && track.kind !== "audiobook" && <AutoPublishItemStatusCard kind="track" itemId={track.id} />}
       {track.status === "published" && track.kind !== "audiobook" && <DistroKidTrackCard trackId={track.id} />}
       <div className="mt-1 border-t border-line pt-3">
         <LinkButton onClick={() => { if (window.confirm(`Delete this ${track.kind === "audiobook" ? "audiobook" : "track"}? This cannot be undone.`)) act("del", () => deleteTrack(track.id)); }} disabled={!!busy} className="text-rose-400">Delete this {track.kind === "audiobook" ? "audiobook" : "track"}</LinkButton>
@@ -231,7 +225,6 @@ export default function Listen() {
   const trackId = Number(id);
   const nav = useNavigate();
   const [track, setTrack] = useState<Track | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [err, setErr] = useState("");
   const load = useCallback(() => {
     getTrack(trackId).then((t) => { if ((t as unknown as { status?: string }).status === "removed") { nav(localePath("/music/")); return; } setTrack(t); })
@@ -239,18 +232,14 @@ export default function Listen() {
   }, [trackId, nav]);
   useEffect(() => { if (trackId) load(); }, [trackId, load]);
   useEffect(() => {
-    if (!isLoggedIn()) return;
-    let alive = true;
-    getCreatorStatus().then((s) => { if (alive) setIsAdmin(Boolean(s?.operator)); }).catch(() => {});
-    return () => { alive = false; };
-  }, []);
-  useEffect(() => {
     if (!track || (track.track_state !== "queued" && track.track_state !== "processing")) return;
     const h = setInterval(load, 8000); return () => clearInterval(h);
   }, [track, load]);
 
   if (err) return <div className="mx-auto w-full max-w-3xl px-4 py-10"><BackLink href={localePath("/music/")}>Back to music</BackLink><StatusNote error className="mt-4">{err}</StatusNote></div>;
   if (!track) return <div role="status" aria-live="polite" className="mx-auto w-full max-w-3xl px-4 py-10 text-ink-3">Loading…</div>;
+
+  const adminOnlyDistribute = !track.is_owner && isOperator() && track.kind !== "audiobook";
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6">
@@ -305,14 +294,13 @@ export default function Listen() {
         )}
         {track.reviews && track.reviews.length > 0 && <ImprovementRounds reviews={track.reviews} />}
       </article>
-      {track.is_owner ? (
-        <OwnerStudio track={track} reload={load} />
-      ) : isAdmin ? (
+      {track.is_owner && <OwnerStudio track={track} reload={load} />}
+      {adminOnlyDistribute && (
         <Card className="flex flex-col gap-4 p-5">
-          <DistributePanel track={track} onQueued={load} />
-          {track.status === "published" && track.kind !== "audiobook" && <DistroKidTrackCard trackId={track.id} />}
+          <ReleaseDistributeBox track={track} onQueued={load} />
+          {track.status === "published" && <DistroKidTrackCard trackId={track.id} />}
         </Card>
-      ) : null}
+      )}
     </div>
   );
 }
