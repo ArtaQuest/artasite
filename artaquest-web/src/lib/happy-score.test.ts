@@ -4,6 +4,8 @@ import {
   HAPPY_MODEL_ID,
   HAPPY_MODELS,
   HAPPY_CLASS_INDEX,
+  HAPPY_SCORE_MIN,
+  HAPPY_SCORE_MAX,
   YUNET_INPUT_SIZE,
   EMOTION_INPUT_SIZE,
   MIN_FACE_PX,
@@ -91,7 +93,7 @@ describe("happy-score model hosting and integrity", () => {
   });
 });
 
-describe("happy-score softmax and score mapping", () => {
+describe("happy-score softmax and continuous logit-margin mapping", () => {
   it("computes numerically stable softmax on large logits", () => {
     const probs = softmax([1000, 1000, 1000, 1000, 1002, 1000, 1000, 1000]);
     const sum = Array.from(probs).reduce((a, b) => a + b, 0);
@@ -99,13 +101,22 @@ describe("happy-score softmax and score mapping", () => {
     assert.ok(probs[HAPPY_CLASS_INDEX] > probs[0]);
   });
 
-  it("maps dominant happy logit to ~100 and suppressed happy logit to ~0", () => {
+  it("maps logits via continuous logit-margin sigmoid (T=3.0) strictly inside (0, 100) without ties", () => {
     const veryHappy = happyScoreFromLogits([-5, -5, -5, -5, 10, -5, -5, -5]);
+    const evenHappier = happyScoreFromLogits([-5, -5, -5, -5, 12, -5, -5, -5]);
     const notHappy = happyScoreFromLogits([5, 0, 0, 0, -10, 5, 0, 0]);
     const uniform = happyScoreFromLogits([0, 0, 0, 0, 0, 0, 0, 0]);
-    assert.equal(veryHappy, 100);
-    assert.equal(notHappy, 0);
-    assert.equal(uniform, 13); // round(100 / 8) = 13
+    const extremeHigh = happyScoreFromLogits([0, 0, 0, 0, 1000, 0, 0, 0]);
+    const extremeLow = happyScoreFromLogits([0, 0, 0, 0, -1000, 0, 0, 0]);
+
+    assert.equal(veryHappy, 98.7275);
+    assert.equal(evenHappier, 99.3426);
+    assert.ok(evenHappier > veryHappy && evenHappier < 100);
+    assert.equal(notHappy, 0.529);
+    assert.equal(uniform, 34.3297);
+    assert.equal(extremeHigh, HAPPY_SCORE_MAX);
+    assert.equal(extremeLow, HAPPY_SCORE_MIN);
+    assert.ok(extremeHigh < 100 && extremeLow > 0);
   });
 
   it("rejects non-finite logits", () => {
@@ -191,12 +202,18 @@ describe("happy-score YuNet preprocessing and decoding", () => {
     assert.ok(Math.abs(boxes[1].w - 64) < 1e-3);
   });
 
-  it("maps letterbox coordinates back to source image space and clamps bounds", () => {
+  it("maps letterbox coordinates back to source image space with exact per-axis scales", () => {
     const mapped = mapFaceToSource(makeFace(50, 25, 100, 100), 0.5, 500, 400);
     assert.equal(mapped.x, 100);
     assert.equal(mapped.y, 50);
     assert.equal(mapped.w, 200);
     assert.equal(mapped.h, 200);
+
+    const aniso = mapFaceToSource(makeFace(50, 20, 100, 80), 0.5, 500, 400, 0.4);
+    assert.equal(aniso.x, 100);
+    assert.equal(aniso.y, 50);
+    assert.equal(aniso.w, 200);
+    assert.equal(aniso.h, 200);
   });
 });
 
@@ -265,7 +282,7 @@ describe("happy-score pipeline and profile persistence guards", () => {
     assert.equal(multi.status, "scored");
     assert.equal(multi.faces, 2); // small face filtered out
     assert.equal(classifiedFace, large);
-    assert.ok(multi.score !== null && multi.score >= 90 && multi.score <= 100);
+    assert.ok(multi.score !== null && multi.score > 70 && multi.score < 100);
     assert.equal(multi.model, HAPPY_MODEL_ID);
 
     const noFace = await scoreHappy(dummyBlob, {
@@ -300,7 +317,7 @@ describe("happy-score pipeline and profile persistence guards", () => {
     );
   });
 
-  it("builds valid POST payloads and refuses error results", () => {
+  it("builds valid POST payloads preserving 4-decimal floats in (0, 100) and refuses error results", () => {
     assert.equal(
       buildHappySavePayload({ status: "error", score: null, faces: 0, model: HAPPY_MODEL_ID }, "https://a/1.jpg"),
       null,
@@ -310,8 +327,12 @@ describe("happy-score pipeline and profile persistence guards", () => {
       { score: null, status: "no_face", model: HAPPY_MODEL_ID, avatar: "https://a/1.jpg" },
     );
     assert.deepEqual(
-      buildHappySavePayload({ status: "scored", score: 87, faces: 1, model: HAPPY_MODEL_ID }, "https://a/1.jpg"),
-      { score: 87, status: "scored", model: HAPPY_MODEL_ID, avatar: "https://a/1.jpg" },
+      buildHappySavePayload({ status: "scored", score: 87.3456, faces: 1, model: HAPPY_MODEL_ID }, "https://a/1.jpg"),
+      { score: 87.3456, status: "scored", model: HAPPY_MODEL_ID, avatar: "https://a/1.jpg" },
+    );
+    assert.deepEqual(
+      buildHappySavePayload({ status: "scored", score: 100, faces: 1, model: HAPPY_MODEL_ID }, "https://a/1.jpg"),
+      { score: HAPPY_SCORE_MAX, status: "scored", model: HAPPY_MODEL_ID, avatar: "https://a/1.jpg" },
     );
   });
 });

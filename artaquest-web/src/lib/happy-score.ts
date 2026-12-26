@@ -5,7 +5,8 @@
  *   1. Face detection: YuNet (`face_detection_yunet_2023mar.onnx`, MIT, OpenCV Zoo)
  *   2. Largest-face selection by bounding-box area + eye-landmark roll alignment & crop
  *   3. Facial expression classification: HSEmotion (`enet_b0_8_best_vgaf.onnx`, Apache-2.0)
- *   4. Softmax over 8 AffectNet classes -> `round(100 * p_happy)` clamped to [0, 100]
+ *   4. Raw logit-margin sigmoid (`m = z[4] - logsumexp(z[other 7])`, `100 / (1 + exp(-m / 3.0))`)
+ *      -> continuous 4-decimal float strictly in `(0, 100)` (`[0.0001, 99.9999]`, no ties at 100)
  *
  * Weights are fetched from the platform's public Kaggle dataset (`artafather/aq-models`) with a
  * same-origin `/wp-content/uploads/aq-models/` fallback, verified against pinned SHA-256 digests,
@@ -56,6 +57,9 @@ export const EMOTION_LABELS = [
   "Surprise",
 ] as const;
 export const HAPPY_CLASS_INDEX = 4;
+export const HAPPY_LOGIT_TEMPERATURE = 3.0;
+export const HAPPY_SCORE_MIN = 0.0001;
+export const HAPPY_SCORE_MAX = 99.9999;
 
 export const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const;
 export const IMAGENET_STD = [0.229, 0.224, 0.225] as const;
@@ -246,18 +250,51 @@ export function softmax(logits: ArrayLike<number>): Float32Array {
   return out;
 }
 
-/** Map classifier logits to an integer happy score in [0, 100]: round(100 * p_happy). */
+/**
+ * Map raw classifier logits to a continuous 4-decimal float strictly in `(0, 100)`.
+ * Uses the raw logit margin `m = z[happyIndex] - logsumexp(z[other])` before softmax saturation,
+ * mapped via temperature-scaled float64 sigmoid `100 / (1 + exp(-m / T))` (default `T = 3.0`),
+ * rounded to 4 decimal places and clamped to `[0.0001, 99.9999]` so `0` and `100` are impossible
+ * and smiling faces separate cleanly without ties.
+ */
 export function happyScoreFromLogits(
   logits: ArrayLike<number>,
   happyIndex: number = HAPPY_CLASS_INDEX,
+  temperature: number = HAPPY_LOGIT_TEMPERATURE,
 ): number {
-  if (happyIndex < 0 || happyIndex >= logits.length) {
+  const n = logits.length;
+  if (n < 2) throw new Error("happyScoreFromLogits: at least two logits required");
+  if (happyIndex < 0 || happyIndex >= n) {
     throw new Error("happyScoreFromLogits: invalid class index");
   }
-  const probs = softmax(logits);
-  const pHappy = probs[happyIndex];
-  if (!Number.isFinite(pHappy)) throw new Error("happyScoreFromLogits: non-finite probability");
-  return Math.max(0, Math.min(100, Math.round(100 * pHappy)));
+  if (!Number.isFinite(temperature) || temperature <= 0) {
+    throw new Error("happyScoreFromLogits: temperature must be positive");
+  }
+
+  let otherMax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const v = Number(logits[i]);
+    if (!Number.isFinite(v)) throw new Error("happyScoreFromLogits: non-finite logit");
+    if (i !== happyIndex && v > otherMax) otherMax = v;
+  }
+
+  let sumExp = 0;
+  for (let i = 0; i < n; i++) {
+    if (i !== happyIndex) {
+      sumExp += Math.exp(Number(logits[i]) - otherMax);
+    }
+  }
+  if (!Number.isFinite(sumExp) || sumExp <= 0) {
+    throw new Error("happyScoreFromLogits: degenerate logsumexp");
+  }
+
+  const logSumExpOther = otherMax + Math.log(sumExp);
+  const margin = Number(logits[happyIndex]) - logSumExpOther;
+  const x = margin / temperature;
+  const raw = x >= 0 ? 100 / (1 + Math.exp(-x)) : (100 * Math.exp(x)) / (1 + Math.exp(x));
+  if (!Number.isFinite(raw)) throw new Error("happyScoreFromLogits: non-finite score");
+  const rounded = Math.round(raw * 10000) / 10000;
+  return Math.max(HAPPY_SCORE_MIN, Math.min(HAPPY_SCORE_MAX, rounded));
 }
 
 /** Aspect-preserving top-left letterbox plan into YuNet's fixed 640x640 input canvas. */
@@ -393,18 +430,24 @@ export function decodeYunetOutputs(
   return kept;
 }
 
-/** Map a letterbox-space YuNet detection back into source image pixel coordinates. */
+/**
+ * Map a letterbox-space YuNet detection back into source image pixel coordinates.
+ * Accepts separate `scaleX` and `scaleY` (defaults to `scaleX`) to eliminate rounding drift
+ * between `Math.round(srcW * scale)` and `srcW * scale`.
+ */
 export function mapFaceToSource(
   box: FaceBox,
-  scale: number,
+  scaleX: number,
   srcW: number,
   srcH: number,
+  scaleY: number = scaleX,
 ): FaceBox {
-  const inv = 1 / scale;
-  const x1 = Math.max(0, Math.min(srcW, box.x * inv));
-  const y1 = Math.max(0, Math.min(srcH, box.y * inv));
-  const x2 = Math.max(0, Math.min(srcW, (box.x + box.w) * inv));
-  const y2 = Math.max(0, Math.min(srcH, (box.y + box.h) * inv));
+  const invX = 1 / scaleX;
+  const invY = 1 / scaleY;
+  const x1 = Math.max(0, Math.min(srcW, box.x * invX));
+  const y1 = Math.max(0, Math.min(srcH, box.y * invY));
+  const x2 = Math.max(0, Math.min(srcW, (box.x + box.w) * invX));
+  const y2 = Math.max(0, Math.min(srcH, (box.y + box.h) * invY));
   const lm = box.landmarks;
   return {
     x: x1,
@@ -413,11 +456,11 @@ export function mapFaceToSource(
     h: Math.max(0, y2 - y1),
     score: box.score,
     landmarks: [
-      lm[0] * inv, lm[1] * inv,
-      lm[2] * inv, lm[3] * inv,
-      lm[4] * inv, lm[5] * inv,
-      lm[6] * inv, lm[7] * inv,
-      lm[8] * inv, lm[9] * inv,
+      lm[0] * invX, lm[1] * invY,
+      lm[2] * invX, lm[3] * invY,
+      lm[4] * invX, lm[5] * invY,
+      lm[6] * invX, lm[7] * invY,
+      lm[8] * invX, lm[9] * invY,
     ],
   };
 }
@@ -509,8 +552,9 @@ export function buildHappySavePayload(
   if (!cleanAvatar || result.status === "error") return null;
   if (result.status === "scored") {
     if (result.score === null || !Number.isFinite(result.score)) return null;
+    const rounded = Math.round(result.score * 10000) / 10000;
     return {
-      score: Math.max(0, Math.min(100, Math.round(result.score))),
+      score: Math.max(HAPPY_SCORE_MIN, Math.min(HAPPY_SCORE_MAX, rounded)),
       status: "scored",
       model: result.model,
       avatar: cleanAvatar,
@@ -648,7 +692,12 @@ async function decodeImage(input: HappyImageInput): Promise<DecodedDrawable> {
   if (typeof Blob !== "undefined" && input instanceof Blob) {
     if (typeof createImageBitmap === "function") {
       try {
-        const bmp = await createImageBitmap(input);
+        let bmp: ImageBitmap;
+        try {
+          bmp = await createImageBitmap(input, { imageOrientation: "from-image" });
+        } catch {
+          bmp = await createImageBitmap(input);
+        }
         if (bmp.width > 0 && bmp.height > 0) {
           return { source: bmp, width: bmp.width, height: bmp.height, cleanup: () => bmp.close() };
         }
@@ -706,7 +755,9 @@ async function runBrowserInference(input: HappyImageInput): Promise<HappyScoreRe
     const detOutputs = await detSession.run({ [detInputName]: detTensor });
 
     const letterboxFaces = decodeYunetOutputs(detOutputs, plan.target, YUNET_SCORE_THRESHOLD, YUNET_NMS_THRESHOLD);
-    const sourceFaces = letterboxFaces.map((f) => mapFaceToSource(f, plan.scale, decoded.width, decoded.height));
+    const scaleX = plan.scaledW / decoded.width;
+    const scaleY = plan.scaledH / decoded.height;
+    const sourceFaces = letterboxFaces.map((f) => mapFaceToSource(f, scaleX, decoded.width, decoded.height, scaleY));
     const { validCount, largest } = filterAndSelectLargestFace(sourceFaces, MIN_FACE_PX);
 
     if (!largest || validCount === 0) {
