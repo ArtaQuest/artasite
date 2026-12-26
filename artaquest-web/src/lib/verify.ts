@@ -50,6 +50,14 @@ export async function profileVerification(slug: string): Promise<{ verified: boo
   }
 }
 
+function triggerOwnAvatarHappyScore(opts: { avatar?: string; imageDataUrl?: string }): void {
+  void import("./happy-score")
+    .then((m) => m.scoreAndSaveOwnAvatar({ ...opts, force: true }))
+    .catch(() => {
+      /* happy score is best-effort and must never fail an avatar upload */
+    });
+}
+
 export const VerifyApi = {
   status: () => req<VerifyStatus>("/verify/status", "GET"),
   // The date of birth — the whole sign-up step since 2026-10-08 — and, optionally, the full legal
@@ -68,11 +76,21 @@ export const VerifyApi = {
       `/identity/check-handle?handle=${encodeURIComponent(handle)}`, "GET"),
   // Save the "fine-tune" birth time (minutes past local midnight) that positions the member's long-term goal.
   setBirthTime: (min: number) => req<{ ok?: boolean; min?: number }>("/identity/birthtime", "POST", { min }),
-  verify: (imgs: { profile_pic: string; id_front: string; id_back: string; selfie: string }) =>
-    req<VerifyResult>("/verify/identity", "POST", imgs),
+  verify: async (imgs: { profile_pic: string; id_front: string; id_back: string; selfie: string }) => {
+    const r = await req<VerifyResult>("/verify/identity", "POST", imgs);
+    if (r?.verified) {
+      triggerOwnAvatarHappyScore({ imageDataUrl: imgs.profile_pic });
+    }
+    return r;
+  },
   // Change ONLY the avatar — no ID-verify, free. Independent of the blue check.
-  setPhoto: (image: string) =>
-    req<{ ok?: boolean; avatar?: string; error?: string; message?: string }>("/profile/photo", "POST", { image }),
+  setPhoto: async (image: string) => {
+    const r = await req<{ ok?: boolean; avatar?: string; error?: string; message?: string }>("/profile/photo", "POST", { image });
+    if (r?.avatar) {
+      triggerOwnAvatarHappyScore({ avatar: r.avatar, imageDataUrl: image });
+    }
+    return r;
+  },
   // The palm "back photo" (ticket #94) — an opt-in image flipped behind the avatar. Free, public,
   // and independent of the blue check. Pass an image data-URL to set; call removePalm() to take it down.
   setPalm: (image: string) =>
