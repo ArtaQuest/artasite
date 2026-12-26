@@ -422,13 +422,18 @@ final class Account {
 
 		// 10b. Explicit PII/claim/biometric meta wipe before wp_delete_user (defense-in-depth for #383).
 		if ( isset( $wpdb->usermeta ) ) {
-			foreach ( [ 'aq_ig_%', 'aq_claim_%', 'aq_seed_source', 'aq_happy_%', 'aq_face_print%' ] as $pat ) {
+			foreach ( [ 'aq_ig_', 'aq_claim_', 'aq_happy_', 'aq_face_print' ] as $prefix ) {
 				$wpdb->query( $wpdb->prepare(
 					"DELETE FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key LIKE %s",
 					$uid,
-					$pat
+					$wpdb->esc_like( $prefix ) . '%'
 				) );
 			}
+			$wpdb->query( $wpdb->prepare(
+				"DELETE FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s",
+				$uid,
+				'aq_seed_source'
+			) );
 		}
 
 		// 11. Finally the WordPress account itself — wp_users + ALL usermeta (the PII purge). reassign=null

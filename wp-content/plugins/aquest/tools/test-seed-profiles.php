@@ -37,6 +37,7 @@ namespace {
 	$GLOBALS['__aq_transients'] = [];
 	$GLOBALS['__aq_options']    = [];
 	$GLOBALS['__aq_uid']        = 0;
+	$GLOBALS['__aq_is_admin']   = false;
 	$GLOBALS['__aq_logged_out'] = false;
 
 	final class T_SeedProfiles_Wpdb {
@@ -51,7 +52,7 @@ namespace {
 		public function get_results( $sql, $output = ARRAY_A ) { return []; }
 		public function insert( $table, $data ) { return 1; }
 		public function delete( $table, $where ) { return 0; }
-		public function esc_like( $s ) { return (string) $s; }
+		public function esc_like( $s ) { return addcslashes( (string) $s, '_%\\' ); }
 		public function update( $table, $data, $where ) {
 			if ( $table === $this->users && isset( $where['ID'] ) ) {
 				$uid = (int) $where['ID'];
@@ -140,7 +141,7 @@ namespace {
 	function wp_set_auth_cookie( $uid, $remember = false ) { $GLOBALS['__aq_uid'] = (int) $uid; }
 	function wp_clear_auth_cookie() { $GLOBALS['__aq_uid'] = 0; $GLOBALS['__aq_logged_out'] = true; }
 	function wp_logout() { wp_clear_auth_cookie(); }
-	function current_user_can( $cap ) { return false; }
+	function current_user_can( $cap ) { return $cap === 'manage_options' && ! empty( $GLOBALS['__aq_is_admin'] ); }
 	function user_can( $uid, $cap ) { return false; }
 	function wp_cache_delete( $k, $g = '' ) {}
 	function clean_user_cache( $uid ) {}
@@ -244,6 +245,12 @@ namespace {
 }
 
 namespace AQ {
+	if ( ! class_exists( 'AQ\\Api', false ) ) {
+		final class Api {
+			public static $via_token = false;
+			public static function via_token() { return self::$via_token; }
+		}
+	}
 	if ( ! class_exists( 'AQ\\Vault', false ) ) {
 		final class Vault {
 			public static function get( $k ) { return ''; }
@@ -291,6 +298,7 @@ namespace {
 	require_once $src . '/InstagramAuth.php';
 
 	use AQ\Account;
+	use AQ\Api;
 	use AQ\Arta;
 	use AQ\Auth;
 	use AQ\DriveArchive;
@@ -317,12 +325,19 @@ namespace {
 		}
 		return '';
 	};
+	$err_status = function ( $res ) {
+		if ( is_wp_error( $res ) ) { return (int) $res->get_error_data(); }
+		if ( $res instanceof WP_REST_Response ) { return (int) $res->get_status(); }
+		return 0;
+	};
 
 	// ── 1. IG-handle usernames (. and _) & Arta @handle extraction ───────────────
 	$check( Auth::handle_problem( 'bilkent.cs_2026', 0 ) === null, 'handle_problem allows dots and underscores' );
 	$check( Auth::handle_problem( 'a_b.c-1', 0 ) === null, 'handle_problem allows mixed . _ -' );
 	$check( Auth::handle_problem( '.leading', 0 ) !== null, 'handle_problem rejects leading dot' );
 	$check( Auth::handle_problem( 'trailing.', 0 ) !== null, 'handle_problem rejects trailing dot' );
+	$check( Auth::handle_problem( '-leading', 0 ) !== null, 'handle_problem rejects leading hyphen' );
+	$check( Auth::handle_problem( 'trailing-', 0 ) !== null, 'handle_problem rejects trailing hyphen' );
 	$check( Auth::handle_problem( 'two..dots', 0 ) !== null, 'handle_problem rejects consecutive dots' );
 	$check( Auth::handle_problem( 'ab', 0 ) !== null, 'handle_problem rejects <3 chars' );
 	$check( Auth::normalize_slug( '  Bilkent.CS_2026 ' ) === 'bilkent.cs_2026', 'normalize_slug preserves . and _ in lowercase' );
@@ -330,16 +345,37 @@ namespace {
 	$handles = Arta::extract_handles( 'Hi @bilkent.cs_2026 and @ali.veli. Email foo@bar.com ignored.' );
 	$check( $handles === [ 'bilkent.cs_2026', 'ali.veli' ], 'Arta::extract_handles parses IG handles and strips trailing dot' );
 
-	// ── 2. Bulk seeding: dry-run, creation, idempotency, conflicts, invalid ──────
+	// ── 2. Admin session-only guard on seed_rest & remove_rest (MUST-4) ──────────
+	$GLOBALS['__aq_is_admin'] = false;
+	Api::$via_token           = false;
+	$unauth_seed = SeedProfiles::seed_rest( new WP_REST_Request( 'POST', [ 'profiles' => [] ] ) );
+	$check( $err_code( $unauth_seed ) === 'forbidden' && $err_status( $unauth_seed ) === 403, 'seed_rest rejects non-admin with 403' );
+	$unauth_rm = SeedProfiles::remove_rest( new WP_REST_Request( 'POST', [ 'handle' => 'anyone' ] ) );
+	$check( $err_code( $unauth_rm ) === 'forbidden' && $err_status( $unauth_rm ) === 403, 'remove_rest rejects non-admin with 403' );
+
+	$GLOBALS['__aq_is_admin'] = true;
+	Api::$via_token           = true;
+	$tok_seed = SeedProfiles::seed_rest( new WP_REST_Request( 'POST', [ 'profiles' => [] ] ) );
+	$check( $err_code( $tok_seed ) === 'forbidden' && $err_status( $tok_seed ) === 403, 'seed_rest rejects API-token caller with 403' );
+	$tok_rm = SeedProfiles::remove_rest( new WP_REST_Request( 'POST', [ 'handle' => 'anyone' ] ) );
+	$check( $err_code( $tok_rm ) === 'forbidden' && $err_status( $tok_rm ) === 403, 'remove_rest rejects API-token caller with 403' );
+
+	// Enable admin session for seeding tests
+	Api::$via_token           = false;
+	$GLOBALS['__aq_is_admin'] = true;
+
+	// ── 3. Bulk seeding: dry-run, boundary hyphens, creation, idempotency, conflicts ──
 	$dry = SeedProfiles::seed_rest( new WP_REST_Request( 'POST', [
 		'dry_run'  => true,
 		'profiles' => [
 			[ 'ig_id' => '9001', 'ig_handle' => 'ayse.bilkent_26', 'name' => 'Ayse Yilmaz', 'bio' => 'CS student', 'followers' => 420 ],
 			[ 'ig_id' => 'bad', 'ig_handle' => 'ayse.bilkent_26' ],
 			[ 'ig_id' => '9002', 'ig_handle' => 'admin' ],
+			[ 'ig_id' => '9004', 'ig_handle' => '-leading' ],
+			[ 'ig_id' => '9005', 'ig_handle' => 'trailing-' ],
 		],
 	] ) );
-	$check( ! empty( $dry['ok'] ) && $dry['dry_run'] === true && $dry['counts']['created'] === 1 && $dry['counts']['invalid'] === 2, 'seed_rest dry_run validates without mutating' );
+	$check( ! empty( $dry['ok'] ) && $dry['dry_run'] === true && $dry['counts']['created'] === 1 && $dry['counts']['invalid'] === 4, 'seed_rest dry_run validates and rejects leading/trailing hyphens without mutating' );
 	$check( SeedProfiles::find_by_ig_id( '9001' ) === null, 'dry_run created zero users' );
 
 	$seed1 = SeedProfiles::seed_rest( new WP_REST_Request( 'POST', [
@@ -373,7 +409,7 @@ namespace {
 	] ) );
 	$check( $seed2['counts']['exists'] === 1 && $seed2['counts']['conflict'] === 2, 're-seeding is idempotent on ig_id and flags mismatches/collisions as conflict' );
 
-	// ── 3. Instagram OAuth start + resolve_oauth_login + required DOB gate ───────
+	// ── 4. Instagram OAuth start + resolve_oauth_login + required DOB gate ───────
 	putenv( 'INSTAGRAM_APP_ID=' );
 	putenv( 'INSTAGRAM_APP_SECRET=' );
 	$unconf = InstagramAuth::start( new WP_REST_Request( 'GET', [ 'claim' => 'ayse.bilkent_26' ] ) );
@@ -400,7 +436,7 @@ namespace {
 	$already = InstagramAuth::resolve_oauth_login( '9001', 'ayse.bilkent_26', 'Ayse', 'ayse.bilkent_26' );
 	$check( empty( $already['ok'] ) && ( $already['error'] ?? '' ) === 'already_claimed', 'cannot re-claim an already claimed profile' );
 
-	// ── 4. Bio-code fallback claim ───────────────────────────────────────────────
+	// ── 5. Bio-code fallback claim + 429 rate limit ──────────────────────────────
 	wp_set_current_user( 0 );
 	$bio_s = InstagramAuth::bio_start( new WP_REST_Request( 'POST', [ 'handle' => 'mehmet_k.01' ] ) );
 	$code  = (string) ( $bio_s['code'] ?? '' );
@@ -415,7 +451,20 @@ namespace {
 	$check( is_array( $bio_ok ) && ! empty( $bio_ok['ok'] ) && (int) $bio_ok['user_id'] === (int) $mehmet->ID && SeedProfiles::is_pending_dob( $mehmet->ID ) === true, 'bio_verify succeeds when code is in bio and gates completion on DOB' );
 	InstagramAuth::$bio_fetcher = null;
 
-	// ── 5. Post-login follower import & recommendations ──────────────────────────
+	// Verify bio_start returns HTTP 429 on rate_limited
+	$GLOBALS['__aq_transients'] = [];
+	$bio_429 = false;
+	for ( $i = 0; $i < 12; $i++ ) {
+		$r = InstagramAuth::bio_start( new WP_REST_Request( 'POST', [ 'handle' => 'zeynep.art' ] ) );
+		if ( $err_code( $r ) === 'rate_limited' && $err_status( $r ) === 429 ) {
+			$bio_429 = true;
+			break;
+		}
+	}
+	$check( $bio_429, 'bio_start enforces HTTP 429 on rate_limited' );
+	$GLOBALS['__aq_transients'] = [];
+
+	// ── 6. Post-login follower import & recommendations ──────────────────────────
 	wp_set_current_user( $ayse->ID );
 	$imp = InstagramAuth::import_instagram( new WP_REST_Request( 'POST', [ 'handles' => [ 'mehmet_k.01', 'ayse.bilkent_26', 'nonexistent.user' ] ] ) );
 	$check( ! empty( $imp['ok'] ) && $imp['matched'] === 1 && $imp['ids'] === [ (int) $mehmet->ID ], 'import_instagram matches existing IG handles and excludes self' );
@@ -426,16 +475,23 @@ namespace {
 	$first_rec = $recs['items'][0] ?? [];
 	$check( ( $first_rec['source'] ?? '' ) === 'instagram_connection' && isset( $first_rec['ig_handle'], $first_rec['claim_status'], $first_rec['mutual_count'] ), 'recommendation item includes expected contract fields and prioritizes IG connections' );
 
-	// ── 6. Drive archive & immediate KVKK deletion + admin takedown ──────────────
+	// ── 7. Drive archive fail_open/fail_closed + immediate KVKK deletion + takedown ──
 	putenv( 'DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON=' );
 	putenv( 'DRIVE_ARCHIVE_FOLDER_ID=' );
+	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=' );
+	$check( DriveArchive::fail_mode() === 'fail_open', 'DriveArchive::fail_mode defaults to fail_open (matching SecretRegistry & docs/SECRETS.md)' );
 	$skip_arch = DriveArchive::archive_user( $zeynep->ID );
-	$check( ! empty( $skip_arch['ok'] ) && $skip_arch['archived'] === false && ! empty( $skip_arch['skipped'] ), 'DriveArchive skips cleanly when unconfigured' );
+	$check( ! empty( $skip_arch['ok'] ) && $skip_arch['archived'] === false && ! empty( $skip_arch['skipped'] ), 'DriveArchive skips cleanly when unconfigured under fail_open default' );
+
+	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=fail_closed' );
+	$check( DriveArchive::fail_mode() === 'fail_closed', 'DriveArchive::fail_mode honors fail_closed' );
+	$unconf_closed = DriveArchive::archive_user( $zeynep->ID );
+	$check( $err_code( $unconf_closed ) === 'archive_failed' && $err_status( $unconf_closed ) === 503, 'DriveArchive aborts with 503 when unconfigured under fail_closed' );
 
 	$sa_json = wp_json_encode( [ 'client_email' => 'archive@test.iam.gserviceaccount.com', 'private_key' => 'stub-key' ] );
 	putenv( 'DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON=' . $sa_json );
 	putenv( 'DRIVE_ARCHIVE_FOLDER_ID=folder-123' );
-	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=strict' );
+	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=fail_closed' );
 
 	$uploaded_bodies = [];
 	DriveArchive::$token_provider = function () { return 'stub-access-token'; };
@@ -447,24 +503,24 @@ namespace {
 	$check( ! empty( $ok_arch['ok'] ) && $ok_arch['archived'] === true && ( $ok_arch['file_id'] ?? '' ) === 'drive-file-42', 'DriveArchive uploads bundle when configured' );
 	$check( ! empty( $uploaded_bodies ) && strpos( $uploaded_bodies[0], 'zeynep.art' ) !== false, 'DriveArchive multipart payload contains archived profile data' );
 
-	// Strict mode aborts deletion on Drive upload failure (user survives!)
+	// fail_closed (and strict alias) aborts deletion on Drive upload failure (user survives!)
 	DriveArchive::$http = function () { return new WP_Error( 'http_fail', 'Drive 500' ); };
 	wp_set_current_user( $mehmet->ID );
 	$no_confirm = Account::delete_immediate( new WP_REST_Request( 'POST', [] ) );
 	$check( $err_code( $no_confirm ) === 'bad_confirm', 'POST /account/delete requires confirm=true' );
 
-	$strict_del = Account::delete_immediate( new WP_REST_Request( 'POST', [ 'confirm' => true ] ) );
-	$check( $err_code( $strict_del ) === 'archive_failed', 'strict Drive failure aborts account deletion with 503' );
-	$check( get_userdata( $mehmet->ID ) !== false, 'user is preserved when strict archive fails' );
+	$closed_del = Account::delete_immediate( new WP_REST_Request( 'POST', [ 'confirm' => true ] ) );
+	$check( $err_code( $closed_del ) === 'archive_failed' && $err_status( $closed_del ) === 503, 'fail_closed Drive failure aborts account deletion with 503' );
+	$check( get_userdata( $mehmet->ID ) !== false, 'user is preserved when fail_closed archive fails' );
 
-	// Log mode allows deletion even when Drive upload fails
-	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=log' );
-	$log_del = Account::delete_immediate( new WP_REST_Request( 'DELETE', [] ) );
-	$check( is_array( $log_del ) && ! empty( $log_del['ok'] ) && $log_del['archived'] === false && ( $log_del['redirect'] ?? '' ) === '/', 'DELETE /account succeeds in log mode even if Drive fails' );
+	// fail_open (default, and log alias) allows deletion even when Drive upload fails
+	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=fail_open' );
+	$open_del = Account::delete_immediate( new WP_REST_Request( 'DELETE', [] ) );
+	$check( is_array( $open_del ) && ! empty( $open_del['ok'] ) && $open_del['archived'] === false && ( $open_del['redirect'] ?? '' ) === '/', 'DELETE /account succeeds in fail_open mode even if Drive fails' );
 	$check( get_userdata( $mehmet->ID ) === false, 'user is immediately purged after DELETE /account' );
 
 	// Admin takedown refuses claimed profile (409) and removes unclaimed profile after archive
-	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=strict' );
+	putenv( 'DRIVE_ARCHIVE_FAIL_MODE=fail_closed' );
 	DriveArchive::$http = function () {
 		return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'id' => 'drive-file-99' ] ) ];
 	};

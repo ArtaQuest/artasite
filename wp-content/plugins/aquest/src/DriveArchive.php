@@ -14,8 +14,9 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * Credentials and destination folder are read through Secrets::get():
  *   - DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON : Google service account JSON (scope: drive.file)
  *   - DRIVE_ARCHIVE_FOLDER_ID            : destination Google Drive folder ID
- *   - DRIVE_ARCHIVE_FAIL_MODE            : 'strict' (default when configured: abort purge on
- *                                          archive failure) or 'log' (log failure and proceed)
+ *   - DRIVE_ARCHIVE_FAIL_MODE            : 'fail_open' (default; alias 'log': log error and
+ *                                          proceed with purge) or 'fail_closed' (alias 'strict':
+ *                                          abort deletion with HTTP 503)
  *
  * Both the HTTP transport ($http) and token minting ($token_provider) are injectable for offline
  * unit testing in tools/test-seed-profiles.php.
@@ -68,10 +69,16 @@ final class DriveArchive {
 		return $sa !== '' && $folder !== '';
 	}
 
-	/** 'strict' (default) aborts deletion if Drive upload fails; 'log' records the error and continues. */
+	/**
+	 * Failure mode when Drive archival is unavailable: 'fail_open' (default; alias 'log')
+	 * logs the failure and lets deletion proceed; 'fail_closed' (alias 'strict') aborts with 503.
+	 */
 	public static function fail_mode() {
 		$mode = strtolower( trim( (string) Secrets::get( 'DRIVE_ARCHIVE_FAIL_MODE' ) ) );
-		return $mode === 'log' ? 'log' : 'strict';
+		if ( $mode === 'fail_closed' || $mode === 'strict' ) {
+			return 'fail_closed';
+		}
+		return 'fail_open';
 	}
 
 	/**
@@ -165,6 +172,9 @@ final class DriveArchive {
 			return [ 'ok' => false, 'archived' => false, 'error' => 'invalid_uid' ];
 		}
 		if ( ! self::is_configured() ) {
+			if ( self::fail_mode() === 'fail_closed' ) {
+				return self::handle_failure( $uid, 'not_configured' );
+			}
 			return [ 'ok' => true, 'archived' => false, 'skipped' => true, 'reason' => 'not_configured' ];
 		}
 
@@ -215,10 +225,10 @@ final class DriveArchive {
 
 	private static function handle_failure( $uid, $reason ) {
 		error_log( '[aq] DriveArchive failed for uid=' . (int) $uid . ': ' . $reason );
-		if ( self::fail_mode() === 'log' ) {
-			return [ 'ok' => true, 'archived' => false, 'error' => $reason ];
+		if ( self::fail_mode() === 'fail_closed' ) {
+			return new \WP_Error( 'archive_failed', 'Could not archive your account data before deletion. Please try again later.', 503 );
 		}
-		return new \WP_Error( 'archive_failed', 'Could not archive your account data before deletion. Please try again later.', 503 );
+		return [ 'ok' => true, 'archived' => false, 'error' => $reason ];
 	}
 
 	private static function mint_access_token( array $sa ) {
@@ -305,6 +315,8 @@ final class DriveArchive {
 
 	private static function table_exists( $wpdb, $table ) {
 		if ( ! method_exists( $wpdb, 'get_var' ) ) { return false; }
+		$sqlite = $wpdb->get_var( $wpdb->prepare( "SELECT name FROM sqlite_master WHERE type='table' AND name = %s", $table ) );
+		if ( is_string( $sqlite ) && $sqlite === $table ) { return true; }
 		return (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table;
 	}
 }

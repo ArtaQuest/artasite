@@ -24,6 +24,15 @@ final class SeedProfiles {
 	const BIO_MAX        = 600;
 	const DEFAULT_SOURCE = 'bilkentig';
 
+	/** Defense-in-depth in-handler admin-session guard (never allow API tokens). */
+	private static function require_admin_session() {
+		$via_token = class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token();
+		if ( $via_token || ! current_user_can( 'manage_options' ) ) {
+			return Rest::err( 'forbidden', 'Admin session required.', 403 );
+		}
+		return null;
+	}
+
 	/** Canonical claim status for any user: 'unclaimed' | 'claimed' (absent = 'claimed'). */
 	public static function claim_status( $uid ) {
 		$v = (string) get_user_meta( (int) $uid, 'aq_claim_status', true );
@@ -122,6 +131,7 @@ final class SeedProfiles {
 	 * Body: { profiles: [ { ig_id, ig_handle, name?, bio?, followers?, following?, posts?, image?, seed_source? } ], dry_run?: bool, seed_source?: string }
 	 */
 	public static function seed_rest( $req ) {
+		if ( $denied = self::require_admin_session() ) { return $denied; }
 		$profiles = Rest::p( $req, 'profiles', null );
 		if ( ! is_array( $profiles ) ) {
 			return Rest::err( 'bad_input', 'Provide a `profiles` array.', 400 );
@@ -167,7 +177,8 @@ final class SeedProfiles {
 		if ( ! preg_match( '/^[0-9]{1,32}$/', $ig_id ) ) {
 			return [ 'ig_id' => $ig_id, 'ig_handle' => $handle, 'status' => 'invalid', 'reason' => 'invalid_ig_id' ];
 		}
-		if ( ! preg_match( '/^[a-z0-9._-]{3,30}$/', $handle ) || strpos( $handle, '..' ) !== false || $handle[0] === '.' || $handle[ strlen( $handle ) - 1 ] === '.' ) {
+		// Match Auth::username_problem(), Auth::set_exact_nicename(), and aquest.php sanitize_title filter.
+		if ( ! preg_match( '/^[a-z0-9_][a-z0-9._-]{1,28}[a-z0-9_]$/', $handle ) || strpos( $handle, '..' ) !== false ) {
 			return [ 'ig_id' => $ig_id, 'ig_handle' => $handle, 'status' => 'invalid', 'reason' => 'invalid_handle' ];
 		}
 		if ( in_array( $handle, Auth::RESERVED_USERNAMES, true ) || ( class_exists( '\\AQ\\Arta' ) && Arta::is_reserved( str_replace( [ '.', '_' ], '-', $handle ) ) ) ) {
@@ -279,6 +290,7 @@ final class SeedProfiles {
 	 * Accepts { handle? | user_id? | ig_id? }. Refuses if the profile is already claimed.
 	 */
 	public static function remove_rest( $req ) {
+		if ( $denied = self::require_admin_session() ) { return $denied; }
 		$uid_in = (int) Rest::p( $req, 'user_id', 0 );
 		$handle = strtolower( ltrim( trim( (string) Rest::p( $req, 'handle', '' ) ), '@' ) );
 		$ig_id  = trim( (string) Rest::p( $req, 'ig_id', '' ) );

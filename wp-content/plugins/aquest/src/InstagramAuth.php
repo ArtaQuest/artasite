@@ -285,7 +285,7 @@ final class InstagramAuth {
 	/** POST /profile/claim/bio-start { handle } — mint a short-lived code to place in the IG bio. */
 	public static function bio_start( $req ) {
 		if ( Rest::throttle( 'ig_bio_start', 10, 3600 ) ) {
-			return Rest::err( 'rate_limited', 'Too many claim attempts. Try again later.', 400 );
+			return Rest::err( 'rate_limited', 'Too many claim attempts. Try again later.', 429 );
 		}
 		$handle = strtolower( ltrim( trim( (string) Rest::p( $req, 'handle', '' ) ), '@' ) );
 		if ( $handle === '' ) {
@@ -314,7 +314,7 @@ final class InstagramAuth {
 	/** POST /profile/claim/bio-verify { handle } — fetch public IG bio, verify code, sign in. */
 	public static function bio_verify( $req ) {
 		if ( Rest::throttle( 'ig_bio_verify', 20, 3600 ) ) {
-			return Rest::err( 'rate_limited', 'Too many verification attempts. Try again later.', 400 );
+			return Rest::err( 'rate_limited', 'Too many verification attempts. Try again later.', 429 );
 		}
 		$handle = strtolower( ltrim( trim( (string) Rest::p( $req, 'handle', '' ) ), '@' ) );
 		if ( $handle === '' ) {
