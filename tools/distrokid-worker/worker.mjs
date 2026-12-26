@@ -13,7 +13,9 @@
  *     files managed outside the repo) — never hardcoded or logged.
  *   - 2FA / email verification / CAPTCHA challenges pause the job cleanly as
  *     `needs_verification` instead of retrying in a loop.
- *   - Downloaded audio/cover temp files are always removed in `finally`.
+ *   - Downloaded audio/cover temp files are always removed in `finally`,
+ *     restricted to HTTPS (or configured site origin) with strict size caps.
+ *   - Playwright storageState files are chmod 0600 on disk.
  */
 
 import fs from 'node:fs/promises';
@@ -25,9 +27,12 @@ export const DEFAULT_SITE_URL = 'https://artaquest.com';
 export const DEFAULT_POLL_MS = 30_000;
 export const DISTROKID_UPLOAD_URL = 'https://distrokid.com/new/';
 export const DISTROKID_SIGNIN_URL = 'https://distrokid.com/signin/';
+export const MAX_AUDIO_BYTES = 150 * 1024 * 1024; // 150 MB
+export const MAX_COVER_BYTES = 20 * 1024 * 1024;  // 20 MB
 
 const VERIFICATION_URL_RE = /\/(twofactor|2fa|verify|verification|challenge|captcha|security-check)\b/i;
 const VERIFICATION_TEXT_RE = /\b(two[- ]factor|2fa|verification code|security code|enter the code|check your email|confirm it['’]s you|captcha|human verification|one[- ]time code)\b/i;
+const UNCONFIRMED_DK_PATH_RE = /^\/(new|signin)(\/|$)/i;
 
 /**
  * Detect whether a DistroKid page URL or visible text indicates a 2FA,
@@ -93,6 +98,23 @@ export function sanitizeDistroKidUrl(raw) {
 }
 
 /**
+ * Verify that a post-submit DistroKid result contains positive confirmation of publication:
+ * a non-empty album_uuid, a valid HyperFollow URL, or a valid DistroKid URL outside /new/ and /signin/.
+ */
+export function isConfirmedDistroKidPublish({ album_uuid = '', hyperfollow_url = '', distrokid_url = '' } = {}) {
+  if (String(album_uuid || '').trim() !== '') return true;
+  if (sanitizeDistroKidUrl(hyperfollow_url) !== '') return true;
+  const dk = sanitizeDistroKidUrl(distrokid_url);
+  if (!dk) return false;
+  try {
+    const u = new URL(dk);
+    return !UNCONFIRMED_DK_PATH_RE.test(u.pathname || '/');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * HTTP client for the artaquest.com DistroKid worker REST endpoints.
  */
 export class ArtaQuestDistroKidApi {
@@ -140,13 +162,75 @@ export class ArtaQuestDistroKidApi {
   }
 }
 
+function validateAssetUrl(raw, allowedOrigin = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    return '';
+  }
+  if (u.protocol === 'https:') {
+    if (allowedOrigin && u.origin !== allowedOrigin) {
+      return '';
+    }
+    return u.toString();
+  }
+  if (allowedOrigin && u.origin === allowedOrigin && u.protocol === 'http:') {
+    return u.toString();
+  }
+  return '';
+}
+
+async function readBoundedBuffer(res, maxBytes, tooLargeCode) {
+  const contentLen = Number(res.headers?.get?.('content-length') || 0);
+  if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+    throw Object.assign(new Error(`Asset exceeds ${maxBytes} byte limit`), { code: tooLargeCode });
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      total += chunk.length;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw Object.assign(new Error(`Asset exceeds ${maxBytes} byte limit`), { code: tooLargeCode });
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, total);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) {
+    throw Object.assign(new Error(`Asset exceeds ${maxBytes} byte limit`), { code: tooLargeCode });
+  }
+  return buf;
+}
+
 /**
  * Download release audio and optional cover art into a temporary directory.
+ * Restricts URLs to https: (or the configured siteUrl origin) and enforces strict byte limits.
  */
-export async function downloadReleaseAssets(release, tmpDir, fetchImpl = globalThis.fetch) {
-  const audioUrl = String(release?.audio_url || '').trim();
-  if (!audioUrl || !/^https?:\/\//i.test(audioUrl)) {
+export async function downloadReleaseAssets(
+  release,
+  tmpDir,
+  fetchImpl = globalThis.fetch,
+  { allowedOrigin = '', maxAudioBytes = MAX_AUDIO_BYTES, maxCoverBytes = MAX_COVER_BYTES } = {}
+) {
+  const rawAudio = String(release?.audio_url || '').trim();
+  if (!rawAudio) {
     throw Object.assign(new Error('Release is missing a valid audio_url'), { code: 'missing_audio' });
+  }
+  const audioUrl = validateAssetUrl(rawAudio, allowedOrigin);
+  if (!audioUrl) {
+    throw Object.assign(new Error('Release audio_url must use https: (or allowed site origin)'), {
+      code: 'invalid_asset_url',
+    });
   }
 
   const audioExt = guessExt(audioUrl, release?.audio_mime, 'mp3');
@@ -155,18 +239,19 @@ export async function downloadReleaseAssets(release, tmpDir, fetchImpl = globalT
   if (!audioRes.ok) {
     throw Object.assign(new Error(`Audio download failed (HTTP ${audioRes.status})`), { code: 'audio_download_failed' });
   }
-  const audioBuf = Buffer.from(await audioRes.arrayBuffer());
+  const audioBuf = await readBoundedBuffer(audioRes, maxAudioBytes, 'audio_too_large');
   if (audioBuf.length < 16) {
     throw Object.assign(new Error('Downloaded audio file is empty'), { code: 'empty_audio' });
   }
   await fs.writeFile(audioPath, audioBuf);
 
   let coverPath = null;
-  const coverUrl = String(release?.cover_url || '').trim();
-  if (coverUrl && /^https?:\/\//i.test(coverUrl)) {
+  const rawCover = String(release?.cover_url || '').trim();
+  const coverUrl = validateAssetUrl(rawCover, allowedOrigin);
+  if (coverUrl) {
     const coverRes = await fetchImpl(coverUrl);
     if (coverRes.ok) {
-      const coverBuf = Buffer.from(await coverRes.arrayBuffer());
+      const coverBuf = await readBoundedBuffer(coverRes, maxCoverBytes, 'cover_too_large');
       if (coverBuf.length >= 16) {
         const coverExt = guessExt(coverUrl, coverRes.headers?.get?.('content-type') || '', 'jpg');
         coverPath = path.join(tmpDir, `cover.${coverExt}`);
@@ -257,6 +342,7 @@ export class PlaywrightDistroKidDriver {
 
       if (this.storageStatePath) {
         await context.storageState({ path: this.storageStatePath }).catch(() => {});
+        await fs.chmod(this.storageStatePath, 0o600).catch(() => {});
       }
 
       const artistSel = 'input[name="artistName"], #artistName';
@@ -284,11 +370,21 @@ export class PlaywrightDistroKidDriver {
         }
       }
       const audioInput = page.locator('input[type="file"][accept*="audio"], #audioFile1');
-      if (await audioInput.count()) {
-        await audioInput.first().setInputFiles(audioPath);
+      if (!(await audioInput.count())) {
+        throw Object.assign(
+          new Error('DistroKid upload form is missing the required audio file input'),
+          { code: 'missing_upload_control' }
+        );
       }
+      await audioInput.first().setInputFiles(audioPath);
 
       const submitBtn = page.locator('button[type="submit"], input[type="submit"], #doneButton');
+      if (!(await submitBtn.count())) {
+        throw Object.assign(
+          new Error('DistroKid upload form is missing the required submit button'),
+          { code: 'missing_upload_control' }
+        );
+      }
       await Promise.all([
         page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 120_000 }).catch(() => null),
         submitBtn.first().click(),
@@ -311,11 +407,21 @@ export class PlaywrightDistroKidDriver {
         };
       });
 
+      const albumUuid = String(extracted.album_uuid || '').trim();
+      const hyperfollowUrl = sanitizeDistroKidUrl(extracted.hyperfollow_url);
+      const distrokidUrl = sanitizeDistroKidUrl(extracted.distrokid_url);
+      if (!isConfirmedDistroKidPublish({ album_uuid: albumUuid, hyperfollow_url: hyperfollowUrl, distrokid_url: distrokidUrl })) {
+        throw Object.assign(
+          new Error('DistroKid form submission did not produce a confirmed release identifier or redirect'),
+          { code: 'unconfirmed_submit' }
+        );
+      }
+
       return {
         status: 'published',
-        album_uuid: String(extracted.album_uuid || ''),
-        hyperfollow_url: sanitizeDistroKidUrl(extracted.hyperfollow_url),
-        distrokid_url: sanitizeDistroKidUrl(extracted.distrokid_url),
+        album_uuid: albumUuid,
+        hyperfollow_url: hyperfollowUrl,
+        distrokid_url: distrokidUrl,
       };
     } finally {
       await browser.close();
@@ -368,6 +474,17 @@ export class DistroKidWorker {
         const albumUuid = String(outcome.album_uuid || '').trim();
         const hyperfollowUrl = sanitizeDistroKidUrl(outcome.hyperfollow_url);
         const distrokidUrl = sanitizeDistroKidUrl(outcome.distrokid_url);
+        if (!isConfirmedDistroKidPublish({ album_uuid: albumUuid, hyperfollow_url: hyperfollowUrl, distrokid_url: distrokidUrl })) {
+          const errMsg = 'DistroKid submission did not confirm release publication';
+          await this.api.reportStatus({
+            job_id: job.id,
+            claim_token: job.claim_token,
+            status: 'failed',
+            error_code: 'unconfirmed_submit',
+            error_message: errMsg,
+          });
+          return { idle: false, job_id: job.id, status: 'failed', error_code: 'unconfirmed_submit', error_message: errMsg };
+        }
         await this.api.reportStatus({
           job_id: job.id,
           claim_token: job.claim_token,

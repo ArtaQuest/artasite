@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -8,6 +9,7 @@ import {
   detectVerificationChallenge,
   scrubSecrets,
   sanitizeDistroKidUrl,
+  isConfirmedDistroKidPublish,
   downloadReleaseAssets,
 } from './worker.mjs';
 
@@ -24,6 +26,15 @@ test('sanitizeDistroKidUrl accepts only https distrokid.com / hyperfollow.com UR
   assert.equal(sanitizeDistroKidUrl('http://distrokid.com/hyperfollow/artaceo/midnight'), '');
   assert.equal(sanitizeDistroKidUrl('https://evil.example/distrokid'), '');
   assert.equal(sanitizeDistroKidUrl('javascript:alert(1)'), '');
+});
+
+test('isConfirmedDistroKidPublish rejects empty or /new/ or /signin/ URLs without release identifiers', () => {
+  assert.equal(isConfirmedDistroKidPublish({ album_uuid: '', hyperfollow_url: '', distrokid_url: '' }), false);
+  assert.equal(isConfirmedDistroKidPublish({ album_uuid: '', hyperfollow_url: '', distrokid_url: 'https://distrokid.com/new/' }), false);
+  assert.equal(isConfirmedDistroKidPublish({ album_uuid: '', hyperfollow_url: '', distrokid_url: 'https://distrokid.com/signin/' }), false);
+  assert.equal(isConfirmedDistroKidPublish({ album_uuid: 'DK-123', hyperfollow_url: '', distrokid_url: '' }), true);
+  assert.equal(isConfirmedDistroKidPublish({ album_uuid: '', hyperfollow_url: 'https://hyperfollow.com/arash/song', distrokid_url: '' }), true);
+  assert.equal(isConfirmedDistroKidPublish({ album_uuid: '', hyperfollow_url: '', distrokid_url: 'https://distrokid.com/dashboard/album/?albumuuid=DK-123' }), true);
 });
 
 test('scrubSecrets redacts worker token, passwords, and bearer tokens', () => {
@@ -117,6 +128,44 @@ test('DistroKidWorker.runOnce publishes release, reports HyperFollow URL, and cl
   await assert.rejects(() => fs.access(capturedTmpDir));
 });
 
+test('DistroKidWorker.runOnce rejects unconfirmed published outcome stuck on /new/', async () => {
+  const reports = [];
+  const worker = new DistroKidWorker({
+    api: {
+      async claim() {
+        return {
+          id: 45,
+          claim_token: 'lease_unconfirmed',
+          release: { title: 'Stuck Form', audio_url: 'https://artaquest.com/uploads/music/stuck.mp3' },
+        };
+      },
+      async reportStatus(p) { reports.push(p); },
+    },
+    assetFetcher: async (_r, tmpDir) => {
+      const audioPath = path.join(tmpDir, 'track.mp3');
+      await fs.writeFile(audioPath, Buffer.alloc(64, 1));
+      return { audioPath, coverPath: null };
+    },
+    driver: {
+      async submitRelease() {
+        return {
+          status: 'published',
+          album_uuid: '',
+          hyperfollow_url: '',
+          distrokid_url: 'https://distrokid.com/new/',
+        };
+      },
+    },
+  });
+
+  const res = await worker.runOnce();
+  assert.equal(res.status, 'failed');
+  assert.equal(res.error_code, 'unconfirmed_submit');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].status, 'failed');
+  assert.equal(reports[0].error_code, 'unconfirmed_submit');
+});
+
 test('DistroKidWorker.runOnce pauses cleanly on 2FA as needs_verification without retrying', async () => {
   const reports = [];
   let driverCalls = 0;
@@ -194,9 +243,33 @@ test('DistroKidWorker.runOnce scrubs credentials on driver failure', async () =>
   assert.ok(reports[0].error_message.includes('[REDACTED]'));
 });
 
-test('downloadReleaseAssets fails cleanly on missing audio_url', async () => {
+test('downloadReleaseAssets enforces https, missing audio_url, and byte limits', async () => {
   await assert.rejects(
     () => downloadReleaseAssets({ title: 'No audio', audio_url: '' }, '/tmp'),
     (err) => err && err.code === 'missing_audio'
   );
+  await assert.rejects(
+    () => downloadReleaseAssets({ title: 'Plain HTTP', audio_url: 'http://evil.example/track.mp3' }, '/tmp'),
+    (err) => err && err.code === 'invalid_asset_url'
+  );
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aq-dk-test-'));
+  try {
+    const fakeFetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (k.toLowerCase() === 'content-length' ? '9999' : '') },
+      async arrayBuffer() { return new Uint8Array(9999).buffer; },
+    });
+    await assert.rejects(
+      () => downloadReleaseAssets(
+        { title: 'Too Big', audio_url: 'https://artaquest.com/uploads/music/big.mp3' },
+        tmpDir,
+        fakeFetch,
+        { maxAudioBytes: 1024 }
+      ),
+      (err) => err && err.code === 'audio_too_large'
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

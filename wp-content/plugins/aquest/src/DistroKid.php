@@ -424,7 +424,8 @@ final class DistroKid {
 	 * POST /wp-json/aq/v1/autopublish/distrokid/status (auth: worker)
 	 *
 	 * Updates a claimed job to `processing`, `needs_verification`, `published`, or `failed`.
-	 * Requires matching `claim_token` (constant-time) to prevent stale workers from clobbering state.
+	 * Requires matching `claim_token` (constant-time) and atomic CAS UPDATE so stale workers
+	 * cannot clobber a reclaimed or unpublished job.
 	 */
 	public static function rest_status( $req ) {
 		self::ensure_table();
@@ -490,6 +491,9 @@ final class DistroKid {
 			if ( $raw_dk !== '' && $dk_url === '' ) {
 				return Rest::err( 'invalid_url', 'distrokid_url must be an https:// distrokid.com or hyperfollow.com URL', 400 );
 			}
+			if ( ! self::has_confirmed_release( $album_uuid, $hf_url, $dk_url ) ) {
+				return Rest::err( 'unconfirmed_publish', 'Published status requires album_uuid, hyperfollow_url, or a confirmed DistroKid release URL', 400 );
+			}
 
 			$upd['status']            = self::STATUS_PUBLISHED;
 			$upd['claim_token']       = '';
@@ -511,8 +515,29 @@ final class DistroKid {
 			$upd['error_message'] = $err_msg;
 		}
 
-		$wpdb->update( $t, $upd, [ 'id' => $job_id ] );
+		// Atomic CAS UPDATE: prevents a stale worker from overwriting a concurrently reclaimed or unpublished row.
+		$affected = $wpdb->update(
+			$t,
+			$upd,
+			[
+				'id'          => $job_id,
+				'status'      => self::STATUS_PROCESSING,
+				'claim_token' => $stored_token,
+			]
+		);
+		if ( false === $affected || ( (int) $affected === 0 && $status !== self::STATUS_PROCESSING ) ) {
+			return Rest::err( 'claim_mismatch', 'Job is no longer actively claimed with this claim_token', 409 );
+		}
+
 		$fresh = Data::one( "SELECT * FROM {$t} WHERE id = %d LIMIT 1", [ $job_id ] );
+		if (
+			$status === self::STATUS_PROCESSING
+			&& ( (int) $affected === 0 )
+			&& ( ! is_array( $fresh ) || (string) ( $fresh['status'] ?? '' ) !== self::STATUS_PROCESSING || ! hash_equals( $stored_token, (string) ( $fresh['claim_token'] ?? '' ) ) )
+		) {
+			return Rest::err( 'claim_mismatch', 'Job is no longer actively claimed with this claim_token', 409 );
+		}
+
 		return [ 'ok' => true, 'job' => self::format_public_job( $fresh ) ];
 	}
 
@@ -627,6 +652,23 @@ final class DistroKid {
 			return '';
 		}
 		return self::clean_url( $u );
+	}
+
+	/**
+	 * Verify that a `published` status payload carries a concrete release confirmation:
+	 * non-empty album_uuid, non-empty validated hyperfollow_url, or a validated distrokid_url
+	 * whose path is not the unsubmitted `/new/` or `/signin/` page.
+	 */
+	public static function has_confirmed_release( $album_uuid, $hf_url, $dk_url ) {
+		if ( trim( (string) $album_uuid ) !== '' || trim( (string) $hf_url ) !== '' ) {
+			return true;
+		}
+		$dk = trim( (string) $dk_url );
+		if ( $dk === '' ) {
+			return false;
+		}
+		$path = (string) ( parse_url( $dk, PHP_URL_PATH ) ?? '/' );
+		return ! preg_match( '#^/(new|signin)(/|$)#i', $path );
 	}
 
 	/** Scrub credential-like patterns from worker messages before persisting. */

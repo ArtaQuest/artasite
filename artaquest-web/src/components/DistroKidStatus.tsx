@@ -24,9 +24,9 @@ function toneClass(tone: DistroKidStatusTone): string {
     case "info":
       return "text-yin-ink";
     case "warn":
-      return "text-amber-300";
+      return "text-yang";
     case "danger":
-      return "text-rose-400";
+      return "text-ink";
     default:
       return "text-ink-2";
   }
@@ -224,7 +224,7 @@ export function DistroKidQueuePanel() {
           </h2>
         </div>
         {data.is_admin && (
-          <Pill className={data.worker_configured ? "text-yang" : "text-amber-300"}>
+          <Pill className={data.worker_configured ? "text-yang" : "text-ink-2"}>
             {data.worker_configured ? "Worker auth configured" : "Worker auth missing"}
           </Pill>
         )}

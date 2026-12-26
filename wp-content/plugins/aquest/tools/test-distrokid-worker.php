@@ -13,10 +13,11 @@
  *   6. Worker claim endpoint: claims oldest pending job with claim_token, idempotent
  *      against concurrent claim, reclaims expired `processing` leases (>30m) but NEVER
  *      auto-reclaims `needs_verification` jobs.
- *   7. Worker status callback: rejects mismatched claim_token (409), handles `processing`
- *      heartbeat, pauses cleanly on `needs_verification`, stores validated `album_uuid` +
- *      `hyperfollow_url` + `distrokid_url` on `published` (rejects non-https/off-domain),
- *      and scrubs credentials from `failed` error messages.
+ *   7. Worker status callback: rejects mismatched claim_token (409), enforces atomic CAS
+ *      on concurrent lease change (409), handles `processing` heartbeat, pauses cleanly
+ *      on `needs_verification`, rejects unconfirmed `published` payloads (empty or /new/)
+ *      with 400, stores validated `album_uuid` + `hyperfollow_url` + `distrokid_url` on
+ *      `published` (rejects non-https/off-domain), and scrubs credentials from `failed`.
  *   8. Admin retry resets `needs_verification` and `failed` back to `pending`, refuses
  *      `published` and `unpublished` (409).
  *   9. List scoping: creators see only their own jobs; admins see all jobs + counts.
@@ -110,8 +111,9 @@ namespace {
 	}
 
 	final class T_DK_Wpdb {
-		public $prefix    = 'wp_';
-		public $insert_id = 0;
+		public $prefix        = 'wp_';
+		public $insert_id     = 0;
+		public $before_update = null;
 		private $pdo;
 		private $suppress = false;
 		public function __construct( \PDO $pdo ) { $this->pdo = $pdo; }
@@ -167,6 +169,11 @@ namespace {
 			return 1;
 		}
 		public function update( $table, $data, $where ) {
+			if ( is_callable( $this->before_update ) ) {
+				$cb                  = $this->before_update;
+				$this->before_update = null;
+				$cb( $table, $data, $where );
+			}
 			$sets = [];
 			foreach ( $data as $c => $v ) {
 				$sets[] = "{$c} = " . ( is_int( $v ) ? (string) $v : $this->pdo->quote( (string) $v ) );
@@ -360,12 +367,27 @@ namespace {
 	$retried = AQ\DistroKid::rest_retry( new T_DK_Req( [ 'id' => $job_id ] ) );
 	$ok( ( $retried['job']['status'] ?? '' ) === 'pending', 'Admin retry moves needs_verification back to pending' );
 
-	// 10. Re-claim, test stale processing lease reclaim (>30 min), then test invalid URL rejection & valid publish.
+	// 10. Re-claim, test stale processing lease reclaim (>30 min), unconfirmed publish rejection, invalid URL rejection & valid publish.
 	$c4 = AQ\DistroKid::rest_claim( new T_DK_Req( [ 'worker_id' => 'box-1' ] ) );
 	$wpdb->update( AQ\Data::t( AQ\DistroKid::TABLE ), [ 'claimed_at' => AQ\Data::now() - 3600 ], [ 'id' => $job_id ] );
 	$c5 = AQ\DistroKid::rest_claim( new T_DK_Req( [ 'worker_id' => 'box-2' ] ) );
 	$ok( ! empty( $c5['job']['claim_token'] ) && $c5['job']['claim_token'] !== $c4['job']['claim_token'], 'Expired processing lease is reclaimed with fresh token' );
 	$tok5 = (string) $c5['job']['claim_token'];
+
+	$unconfirmed_empty = AQ\DistroKid::rest_status( new T_DK_Req( [
+		'job_id'      => $job_id,
+		'claim_token' => $tok5,
+		'status'      => 'published',
+	] ) );
+	$ok( $unconfirmed_empty instanceof WP_REST_Response && $unconfirmed_empty->get_status() === 400, 'Empty published payload rejected with 400' );
+
+	$unconfirmed_new = AQ\DistroKid::rest_status( new T_DK_Req( [
+		'job_id'        => $job_id,
+		'claim_token'   => $tok5,
+		'status'        => 'published',
+		'distrokid_url' => 'https://distrokid.com/new/',
+	] ) );
+	$ok( $unconfirmed_new instanceof WP_REST_Response && $unconfirmed_new->get_status() === 400, 'Unconfirmed /new/ published payload rejected with 400' );
 
 	$bad_url = AQ\DistroKid::rest_status( new T_DK_Req( [
 		'job_id'          => $job_id,
@@ -392,7 +414,7 @@ namespace {
 	$no_retry = AQ\DistroKid::rest_retry( new T_DK_Req( [ 'id' => $job_id ] ) );
 	$ok( $no_retry instanceof WP_REST_Response && $no_retry->get_status() === 409, 'Published job refuses retry with 409' );
 
-	// 12. Second track: test failed scrubbing + unpublish cancellation.
+	// 12. Second track: test atomic CAS conflict (409), failed scrubbing + unpublish cancellation.
 	$wpdb->insert( 'wp_aq_tracks', [
 		'author_id'    => 99,
 		'slug'         => 'second-track',
@@ -404,10 +426,28 @@ namespace {
 	] );
 	$t2_id = $wpdb->insert_id;
 	AQ\Data::update( 'aq_tracks', [ 'status' => 'published' ], [ 'id' => $t2_id ] );
-	$c6     = AQ\DistroKid::rest_claim( new T_DK_Req( [ 'worker_id' => 'box-2' ] ) );
+	$c6      = AQ\DistroKid::rest_claim( new T_DK_Req( [ 'worker_id' => 'box-2' ] ) );
+	$job2_id = (int) $c6['job']['id'];
+	$tok6    = (string) $c6['job']['claim_token'];
+
+	// Simulate a concurrent reclaim between SELECT and UPDATE in rest_status().
+	$wpdb->before_update = static function () use ( $pdo, $job2_id ) {
+		$pdo->exec( "UPDATE wp_aq_distrokid_jobs SET claim_token = 'reclaimed-by-other' WHERE id = {$job2_id}" );
+	};
+	$cas_conflict = AQ\DistroKid::rest_status( new T_DK_Req( [
+		'job_id'        => $job2_id,
+		'claim_token'   => $tok6,
+		'status'        => 'failed',
+		'error_code'    => 'stale_worker',
+		'error_message' => 'Should not overwrite',
+	] ) );
+	$ok( $cas_conflict instanceof WP_REST_Response && $cas_conflict->get_status() === 409, 'Concurrent lease change triggers atomic CAS 409 claim_mismatch' );
+
+	// Restore tok6 and verify failed scrubbing.
+	$pdo->exec( "UPDATE wp_aq_distrokid_jobs SET claim_token = " . $pdo->quote( $tok6 ) . " WHERE id = {$job2_id}" );
 	$failed = AQ\DistroKid::rest_status( new T_DK_Req( [
-		'job_id'        => (int) $c6['job']['id'],
-		'claim_token'   => (string) $c6['job']['claim_token'],
+		'job_id'        => $job2_id,
+		'claim_token'   => $tok6,
 		'status'        => 'failed',
 		'error_code'    => 'upload_err',
 		'error_message' => 'Failed with password=SuperSecret123 and Bearer abcdefgh12345678',
