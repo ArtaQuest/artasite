@@ -59,7 +59,7 @@ final class Rest {
 		[ 'GET',  'studio/artaai',                  'Artaai::dashboard',  'user' ], // operator: the platform-wide AI monitor (every relay/studio surface, liveness, queues, usage park)
 		[ 'POST', 'studio/artaai/config',           'Artaai::config',     'user' ], // operator: pause/resume a surface, set the ArtaMod threshold, unpark, drain moderation now
 		[ 'GET',  'studio/videos',                  'Console::videos',    'user' ], // operator: every tracked video + its state/metadata
-		[ 'GET',  'studio/members',                 'Console::members',    'user' ], // operator: member directory (points/tier/courses/can-create)
+		[ 'GET',  'studio/members',                 'Console::members',   'user' ], // operator: member directory (points/tier/courses/can-create)
 		[ 'POST', 'studio/members/grant',           'Console::member_set', 'user' ], // operator: grant/revoke a member course-creation access
 		[ 'GET',  'studio/houses',                  'Houses::list_rest',    'user' ], // operator: the 12 houses + their analysed fields + the pending add/remove queue
 		[ 'POST', 'studio/houses/field',            'Houses::field_rest',   'user' ], // operator: queue a field to ADD (analyse) or REMOVE (purge)
@@ -822,6 +822,11 @@ final class Rest {
 		[ 'POST',   'studio/lyric-video/render-spec',            'LyricVideo::render_spec',    'public' ],
 		[ 'GET',    'studio/lyric-video/publish/status',         'LyricVideo::publish_status', 'admin'  ],
 		[ 'POST',   'studio/lyric-video/publish',                'LyricVideo::publish',        'admin'  ],
+		// ── Facial fingerprint & similar-profile search (src/FacePrint.php, #370) ──
+		[ 'POST',   'profile/face-print',                'FacePrint::update',           'user'   ],
+		[ 'DELETE', 'profile/face-print',                'FacePrint::delete',           'user'   ],
+		[ 'GET',    'profile/similar',                   'FacePrint::similar',          'public' ],
+		[ 'GET',    'admin/face-duplicates',             'FacePrint::admin_duplicates', 'admin'  ],
 	];
 
 	public static function register() {
@@ -911,6 +916,9 @@ final class Rest {
 		// harm the opt-out exemption above was written for. Mute/pin/archive ride along because they
 		// are the same kind of act: arranging your own inbox, creating nothing.
 		'Chat::relation',
+		// Opting out of or deleting a facial fingerprint must stay reachable regardless of onboarding state.
+		'FacePrint::update',
+		'FacePrint::delete',
 	];
 
 	/**
