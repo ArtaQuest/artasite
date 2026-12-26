@@ -6,7 +6,7 @@ import { SocialIcon } from "../components/SocialLinks";
 import { SocialOrder, PROFILE_SHOW } from "../components/SocialOrder";
 import { Sessions, Funds, BURSARY_GROUPS, Account as AccountApi, ApiError, ApiTokens, KaggleIds, Passkeys, ShellAccount, UsageApi, myParticipation, type PasskeyItem, type ApiTokenItem, type ApiTokenScope, type KaggleIdItem, type SessionItem, type ShellInfo, type ShellKey, type UsageInfo, type BursaryResult, type BursaryStatus, type ShareKit , type Footprint } from "../lib/api";
 import { signOut } from "../lib/auth";
-import { VerifyApi, fileToImage, type VerifyStatus } from "../lib/verify";
+import { VerifyApi, fileToImage, type EdgeFaceCheckTelemetry, type VerifyStatus } from "../lib/verify";
 import { BlueCheck } from "../components/BlueCheck";
 import { Avatar, Button, Card, CertBadge, Chip, ErrorNote, Field, Input, Pill, Select, SignInGate, StatusNote, Textarea } from "../components/ui";
 import { availableLangs } from "../lib/i18n";
@@ -1440,6 +1440,28 @@ function IdentityVerification() {
       if (kind === "selfie") setLivenessPassed(false);
     } catch { setVmsg({ ok: false, text: "Couldn't read that image." }); }
   }
+  async function submitToServer(telemetry?: EdgeFaceCheckTelemetry | null) {
+    if (!imgs.profile_pic || !imgs.id_front || !imgs.id_back || !imgs.selfie) { setVmsg({ ok: false, text: "Attach all four photos first." }); return; }
+    setBusy(true);
+    const r = await VerifyApi.verify({
+      profile_pic: imgs.profile_pic,
+      id_front: imgs.id_front,
+      id_back: imgs.id_back,
+      selfie: imgs.selfie,
+      ...(telemetry ? { edge_face_check: telemetry } : {}),
+    });
+    setBusy(false);
+    if (r.verified) {
+      setVmsg({ ok: true, text: "Verified — you've earned the blue check." });
+      setImgs({});
+      setPreCheck(null);
+      setLivenessPassed(false);
+      setLiveOpen(false);
+    } else {
+      setVmsg({ ok: false, text: r.reason || r.message || "We couldn't verify your identity." });
+    }
+    load();
+  }
   async function submit() {
     if (!imgs.profile_pic || !imgs.id_front || !imgs.id_back || !imgs.selfie) { setVmsg({ ok: false, text: "Attach all four photos first." }); return; }
     setChecking(true); setPreCheck(null); setVmsg(null);
@@ -1456,25 +1478,7 @@ function IdentityVerification() {
       return;
     }
 
-    setBusy(true);
-    const r = await VerifyApi.verify({
-      profile_pic: imgs.profile_pic,
-      id_front: imgs.id_front,
-      id_back: imgs.id_back,
-      selfie: imgs.selfie,
-      ...(check.telemetry ? { edge_face_check: check.telemetry } : {}),
-    });
-    setBusy(false);
-    if (r.verified) {
-      setVmsg({ ok: true, text: "Verified — you've earned the blue check." });
-      setImgs({});
-      setPreCheck(null);
-      setLivenessPassed(false);
-      setLiveOpen(false);
-    } else {
-      setVmsg({ ok: false, text: r.reason || r.message || "We couldn't verify your identity." });
-    }
-    load();
+    await submitToServer(check.telemetry);
   }
 
   const ready = !!(imgs.profile_pic && imgs.id_front && imgs.id_back && imgs.selfie);
@@ -1575,6 +1579,17 @@ function IdentityVerification() {
               <Button onClick={submit} disabled={checking || busy || !ready} className="h-10 px-5 text-[14px]">
                 {checking ? "Checking photos on device…" : busy ? "Verifying…" : "Verify"}
               </Button>
+              {preCheck?.status === "retake" && !checking && !busy && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void submitToServer(preCheck.telemetry)}
+                  disabled={!ready}
+                  className="h-10 px-4 text-[13.5px]"
+                >
+                  Submit anyway for server review
+                </Button>
+              )}
               {preCheck && preCheck.status === "pass" && busy && (
                 <span className="text-[12.5px] text-ink-3">{preCheck.message}</span>
               )}
@@ -2037,7 +2052,7 @@ export default function Account() {
 
       <PalmBackPhoto user={d.user} onChange={(palm) => setD((prev) => (prev ? { ...prev, user: { ...prev.user, palm } } : prev))} />
 
-      <FacePrintToggle />
+      <FacePrintToggle initialOptOut={d.user.face_print_opt_out} />
 
       <IdentityVerification />
 
