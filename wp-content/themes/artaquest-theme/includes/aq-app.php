@@ -526,6 +526,15 @@ add_filter( 'document_title_parts', function ( $parts ) {
 		$parts['title'] = (string) $det->headline;
 		return $parts;
 	}
+	$rp = aq_app_research_path();
+	if ( $rp && ! empty( $rp['pub'] ) ) {
+		$parts['title'] = (string) $rp['pub']['title'];
+		return $parts;
+	}
+	if ( $rp && ! empty( $rp['hub'] ) ) {
+		$parts['title'] = 'Research';
+		return $parts;
+	}
 	$thread = aq_app_current_thread();
 	if ( $thread ) {
 		$parts['title'] = $thread->title;
@@ -745,6 +754,25 @@ function aq_app_seo_footer() {
 function aq_app_seo_html() {
 	if ( aq_app_is_dashboard() ) {
 		return ''; // dashboard is logged-in only — nothing to index
+	}
+	$rp = function_exists( 'aq_app_research_path' ) ? aq_app_research_path() : null;
+	if ( $rp && ! empty( $rp['pub'] ) ) {
+		$p    = $rp['pub'];
+		$html = '<h1>' . esc_html( $p['title'] ) . '</h1>';
+		$html .= '<p>' . esc_html( $p['summary'] ) . '</p>';
+		$doi_state = aq_app_research_doi_state( $p );
+		if ( '' !== $doi_state['link'] ) {
+			$html .= '<p>DOI: <a href="' . esc_url( $doi_state['link'] ) . '">' . esc_html( $doi_state['link'] ) . '</a></p>';
+		} else {
+			$html .= '<p>' . esc_html( 'Authors: TBD. Published date: Pending. DOI: Pending registration (TBD).' ) . '</p>';
+		}
+		$html .= '<p>' . esc_html( 'Local identifier: ' . $p['identifier'] . ' (not a DOI). Version ' . $p['version'] . '. Licence ' . $p['license'] . '.' ) . '</p>';
+		$html .= '<p><a href="' . esc_url( home_url( '/research/' ) ) . '">Research</a> · ';
+		$html .= '<a href="' . esc_url( home_url( '/research/' . $rp['slug'] . '/code/' ) ) . '">Code</a> · ';
+		$html .= '<a href="' . esc_url( home_url( '/research/' . $rp['slug'] . '/data/' ) ) . '">Data</a> · ';
+		$html .= '<a href="' . esc_url( home_url( '/research/' . $rp['slug'] . '/presentation/' ) ) . '">Presentation</a> · ';
+		$html .= '<a href="' . esc_url( home_url( '/research/' . $rp['slug'] . '/cite/' ) ) . '">Cite</a></p>';
+		return $html;
 	}
 	$pslug = get_query_var( 'aq_profile' );
 	if ( $pslug ) {
@@ -1019,6 +1047,13 @@ function aq_app_seo_html() {
 		}
 		foreach ( $seo[1] as $para ) {
 			$html .= '<p>' . esc_html( aq_seo_tr( $para ) ) . '</p>';
+		}
+		if ( 'research' === $slug && function_exists( 'aq_app_research_publications' ) ) {
+			$html .= '<ul>';
+			foreach ( aq_app_research_publications() as $pslug => $pub ) {
+				$html .= '<li><a href="' . esc_url( home_url( '/research/' . $pslug . '/' ) ) . '">' . esc_html( $pub['title'] ) . '</a></li>';
+			}
+			$html .= '</ul>';
 		}
 		// The home page is the primary crawl seed, but the React AppShell nav is JS-only and absent
 		// from this server body — so crawlers (and no-JS visitors) had no links to follow. Emit the
@@ -1334,6 +1369,12 @@ function aq_app_head_meta() {
 			$aq_hub = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 			if ( 'works' === $aq_hub || array_key_exists( $aq_hub, aq_feed_hubs() ) ) {
 				$slug = $aq_hub;
+			}
+			$rp = function_exists( 'aq_app_research_path' ) ? aq_app_research_path() : null;
+			if ( $rp && ! empty( $rp['pub'] ) ) {
+				$desc = (string) $rp['pub']['summary'];
+			} elseif ( $rp && ! empty( $rp['hub'] ) ) {
+				$slug = 'research';
 			}
 		}
 		$seo  = aq_app_route_seo( $slug );
@@ -1686,6 +1727,32 @@ function aq_app_head_meta() {
 		$tags[] = sprintf( '<meta name="citation_abstract_html_url" content="%s" />', esc_url( aq_notebook_url( $nb ) ) );
 	}
 
+	// Highwire citation_* tags for a /research publication. Omit citation_doi and
+	// citation_pdf_url until those values are real, so crawlers never index a placeholder.
+	$rp = function_exists( 'aq_app_current_research' ) ? aq_app_current_research() : null;
+	if ( $rp && ! empty( $rp['pub'] ) ) {
+		$p = $rp['pub'];
+		$tags[] = sprintf( '<meta name="citation_title" content="%s" />', esc_attr( (string) $p['citation_title'] ) );
+		foreach ( (array) $p['authors'] as $author ) {
+			$author = trim( (string) $author );
+			if ( '' !== $author ) {
+				$tags[] = sprintf( '<meta name="citation_author" content="%s" />', esc_attr( $author ) );
+			}
+		}
+		if ( '' !== trim( (string) $p['published_date'] ) ) {
+			$tags[] = sprintf( '<meta name="citation_publication_date" content="%s" />', esc_attr( str_replace( '-', '/', (string) $p['published_date'] ) ) );
+		}
+		$tags[] = '<meta name="citation_publisher" content="ArtaQuest Foundation" />';
+		$doi_state = aq_app_research_doi_state( $p );
+		if ( '' !== $doi_state['doi'] ) {
+			$tags[] = sprintf( '<meta name="citation_doi" content="%s" />', esc_attr( $doi_state['doi'] ) );
+		}
+		if ( '' !== trim( (string) $p['pdf_url'] ) ) {
+			$tags[] = sprintf( '<meta name="citation_pdf_url" content="%s" />', esc_url( (string) $p['pdf_url'] ) );
+		}
+		$tags[] = sprintf( '<meta name="citation_public_url" content="%s" />', esc_url( home_url( '/research/' . $rp['slug'] . '/' ) ) );
+	}
+
 	echo "\n<!-- ArtaQuest per-route SEO meta -->\n" . implode( "\n", $tags ) . "\n";
 }
 add_action( 'wp_head', 'aq_app_head_meta', 5 );
@@ -1767,6 +1834,12 @@ function aq_app_route_seo( $slug ) {
 			'Challenges',
 			array(
 				'Member-founded challenges on ' . $b . ': anyone can found a challenge — choosing a category, a topic from the sitewide selector, a full-moon deadline and an entry fee — and open it with their own notebook. Every entrant pays the fee into the pool, so the field grows it together; at the full moon the most-hearted entry takes the whole pool (an exact tie splits it evenly). The Foundation never takes a cut — it runs on donations; submitting, checking and publishing are free.',
+			),
+		),
+		'research'    => array(
+			'Research',
+			array(
+				'Open studies from ArtaQuest. Each publication has an overview, a code viewer, a data explorer, a presentation player, and a citation panel. Data and later code releases are hosted on Hugging Face. Items still in review stay marked pending.',
 			),
 		),
 		'works'       => array(
@@ -2038,7 +2111,6 @@ add_action( 'parse_request', function () {
 		'watch'            => '/2d-animations/',
 		'illustration'     => '/2d-illustrations/',
 		'artaillustration' => '/2d-illustrations/',
-		'research'         => '/articles/',
 		'artascience'      => '/articles/',
 		'competitions'     => '/datasets/',
 		'competition'      => '/datasets/',
@@ -2227,6 +2299,9 @@ function aq_app_is_genuine_404() {
 	if ( function_exists( 'aq_app_current_detection' ) && aq_app_current_detection() ) {
 		return false; // an ArtaNews detection at /news/<slug>/ is real, indexable content
 	}
+	if ( function_exists( 'aq_app_current_research' ) && aq_app_current_research() ) {
+		return false; // a /research/<slug>/ publication is real, indexable content
+	}
 	$aq_404_path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 	if ( 'works' === $aq_404_path || array_key_exists( $aq_404_path, aq_feed_hubs() ) ) {
 		return false; // the Feed front door + the eleven kind hubs are real, indexable pages
@@ -2299,6 +2374,87 @@ add_action( 'template_redirect', function () {
 }, 6 );
 
 /**
+ * Public /research publications. Nested URLs (/research/<slug>/, plus /code, /data,
+ * /presentation, /cite) are React routes. WordPress has no child pages for them, so
+ * this resolver is the single source for 200 vs 404, titles, and citation meta.
+ *
+ * DOI, authors, and published dates stay empty until they are real. Never invent a DOI.
+ */
+function aq_app_research_publications() {
+	return array(
+		'entropy-conservation-laws' => array(
+			'title'          => 'Entropy Conservation Laws on Social Follow Graphs',
+			'citation_title' => 'Entropy Conservation Laws on Social Follow Graphs',
+			'summary'        => 'A study of conservation laws on a social follow graph. Public data, model notes, checksums, and local verification steps are listed on this page. Items still in review stay marked pending.',
+			'version'        => 'draft',
+			'identifier'     => 'aqres:entropy-conservation-laws:draft',
+			'doi'            => '',
+			'submission_id'  => 0,
+			'arxiv_id'       => '',
+			'published_date' => '',
+			'authors'        => array(),
+			'license'        => 'CC BY 4.0',
+			'pdf_url'        => '',
+		),
+	);
+}
+
+function aq_app_research_path() {
+	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	if ( count( explode( '/', $path ) ) > 1 && class_exists( '\\AQ\\I18n' ) ) {
+		$segs = explode( '/', $path );
+		if ( 'en' !== strtolower( $segs[0] ) && \AQ\I18n::is_locale( $segs[0] ) ) {
+			array_shift( $segs );
+			$path = implode( '/', $segs );
+		}
+	}
+	if ( 'research' === $path ) {
+		return array( 'hub' => true, 'slug' => '', 'view' => 'overview', 'pub' => null );
+	}
+	if ( ! preg_match( '#^research/([a-z0-9-]+)(?:/(code|data|presentation|cite))?$#', $path, $m ) ) {
+		return null;
+	}
+	$pubs = aq_app_research_publications();
+	$slug = $m[1];
+	if ( ! isset( $pubs[ $slug ] ) ) {
+		return array( 'hub' => false, 'slug' => $slug, 'view' => isset( $m[2] ) ? $m[2] : 'overview', 'pub' => null );
+	}
+	return array(
+		'hub'  => false,
+		'slug' => $slug,
+		'view' => isset( $m[2] ) ? $m[2] : 'overview',
+		'pub'  => $pubs[ $slug ],
+	);
+}
+
+function aq_app_current_research() {
+	$r = aq_app_research_path();
+	return ( $r && ! empty( $r['pub'] ) ) ? $r : null;
+}
+
+/**
+ * DOI state for a /research publication, read from the existing journal deposit.
+ * Minting stays in Science::mint_doi (Zenodo, Vault token). Member-facing links
+ * stay AQ\Doi::paper_link — never a fabricated identifier.
+ */
+function aq_app_research_doi_state( $pub ) {
+	$id  = (int) ( $pub['submission_id'] ?? 0 );
+	$doi = trim( (string) ( $pub['doi'] ?? '' ) );
+	if ( $id && class_exists( '\\AQ\\Data' ) ) {
+		$row = \AQ\Data::one( 'SELECT doi FROM ' . \AQ\Data::t( 'aq_submissions' ) . " WHERE id = %d AND doi <> ''", array( $id ) );
+		if ( $row && '' !== trim( (string) $row['doi'] ) ) {
+			$doi = trim( (string) $row['doi'] );
+		}
+	}
+	$link = ( $id && '' !== $doi && class_exists( '\\AQ\\Doi' ) ) ? \AQ\Doi::paper_link( $id ) : '';
+	return array(
+		'doi'           => $doi,
+		'link'          => $link,
+		'submission_id' => $id,
+	);
+}
+
+/**
  * The ArtaNews detection at the current /news/<slug>/ URL, or null.
  *
  * Same shape as aq_app_current_notebook(): the URL is served by React and is_404() to WP, so the
@@ -2349,9 +2505,14 @@ function aq_app_current_detection() {
  * dashboard surfaces).
  */
 add_action( 'template_redirect', function () {
+	$rp = function_exists( 'aq_app_research_path' ) ? aq_app_research_path() : null;
+	if ( $rp && empty( $rp['hub'] ) && empty( $rp['pub'] ) ) {
+		status_header( 404 );
+		nocache_headers();
+	}
 	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 	$soft_public = ( 'works' === $path || array_key_exists( $path, aq_feed_hubs() )
-		|| aq_app_current_notebook() || aq_app_current_detection() );
+		|| aq_app_current_notebook() || aq_app_current_detection() || aq_app_current_research() );
 	if ( $soft_public || aq_app_is_private_soft_path() ) {
 		status_header( 200 );
 	}
@@ -2481,7 +2642,7 @@ add_action(
 		aq_ensure_app_page( 'competitions', 'Competitions' ); // /competitions — the Kaggle-style hosted-dataset arena — pages/Competitions.tsx (+ /competitions/new)
 		aq_ensure_app_page( 'competition', 'Competition' ); // /competition?slug=<slug> — one competition's tabbed detail — pages/Competition.tsx
 		aq_ensure_app_page( 'games', 'Games' ); // /games — the Games CATALOGUE (real, indexable); each game is /game/<slug>
-		aq_ensure_app_page( 'research', 'Research' ); // /research — the sidereal trend atlas (weekly) — pages/Research.tsx
+		aq_ensure_app_page( 'research', 'Research' ); // /research — Hugging Face-backed publications — pages/ResearchHub.tsx
 		aq_ensure_app_page( 'developers', 'Developers' ); // /developers — the API docs + token guide (author-only publish gate) — pages/Developers.tsx
 		aq_ensure_app_page( 'artascience', 'ArtaScience' ); // /artascience — the reviewer transparency page (exact prompt) — pages/ArtaScience.tsx
 		aq_ensure_app_page( 'artatranslate', 'ArtaTranslate' ); // /artatranslate — the translation-upgrade transparency page (adversarial rounds) — pages/ArtaTranslate.tsx
@@ -2658,7 +2819,7 @@ add_filter( 'wp_sitemaps_posts_query_args', function ( $args, $post_type ) {
 	foreach ( array(
 		'typology', 'outreach', 'grants', 'almanac', 'recommendations', 'skills', 'fields',
 		'professions', 'astro', 'lesson', 'video', 'app', 'checkout', 'checkout-3', 'my-account',
-		'wishlist', 'courses', 'research', 'explore', 'discussions', 'typologies', 'why',
+		'wishlist', 'courses', 'explore', 'discussions', 'typologies', 'why',
 		'cycles', 'competitions', 'competition', 'artascience', 'artasound',
 		'artatranslate', 'artaillustration', 'cart', 'games',
 	) as $slug ) {
