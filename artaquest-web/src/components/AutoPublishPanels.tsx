@@ -7,7 +7,7 @@
  * corrupts identifiers or metrics.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AutoPublishApi } from "../lib/api";
+import { AutoPublishApi } from "../lib/autopublish-api";
 import {
   AUTOPUBLISH_STATUS_LABELS,
   filterAutoPublishItems,
@@ -189,7 +189,7 @@ export function AutoPublishItemStatusCard({
     if (!itemId) return;
     let alive = true;
     AutoPublishApi.mine({ kind, item_id: itemId, limit: 1 })
-      .then((res) => {
+      .then((res: AutoPublishMineResponse) => {
         if (alive) setData(res);
       })
       .catch(() => {

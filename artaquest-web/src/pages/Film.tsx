@@ -6,6 +6,7 @@ import { Button, Card, StatusNote, Pill, BackLink, LinkButton } from "../compone
 import { SharePanel } from "../components/SharePanel";
 import ReviewRecord from "../components/ReviewRecord";
 import { WorkHeart } from "../components/studio";
+import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 
 function shareUrl(path: string): string {
   const p = localePath(path);
@@ -92,6 +93,7 @@ export default function FilmPage() {
         )}
       </article>
       {film.is_owner && <OwnerStudio film={film} reload={load} />}
+      {film.is_owner && film.status === "published" && <AutoPublishItemStatusCard kind="film" itemId={Number(film.id)} />}
       {!!film.reviews?.length && <ReviewRecord reviews={film.reviews} kind="film" />}
     </div>
   );

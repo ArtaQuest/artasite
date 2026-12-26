@@ -8,6 +8,7 @@ import {
 import { Button, Card, StatusNote, Pill, BackLink, LinkButton, cx } from "../components/ui";
 import { SharePanel } from "../components/SharePanel";
 import { KIND_LABEL, artStateLabel, WorkHeart } from "../components/studio";
+import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 
 function shareUrl(path: string): string {
   const p = localePath(path);
@@ -162,6 +163,7 @@ export default function IllustrationPage() {
       </article>
       <Improvements rounds={rounds} />
       {art.is_owner && <OwnerStudio art={art} reload={load} onDeleted={() => nav(localePath("/illustrations/"))} />}
+      {art.is_owner && art.status === "published" && <AutoPublishItemStatusCard kind="illustration" itemId={Number(art.id)} />}
     </div>
   );
 }

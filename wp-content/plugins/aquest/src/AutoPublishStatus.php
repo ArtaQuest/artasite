@@ -54,6 +54,74 @@ final class AutoPublishStatus {
 	/** Test seam for secret lookup (callable(string $name): string). Null in production (uses Secrets::get). */
 	public static $secret_getter = null;
 
+	/** Register owner-scoped and admin-only REST routes on rest_api_init. */
+	public static function register_rest() {
+		if ( ! function_exists( 'register_rest_route' ) ) {
+			return;
+		}
+		register_rest_route( 'aq/v1', '/autopublish/mine', [
+			'methods'             => 'GET',
+			'callback'            => [ __CLASS__, 'rest_mine' ],
+			'permission_callback' => [ __CLASS__, 'permission_user' ],
+		] );
+		register_rest_route( 'aq/v1', '/autopublish/admin', [
+			'methods'             => 'GET',
+			'callback'            => [ __CLASS__, 'rest_admin_overview' ],
+			'permission_callback' => [ __CLASS__, 'permission_admin' ],
+		] );
+		register_rest_route( 'aq/v1', '/autopublish/admin/toggle', [
+			'methods'             => 'POST',
+			'callback'            => [ __CLASS__, 'admin_toggle' ],
+			'permission_callback' => [ __CLASS__, 'permission_admin' ],
+		] );
+	}
+
+	/** Signed-in cookie session required for creator self-read. */
+	public static function permission_user() {
+		if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() ) {
+			return false;
+		}
+		if ( class_exists( 'AQ\\Api' ) && method_exists( 'AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return false;
+		}
+		return true;
+	}
+
+	/** Strict admin-only (`manage_options`) cookie session check. */
+	public static function permission_admin() {
+		if ( ! self::permission_user() ) {
+			return false;
+		}
+		return function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
+	}
+
+	/** Wrap GET handler output with private, no-store Cache-Control header. */
+	public static function rest_mine( $req ) {
+		return self::private_response( self::mine( $req ) );
+	}
+
+	/** Wrap admin GET handler output with private, no-store Cache-Control header. */
+	public static function rest_admin_overview( $req ) {
+		return self::private_response( self::admin_overview( $req ) );
+	}
+
+	private static function private_response( $out ) {
+		if ( $out instanceof \WP_REST_Response ) {
+			if ( method_exists( $out, 'header' ) ) {
+				$out->header( 'Cache-Control', 'private, no-store' );
+			}
+			return $out;
+		}
+		if ( class_exists( 'WP_REST_Response' ) ) {
+			$res = new \WP_REST_Response( $out, 200 );
+			if ( method_exists( $res, 'header' ) ) {
+				$res->header( 'Cache-Control', 'private, no-store' );
+			}
+			return $res;
+		}
+		return $out;
+	}
+
 	/** Whether auto-publish distribution is enabled (kill switch defaults OFF). */
 	public static function is_enabled() {
 		if ( ! function_exists( 'get_option' ) ) {
@@ -95,8 +163,8 @@ final class AutoPublishStatus {
 		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 			return false;
 		}
-		$table = Data::t( $table_key );
-		$prev  = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
+		$table    = Data::t( $table_key );
+		$prev     = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
 		$prev_err = property_exists( $wpdb, 'last_error' ) ? (string) $wpdb->last_error : '';
 		if ( property_exists( $wpdb, 'last_error' ) ) {
 			$wpdb->last_error = '';
@@ -140,7 +208,6 @@ final class AutoPublishStatus {
 				}
 			}
 		}
-		// Include optional X secrets that may exist.
 		foreach ( [ 'X_PUBLISH_CLIENT_SECRET', 'X_PUBLISH_ACCESS_TOKEN' ] as $extra ) {
 			$v = trim( self::read_secret( $extra ) );
 			if ( $v !== '' ) {
@@ -199,7 +266,6 @@ final class AutoPublishStatus {
 					$missing[] = $name;
 				}
 			}
-			// X supports either (refresh + client_id) OR direct access token.
 			if ( $p === 'x' && $configured ) {
 				$missing = [];
 			}
@@ -282,7 +348,6 @@ final class AutoPublishStatus {
 			$outbox_rows = Data::all( $sql, $args );
 		}
 
-		// Load queue jobs for this creator's outbox items if the queue table exists.
 		$jobs_by_item = [];
 		if ( $has_queue && ! empty( $outbox_rows ) ) {
 			$jt            = Data::t( self::JOBS_TABLE );
@@ -304,7 +369,7 @@ final class AutoPublishStatus {
 					if ( $pf === '' ) {
 						continue;
 					}
-					$raw_st = strtolower( trim( (string) ( $jr['status'] ?? 'pending' ) ) );
+					$raw_st                      = strtolower( trim( (string) ( $jr['status'] ?? 'pending' ) ) );
 					$jobs_by_item[ $key ][ $pf ] = [
 						'platform'         => $pf,
 						'status'           => self::normalize_status( $raw_st ),
@@ -319,7 +384,6 @@ final class AutoPublishStatus {
 			}
 		}
 
-		// Load creator-scoped revenue rows if the revenue table exists.
 		$rev_by_item        = [];
 		$total_credited_rev = 0;
 		$total_net_rev      = 0;
@@ -341,11 +405,11 @@ final class AutoPublishStatus {
 				$args
 			);
 			foreach ( $rrows as $rr ) {
-				$k    = (string) ( $rr['kind'] ?? '' );
-				$iid  = (int) ( $rr['item_id'] ?? 0 );
-				$pf   = strtolower( trim( (string) ( $rr['platform'] ?? '' ) ) );
-				$cred = (int) ( $rr['credited_coins'] ?? 0 );
-				$net  = (int) ( $rr['net_coins'] ?? 0 );
+				$k                   = (string) ( $rr['kind'] ?? '' );
+				$iid                 = (int) ( $rr['item_id'] ?? 0 );
+				$pf                  = strtolower( trim( (string) ( $rr['platform'] ?? '' ) ) );
+				$cred                = (int) ( $rr['credited_coins'] ?? 0 );
+				$net                 = (int) ( $rr['net_coins'] ?? 0 );
 				$total_credited_rev += $cred;
 				$total_net_rev      += $net;
 				$key                 = $k . ':' . $iid;
@@ -390,7 +454,6 @@ final class AutoPublishStatus {
 					$platforms[] = $entry;
 				}
 			} else {
-				// Stubbed per-platform statuses when #354 queue table is not yet installed or has not expanded jobs.
 				$target_list = ( isset( $meta['platforms'] ) && is_array( $meta['platforms'] ) && ! empty( $meta['platforms'] ) )
 					? array_values( array_intersect( array_map( 'strtolower', $meta['platforms'] ), self::PLATFORMS ) )
 					: self::PLATFORMS;
@@ -495,8 +558,8 @@ final class AutoPublishStatus {
 			$ot   = Data::t( AutoPublishOutbox::TABLE );
 			$rows = Data::all( "SELECT status, COUNT(*) AS n FROM {$ot} GROUP BY status" );
 			foreach ( $rows as $r ) {
-				$st = strtolower( trim( (string) ( $r['status'] ?? '' ) ) );
-				$n  = (int) ( $r['n'] ?? 0 );
+				$st                     = strtolower( trim( (string) ( $r['status'] ?? '' ) ) );
+				$n                      = (int) ( $r['n'] ?? 0 );
 				$outbox_stats['total'] += $n;
 				if ( $st === AutoPublishOutbox::STATUS_PENDING ) {
 					$outbox_stats['pending'] += $n;
@@ -523,8 +586,8 @@ final class AutoPublishStatus {
 			$secret_values = self::configured_secret_values();
 			$crows         = Data::all( "SELECT status, COUNT(*) AS n FROM {$jt} GROUP BY status" );
 			foreach ( $crows as $r ) {
-				$st = strtolower( trim( (string) ( $r['status'] ?? '' ) ) );
-				$n  = (int) ( $r['n'] ?? 0 );
+				$st           = strtolower( trim( (string) ( $r['status'] ?? '' ) ) );
+				$n            = (int) ( $r['n'] ?? 0 );
 				$queue_total += $n;
 				if ( array_key_exists( $st, $queue_counts ) ) {
 					$queue_counts[ $st ] += $n;

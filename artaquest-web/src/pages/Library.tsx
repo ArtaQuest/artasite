@@ -13,6 +13,7 @@ import {
   Chip, EmptyState, LoadMoreButton, PageHero, SearchPill, SkeletonGrid, StatusNote, Toolbar,
 } from "../components/ui";
 import { LibraryCard, LIBRARY_CLASSES } from "../components/library";
+import { CreatorAutoPublishPanel } from "../components/AutoPublishPanels";
 
 export default function Library() {
   const logged = isLoggedIn();
@@ -82,6 +83,8 @@ export default function Library() {
           <Chip active={mine} onClick={() => setMine((m) => !m)}>Mine</Chip>
         ) : undefined}
       />
+
+      {logged && mine && <CreatorAutoPublishPanel compact />}
 
       {err && items && items.length > 0 ? <StatusNote error>{err}</StatusNote> : null}
 
