@@ -117,6 +117,22 @@ export function buildSaveNotebookPayload(fields: {
 }
 
 /**
+ * Construct the JSON body for `POST /wp-json/aq/v1/studio/notebooks/{id}/select`
+ * carrying optional `kind` and `ai_generated`.
+ */
+export function buildSelectOutputsPayload(
+  files: string[],
+  kind?: string,
+  aiGenerated?: boolean,
+): Record<string, unknown> {
+  return {
+    files,
+    ...(kind ? { kind } : {}),
+    ...(aiGenerated !== undefined ? { ai_generated: aiGenerated ? 1 : 0 } : {}),
+  };
+}
+
+/**
  * Validate client-side release upload inputs before submitting `multipart/form-data`.
  * Returns an error message or `null` when valid.
  */

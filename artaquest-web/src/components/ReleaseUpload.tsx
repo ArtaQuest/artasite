@@ -10,21 +10,24 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import { ApiError } from "../lib/api";
 import { distributeRelease, ingestRelease } from "../lib/release-api";
 import {
+  DEFAULT_RELEASE_GENRE,
+  DEFAULT_RELEASE_LANGUAGE,
   RELEASE_GENRES,
   RELEASE_LANGUAGES,
   formatDistributeSummary,
-  releaseListenPath,
+  safeListenPath,
+  validateReleaseInput,
   type ReleaseDistributeResponse,
   type ReleaseIngestResponse,
-} from "../lib/release";
+} from "../lib/release-upload";
 import { localePath } from "../lib/wp";
 import { Button, Card, CheckField, Field, Input, Pill, Select, StatusNote, Textarea } from "./ui";
 
 export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngestResponse) => void }) {
   const [title, setTitle] = useState("");
   const [artistName, setArtistName] = useState("");
-  const [language, setLanguage] = useState<string>("English");
-  const [genre, setGenre] = useState<string>("Electronic");
+  const [language, setLanguage] = useState<string>(DEFAULT_RELEASE_LANGUAGE);
+  const [genre, setGenre] = useState<string>(DEFAULT_RELEASE_GENRE);
   const [caption, setCaption] = useState("");
   const [aiGenerated, setAiGenerated] = useState(true);
   const [publishNow, setPublishNow] = useState(true);
@@ -51,14 +54,12 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!title.trim()) {
-      setErr("Give the release a title.");
+    const validationErr = validateReleaseInput({ title, audio: audioFile, notebook_url: notebookUrl });
+    if (validationErr) {
+      setErr(validationErr);
       return;
     }
-    if (!audioFile) {
-      setErr("Attach a WAV or MP3 audio file.");
-      return;
-    }
+    if (!audioFile) return;
     setBusy(true);
     setErr("");
     setDistRes(null);
@@ -74,13 +75,13 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
         publish_now: publishNow,
         notebook_url: notebookUrl.trim() || undefined,
         audio: audioFile,
-        audioFilename: audioFile.name,
+        audio_filename: audioFile.name,
         video: videoFile,
-        videoFilename: videoFile?.name,
+        video_filename: videoFile?.name,
         cover: coverFile,
-        coverFilename: coverFile?.name,
+        cover_filename: coverFile?.name,
         notebook_file: notebookFile,
-        notebookFilename: notebookFile?.name,
+        notebook_filename: notebookFile?.name,
       });
       setUploaded(res);
       onUploaded?.(res);
@@ -121,7 +122,8 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
   };
 
   if (uploaded) {
-    const listenHref = localePath(uploaded.public_url || releaseListenPath(uploaded.track_id));
+    const listenPath = safeListenPath(uploaded.public_url, uploaded.track_id);
+    const listenHref = localePath(listenPath);
     return (
       <Card className="flex flex-col gap-4 p-5 text-start">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -137,7 +139,7 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
         <p className="text-[13.5px] leading-relaxed text-ink-2">
           Your release is live at{" "}
           <a href={listenHref} className="font-semibold text-yin-ink hover:underline" data-ay-skip="1">
-            {uploaded.public_url || releaseListenPath(uploaded.track_id)}
+            {listenPath}
           </a>
           {uploaded.notebook_id ? (
             <>
@@ -156,7 +158,7 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
         )}
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button href={uploaded.public_url || releaseListenPath(uploaded.track_id)}>
+          <Button href={listenPath}>
             Open /listen/<span data-ay-skip="1">{uploaded.track_id}</span>
           </Button>
           <Button

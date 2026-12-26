@@ -1,21 +1,21 @@
 /**
  * Authenticated REST client for Release Upload, Distribution, and AI-tagged Notebook Studio (#417).
  *
- * Wraps `release.ts` with `aqFetch`, live REST nonce handling, and a single refresh-and-retry
- * on `rest_cookie_invalid_nonce` (matching `api.ts` / `autopublish-api.ts`).
+ * Wraps `release-upload.ts` with `aqFetch`, live REST nonce handling, and a single
+ * refresh-and-retry on `rest_cookie_invalid_nonce` (matching `api.ts` / `autopublish-api.ts`).
  */
 import { aqFetch } from "./offline/fetch";
 import { ApiError, refreshNonce, restNonce, type NbChecklist, type NotebookFull } from "./api";
 import {
-  buildKernelImportPayload,
-  buildNotebookSavePayload,
-  buildReleaseIngestFormData,
+  buildImportKernelPayload,
+  buildReleaseFormData,
+  buildSaveNotebookPayload,
   buildSelectOutputsPayload,
-  releaseDistributePath,
+  distributeEndpointPath,
   type ReleaseDistributeResponse,
   type ReleaseIngestInput,
   type ReleaseIngestResponse,
-} from "./release";
+} from "./release-upload";
 
 const BASE = "/wp-json/aq/v1";
 
@@ -52,7 +52,7 @@ async function relJson<T>(path: string, body: Record<string, unknown>, fallback:
 
 /** POST /wp-json/aq/v1/releases/ingest (multipart/form-data). */
 export async function ingestRelease(input: ReleaseIngestInput): Promise<ReleaseIngestResponse> {
-  const fd = buildReleaseIngestFormData(input);
+  const fd = buildReleaseFormData(input);
   const path = "/releases/ingest";
   const r = await relSend(path, { method: "POST", body: fd });
   const j = (await r.json().catch(() => ({}))) as { message?: string; error?: string; code?: string };
@@ -64,7 +64,7 @@ export async function ingestRelease(input: ReleaseIngestInput): Promise<ReleaseI
 
 /** POST /wp-json/aq/v1/releases/{id}/distribute (owner or admin). */
 export function distributeRelease(trackId: number): Promise<ReleaseDistributeResponse> {
-  const path = releaseDistributePath(trackId);
+  const path = distributeEndpointPath(trackId);
   return relJson<ReleaseDistributeResponse>(path, {}, "Could not queue release distribution.");
 }
 
@@ -75,7 +75,7 @@ export function importKernelWithAi(
 ): Promise<{ id: number; existing: boolean; checks: NbChecklist }> {
   return relJson(
     "/studio/kernels",
-    buildKernelImportPayload(url, aiGenerated),
+    buildImportKernelPayload(url, aiGenerated),
     "That link could not be read.",
   );
 }
@@ -101,7 +101,7 @@ export function saveNotebookWithAi(
 ): Promise<NotebookFull> {
   return relJson(
     `/studio/notebooks/${id}/save`,
-    buildNotebookSavePayload(fields),
+    buildSaveNotebookPayload(fields),
     "Could not save notebook details.",
   );
 }

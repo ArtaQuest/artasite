@@ -3,9 +3,16 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { uiLocale, localePath } from "../lib/wp";
 import {
   getTrack, generateTrack, publishTrack, deleteTrack, addTrackSource, removeTrackSource,
-  type Track, type TrackReview, ApiError,
+  isOperator, type Track, type TrackReview, ApiError,
 } from "../lib/api";
+import { distributeRelease } from "../lib/release-api";
+import {
+  canDistributeTrack,
+  formatDistributeSummary,
+  type ReleaseDistributeResponse,
+} from "../lib/release-upload";
 import { Button, Card, Field, StatusNote, Pill, BackLink, LinkButton, cx } from "../components/ui";
+import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 import { DistroKidTrackCard } from "../components/DistroKidStatus";
 import { SharePanel } from "../components/SharePanel";
 import { WorkHeart } from "../components/studio";
@@ -103,6 +110,58 @@ function ImprovementRounds({ reviews }: { reviews: TrackReview[] }) {
   );
 }
 
+/** Owner / Admin one-click distribution trigger (`POST /wp-json/aq/v1/releases/{id}/distribute`, #417). */
+function ReleaseDistributeCard({ track }: { track: Track }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [res, setRes] = useState<ReleaseDistributeResponse | null>(null);
+
+  const onDistribute = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const out = await distributeRelease(track.id);
+      setRes(out);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Could not queue distribution.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="flex flex-col gap-3 p-5 text-start">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-3">Auto-publish distribution</p>
+          <h2 className="mt-0.5 text-[16px] font-bold text-ink">Distribute this release</h2>
+        </div>
+        {res && <Pill>{res.queue_enabled === false ? "Queued (paused)" : "Queued"}</Pill>}
+      </div>
+      <p className="text-[13px] leading-relaxed text-ink-3">
+        Queue this track for official ArtaQuest social channels and DistroKid streaming distribution.
+      </p>
+      {err && <StatusNote error>{err}</StatusNote>}
+      {res && (
+        <StatusNote>
+          <span data-ay-skip="1">{formatDistributeSummary(res)}</span>
+        </StatusNote>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant={res ? "outline" : "primaryYin"}
+          onClick={() => void onDistribute()}
+          disabled={busy}
+        >
+          {busy ? "Queueing…" : res ? "Distribute again" : "Distribute"}
+        </Button>
+      </div>
+      {track.status === "published" && <AutoPublishItemStatusCard kind="track" itemId={track.id} />}
+    </Card>
+  );
+}
+
 function OwnerStudio({ track, reload }: { track: Track; reload: () => void }) {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -190,6 +249,8 @@ export default function Listen() {
   if (err) return <div className="mx-auto w-full max-w-3xl px-4 py-10"><BackLink href={localePath("/music/")}>Back to music</BackLink><StatusNote error className="mt-4">{err}</StatusNote></div>;
   if (!track) return <div role="status" aria-live="polite" className="mx-auto w-full max-w-3xl px-4 py-10 text-ink-3">Loading…</div>;
 
+  const showDistribute = track.kind !== "audiobook" && canDistributeTrack(track.is_owner, isOperator());
+
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6">
       <BackLink href={localePath("/music/")}>Music</BackLink>
@@ -243,6 +304,7 @@ export default function Listen() {
         )}
         {track.reviews && track.reviews.length > 0 && <ImprovementRounds reviews={track.reviews} />}
       </article>
+      {showDistribute && <ReleaseDistributeCard track={track} />}
       {track.is_owner && <OwnerStudio track={track} reload={load} />}
     </div>
   );
