@@ -63,6 +63,20 @@ check "--only F on missing file exits 0" "[ $rc_miss -eq 0 ]"
 check "--only F on missing file prints only F hash" "printf '%s' \"\$out_miss\" | grep -qE '^MCP_NEON_TOKEN_HASHES=F:[0-9a-f]{64}$'"
 check "--only F on missing file emits explicit stderr WARNING" "grep -q 'WARNING:.*missing or empty.*PARTIAL' \"$T/err_miss\""
 
+# 5b) --only F on a partially populated file (A–C only) emits stderr WARNING naming missing letters D,E
+rm -rf "$T/sec"
+mkdir -p "$T/sec"
+cat > "$F" <<'ENV'
+ARTASITE_MCP_TOKEN_A=dummy_token_A_0000000000000000000000000001
+ARTASITE_MCP_TOKEN_B=dummy_token_B_0000000000000000000000000002
+ARTASITE_MCP_TOKEN_C=dummy_token_C_0000000000000000000000000003
+ENV
+chmod 600 "$F"
+out_part="$("$S" --only F 2>"$T/err_part")"; rc_part=$?
+check "--only F on partial A–C file exits 0" "[ $rc_part -eq 0 ]"
+check "--only F on partial A–C file prints A,B,C,F hashes" "printf '%s' \"\$out_part\" | grep -qE '^MCP_NEON_TOKEN_HASHES=A:[0-9a-f]{64},B:[0-9a-f]{64},C:[0-9a-f]{64},F:[0-9a-f]{64}$'"
+check "--only F on partial A–C file warns about missing letters D,E" "grep -q 'WARNING:.*missing letters D,E.*PARTIAL' \"$T/err_part\""
+
 # 6) Plain run on fresh file mints A–F; --rotate replaces all six
 rm -rf "$T/sec"
 out_new="$("$S" 2>"$T/err_new")"; rc_new=$?
