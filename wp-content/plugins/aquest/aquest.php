@@ -548,6 +548,21 @@ AQ\AutoPublishOutbox::hooks();
 /** Propagate LTR/RTL untranslated profile names across feed, notebook, leaderboard, and titles — see AQ\ProfileNamesSurfaces. */
 AQ\ProfileNamesSurfaces::hooks();
 
+/** Preserve Instagram-style dots and underscores in profile URL slugs (/u/<handle>) without
+ *  altering WordPress post/page slug sanitization elsewhere (#383). */
+add_filter( 'sanitize_title', function ( $title, $raw_title = '', $context = 'display' ) {
+	if ( $context !== 'save' && $context !== 'display' ) { return $title; }
+	global $wp_query;
+	if ( ! is_object( $wp_query ) ) { return $title; }
+	$qv = function_exists( 'get_query_var' ) ? (string) get_query_var( 'aq_profile' ) : '';
+	if ( $qv === '' || (string) $raw_title !== $qv ) { return $title; }
+	$lower = strtolower( trim( (string) $raw_title ) );
+	if ( preg_match( '/^[a-z0-9_][a-z0-9._-]{1,28}[a-z0-9_]$/', $lower ) && strpos( $lower, '..' ) === false ) {
+		return $lower;
+	}
+	return $title;
+}, 10, 3 );
+
 /** Register the REST API. This is the only entry point into the backend.
  *  Priority 99 → registered AFTER the theme's legacy aq/v1 routes, so the new plugin
  *  authoritatively owns every /aq/v1/* path during and after the cutover (WordPress
