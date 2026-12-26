@@ -1175,6 +1175,7 @@ namespace {
 	$j = json_decode( $r['content'][0]['text'], true );
 	check( false === $r['isError'] && 'Neon F' === $j['neon'] && 204 === $j['task']['number'], 'task_next accepts neon:F for Neon F' );
 	check( false === $call( 'task_claim', [ 'issue' => 204 ], 'F' )['isError'] && [ 'neon:F' ] === $GLOBALS['task_labels_posted'], 'task_claim works for Neon F with neon:F label' );
+	$GLOBALS['task_labels_posted'] = null; $GLOBALS['task_comment_posted'] = null;
 
 	// task_claim refusals
 	$r = $call( 'task_claim', [ 'issue' => 201 ], 'B' );
