@@ -158,11 +158,11 @@ final class ExternalRevenue {
 		);
 	}
 
-	/** Normalize platform slug: lowercase [a-z0-9_-], length 2..32. */
+	/** Normalize platform slug: lowercase [a-z0-9_-], length 1..32 (allows 'x'). */
 	public static function clean_platform( $raw ) {
 		$p = strtolower( trim( (string) $raw ) );
 		$p = preg_replace( '/[^a-z0-9_-]/', '', $p );
-		if ( strlen( $p ) < 2 || strlen( $p ) > 32 ) {
+		if ( strlen( $p ) < 1 || strlen( $p ) > 32 ) {
 			return '';
 		}
 		return $p;
@@ -798,16 +798,16 @@ final class ExternalRevenue {
 		$limit  = max( 1, min( 100, Rest::pint( $req, 'limit', 50 ) ) );
 		$w_sql  = implode( ' AND ', $where );
 
-		$page = Data::page( self::TABLE, $w_sql, $args, $cursor, $limit, 'DESC', 'id', [ '*' ] );
-		$t    = Data::t( self::TABLE );
-		$tot  = Data::one(
+		[ $rows, $next ] = Data::page( self::TABLE, $w_sql, $args, $cursor, $limit, 'DESC', 'id', [ '*' ] );
+		$t   = Data::t( self::TABLE );
+		$tot = Data::one(
 			"SELECT COUNT(*) AS row_count, COALESCE(SUM(net_coins),0) AS net_coins, COALESCE(SUM(credited_coins),0) AS credited_coins, COALESCE(SUM(foundation_coins),0) AS foundation_coins FROM {$t}" . ( $w_sql ? " WHERE {$w_sql}" : '' ),
 			$args
 		);
 
 		return [
-			'items'  => array_map( [ self::class, 'format_row' ], $page['items'] ),
-			'next'   => $page['next'],
+			'items'  => array_map( [ self::class, 'format_row' ], $rows ),
+			'next'   => $next,
 			'totals' => [
 				'rows'             => (int) ( $tot['row_count'] ?? 0 ),
 				'net_coins'        => (int) ( $tot['net_coins'] ?? 0 ),
@@ -857,17 +857,17 @@ final class ExternalRevenue {
 		$limit  = max( 1, min( 100, Rest::pint( $req, 'limit', 50 ) ) );
 		$w_sql  = implode( ' AND ', $where );
 
-		$page = Data::page( self::TABLE, $w_sql, $args, $cursor, $limit, 'DESC', 'id', [ '*' ] );
-		$t    = Data::t( self::TABLE );
-		$tot  = Data::one(
+		[ $rows, $next ] = Data::page( self::TABLE, $w_sql, $args, $cursor, $limit, 'DESC', 'id', [ '*' ] );
+		$t   = Data::t( self::TABLE );
+		$tot = Data::one(
 			"SELECT COUNT(*) AS row_count, COALESCE(SUM(net_coins),0) AS net_coins, COALESCE(SUM(credited_coins),0) AS credited_coins FROM {$t} WHERE {$w_sql}",
 			$args
 		);
 		$points = Economy::points_balance( $uid );
 
 		return [
-			'items'  => array_map( [ self::class, 'format_row' ], $page['items'] ),
-			'next'   => $page['next'],
+			'items'  => array_map( [ self::class, 'format_row' ], $rows ),
+			'next'   => $next,
 			'totals' => [
 				'rows'           => (int) ( $tot['row_count'] ?? 0 ),
 				'net_coins'      => (int) ( $tot['net_coins'] ?? 0 ),
