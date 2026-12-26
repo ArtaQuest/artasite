@@ -27,7 +27,7 @@ import {
   recheckNotebook, Passkeys,
   NB_KINDS, type NbKind, type NotebookCard, type NotebookFull,
 } from "../lib/api";
-import { importKernelWithAi, selectOutputsWithAi } from "../lib/release-api";
+import { importKernelWithAi, saveNotebookWithAi, selectOutputsWithAi } from "../lib/release-api";
 import { isLoggedIn } from "../lib/auth";
 import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 import { Checklist, KernelFacts } from "../components/checklist";
@@ -171,7 +171,7 @@ function PasteBox({ onDone }: { onDone: (id: number) => void }) {
 
       <div className="mt-3">
         <CheckField checked={aiGenerated} onChange={setAiGenerated}>
-          AI-generated work (tag for auto-publish &amp; external revenue share)
+          AI-generated release (marks this notebook for auto-publish &amp; revenue share)
         </CheckField>
       </div>
 
@@ -213,7 +213,19 @@ function PasteBox({ onDone }: { onDone: (id: number) => void }) {
 
 type OutFile = { name: string; class: string; ext: string };
 
-function FilePicker({ nb, selection, kind, initialAi = true, onSaved }: { nb: number; selection: string[]; kind: string; initialAi?: boolean; onSaved: () => void }) {
+function FilePicker({
+  nb,
+  selection,
+  kind,
+  aiGenerated,
+  onSaved,
+}: {
+  nb: number;
+  selection: string[];
+  kind: string;
+  aiGenerated: boolean;
+  onSaved: () => void;
+}) {
   const [files, setFiles] = useState<OutFile[] | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [all, setAll] = useState(0);
@@ -224,13 +236,11 @@ function FilePicker({ nb, selection, kind, initialAi = true, onSaved }: { nb: nu
   const [onlyMedia, setOnlyMedia] = useState(true);
   const [picked, setPicked] = useState<string[]>(selection);
   const [pickKind, setPickKind] = useState<string>(kind);
-  const [aiGenerated, setAiGenerated] = useState<boolean>(initialAi);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => { setPicked(selection); }, [selection]);
   useEffect(() => { setPickKind(kind); }, [kind]);
-  useEffect(() => { setAiGenerated(initialAi); }, [initialAi]);
 
   const [debouncedQ, setDebouncedQ] = useState(q);
   useEffect(() => {
@@ -269,12 +279,8 @@ function FilePicker({ nb, selection, kind, initialAi = true, onSaved }: { nb: nu
   };
 
   const dirty = useMemo(
-    () =>
-      picked.length !== selection.length ||
-      picked.some((p) => !selection.includes(p)) ||
-      pickKind !== kind ||
-      aiGenerated !== initialAi,
-    [picked, selection, pickKind, kind, aiGenerated, initialAi],
+    () => picked.length !== selection.length || picked.some((p) => !selection.includes(p)) || pickKind !== kind,
+    [picked, selection, pickKind, kind],
   );
 
   const shown = files ?? [];
@@ -400,12 +406,6 @@ function FilePicker({ nb, selection, kind, initialAi = true, onSaved }: { nb: nu
         </div>
       )}
 
-      <div className="mt-4">
-        <CheckField checked={aiGenerated} onChange={setAiGenerated}>
-          AI-generated work (eligible for auto-publish &amp; external revenue share)
-        </CheckField>
-      </div>
-
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button onClick={save} disabled={busy || !dirty}>
           {busy ? "Saving…" : dirty ? "Save selection" : picked.length ? "Selection saved" : "Pick a file to continue"}
@@ -422,6 +422,7 @@ function FilePicker({ nb, selection, kind, initialAi = true, onSaved }: { nb: nu
 
 function WorkFlow({ id }: { id: number }) {
   const [nb, setNb] = useState<NotebookFull | null>(null);
+  const [aiGenerated, setAiGenerated] = useState(true);
   // Delete-confirmation state lives up here with the rest: this component returns early while the
   // work is loading, and a hook declared after that return would run in a different order on the
   // first render than on the second.
@@ -437,7 +438,13 @@ function WorkFlow({ id }: { id: number }) {
 
   const load = useCallback(() => {
     getNotebook(id)
-      .then((n) => setNb(n as NotebookFull))
+      .then((n) => {
+        const full = n as NotebookFull & { ai_generated?: number | boolean };
+        setNb(full);
+        if (full.ai_generated !== undefined) {
+          setAiGenerated(Boolean(full.ai_generated));
+        }
+      })
       .catch(() => setErr("That submission could not be loaded."));
   }, [id]);
 
@@ -454,8 +461,20 @@ function WorkFlow({ id }: { id: number }) {
   const pending = nb.status === "pending";
   const published = nb.status === "published";
   const step = published || pending ? 4 : !selection.length ? 2 : nb.publishable ? 4 : 3;
-  const initialAi = (nb as NotebookFull & { ai_generated?: boolean | number }).ai_generated !== false
-    && (nb as NotebookFull & { ai_generated?: boolean | number }).ai_generated !== 0;
+
+  const toggleAi = (next: boolean) => {
+    setAiGenerated(next);
+    setBusy("ai");
+    setErr("");
+    setNote("");
+    saveNotebookWithAi(id, { ai_generated: next })
+      .then(() => { setNote(next ? "Marked as AI-generated release." : "Marked as non-AI work."); })
+      .catch((e: unknown) => {
+        setAiGenerated(!next);
+        setErr(msg(e, "Could not update AI-generated setting."));
+      })
+      .finally(() => setBusy(""));
+  };
 
   const recheck = () => {
     setBusy("check");
@@ -541,7 +560,13 @@ function WorkFlow({ id }: { id: number }) {
       {err !== "" && <StatusNote error className="py-3 text-start">{err}</StatusNote>}
 
       <div className="mt-4 space-y-4">
-        {!published && <FilePicker nb={id} selection={selection} kind={nb.kind || ""} initialAi={initialAi} onSaved={load} />}
+        <Card className="p-4">
+          <CheckField checked={aiGenerated} onChange={toggleAi} disabled={busy === "ai"}>
+            AI-generated release (eligible for auto-publish &amp; revenue share)
+          </CheckField>
+        </Card>
+
+        {!published && <FilePicker nb={id} selection={selection} kind={nb.kind || ""} aiGenerated={aiGenerated} onSaved={load} />}
 
         {checks && (
           <Card className="p-5">
@@ -668,12 +693,10 @@ function StudioHome() {
         <div>
           <h2 className="text-[15px] font-bold text-ink">Finished music or video release?</h2>
           <p className="mt-0.5 text-[13px] text-ink-3">
-            Upload finished audio (WAV/MP3), optional MP4 video, cover art, and notebook to publish at <code data-ay-skip="1">/listen/{"{id}"}/</code> and distribute in one click.
+            Upload mastered WAV/MP3 audio, optional MP4 lyric video, cover art, and notebook provenance, then distribute in one click.
           </p>
         </div>
-        <Button href="/studio/release" variant="outline">
-          Upload a release
-        </Button>
+        <Button variant="outline" href="/studio/release">Upload release</Button>
       </Card>
 
       <h2 className="mt-10 text-[17px] font-bold">Your submissions</h2>

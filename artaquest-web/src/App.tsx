@@ -8,7 +8,7 @@ import { IdentityGate } from "./components/IdentityGate";
 import { isLoggedIn, localePath } from "./lib/wp";
 import { dismissBootScreen } from "./lib/boot";
 import { canOutreach } from "./lib/api";
-import { isListenReactRoute } from "./lib/release-upload";
+import { isListenPath } from "./lib/release";
 // Pages are lazy-loaded so the initial bundle ships only the shell + router + the current route's
 // chunk, not all 17 pages up-front (the heavy ones — Lesson's YT player, Donate, Wallet — defer
 // until visited). The persistent AppShell stays eager, so only the content area suspends on nav.
@@ -59,8 +59,6 @@ const Pricing = lazy(() => import("./pages/Pricing"));
 const OfflinePage = lazy(() => import("./pages/Offline"));
 const ConsolePage = lazy(() => import("./pages/Studio")); // legacy operator console (ArtaAI/Members/Console tabs) at /console
 const StudioDev = lazy(() => import("./pages/StudioDev")); // admin-only Neon Dev Dashboard at /studio/dev
-const Listen = lazy(() => import("./pages/Listen")); // public /listen/{id}/ track page (#417)
-const ReleaseStudio = lazy(() => import("./pages/ReleaseStudio")); // finished release upload studio at /studio/release (#417)
 // ── The Notebook Feed (2026-07-13) — the whole platform is these three surfaces now.
 //    Every legacy content surface (courses, library, challenges, competitions, research, games,
 //    shop, topics …) is retired; its route 301s into the matching feed shelf below.
@@ -76,6 +74,8 @@ const NotebookPage = lazy(() => import("./pages/NotebookPage"));
 const NotebookBook = lazy(() => import("./pages/NotebookBook"));
 const NotebookStudio = lazy(() => import("./pages/NotebookStudio"));
 const LyricVideoStudio = lazy(() => import("./pages/LyricVideoStudio"));
+const Listen = lazy(() => import("./pages/Listen")); // restored /listen/:id track & distribution page (#417)
+const ReleaseUploadPage = lazy(() => import("./pages/ReleaseUploadPage")); // finished release upload studio (#417)
 const Lab = lazy(() => import("./pages/Lab")); // run + edit any notebook on-device (Pyodide)
 const Library = lazy(() => import("./pages/Library")); // every published file, attachable to any member's post
 
@@ -146,7 +146,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/artacast": "ArtaCast", "/artaoutreach": "Outreach",
   "/login": "Sign in", "/sponsors": "Sponsors",
   "/fearometer": "ArtaMod",
-  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/studio/lyric-video": "Lyric Video Producer", "/studio/release": "Upload a release", "/console": "Operator console",
+  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/studio/lyric-video": "Lyric Video Producer", "/studio/release": "Release Upload", "/console": "Operator console",
   // /topics is titled here because pages/Fields.tsx sets no title of its own; /lab is deliberately
   // absent — pages/Lab.tsx names the open notebook, and this would clobber it.
   "/topics": "Topics",
@@ -209,7 +209,7 @@ function isReactRoute(pathname: string): boolean {
   // a book" full-reloaded the whole SPA on every click).
   if (/^\/meet\/\d+$/.test(p)) return true;                 // one ArtaMeet meeting
   if (/^\/artacast\/live\/[A-Za-z0-9]+$/.test(p)) return true; // one ArtaCast audience room
-  if (isListenReactRoute(p)) return true;                   // one track's /listen/{id}/ page (#417)
+  if (isListenPath(p)) return true;                           // one ArtaSound track (#417)
   if (/^\/nb\/\d+(\/[^/]+)?(\/book)?$/.test(p)) return true;
   if (/^\/studio\/nb\/\d+(\/edit)?$/.test(p)) return true;       // the Studio editor for one notebook
   return false;
@@ -456,8 +456,8 @@ export default function App() {
           <Route path="/studio/dev/" element={<StudioDev />} />
           <Route path="/studio/lyric-video" element={<LyricVideoStudio />} />
           <Route path="/studio/lyric-video/" element={<LyricVideoStudio />} />
-          <Route path="/studio/release" element={<ReleaseStudio />} />
-          <Route path="/studio/release/" element={<ReleaseStudio />} />
+          <Route path="/studio/release" element={<ReleaseUploadPage />} />
+          <Route path="/studio/release/" element={<ReleaseUploadPage />} />
           <Route path="/studio/nb/:id" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/edit" element={<NotebookStudio />} />
