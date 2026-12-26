@@ -600,7 +600,7 @@ export default function App() {
       {isLoggedIn() && <Suspense fallback={null}><ArtaChatDock /></Suspense>}
       <ArtaTTS />
       <OfflineBanner />
-      <I18nGate />
+      </I18nGate>
     </BrowserRouter>
   );
 }
