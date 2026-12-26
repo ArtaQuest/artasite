@@ -6,6 +6,7 @@ import {
   type Track, type TrackReview, ApiError,
 } from "../lib/api";
 import { Button, Card, Field, StatusNote, Pill, BackLink, LinkButton, cx } from "../components/ui";
+import { DistroKidTrackCard } from "../components/DistroKidStatus";
 import { SharePanel } from "../components/SharePanel";
 import { WorkHeart } from "../components/studio";
 
@@ -162,6 +163,7 @@ function OwnerStudio({ track, reload }: { track: Track; reload: () => void }) {
           </div>
         </div>
       )}
+      {track.status === "published" && track.kind !== "audiobook" && <DistroKidTrackCard trackId={track.id} />}
       <div className="mt-1 border-t border-line pt-3">
         <LinkButton onClick={() => { if (window.confirm(`Delete this ${track.kind === "audiobook" ? "audiobook" : "track"}? This cannot be undone.`)) act("del", () => deleteTrack(track.id)); }} disabled={!!busy} className="text-rose-400">Delete this {track.kind === "audiobook" ? "audiobook" : "track"}</LinkButton>
       </div>
