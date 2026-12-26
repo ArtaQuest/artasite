@@ -136,6 +136,11 @@ final class AutoPublishQueue {
 	 */
 	public static $uploads_dir = null;
 
+	/**
+	 * Test seam: optional string overriding `wp_upload_dir()['baseurl']` for URL-to-local-path fallback.
+	 */
+	public static $uploads_url = null;
+
 	/** Current Unix timestamp (supports deterministic tests via `$now_fn`). */
 	public static function now() {
 		return is_callable( self::$now_fn ) ? (int) call_user_func( self::$now_fn ) : time();
@@ -149,6 +154,7 @@ final class AutoPublishQueue {
 		self::$now_fn           = null;
 		self::$after_checkpoint = null;
 		self::$uploads_dir      = null;
+		self::$uploads_url      = null;
 	}
 
 	/** Self-installed job table — isolated from Schema::VERSION. */
@@ -269,6 +275,59 @@ final class AutoPublishQueue {
 			$clean = substr( $clean, 0, 997 ) . '...';
 		}
 		return $clean;
+	}
+
+	/**
+	 * Expand one pending AI outbox item into per-platform queued jobs (idempotent).
+	 * Returns the list of target platforms present for `(kind, item_id)` after expansion.
+	 */
+	public static function expand_item( $kind, $item_id, array $platforms = null ) {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return [];
+		}
+		self::ensure_table();
+		AutoPublishOutbox::ensure_table();
+
+		$outbox = AutoPublishOutbox::get( (string) $kind, (int) $item_id );
+		if ( ! is_array( $outbox ) || ( (string) ( $outbox['status'] ?? '' ) ) !== AutoPublishOutbox::STATUS_PENDING || empty( $outbox['ai_generated'] ) ) {
+			return [];
+		}
+
+		$targets = $platforms !== null
+			? array_values( array_intersect( self::TARGET_PLATFORMS, $platforms ) )
+			: self::TARGET_PLATFORMS;
+		if ( empty( $targets ) ) {
+			return [];
+		}
+
+		$jobs_t     = Data::t( self::TABLE );
+		$now        = self::now();
+		$outbox_id  = (int) ( $outbox['id'] ?? 0 );
+		$creator_id = (int) ( $outbox['creator_id'] ?? 0 );
+		$k          = (string) ( $outbox['kind'] ?? '' );
+		$iid        = (int) ( $outbox['item_id'] ?? 0 );
+
+		foreach ( $targets as $platform ) {
+			$wpdb->query(
+				$wpdb->prepare(
+					"INSERT IGNORE INTO {$jobs_t}
+					 (outbox_id, kind, item_id, creator_id, platform, status, attempts, next_attempt_at, lease_until, claim_token, platform_post_id, published_url, last_error, created_at, updated_at, published_at)
+					 VALUES (%d, %s, %d, %d, %s, %s, 0, %d, 0, '', '', '', '', %d, %d, 0)",
+					$outbox_id,
+					$k,
+					$iid,
+					$creator_id,
+					$platform,
+					self::STATUS_QUEUED,
+					$now,
+					$now,
+					$now
+				)
+			);
+		}
+
+		return $targets;
 	}
 
 	/**
@@ -605,6 +664,7 @@ final class AutoPublishQueue {
 		}
 
 		// All remaining API platforms in LyricVideoPublisher require video_bytes.
+		// Tracks that include a rendered video asset (`video_bytes`) are allowed on all video platforms (#416).
 		$video = (string) ( $media['video_bytes'] ?? '' );
 		if ( $video !== '' ) {
 			return null;
@@ -613,6 +673,83 @@ final class AutoPublishQueue {
 			return "Platform '{$platform}' requires video media; kind '{$kind}' has no video asset.";
 		}
 		return "No video bytes available for {$kind} upload to '{$platform}'.";
+	}
+
+	/**
+	 * Map a WordPress uploads URL (absolute `baseurl` or root-relative uploads path) to a local
+	 * filesystem path under the uploads directory. Returns '' if the URL does not match uploads.
+	 * Callers must still pass the result through `read_safe_upload_bytes()` for realpath containment.
+	 */
+	public static function upload_url_to_path( $url ) {
+		$url = trim( (string) $url );
+		if ( $url === '' ) {
+			return '';
+		}
+		$basedir = is_string( self::$uploads_dir ) && self::$uploads_dir !== '' ? self::$uploads_dir : '';
+		$baseurl = is_string( self::$uploads_url ) && self::$uploads_url !== '' ? self::$uploads_url : '';
+		if ( ( $basedir === '' || $baseurl === '' ) && function_exists( 'wp_upload_dir' ) ) {
+			$u = wp_upload_dir();
+			if ( is_array( $u ) ) {
+				if ( $basedir === '' ) {
+					$basedir = (string) ( $u['basedir'] ?? '' );
+				}
+				if ( $baseurl === '' ) {
+					$baseurl = (string) ( $u['baseurl'] ?? '' );
+				}
+			}
+		}
+		if ( $basedir === '' || $baseurl === '' ) {
+			return '';
+		}
+
+		$base_prefix = rtrim( $baseurl, '/' ) . '/';
+		$rel         = '';
+		if ( strpos( $url, $base_prefix ) === 0 ) {
+			$rel = substr( $url, strlen( $base_prefix ) );
+		} else {
+			$base_path = (string) parse_url( $baseurl, PHP_URL_PATH );
+			$url_path  = (string) parse_url( $url, PHP_URL_PATH );
+			if ( $base_path !== '' && $url_path !== '' ) {
+				$path_prefix = rtrim( $base_path, '/' ) . '/';
+				if ( strpos( $url_path, $path_prefix ) === 0 ) {
+					// If an absolute URL was supplied, require matching host when both specify a host.
+					$base_host = strtolower( (string) parse_url( $baseurl, PHP_URL_HOST ) );
+					$url_host  = strtolower( (string) parse_url( $url, PHP_URL_HOST ) );
+					if ( $url_host === '' || $base_host === '' || $url_host === $base_host ) {
+						$rel = substr( $url_path, strlen( $path_prefix ) );
+					}
+				}
+			}
+		}
+		if ( $rel === '' ) {
+			return '';
+		}
+		$rel = (string) parse_url( $rel, PHP_URL_PATH );
+		$rel = rawurldecode( ltrim( $rel, '/\\' ) );
+		if ( $rel === '' || strpos( $rel, "\0" ) !== false ) {
+			return '';
+		}
+		return rtrim( $basedir, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . str_replace( [ '/', '\\' ], DIRECTORY_SEPARATOR, $rel );
+	}
+
+	/** Best-effort MIME inference from a local media path extension. */
+	private static function infer_mime_from_path( $path, $fallback ) {
+		$ext = strtolower( (string) pathinfo( (string) $path, PATHINFO_EXTENSION ) );
+		$map = [
+			'mp4'  => 'video/mp4',
+			'mov'  => 'video/quicktime',
+			'webm' => 'video/webm',
+			'wav'  => 'audio/wav',
+			'mp3'  => 'audio/mpeg',
+			'm4a'  => 'audio/mp4',
+			'flac' => 'audio/flac',
+			'ogg'  => 'audio/ogg',
+			'jpg'  => 'image/jpeg',
+			'jpeg' => 'image/jpeg',
+			'png'  => 'image/png',
+			'webp' => 'image/webp',
+		];
+		return $map[ $ext ] ?? $fallback;
 	}
 
 	/**
@@ -654,8 +791,9 @@ final class AutoPublishQueue {
 
 	/**
 	 * Default production media resolver: builds a LyricVideoPublisher `$media` payload from
-	 * the outbox row's metadata and local upload file paths (if present inside wp_upload_dir).
-	 * Never fakes bytes or reads outside the uploads directory.
+	 * the outbox row's metadata and local upload file paths (if present inside wp_upload_dir),
+	 * falling back to mapping `aq_tracks.audio_url` and `aq_tracks.cover` URLs to local uploads
+	 * paths for `track` items (#416). Never fakes bytes or reads outside the uploads directory.
 	 */
 	public static function resolve_media( array $outbox_row, $platform ) {
 		$meta  = [];
@@ -685,27 +823,71 @@ final class AutoPublishQueue {
 			'creator_id' => (int) ( $outbox_row['creator_id'] ?? 0 ),
 			'author_id'  => (int) ( $outbox_row['creator_id'] ?? 0 ),
 		];
+		foreach ( [ 'artist_name', 'language', 'genre' ] as $rk ) {
+			$rv = trim( (string) ( $meta[ $rk ] ?? '' ) );
+			if ( $rv !== '' ) {
+				$media[ $rk ] = $rv;
+			}
+		}
+		if ( ! empty( $meta['notebook_id'] ) && (int) $meta['notebook_id'] > 0 ) {
+			$media['notebook_id'] = (int) $meta['notebook_id'];
+		}
+
+		$video_path = trim( (string) ( $meta['video_path'] ?? '' ) );
+		$video_mime = trim( (string) ( $meta['video_mime'] ?? '' ) );
+		$audio_path = trim( (string) ( $meta['audio_path'] ?? '' ) );
+		$audio_mime = trim( (string) ( $meta['audio_mime'] ?? '' ) );
+		$thumb_path = trim( (string) ( $meta['thumb_path'] ?? '' ) );
+		$thumb_mime = trim( (string) ( $meta['thumb_mime'] ?? '' ) );
+
+		// Fallback for `track` items: map `aq_tracks.audio_url` / `cover` URLs to local uploads paths (#416).
+		$kind    = (string) ( $outbox_row['kind'] ?? '' );
+		$item_id = (int) ( $outbox_row['item_id'] ?? 0 );
+		if ( $kind === 'track' && $item_id > 0 && ( $audio_path === '' || $thumb_path === '' ) ) {
+			global $wpdb;
+			if ( isset( $wpdb ) && is_object( $wpdb ) ) {
+				$prev      = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
+				$track_row = $wpdb->get_row(
+					$wpdb->prepare(
+						'SELECT audio_url, audio_mime, cover FROM ' . Data::t( 'aq_tracks' ) . ' WHERE id = %d LIMIT 1',
+						$item_id
+					),
+					ARRAY_A
+				);
+				if ( method_exists( $wpdb, 'suppress_errors' ) ) {
+					$wpdb->suppress_errors( $prev );
+				}
+				if ( is_array( $track_row ) ) {
+					if ( $audio_path === '' && ! empty( $track_row['audio_url'] ) ) {
+						$audio_path = self::upload_url_to_path( (string) $track_row['audio_url'] );
+						if ( $audio_mime === '' && ! empty( $track_row['audio_mime'] ) ) {
+							$audio_mime = trim( (string) $track_row['audio_mime'] );
+						}
+					}
+					if ( $thumb_path === '' && ! empty( $track_row['cover'] ) ) {
+						$thumb_path = self::upload_url_to_path( (string) $track_row['cover'] );
+					}
+				}
+			}
+		}
 
 		// Load local media bytes only if inside uploads dir and within size cap (never SSRF or arbitrary local read).
-		$video_path  = (string) ( $meta['video_path'] ?? '' );
 		$video_bytes = self::read_safe_upload_bytes( $video_path, self::MAX_MEDIA_BYTES );
 		if ( $video_bytes !== null ) {
 			$media['video_bytes'] = $video_bytes;
-			$media['video_mime']  = (string) ( $meta['video_mime'] ?? 'video/mp4' );
+			$media['video_mime']  = $video_mime !== '' ? $video_mime : self::infer_mime_from_path( $video_path, 'video/mp4' );
 			$media['video_name']  = basename( $video_path );
 		}
-		$audio_path  = (string) ( $meta['audio_path'] ?? '' );
 		$audio_bytes = self::read_safe_upload_bytes( $audio_path, self::MAX_MEDIA_BYTES );
 		if ( $audio_bytes !== null ) {
 			$media['audio_bytes'] = $audio_bytes;
-			$media['audio_mime']  = (string) ( $meta['audio_mime'] ?? 'audio/mpeg' );
+			$media['audio_mime']  = $audio_mime !== '' ? $audio_mime : self::infer_mime_from_path( $audio_path, 'audio/mpeg' );
 			$media['audio_name']  = basename( $audio_path );
 		}
-		$thumb_path  = (string) ( $meta['thumb_path'] ?? '' );
 		$thumb_bytes = self::read_safe_upload_bytes( $thumb_path, self::MAX_THUMB_BYTES );
 		if ( $thumb_bytes !== null ) {
 			$media['thumb_bytes'] = $thumb_bytes;
-			$media['thumb_mime']  = (string) ( $meta['thumb_mime'] ?? 'image/png' );
+			$media['thumb_mime']  = $thumb_mime !== '' ? $thumb_mime : self::infer_mime_from_path( $thumb_path, 'image/png' );
 		}
 
 		return $media;

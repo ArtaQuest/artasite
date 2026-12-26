@@ -80,6 +80,27 @@ final class AutoPublishOutbox {
 		],
 	];
 
+	/** Local media path keys preserved in `meta_json` across updates (#416). */
+	const MEDIA_PATH_KEYS = [
+		'video_path',
+		'audio_path',
+		'thumb_path',
+	];
+
+	/** Local media MIME keys preserved in `meta_json` across updates (#416). */
+	const MEDIA_MIME_KEYS = [
+		'video_mime',
+		'audio_mime',
+		'thumb_mime',
+	];
+
+	/** Release metadata text keys preserved in `meta_json` across updates (#416). */
+	const RELEASE_TEXT_KEYS = [
+		'artist_name',
+		'language',
+		'genre',
+	];
+
 	/** Test seam: when true (or callable returning true), simulates an outbox DB failure. */
 	public static $force_fail = false;
 
@@ -265,7 +286,9 @@ final class AutoPublishOutbox {
 	 * @param string $kind       Content kind (track|film|animation|illustration|book|notebook|lyric_video).
 	 * @param int    $item_id    Positive content ID.
 	 * @param int    $creator_id Creator's WordPress user ID.
-	 * @param array  $meta       Must include truthy `ai_generated`; optional `studio`, `ai_model`, `public_url`, `title`, etc.
+	 * @param array  $meta       Must include truthy `ai_generated`; optional `studio`, `ai_model`, `public_url`, `title`,
+	 *                           `video_path`, `video_mime`, `audio_path`, `audio_mime`, `thumb_path`, `thumb_mime`,
+	 *                           `artist_name`, `language`, `genre`, `caption`, `notebook_id`, etc.
 	 * @return bool True if an outbox entry was written/updated, false if skipped (non-AI/invalid) or failed.
 	 */
 	public static function record( $kind, $item_id, $creator_id, array $meta = [] ) {
@@ -296,15 +319,57 @@ final class AutoPublishOutbox {
 			$public_url = self::clean_url( (string) ( $meta['public_url'] ?? '' ) );
 			$now        = Data::now();
 
+			$t        = Data::t( self::TABLE );
+			$existing = Data::one(
+				"SELECT id, status, created, meta_json FROM {$t} WHERE kind = %s AND item_id = %d LIMIT 1",
+				[ $kind, $item_id ]
+			);
+			$prev_meta = [];
+			if ( is_array( $existing ) && ! empty( $existing['meta_json'] ) ) {
+				$dec = Data::dec( (string) $existing['meta_json'] );
+				if ( is_array( $dec ) ) {
+					$prev_meta = $dec;
+				}
+			}
+
 			$payload = [
 				'ai_generated' => true,
 				'studio'       => $studio,
 				'ai_model'     => $ai_model,
 			];
-			foreach ( [ 'title', 'slug', 'subkind', 'caption' ] as $k ) {
+			foreach ( [ 'title', 'slug', 'subkind' ] as $k ) {
 				if ( isset( $meta[ $k ] ) && (string) $meta[ $k ] !== '' ) {
 					$payload[ $k ] = self::clip_text( (string) $meta[ $k ], 500 );
 				}
+			}
+			if ( isset( $meta['caption'] ) && (string) $meta['caption'] !== '' ) {
+				$payload['caption'] = self::clip_text( (string) $meta['caption'], 2000 );
+			} elseif ( isset( $prev_meta['caption'] ) && (string) $prev_meta['caption'] !== '' ) {
+				$payload['caption'] = self::clip_text( (string) $prev_meta['caption'], 2000 );
+			}
+			// Preserve local media paths, MIME types, and release metadata (#416); carry forward
+			// prior values on updates when the caller omits them (e.g. generic status-change hooks).
+			foreach ( self::MEDIA_PATH_KEYS as $k ) {
+				$val = array_key_exists( $k, $meta ) ? self::clean_path( (string) $meta[ $k ] ) : ( isset( $prev_meta[ $k ] ) ? self::clean_path( (string) $prev_meta[ $k ] ) : '' );
+				if ( $val !== '' ) {
+					$payload[ $k ] = $val;
+				}
+			}
+			foreach ( self::MEDIA_MIME_KEYS as $k ) {
+				$val = array_key_exists( $k, $meta ) ? self::clean_mime( (string) $meta[ $k ] ) : ( isset( $prev_meta[ $k ] ) ? self::clean_mime( (string) $prev_meta[ $k ] ) : '' );
+				if ( $val !== '' ) {
+					$payload[ $k ] = $val;
+				}
+			}
+			foreach ( self::RELEASE_TEXT_KEYS as $k ) {
+				$val = array_key_exists( $k, $meta ) ? self::clip_text( (string) $meta[ $k ], 160 ) : ( isset( $prev_meta[ $k ] ) ? self::clip_text( (string) $prev_meta[ $k ], 160 ) : '' );
+				if ( $val !== '' ) {
+					$payload[ $k ] = $val;
+				}
+			}
+			$nb_id = array_key_exists( 'notebook_id', $meta ) ? (int) $meta['notebook_id'] : (int) ( $prev_meta['notebook_id'] ?? 0 );
+			if ( $nb_id > 0 ) {
+				$payload['notebook_id'] = $nb_id;
 			}
 			if ( isset( $meta['platforms'] ) && is_array( $meta['platforms'] ) ) {
 				$payload['platforms'] = array_values( array_unique( array_filter( array_map( 'strval', $meta['platforms'] ) ) ) );
@@ -318,12 +383,8 @@ final class AutoPublishOutbox {
 				$payload['targets'] = [ 'distrokid' ];
 			}
 
+			$dk_meta   = array_merge( $payload, $meta );
 			$meta_json = self::encode_json( $payload );
-			$t         = Data::t( self::TABLE );
-			$existing  = Data::one(
-				"SELECT id, status, created FROM {$t} WHERE kind = %s AND item_id = %d LIMIT 1",
-				[ $kind, $item_id ]
-			);
 
 			if ( $existing ) {
 				$upd = [
@@ -342,7 +403,7 @@ final class AutoPublishOutbox {
 				}
 				$ok = $wpdb->update( $t, $upd, [ 'id' => (int) $existing['id'] ] );
 				if ( false !== $ok && $is_music_track && class_exists( 'AQ\\DistroKid' ) ) {
-					DistroKid::enqueue_from_outbox( $item_id, $creator_id, $meta, (int) $existing['id'] );
+					DistroKid::enqueue_from_outbox( $item_id, $creator_id, $dk_meta, (int) $existing['id'] );
 				}
 				return false !== $ok;
 			}
@@ -376,7 +437,7 @@ final class AutoPublishOutbox {
 				);
 				if ( $race ) {
 					if ( $is_music_track && class_exists( 'AQ\\DistroKid' ) ) {
-						DistroKid::enqueue_from_outbox( $item_id, $creator_id, $meta, (int) $race['id'] );
+						DistroKid::enqueue_from_outbox( $item_id, $creator_id, $dk_meta, (int) $race['id'] );
 					}
 					return true;
 				}
@@ -386,7 +447,7 @@ final class AutoPublishOutbox {
 
 			$outbox_id = isset( $wpdb->insert_id ) ? (int) $wpdb->insert_id : 0;
 			if ( $is_music_track && class_exists( 'AQ\\DistroKid' ) ) {
-				DistroKid::enqueue_from_outbox( $item_id, $creator_id, $meta, $outbox_id );
+				DistroKid::enqueue_from_outbox( $item_id, $creator_id, $dk_meta, $outbox_id );
 			}
 
 			return true;
@@ -836,6 +897,22 @@ final class AutoPublishOutbox {
 			return mb_substr( $s, 0, $max );
 		}
 		return substr( $s, 0, $max );
+	}
+
+	private static function clean_path( $path ) {
+		$p = trim( (string) preg_replace( '/[\x00-\x1F\x7F]/', '', (string) $path ) );
+		if ( $p === '' ) {
+			return '';
+		}
+		return substr( $p, 0, 600 );
+	}
+
+	private static function clean_mime( $mime ) {
+		$m = strtolower( trim( (string) preg_replace( '/[^a-zA-Z0-9.+\/-]/', '', (string) $mime ) ) );
+		if ( $m === '' || strpos( $m, '/' ) === false ) {
+			return '';
+		}
+		return substr( $m, 0, 120 );
 	}
 
 	private static function clean_url( $url ) {
