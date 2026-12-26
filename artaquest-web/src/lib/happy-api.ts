@@ -71,6 +71,11 @@ export async function setHappyOptOut(optOut: boolean): Promise<HappyOptOutRespon
         : "unscored";
 
   if (typeof window !== "undefined") {
+    const aqUser = (window as unknown as { AQ_USER?: Record<string, unknown> }).AQ_USER;
+    if (aqUser && typeof aqUser === "object") {
+      aqUser.happy_score = score;
+      aqUser.happy_status = status;
+    }
     const detail: HappyUpdatedDetail = { score, status };
     window.dispatchEvent(new CustomEvent<HappyUpdatedDetail>(HAPPY_UPDATED_EVENT, { detail }));
   }

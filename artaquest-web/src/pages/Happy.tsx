@@ -2,7 +2,7 @@
  * Happy leaderboard (/happy) — public ranking of members by their on-device
  * profile-picture happy score. Matches Rankings.tsx layout without modifying it.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getHappyLeaderboard } from "../lib/happy-api";
 import {
@@ -18,8 +18,9 @@ import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 export default function Happy() {
   const [items, setItems] = useState<HappyLeaderboardItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
-  const load = useCallback(() => {
+  useEffect(() => {
     let active = true;
     setItems(null);
     setError(null);
@@ -36,9 +37,7 @@ export default function Happy() {
     return () => {
       active = false;
     };
-  }, []);
-
-  useEffect(() => load(), [load]);
+  }, [reloadTick]);
 
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-6">
@@ -62,7 +61,7 @@ export default function Happy() {
           body={
             <div className="flex flex-col items-center gap-3">
               <span>{error}</span>
-              <Button onClick={() => load()}>Try again</Button>
+              <Button onClick={() => setReloadTick((n) => n + 1)}>Try again</Button>
             </div>
           }
         />
@@ -96,7 +95,6 @@ export default function Happy() {
                       src={row.avatar}
                       happyScore={row.happy_score}
                       happyStatus={row.happy_status}
-                      showHappyPct
                       className="h-11 w-11 text-[13px]"
                     />
                   </span>
