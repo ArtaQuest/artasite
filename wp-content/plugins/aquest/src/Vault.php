@@ -339,7 +339,7 @@ final class Vault {
 
 	// ── Neon Google logins endpoint ─────────────────────────────────────────
 	//
-	// GET /wp-json/aq/v1/secret/neon — hands a GitHub-authenticated bot machine the five Neon Google
+	// GET /wp-json/aq/v1/secret/neon — hands a GitHub-authenticated bot machine the six Neon Google
 	// logins (docs/HANDOFF-ARTACAST.md §7.1) so a fresh box can rebuild its credentials file without
 	// asking the owner. Like rest_titan this is a dedicated route: there is still NO generic
 	// secret/{name} route. Instead of a token we mint, the caller proves who it is with its own GitHub
@@ -352,13 +352,14 @@ final class Vault {
 		'C' => 'arash.ashra@gmail.com',
 		'D' => 'arash.asn94@gmail.com',
 		'E' => 'artafather@gmail.com',
+		'F' => 'arash.ashrafnejad@gmail.com',
 	];
 
 	/** The repository a caller must hold write (or admin) access to. */
 	const NEON_REPO = 'ArtaQuest/artasite';
 
 	/** How many vault slots (NEON_GOOGLE_U0 … U<n-1>) are scanned for a matching email. */
-	const NEON_SLOTS = 5;
+	const NEON_SLOTS = 6;
 
 	/** Filename under WP_CONTENT_DIR for the durable append-only Neon audit log, and its rotation cap. */
 	const NEON_AUDIT_FILE      = 'aq-neon-audit.log.php';
@@ -485,7 +486,7 @@ final class Vault {
 	}
 
 	/**
-	 * Serve ONLY the five Neon Google logins, to a caller holding a GitHub token whose user is on the
+	 * Serve ONLY the six Neon Google logins, to a caller holding a GitHub token whose user is on the
 	 * allowlist (NEON_GITHUB_LOGINS, default artafather and ArtaCEO) AND has write/admin on ArtaQuest/artasite.
 	 * HTTPS required; Cache-Control: no-store; 5 requests/hour/IP (every attempt) and 20/hour overall
 	 * (only requests carrying a shape-valid token, so token-less traffic cannot lock the owner out); every attempt is
