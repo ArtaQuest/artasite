@@ -10,24 +10,21 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import { ApiError } from "../lib/api";
 import { distributeRelease, ingestRelease } from "../lib/release-api";
 import {
-  DEFAULT_RELEASE_GENRE,
-  DEFAULT_RELEASE_LANGUAGE,
   RELEASE_GENRES,
   RELEASE_LANGUAGES,
   formatDistributeSummary,
-  safeListenPath,
-  validateReleaseInput,
+  releaseListenPath,
   type ReleaseDistributeResponse,
   type ReleaseIngestResponse,
-} from "../lib/release-upload";
+} from "../lib/release";
 import { localePath } from "../lib/wp";
 import { Button, Card, CheckField, Field, Input, Pill, Select, StatusNote, Textarea } from "./ui";
 
 export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngestResponse) => void }) {
   const [title, setTitle] = useState("");
   const [artistName, setArtistName] = useState("");
-  const [language, setLanguage] = useState<string>(DEFAULT_RELEASE_LANGUAGE);
-  const [genre, setGenre] = useState<string>(DEFAULT_RELEASE_GENRE);
+  const [language, setLanguage] = useState<string>("English");
+  const [genre, setGenre] = useState<string>("Electronic");
   const [caption, setCaption] = useState("");
   const [aiGenerated, setAiGenerated] = useState(true);
   const [publishNow, setPublishNow] = useState(true);
@@ -54,12 +51,14 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    const validationErr = validateReleaseInput({ title, audio: audioFile, notebook_url: notebookUrl });
-    if (validationErr) {
-      setErr(validationErr);
+    if (!title.trim()) {
+      setErr("Give the release a title.");
       return;
     }
-    if (!audioFile) return;
+    if (!audioFile) {
+      setErr("Attach a WAV or MP3 audio file.");
+      return;
+    }
     setBusy(true);
     setErr("");
     setDistRes(null);
@@ -75,13 +74,13 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
         publish_now: publishNow,
         notebook_url: notebookUrl.trim() || undefined,
         audio: audioFile,
-        audio_filename: audioFile.name,
+        audioFilename: audioFile.name,
         video: videoFile,
-        video_filename: videoFile?.name,
+        videoFilename: videoFile?.name,
         cover: coverFile,
-        cover_filename: coverFile?.name,
+        coverFilename: coverFile?.name,
         notebook_file: notebookFile,
-        notebook_filename: notebookFile?.name,
+        notebookFilename: notebookFile?.name,
       });
       setUploaded(res);
       onUploaded?.(res);
@@ -122,7 +121,7 @@ export function ReleaseUpload({ onUploaded }: { onUploaded?: (res: ReleaseIngest
   };
 
   if (uploaded) {
-    const listenPath = safeListenPath(uploaded.public_url, uploaded.track_id);
+    const listenPath = uploaded.public_url || releaseListenPath(uploaded.track_id);
     const listenHref = localePath(listenPath);
     return (
       <Card className="flex flex-col gap-4 p-5 text-start">
