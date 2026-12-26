@@ -520,6 +520,7 @@ run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
 run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
+run_web_unit_test "profile claim"  src/pages/profile-claim.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
@@ -531,7 +532,7 @@ else fail "tools/web-tests-preflight-gate.mjs or node missing"; mark; fi
 if [ -f wp-content/plugins/aquest/tools/test-cast-audio-ticket.php ] && command -v "$PHP" >/dev/null 2>&1; then
   at=$("$PHP" wp-content/plugins/aquest/tools/test-cast-audio-ticket.php 2>&1); atrc=$?
   if [ $atrc -eq 0 ]; then ok "cast audio ticket: $(printf '%s' "$at" | tail -1)"
-  else printf '%s\n' "$at" | sed 's/^/    /'; fail "cast audio ticket tests failed"; mark; fi
+  else printf '%s\n' "$at" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "cast audio ticket tests failed"; mark; fi
 fi
 if [ -f tools/artacast-live-relay/test_audio_enhancer_worker.py ] && command -v python3 >/dev/null 2>&1; then
   aw=$(cd tools/artacast-live-relay && python3 -m unittest test_audio_enhancer_worker.py 2>&1); awrc=$?
