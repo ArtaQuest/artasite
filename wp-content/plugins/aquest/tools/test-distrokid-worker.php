@@ -1,12 +1,12 @@
 <?php
 /**
- * Standalone unit + SQLite integration test harness for AQ\DistroKid (#378).
+ * Standalone unit + SQLite integration test harness for AQ\DistroKid (#378, #418).
  *
  * Exercises:
  *   1. Self-installed `aq_distrokid_jobs` table with UNIQUE(track_id).
  *   2. Publishing an AI music track via AutoPublishOutbox enqueues one DistroKid job
  *      with structured release metadata (audio_url, cover_url, title, artist_name,
- *      songwriter_credits, language, explicit, ai_generated).
+ *      songwriter_credits, language, genre, explicit, ai_generated).
  *   3. Non-AI tracks and audiobooks (kind='audiobook') create zero DistroKid jobs.
  *   4. Repeated publishes/re-saves are idempotent (never duplicate jobs).
  *   5. Unpublishing/deleting a track marks its pending DistroKid job `unpublished`.
@@ -21,7 +21,10 @@
  *   8. Admin retry resets `needs_verification` and `failed` back to `pending`, refuses
  *      `published` and `unpublished` (409).
  *   9. List scoping: creators see only their own jobs; admins see all jobs + counts.
- *  10. `aquest.php` eager-load, `ensure_table()`, and `register_rest` wiring.
+ *  10. `build_release_payload()` and `enqueue_from_outbox()` prefer non-empty `artist_name`,
+ *      `language`, and `genre` from outbox `meta_json` / overrides and fall back cleanly
+ *      to author `display_name` / `'ArtaQuest'`, `'English'`, and `'Electronic'`.
+ *  11. `aquest.php` eager-load, `ensure_table()`, and `register_rest` wiring.
  *
  * Run: php wp-content/plugins/aquest/tools/test-distrokid-worker.php
  * Exit codes: 0 = pass, 1 = fail, 2 = skip (missing pdo_sqlite).
@@ -313,6 +316,7 @@ namespace {
 	$ok( ( $rel['audio_url'] ?? '' ) === 'https://artaquest.com/uploads/music/midnight.mp3', 'Release payload has audio_url' );
 	$ok( ( $rel['cover_url'] ?? '' ) === 'https://artaquest.com/uploads/music/midnight.jpg', 'Release payload has cover_url' );
 	$ok( ( $rel['language'] ?? '' ) === 'English', 'Release payload has default language' );
+	$ok( ( $rel['genre'] ?? '' ) === 'Electronic', 'Release payload has default genre' );
 	$ok( ( $rel['explicit'] ?? null ) === false, 'Release payload has explicit flag' );
 	$ok( ! empty( $rel['songwriter_credits'] ), 'Release payload has songwriter_credits' );
 
@@ -471,7 +475,80 @@ namespace {
 	$j2 = AQ\DistroKid::get_by_track( $t2_id );
 	$ok( (string) ( $j2['status'] ?? '' ) === 'unpublished', 'Unpublishing track marks non-published DistroKid job unpublished' );
 
-	// 13. Wiring check in aquest.php.
+	// 13. Release metadata overrides: artist_name, language, genre (#418).
+	$jp_payload = AQ\DistroKid::build_release_payload(
+		[ 'id' => 303, 'title' => 'Sakura Track 03', 'audio_url' => 'https://artaquest.com/uploads/music/t03.mp3' ],
+		[ 'name' => 'Arash', 'slug' => 'artaceo' ],
+		[ 'artist_name' => 'ArtaSong', 'language' => 'Japanese', 'genre' => 'J-Pop' ]
+	);
+	$ok( $jp_payload['artist_name'] === 'ArtaSong', 'build_release_payload prefers override artist_name over author display_name' );
+	$ok( $jp_payload['language'] === 'Japanese', 'build_release_payload prefers override language' );
+	$ok( $jp_payload['genre'] === 'J-Pop', 'build_release_payload prefers override genre' );
+	$ok( $jp_payload['songwriter_credits'] === 'ArtaSong (AI-assisted via ArtaSound)', 'songwriter_credits uses resolved artist_name' );
+
+	$meta_json_payload = AQ\DistroKid::build_release_payload(
+		[ 'id' => 304, 'title' => 'Tokyo Drift', 'audio_url' => 'https://artaquest.com/uploads/music/t04.mp3' ],
+		[ 'name' => 'Arash', 'slug' => 'artaceo' ],
+		[ 'meta_json' => json_encode( [ 'artist_name' => 'ArtaSong', 'language' => 'Japanese', 'genre' => 'Anime' ] ) ]
+	);
+	$ok( $meta_json_payload['artist_name'] === 'ArtaSong', 'build_release_payload reads artist_name from meta_json string' );
+	$ok( $meta_json_payload['language'] === 'Japanese', 'build_release_payload reads language from meta_json string' );
+	$ok( $meta_json_payload['genre'] === 'Anime', 'build_release_payload reads genre from meta_json string' );
+
+	$blank_override = AQ\DistroKid::build_release_payload(
+		[ 'id' => 305, 'title' => 'Blank Overrides', 'audio_url' => 'https://artaquest.com/uploads/music/t05.mp3' ],
+		[ 'name' => 'Arash', 'slug' => 'artaceo' ],
+		[ 'artist_name' => '   ', 'language' => '', 'genre' => '   ' ]
+	);
+	$ok( $blank_override['artist_name'] === 'Arash', 'Empty/whitespace artist_name override falls back to author display_name' );
+	$ok( $blank_override['language'] === 'English', 'Empty language override falls back to English' );
+	$ok( $blank_override['genre'] === 'Electronic', 'Empty genre override falls back to Electronic' );
+
+	$no_author = AQ\DistroKid::build_release_payload(
+		[ 'id' => 306, 'title' => 'No Author' ],
+		[],
+		[ 'artist_name' => '' ]
+	);
+	$ok( $no_author['artist_name'] === 'ArtaQuest', 'Missing author and blank artist_name falls back to ArtaQuest' );
+
+	// enqueue_from_outbox reads artist_name, language, genre from aq_autopublish_outbox.meta_json via outbox_id.
+	$wpdb->insert( 'wp_aq_tracks', [
+		'author_id'    => 77,
+		'slug'         => 'jp-track-03',
+		'title'        => 'Japanese Track 03',
+		'kind'         => 'music',
+		'audio_url'    => 'https://artaquest.com/uploads/music/jp03.mp3',
+		'status'       => 'published',
+		'ai_generated' => 1,
+	] );
+	$t3_id = $wpdb->insert_id;
+	AQ\AutoPublishOutbox::ensure_table();
+	$wpdb->insert( AQ\Data::t( AQ\AutoPublishOutbox::TABLE ), [
+		'kind'         => 'track',
+		'item_id'      => $t3_id,
+		'creator_id'   => 77,
+		'ai_generated' => 1,
+		'studio'       => 'artasound',
+		'ai_model'     => 'artasound',
+		'public_url'   => 'https://artaquest.com/listen/' . $t3_id . '/',
+		'meta_json'    => json_encode( [
+			'artist_name' => 'ArtaSong',
+			'language'    => 'Japanese',
+			'genre'       => 'J-Pop',
+		] ),
+		'status'       => 'pending',
+		'created'      => AQ\Data::now(),
+		'updated'      => AQ\Data::now(),
+	] );
+	$outbox3_id = $wpdb->insert_id;
+	AQ\DistroKid::enqueue_from_outbox( $t3_id, 77, [ 'ai_generated' => 1 ], $outbox3_id );
+	$j3   = AQ\DistroKid::get_by_track( $t3_id );
+	$rel3 = AQ\Data::dec( (string) ( $j3['release_json'] ?? '' ) );
+	$ok( ( $rel3['artist_name'] ?? '' ) === 'ArtaSong', 'enqueue_from_outbox reads artist_name from outbox meta_json' );
+	$ok( ( $rel3['language'] ?? '' ) === 'Japanese', 'enqueue_from_outbox reads language from outbox meta_json' );
+	$ok( ( $rel3['genre'] ?? '' ) === 'J-Pop', 'enqueue_from_outbox reads genre from outbox meta_json' );
+
+	// 14. Wiring check in aquest.php.
 	$aquest_php = (string) file_get_contents( $plugin_dir . '/aquest.php' );
 	$ok( strpos( $aquest_php, "'DistroKid'" ) !== false, 'aquest.php eager-loads DistroKid' );
 	$ok( strpos( $aquest_php, 'DistroKid::ensure_table' ) !== false, 'aquest.php calls DistroKid::ensure_table()' );
