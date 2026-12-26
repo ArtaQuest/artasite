@@ -312,6 +312,11 @@ final class AutoPublishOutbox {
 			if ( isset( $meta['video_sha256'] ) && is_string( $meta['video_sha256'] ) && $meta['video_sha256'] !== '' ) {
 				$payload['video_sha256'] = substr( preg_replace( '/[^a-f0-9]/i', '', $meta['video_sha256'] ), 0, 64 );
 			}
+			// AI music releases (excluding audiobooks) target DistroKid distribution (#378).
+			$is_music_track = ( $kind === 'track' && strtolower( trim( (string) ( $meta['subkind'] ?? '' ) ) ) !== 'audiobook' );
+			if ( $is_music_track ) {
+				$payload['targets'] = [ 'distrokid' ];
+			}
 
 			$meta_json = self::encode_json( $payload );
 			$t         = Data::t( self::TABLE );
@@ -336,6 +341,9 @@ final class AutoPublishOutbox {
 					$upd['status'] = self::STATUS_PENDING;
 				}
 				$ok = $wpdb->update( $t, $upd, [ 'id' => (int) $existing['id'] ] );
+				if ( false !== $ok && $is_music_track && class_exists( 'AQ\\DistroKid' ) ) {
+					DistroKid::enqueue_from_outbox( $item_id, $creator_id, $meta, (int) $existing['id'] );
+				}
 				return false !== $ok;
 			}
 
@@ -367,10 +375,18 @@ final class AutoPublishOutbox {
 					[ $kind, $item_id ]
 				);
 				if ( $race ) {
+					if ( $is_music_track && class_exists( 'AQ\\DistroKid' ) ) {
+						DistroKid::enqueue_from_outbox( $item_id, $creator_id, $meta, (int) $race['id'] );
+					}
 					return true;
 				}
 				error_log( sprintf( 'AQ AutoPublishOutbox::record insert failed for %s:%d', $kind, $item_id ) );
 				return false;
+			}
+
+			$outbox_id = isset( $wpdb->insert_id ) ? (int) $wpdb->insert_id : 0;
+			if ( $is_music_track && class_exists( 'AQ\\DistroKid' ) ) {
+				DistroKid::enqueue_from_outbox( $item_id, $creator_id, $meta, $outbox_id );
 			}
 
 			return true;
@@ -403,6 +419,10 @@ final class AutoPublishOutbox {
 			global $wpdb;
 			if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 				return false;
+			}
+
+			if ( $kind === 'track' && class_exists( 'AQ\\DistroKid' ) ) {
+				DistroKid::mark_unpublished_for_track( $item_id );
 			}
 
 			self::ensure_table();
