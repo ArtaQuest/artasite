@@ -19,6 +19,10 @@
  *     Any other artist name is refused with `disallowed_artist`.
  *   - Mandatory agreement checkboxes are checked automatically while paid
  *     extras and Mixea mastering are strictly excluded.
+ *   - Fail-closed compliance error codes:
+ *     `disallowed_artist`, `missing_artist_option`,
+ *     `missing_ai_artwork_disclosure`, `missing_ai_song_disclosure`,
+ *     `missing_agreement_checkboxes`.
  *   - 2FA / email verification / CAPTCHA challenges pause the job cleanly as
  *     `needs_verification` instead of retrying in a loop.
  *   - Downloaded audio/cover temp files are always removed in `finally`,
@@ -54,7 +58,7 @@ export const AI_DISCLOSURE_QUESTIONS = Object.freeze({
 
 export const DISTROKID_SELECTORS = {
   artistSelect: 'select[name="artistName"], select#artistName, select[name="artist"], select[name="bandName"], #artistSelect, #bandNameSelect',
-  artist: 'input[name="artistName"], input#artistName, input[name="bandName"], #artistName',
+  artist: 'input[name="artistName"], input#artistName, input[name="bandName"]',
   title: 'input[name="title"], input[name="songTitle1"], #songTitle1',
   language: 'select[name="language"], #language, select[name="albumLanguage"]',
   genre: 'select[name="genrePrimary"], #genrePrimary, select[name="genre"], #genre',
@@ -77,7 +81,7 @@ const AI_SONG_QUESTION_RE = /does\s+this\s+song\s+include\s+ai[- ]generated\s+mu
 
 const PAID_EXTRA_RE = /\b(mixea|mastering|loudness\s+normali[sz]ation|store\s+maximizer|content\s+id|social\s+media\s+pack|discovery\s+pack|leave\s+a\s+legacy|shazam|dolby\s+atmos|tidal\s+master|wheel\s+of\s+playlist|album\s+extras?|paid\s+extras?)\b|\$\s*\d+(?:\.\d{2})?|\bper\s+year\b|\/yr\b/i;
 const MANDATORY_AGREEMENT_LABEL_RE = /\b(i\s+have\s+read\s+and\s+agree|distribution\s+agreement|terms\s+of\s+(service|use|the\s+distrokid)|i\s+recorded\s+this\s+music|authorized\s+to\s+sell|collect\s+all\s+royalties|not\s+using\s+any\s+other\s+artist|selected\s+youtube\s+music|mandatory\s+checkbox|important\s+checkbox)\b/i;
-const MANDATORY_AGREEMENT_ATTR_RE = /(^|[_-])(chkbox|agree|agreement|terms|mandatory|tos)([_-]|$)/i;
+const MANDATORY_AGREEMENT_ATTR_RE = /(^|[_-])(agree|agreement|terms|mandatory|tos)([_-]|$)/i;
 
 /**
  * Enforce the two-account ArtaQuest DistroKid artist brand rule:
@@ -421,7 +425,10 @@ async function selectDropdownOption(page, selector, target) {
   return false;
 }
 
-async function setSingleAiDisclosureYes(page, { selector, questionRe, errorCode, questionText }) {
+async function setSingleAiDisclosureYes(
+  page,
+  { selector, questionRe, otherQuestionRe = null, errorCode, questionText }
+) {
   const loc = page.locator(selector);
   if (await loc.count()) {
     const first = typeof loc.first === 'function' ? loc.first() : loc;
@@ -452,9 +459,10 @@ async function setSingleAiDisclosureYes(page, { selector, questionRe, errorCode,
   if (typeof page.evaluate === 'function') {
     const domSelected = await page
       .evaluate(
-        ({ source, flags }) => {
+        ({ source, flags, otherSource, otherFlags }) => {
           if (typeof document === 'undefined' || !document.body) return false;
           const re = new RegExp(source, flags);
+          const otherRe = otherSource ? new RegExp(otherSource, otherFlags) : null;
           const yesRe = /^(yes|1|true)\b/i;
 
           const all = Array.from(document.querySelectorAll('fieldset, section, div, tr, p, label, span'));
@@ -464,12 +472,20 @@ async function setSingleAiDisclosureYes(page, { selector, questionRe, errorCode,
           for (const node of matches) {
             let container = node;
             for (let depth = 0; depth < 5 && container; depth += 1) {
+              if (otherRe && otherRe.test(String(container.textContent || ''))) {
+                break;
+              }
+
               const radios = Array.from(container.querySelectorAll('input[type="radio"]'));
               if (radios.length > 0) {
                 for (const radio of radios) {
                   let lbl = '';
                   if (radio.id) {
-                    const forLbl = document.querySelector(`label[for="${CSS.escape ? CSS.escape(radio.id) : radio.id}"]`);
+                    const escId =
+                      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                        ? CSS.escape(radio.id)
+                        : String(radio.id).replace(/["\\]/g, '\\$&');
+                    const forLbl = document.querySelector(`label[for="${escId}"]`);
                     if (forLbl) lbl = String(forLbl.textContent || '').trim();
                   }
                   if (!lbl && radio.closest('label')) {
@@ -518,7 +534,12 @@ async function setSingleAiDisclosureYes(page, { selector, questionRe, errorCode,
           }
           return false;
         },
-        { source: questionRe.source, flags: questionRe.flags }
+        {
+          source: questionRe.source,
+          flags: questionRe.flags,
+          otherSource: otherQuestionRe ? otherQuestionRe.source : '',
+          otherFlags: otherQuestionRe ? otherQuestionRe.flags : '',
+        }
       )
       .catch(() => false);
 
@@ -542,12 +563,14 @@ export async function setAiDisclosureFlags(page) {
   await setSingleAiDisclosureYes(page, {
     selector: DISTROKID_SELECTORS.aiArtworkYes,
     questionRe: AI_ARTWORK_QUESTION_RE,
+    otherQuestionRe: AI_SONG_QUESTION_RE,
     errorCode: 'missing_ai_artwork_disclosure',
     questionText: AI_DISCLOSURE_QUESTIONS.artwork,
   });
   await setSingleAiDisclosureYes(page, {
     selector: DISTROKID_SELECTORS.aiSongYes,
     questionRe: AI_SONG_QUESTION_RE,
+    otherQuestionRe: AI_ARTWORK_QUESTION_RE,
     errorCode: 'missing_ai_song_disclosure',
     questionText: AI_DISCLOSURE_QUESTIONS.song,
   });
@@ -575,14 +598,29 @@ export async function checkMandatoryAgreements(page) {
             : loc;
 
       let meta = null;
+      let evaluateFailed = false;
       if (typeof box.evaluate === 'function') {
-        meta = await box
-          .evaluate((el) => {
+        try {
+          meta = await box.evaluate((el) => {
             if (!el || typeof el !== 'object') return null;
-            if (!('name' in el) && !('id' in el) && !('type' in el) && !('label' in el)) return null;
+            if (
+              !('name' in el) &&
+              !('id' in el) &&
+              !('type' in el) &&
+              !('label' in el) &&
+              !('disabled' in el) &&
+              !('required' in el) &&
+              !('sectionText' in el)
+            ) {
+              return null;
+            }
             let label = String(el.label || '');
             if (!label && typeof document !== 'undefined' && el.id) {
-              const forLbl = document.querySelector(`label[for="${el.id}"]`);
+              const escId =
+                typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                  ? CSS.escape(el.id)
+                  : String(el.id).replace(/["\\]/g, '\\$&');
+              const forLbl = document.querySelector(`label[for="${escId}"]`);
               if (forLbl) label = String(forLbl.textContent || '').trim();
             }
             if (!label && typeof el.closest === 'function' && el.closest('label')) {
@@ -591,19 +629,60 @@ export async function checkMandatoryAgreements(page) {
             if (!label && el.parentElement) {
               label = String(el.parentElement.textContent || '').trim();
             }
+            let sectionText = String(el.sectionText || '');
+            if (!sectionText && typeof el.closest === 'function') {
+              const semantic = el.closest('fieldset, section, tr, li');
+              if (semantic) {
+                const txt = String(semantic.textContent || '').replace(/\s+/g, ' ').trim();
+                if (txt.length <= 1000) sectionText = txt.slice(0, 600);
+              }
+              if (!sectionText) {
+                let cur = el.closest('div');
+                for (let step = 0; step < 2 && cur; step += 1) {
+                  const txt = String(cur.textContent || '').replace(/\s+/g, ' ').trim();
+                  if (txt.length <= 600) {
+                    sectionText = txt;
+                  } else {
+                    break;
+                  }
+                  const parentDiv =
+                    cur.parentElement && typeof cur.parentElement.closest === 'function'
+                      ? cur.parentElement.closest('div')
+                      : null;
+                  if (!parentDiv || parentDiv === cur) break;
+                  cur = parentDiv;
+                }
+              }
+            }
             return {
               name: String(el.name || ''),
               id: String(el.id || ''),
               label,
+              sectionText,
               required: Boolean(el.required),
+              disabled: Boolean(el.disabled),
             };
-          })
-          .catch(() => null);
+          });
+        } catch {
+          evaluateFailed = true;
+        }
       }
 
-      if (meta && isPaidExtraCheckbox(meta)) {
-        skippedPaidExtras += 1;
+      if (evaluateFailed) {
         continue;
+      }
+
+      if (meta) {
+        if (meta.disabled) {
+          continue;
+        }
+        if (isPaidExtraCheckbox(meta)) {
+          skippedPaidExtras += 1;
+          continue;
+        }
+        if (!isMandatoryAgreementCheckbox(meta)) {
+          continue;
+        }
       }
 
       if (typeof box.check === 'function') {
@@ -635,18 +714,47 @@ export async function checkMandatoryAgreements(page) {
             if (el.disabled) continue;
             let label = '';
             if (el.id) {
-              const forLbl = document.querySelector(`label[for="${el.id}"]`);
+              const escId =
+                typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                  ? CSS.escape(el.id)
+                  : String(el.id).replace(/["\\]/g, '\\$&');
+              const forLbl = document.querySelector(`label[for="${escId}"]`);
               if (forLbl) label = String(forLbl.textContent || '').trim();
             }
-            if (!label && el.closest('label')) {
+            if (!label && typeof el.closest === 'function' && el.closest('label')) {
               label = String(el.closest('label').textContent || '').trim();
             }
             if (!label && el.parentElement) {
               label = String(el.parentElement.textContent || '').trim();
             }
+            let sectionText = '';
+            if (typeof el.closest === 'function') {
+              const semantic = el.closest('fieldset, section, tr, li');
+              if (semantic) {
+                const txt = String(semantic.textContent || '').replace(/\s+/g, ' ').trim();
+                if (txt.length <= 1000) sectionText = txt.slice(0, 600);
+              }
+              if (!sectionText) {
+                let cur = el.closest('div');
+                for (let step = 0; step < 2 && cur; step += 1) {
+                  const txt = String(cur.textContent || '').replace(/\s+/g, ' ').trim();
+                  if (txt.length <= 600) {
+                    sectionText = txt;
+                  } else {
+                    break;
+                  }
+                  const parentDiv =
+                    cur.parentElement && typeof cur.parentElement.closest === 'function'
+                      ? cur.parentElement.closest('div')
+                      : null;
+                  if (!parentDiv || parentDiv === cur) break;
+                  cur = parentDiv;
+                }
+              }
+            }
             const name = String(el.name || '');
             const id = String(el.id || '');
-            const hay = `${name} ${id} ${label}`;
+            const hay = `${name} ${id} ${label} ${sectionText}`;
             if (paidRe.test(hay)) {
               skippedPaid += 1;
               continue;
@@ -708,7 +816,17 @@ export async function fillDistroKidUploadForm(page, release, { audioPath = '', c
   if (artistSelectCount > 0) {
     const selected = await selectDropdownOption(page, DISTROKID_SELECTORS.artistSelect, artistName);
     if (!selected) {
+      let canFillTextInput = false;
       if (artistInputCount > 0) {
+        const artistLoc = page.locator(DISTROKID_SELECTORS.artist);
+        const firstArtist = typeof artistLoc.first === 'function' ? artistLoc.first() : artistLoc;
+        const tag =
+          typeof firstArtist.evaluate === 'function'
+            ? await firstArtist.evaluate((el) => String(el?.tagName || '').toLowerCase()).catch(() => '')
+            : '';
+        canFillTextInput = tag !== 'select';
+      }
+      if (canFillTextInput) {
         await page.fill(DISTROKID_SELECTORS.artist, artistName);
       } else {
         throw Object.assign(
