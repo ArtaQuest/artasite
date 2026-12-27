@@ -1,7 +1,7 @@
-export type NeonLetter = "A" | "B" | "C" | "D" | "E";
+export type NeonLetter = "A" | "B" | "C" | "D" | "E" | "F";
 export type NeonRange = "24h" | "7d" | "30d";
 
-export const NEON_LETTERS: readonly NeonLetter[] = ["A", "B", "C", "D", "E"];
+export const NEON_LETTERS: readonly NeonLetter[] = ["A", "B", "C", "D", "E", "F"];
 export const NEON_RANGES: readonly NeonRange[] = ["24h", "7d", "30d"];
 
 export type NeonSeriesPoint = {

@@ -102,13 +102,14 @@ namespace AQ {
 	};
 
 	$TOKEN = 'gho_' . str_repeat( 'Tq7', 12 );                    // shaped like a GitHub OAuth token
-	$PW    = [ 'A' => 'pw-A-DO-NOT-LEAK-1', 'B' => 'pw-B-DO-NOT-LEAK-2', 'C' => 'pw-C-DO-NOT-LEAK-3', 'D' => 'pw-D-DO-NOT-LEAK-4', 'E' => 'pw-E-DO-NOT-LEAK-5' ];
+	$PW    = [ 'A' => 'pw-A-DO-NOT-LEAK-1', 'B' => 'pw-B-DO-NOT-LEAK-2', 'C' => 'pw-C-DO-NOT-LEAK-3', 'D' => 'pw-D-DO-NOT-LEAK-4', 'E' => 'pw-E-DO-NOT-LEAK-5', 'F' => 'pw-F-DO-NOT-LEAK-6' ];
 	$VAULT = [   // vault slots deliberately NOT in letter order: the route must map by email
-		'NEON_GOOGLE_U0_EMAIL' => 'support@artaquest.org',     'NEON_GOOGLE_U0_PASSWORD' => $PW['B'],
-		'NEON_GOOGLE_U1_EMAIL' => 'Arash@ArtaQuest.org',       'NEON_GOOGLE_U1_PASSWORD' => $PW['A'],
-		'NEON_GOOGLE_U2_EMAIL' => 'artafather@gmail.com',      'NEON_GOOGLE_U2_PASSWORD' => $PW['E'],
-		'NEON_GOOGLE_U3_EMAIL' => 'arash.ashra@gmail.com',     'NEON_GOOGLE_U3_PASSWORD' => $PW['C'],
-		'NEON_GOOGLE_U4_EMAIL' => 'arash.asn94@gmail.com',     'NEON_GOOGLE_U4_PASSWORD' => $PW['D'],
+		'NEON_GOOGLE_U0_EMAIL' => 'support@artaquest.org',         'NEON_GOOGLE_U0_PASSWORD' => $PW['B'],
+		'NEON_GOOGLE_U1_EMAIL' => 'Arash@ArtaQuest.org',           'NEON_GOOGLE_U1_PASSWORD' => $PW['A'],
+		'NEON_GOOGLE_U2_EMAIL' => 'artafather@gmail.com',          'NEON_GOOGLE_U2_PASSWORD' => $PW['E'],
+		'NEON_GOOGLE_U3_EMAIL' => 'arash.ashra@gmail.com',         'NEON_GOOGLE_U3_PASSWORD' => $PW['C'],
+		'NEON_GOOGLE_U4_EMAIL' => 'arash.asn94@gmail.com',         'NEON_GOOGLE_U4_PASSWORD' => $PW['D'],
+		'NEON_GOOGLE_U5_EMAIL' => 'Arash.Ashrafnejad@gmail.com',   'NEON_GOOGLE_U5_PASSWORD' => $PW['F'],
 	];
 	$REPO = '/repos/ArtaQuest/artasite/collaborators/artafather/permission';
 
@@ -127,7 +128,7 @@ namespace AQ {
 	$bearer = function ( $t ) { $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $t; };
 
 	// The registry knows the new names.
-	foreach ( [ 'NEON_GITHUB_LOGINS', 'NEON_GOOGLE_U0_EMAIL', 'NEON_GOOGLE_U4_PASSWORD' ] as $k ) {
+	foreach ( [ 'NEON_GITHUB_LOGINS', 'NEON_GOOGLE_U0_EMAIL', 'NEON_GOOGLE_U4_PASSWORD', 'NEON_GOOGLE_U5_EMAIL', 'NEON_GOOGLE_U5_PASSWORD' ] as $k ) {
 		$ok( array_key_exists( $k, SecretRegistry::KEYS ), "registry has $k" );
 	}
 	// No generic secret/{name} route: the only secret/* routes are titan and neon.
@@ -257,7 +258,7 @@ namespace AQ {
 	$r = Vault::rest_neon( null );
 	$d = $r->get_data();
 	$ok( $r->get_status() === 200, 'good caller → 200', 'got ' . $r->get_status() );
-	$ok( array_keys( $d['neons'] ?? [] ) === [ 'A', 'B', 'C', 'D', 'E' ], 'five letters A–E in order', json_encode( array_keys( $d['neons'] ?? [] ) ) );
+	$ok( array_keys( $d['neons'] ?? [] ) === [ 'A', 'B', 'C', 'D', 'E', 'F' ], 'six letters A–F in order', json_encode( array_keys( $d['neons'] ?? [] ) ) );
 	$good = true;
 	foreach ( Vault::NEON_EMAILS as $L => $email ) {
 		$good = $good && ( $d['neons'][ $L ]['email'] ?? '' ) === $email && ( $d['neons'][ $L ]['password'] ?? '' ) === $PW[ $L ] && count( $d['neons'][ $L ] ) === 2;
@@ -271,12 +272,12 @@ namespace AQ {
 	$ok( strpos( $urls, $TOKEN ) === false, 'token never appears in a GitHub URL' );
 	$ok( ( $calls[0][1]['Authorization'] ?? '' ) === 'Bearer ' . $TOKEN && $calls[0][2] > 0 && $calls[0][2] <= 10, 'token goes in the Authorization header, with a short timeout' );
 
-	// 6b) Partial vault → only what is stored
+	// 6b) Partial vault → only what is stored (also verifies Neon F in slot U5 alone)
 	$reset( '10.1.0.15' );
 	$bearer( $TOKEN );
-	$GLOBALS['aq_secrets'] = array_intersect_key( $VAULT, array_flip( [ 'NEON_GOOGLE_U3_EMAIL', 'NEON_GOOGLE_U3_PASSWORD' ] ) );
+	$GLOBALS['aq_secrets'] = array_intersect_key( $VAULT, array_flip( [ 'NEON_GOOGLE_U3_EMAIL', 'NEON_GOOGLE_U3_PASSWORD', 'NEON_GOOGLE_U5_EMAIL', 'NEON_GOOGLE_U5_PASSWORD' ] ) );
 	$r = Vault::rest_neon( null );
-	$ok( $r->get_status() === 200 && array_keys( $r->get_data()['neons'] ) === [ 'C' ], 'partial vault → just the letters stored' );
+	$ok( $r->get_status() === 200 && array_keys( $r->get_data()['neons'] ) === [ 'C', 'F' ], 'partial vault → just the letters stored (C and F)' );
 
 	// 7) HTTPS enforcement
 	$reset( '10.1.0.16' );
@@ -380,7 +381,7 @@ namespace AQ {
 	$leak = false;
 	foreach ( $PW as $p ) { if ( strpos( $log, $p ) !== false ) { $leak = true; } }
 	$ok( ! $leak, 'no password ever written to the audit log' );
-	$ok( strpos( $log, 'secret/neon ok n=5 ip=10.2.0.0 github=artafather' ) !== false, 'success is audited with ip + github login' );
+	$ok( strpos( $log, 'secret/neon ok n=6 ip=10.2.0.0 github=artafather' ) !== false, 'success is audited with ip + github login' );
 	$ok( strpos( $log, 'fail:no-token' ) !== false && strpos( $log, 'fail:rate' ) !== false, 'failures are audited too' );
 
 	// F1 & F2: WP_DEBUG=true still enforces HTTPS (403 https_required), and durable audit log records

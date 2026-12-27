@@ -21,6 +21,7 @@ const NEON_COLORS: Record<NeonLetter, string> = {
   C: "#A642FF", // Rare Purple
   D: "#42E3B8", // Mint Teal
   E: "#FF6B9D", // Coral Rose
+  F: "#FFD166", // Warm Gold
 };
 
 type ChartView = "total" | "by_neon" | NeonLetter;
@@ -235,7 +236,7 @@ export function NeonDevDashboard() {
         <div>
           <h2 className="text-lg font-semibold text-ink">Neon Dev Dashboard</h2>
           <p className="mt-0.5 text-[13px] text-ink-3">
-            Hourly MCP token production and call telemetry across Neons A–E (admin only).
+            Hourly MCP token production and call telemetry across Neons A–F (admin only).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -317,7 +318,7 @@ export function NeonDevDashboard() {
               {(data.health.uniformity * 100).toFixed(0)}%
             </div>
             <div className="mt-0.5 text-[12px] text-ink-3">
-              Balance across Neons A–E (100% = even)
+              Balance across Neons A–F (100% = even)
             </div>
           </div>
         </Card>
@@ -359,7 +360,7 @@ export function NeonDevDashboard() {
             <div>
               <div className="text-[14px] font-semibold text-ink">No Neon activity recorded yet</div>
               <p className="mt-1 text-[12.5px] text-ink-3">
-                Once Neons A–E call ArtaSite MCP tools, hourly token throughput and per-Neon stats will appear here.
+                Once Neons A–F call ArtaSite MCP tools, hourly token throughput and per-Neon stats will appear here.
               </p>
             </div>
           </div>
@@ -368,7 +369,7 @@ export function NeonDevDashboard() {
         ) : null}
       </Card>
 
-      {/* Per-Neon summary cards (A–E) */}
+      {/* Per-Neon summary cards (A–F) */}
       {data && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
           {data.neons.map((n) => (
