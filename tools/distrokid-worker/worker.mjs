@@ -59,10 +59,10 @@ export const AI_DISCLOSURE_QUESTIONS = {
 };
 
 export const PAID_EXTRA_RE =
-  /\b(mixea|mastering|store maximizer|leave a legacy|social media pack|youtube content id|content id|shazam|discovery pack|loudness normalization|tidal master|apple digital master|album extras|paid extras?|optional extras?|upsell|add[- ]on|upgrade)\b|\$\s*\d+(?:\.\d{2})?|\bper\s+year\b|\/\s*yr\b|\bone[- ]time\b/i;
+  /\b(mixea|mastering|store maximizer|leave a legacy|social media pack|youtube content id|content id|shazam|discovery pack|loudness normali[sz]ation|dolby atmos|wheel of playlist|tidal master|apple digital master|album extras|paid extras?|optional extras?|upsell|add[- ]on|upgrade)\b|\$\s*\d+(?:\.\d{2})?|\bper\s+year\b|\/\s*yr\b|\bone[- ]time\b/i;
 
 export const MANDATORY_AGREEMENT_RE =
-  /\b(mandatory|agreement|distribution agreement|terms of|i have read|i agree|i understand|i confirm|i recorded this music|authorized to sell|not using any other artist|won['’]t email distrokid|acknowledge|certify|legal)\b/i;
+  /\b(mandatory|agreement|distribution agreement|terms of|i have read|i agree|i understand|i confirm|i recorded this music|authorized to sell|not using any other artist|won['’]t email distrokid|acknowledge|certify|legal (?:terms|agreement|notice))\b/i;
 
 export const DISTROKID_SELECTORS = {
   artistSelect: 'select[name="artistName"], select#artistName, select[name="bandName"], select#bandName',
@@ -114,12 +114,27 @@ export function normalizeAllowedArtist(raw) {
 }
 
 /**
+ * Detect whether checkbox metadata belongs to a paid Album Extra or Mixea upsell.
+ */
+export function isPaidExtraCheckbox({ name = '', id = '', className = '', ancestorHint = '', labelText = '' } = {}) {
+  const combined = `${name} ${id} ${className} ${ancestorHint} ${labelText}`.trim();
+  return Boolean(combined && PAID_EXTRA_RE.test(combined));
+}
+
+/**
  * Classify whether a checkbox on DistroKid's upload form is a mandatory
  * confirmation/agreement checkbox that must be checked before submit.
  * Paid Album Extras and Mixea upsells are always rejected.
  */
-export function isMandatoryAgreementCheckbox({ name = '', id = '', labelText = '', required = false, className = '' } = {}) {
-  const combined = `${name} ${id} ${className} ${labelText}`.trim();
+export function isMandatoryAgreementCheckbox({
+  name = '',
+  id = '',
+  labelText = '',
+  required = false,
+  className = '',
+  ancestorHint = '',
+} = {}) {
+  const combined = `${name} ${id} ${className} ${ancestorHint} ${labelText}`.trim();
   if (!combined) return false;
   if (PAID_EXTRA_RE.test(combined)) {
     return false;
@@ -503,21 +518,28 @@ export async function setAiDisclosureYes(page, kind) {
 
   // Strategy B: DOM text/label discovery for resilient matching on DistroKid's live form
   if (typeof page.evaluate === 'function') {
+    const otherQ = AI_DISCLOSURE_QUESTIONS[kind === 'artwork' ? 'song' : 'artwork'];
     const domResult = await page
       .evaluate(
-        ({ patternSource, patternFlags }) => {
+        ({ patternSource, patternFlags, otherPatternSource, otherPatternFlags }) => {
           if (typeof document === 'undefined' || !document.querySelectorAll) {
             return { ok: false };
           }
           const qRe = new RegExp(patternSource, patternFlags);
+          const otherRe = new RegExp(otherPatternSource, otherPatternFlags);
           const yesTextRe = /^\s*yes\b/i;
           const yesValRe = /^(1|yes|true)$/i;
+
+          const escapeAttr = (val) =>
+            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+              ? CSS.escape(val)
+              : String(val).replace(/["\\]/g, '\\$&');
 
           const getLabelText = (el) => {
             const wrapping = el.closest ? el.closest('label') : null;
             if (wrapping) return String(wrapping.innerText || wrapping.textContent || '').trim();
             if (el.id) {
-              const lbl = document.querySelector(`label[for="${el.id.replace(/"/g, '\\"')}"]`);
+              const lbl = document.querySelector(`label[for="${escapeAttr(el.id)}"]`);
               if (lbl) return String(lbl.innerText || lbl.textContent || '').trim();
             }
             const next = el.nextElementSibling || el.nextSibling;
@@ -525,10 +547,12 @@ export async function setAiDisclosureYes(page, kind) {
             return '';
           };
 
-          const candidates = Array.from(document.querySelectorAll('fieldset, section, div, tr, li, form'))
+          const candidates = Array.from(document.querySelectorAll('fieldset, section, div, tr, li'))
             .filter((el) => {
+              if (String(el.tagName || '').toUpperCase() === 'FORM') return false;
               const txt = String(el.innerText || el.textContent || '');
-              return qRe.test(txt) && el.querySelector('input[type="radio"], select');
+              if (!qRe.test(txt) || otherRe.test(txt)) return false;
+              return Boolean(el.querySelector('input[type="radio"], select'));
             })
             .sort(
               (a, b) =>
@@ -536,44 +560,63 @@ export async function setAiDisclosureYes(page, kind) {
             );
 
           for (const container of candidates) {
-            const radios = Array.from(container.querySelectorAll('input[type="radio"]')).filter((r) => !r.disabled);
-            for (const radio of radios) {
-              const lbl = getLabelText(radio);
-              const val = String(radio.value || '').trim();
-              if (yesTextRe.test(lbl) || yesValRe.test(val)) {
-                if (typeof radio.click === 'function') {
-                  radio.click();
-                }
-                if (!radio.checked) {
-                  radio.checked = true;
-                  radio.dispatchEvent?.(new Event('input', { bubbles: true }));
-                  radio.dispatchEvent?.(new Event('change', { bubbles: true }));
-                }
-                if (radio.checked) {
-                  return { ok: true, method: 'dom_radio' };
-                }
-              }
+            const allRadios = Array.from(container.querySelectorAll('input[type="radio"]'));
+            const allSelects = Array.from(container.querySelectorAll('select'));
+
+            // Require an unambiguous single-control container (at most one radio group OR one select)
+            if (allRadios.length > 0 && allSelects.length > 0) {
+              continue;
             }
 
-            const selects = Array.from(container.querySelectorAll('select')).filter((s) => !s.disabled);
-            for (const sel of selects) {
-              const opts = Array.from(sel.options || []);
-              const yesOpt = opts.find(
-                (o) => yesTextRe.test(String(o.text || '')) || yesValRe.test(String(o.value || '').trim())
-              );
-              if (yesOpt) {
-                sel.value = yesOpt.value;
-                sel.dispatchEvent?.(new Event('input', { bubbles: true }));
-                sel.dispatchEvent?.(new Event('change', { bubbles: true }));
-                if (sel.value === yesOpt.value) {
-                  return { ok: true, method: 'dom_select' };
+            if (allRadios.length > 0) {
+              const radioGroups = new Set(allRadios.map((r) => String(r.name || '').trim()));
+              if (radioGroups.size > 1 || (radioGroups.has('') && allRadios.length > 2)) {
+                continue;
+              }
+              const radios = allRadios.filter((r) => !r.disabled);
+              for (const radio of radios) {
+                const lbl = getLabelText(radio);
+                const val = String(radio.value || '').trim();
+                if (yesTextRe.test(lbl) || yesValRe.test(val)) {
+                  if (typeof radio.click === 'function') {
+                    radio.click();
+                  }
+                  if (!radio.checked) {
+                    radio.checked = true;
+                    radio.dispatchEvent?.(new Event('input', { bubbles: true }));
+                    radio.dispatchEvent?.(new Event('change', { bubbles: true }));
+                  }
+                  if (radio.checked) {
+                    return { ok: true, method: 'dom_radio' };
+                  }
+                }
+              }
+            } else if (allSelects.length === 1) {
+              const sel = allSelects[0];
+              if (!sel.disabled) {
+                const opts = Array.from(sel.options || []);
+                const yesOpt = opts.find(
+                  (o) => yesTextRe.test(String(o.text || '')) || yesValRe.test(String(o.value || '').trim())
+                );
+                if (yesOpt) {
+                  sel.value = yesOpt.value;
+                  sel.dispatchEvent?.(new Event('input', { bubbles: true }));
+                  sel.dispatchEvent?.(new Event('change', { bubbles: true }));
+                  if (sel.value === yesOpt.value) {
+                    return { ok: true, method: 'dom_select' };
+                  }
                 }
               }
             }
           }
           return { ok: false };
         },
-        { patternSource: q.pattern.source, patternFlags: q.pattern.flags }
+        {
+          patternSource: q.pattern.source,
+          patternFlags: q.pattern.flags,
+          otherPatternSource: otherQ.pattern.source,
+          otherPatternFlags: otherQ.pattern.flags,
+        }
       )
       .catch(() => ({ ok: false }));
 
@@ -613,11 +656,16 @@ export async function checkMandatoryAgreements(page) {
           const paidRe = new RegExp(paidSource, paidFlags);
           const mandatoryRe = new RegExp(mandatorySource, mandatoryFlags);
 
+          const escapeAttr = (val) =>
+            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+              ? CSS.escape(val)
+              : String(val).replace(/["\\]/g, '\\$&');
+
           const getLabelText = (cb) => {
             const wrapping = cb.closest ? cb.closest('label') : null;
             if (wrapping) return String(wrapping.innerText || wrapping.textContent || '').trim();
             if (cb.id) {
-              const lbl = document.querySelector(`label[for="${cb.id.replace(/"/g, '\\"')}"]`);
+              const lbl = document.querySelector(`label[for="${escapeAttr(cb.id)}"]`);
               if (lbl) return String(lbl.innerText || lbl.textContent || '').trim();
             }
             const parent = cb.parentElement;
@@ -674,6 +722,7 @@ export async function checkMandatoryAgreements(page) {
       )
       .catch(() => null);
 
+    // If DOM scanning ran on a live document, do not fall through to an unfiltered selector loop.
     if (domRes !== null) {
       if (domRes.failedCount > 0) {
         throw Object.assign(
@@ -684,15 +733,64 @@ export async function checkMandatoryAgreements(page) {
       if (domRes.checkedCount > 0) {
         return domRes.checkedCount;
       }
+      throw Object.assign(
+        new Error('Could not locate and check required DistroKid agreement checkboxes before submit'),
+        { code: 'missing_agreement_checkboxes' }
+      );
     }
   }
 
   const loc = page.locator(DISTROKID_SELECTORS.agreements);
   const count = await loc.count();
   if (count > 0) {
+    let checkedCount = 0;
     for (let i = 0; i < count; i += 1) {
       const item =
         typeof loc.nth === 'function' ? loc.nth(i) : typeof loc.first === 'function' ? loc.first() : loc;
+
+      if (typeof item.isDisabled === 'function' && (await item.isDisabled())) {
+        continue;
+      }
+
+      if (typeof item.evaluate === 'function') {
+        const meta = await item
+          .evaluate((cb) => {
+            if (!cb || typeof cb !== 'object') return null;
+            const extraAncestor = cb.closest?.('[class*="extra" i], [id*="extra" i], [class*="mixea" i], [id*="mixea" i]');
+            const ancestorHint = extraAncestor
+              ? `${extraAncestor.className || ''} ${extraAncestor.id || ''}`
+              : '';
+            let labelText = '';
+            const wrapping = cb.closest ? cb.closest('label') : null;
+            if (wrapping) {
+              labelText = String(wrapping.innerText || wrapping.textContent || '').trim();
+            } else if (cb.id && typeof document !== 'undefined' && document.querySelector) {
+              const escId =
+                typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                  ? CSS.escape(cb.id)
+                  : String(cb.id).replace(/["\\]/g, '\\$&');
+              const lbl = document.querySelector(`label[for="${escId}"]`);
+              if (lbl) labelText = String(lbl.innerText || lbl.textContent || '').trim();
+            } else if (cb.parentElement) {
+              labelText = String(cb.parentElement.innerText || cb.parentElement.textContent || '').trim().slice(0, 300);
+            }
+            return {
+              disabled: Boolean(cb.disabled),
+              name: String(cb.name || ''),
+              id: String(cb.id || ''),
+              className: String(cb.className || ''),
+              ancestorHint,
+              labelText,
+              required: Boolean(cb.required || cb.getAttribute?.('aria-required') === 'true'),
+            };
+          })
+          .catch(() => null);
+
+        if (meta && (meta.disabled || isPaidExtraCheckbox(meta))) {
+          continue;
+        }
+      }
+
       if (typeof item.check === 'function') {
         await item.check();
       } else if (typeof page.check === 'function') {
@@ -704,8 +802,11 @@ export async function checkMandatoryAgreements(page) {
           { code: 'missing_agreement_checkboxes' }
         );
       }
+      checkedCount += 1;
     }
-    return count;
+    if (checkedCount > 0) {
+      return checkedCount;
+    }
   }
 
   throw Object.assign(

@@ -9,7 +9,9 @@ import {
   DISTROKID_SELECTORS,
   DistroKidWorker,
   normalizeAllowedArtist,
+  isPaidExtraCheckbox,
   isMandatoryAgreementCheckbox,
+  setAiDisclosureYes,
   setAiDisclosureFlags,
   checkMandatoryAgreements,
   detectVerificationChallenge,
@@ -24,6 +26,7 @@ function makeMockPage({
   present = Object.values(DISTROKID_SELECTORS).filter((s) => s !== DISTROKID_SELECTORS.artistSelect),
   selectOptions = {},
   counts = {},
+  locatorElements = {},
   evaluateImpl = null,
 } = {}) {
   const presentSet = new Set(present);
@@ -50,10 +53,18 @@ function makeMockPage({
       return null;
     },
     locator(selector) {
-      const exists = presentSet.has(selector);
-      const countVal = Object.prototype.hasOwnProperty.call(counts, selector) ? counts[selector] : exists ? 1 : 0;
+      const elems = locatorElements[selector] || null;
+      const exists = presentSet.has(selector) || Boolean(elems && elems.length > 0);
+      const countVal = Object.prototype.hasOwnProperty.call(counts, selector)
+        ? counts[selector]
+        : elems
+          ? elems.length
+          : exists
+            ? 1
+            : 0;
       const opts = selectOptions[selector] || null;
       const makeItem = (index = 0) => {
+        const el = elems ? elems[index] || null : null;
         const item = {
           async count() {
             return countVal;
@@ -64,11 +75,15 @@ function makeMockPage({
           nth(i) {
             return makeItem(i);
           },
+          async isDisabled() {
+            return Boolean(el && el.disabled);
+          },
           async check() {
+            if (el) el.checked = true;
             checks.push(countVal > 1 ? `${selector}[${index}]` : selector);
           },
           async isChecked() {
-            return true;
+            return el ? Boolean(el.checked) : true;
           },
           async setInputFiles(filePath) {
             files.push({ selector, filePath });
@@ -98,7 +113,7 @@ function makeMockPage({
             return [];
           },
           async evaluate(fn, arg) {
-            return fn({ options: opts || [] }, arg);
+            return fn(el || { options: opts || [] }, arg);
           },
         };
         return item;
@@ -107,6 +122,153 @@ function makeMockPage({
     },
   };
   return page;
+}
+
+/**
+ * Minimal fake DOM tree for executing the real `page.evaluate` callbacks from `worker.mjs`.
+ */
+function matchesSingleSelector(node, rawSel) {
+  const sel = rawSel.trim();
+  if (!sel || !node || !node.tagName) return false;
+
+  const labelForMatch = sel.match(/^label\[for="([^"]+)"\]$/i);
+  if (labelForMatch) {
+    const target = labelForMatch[1].replace(/\\(.)/g, '$1');
+    return node.tagName === 'LABEL' && node.htmlFor === target;
+  }
+
+  const attrContainsMatch = sel.match(/^\[(class|id)\*="([^"]+)"(?:\s+i)?\]$/i);
+  if (attrContainsMatch) {
+    const attr = attrContainsMatch[1].toLowerCase() === 'class' ? node.className : node.id;
+    return String(attr || '').toLowerCase().includes(attrContainsMatch[2].toLowerCase());
+  }
+
+  const inputTypeMatch = sel.match(/^input\[type="([^"]+)"\]$/i);
+  if (inputTypeMatch) {
+    return node.tagName === 'INPUT' && String(node.type || '').toLowerCase() === inputTypeMatch[1].toLowerCase();
+  }
+
+  return node.tagName === sel.toUpperCase();
+}
+
+function matchesSelectorList(node, selectorList) {
+  return String(selectorList || '')
+    .split(',')
+    .some((part) => matchesSingleSelector(node, part));
+}
+
+function makeFakeNode({
+  tagName = 'div',
+  type = '',
+  id = '',
+  name = '',
+  className = '',
+  value = '',
+  htmlFor = '',
+  text = '',
+  disabled = false,
+  checked = false,
+  required = false,
+  ariaRequired = '',
+  options = [],
+  children = [],
+} = {}) {
+  const node = {
+    tagName: tagName.toUpperCase(),
+    type,
+    id,
+    name,
+    className,
+    value,
+    htmlFor,
+    disabled,
+    checked,
+    required,
+    options,
+    children: [],
+    parentElement: null,
+    nextElementSibling: null,
+    nextSibling: null,
+    get textContent() {
+      return [text, ...this.children.map((c) => c.textContent)].filter(Boolean).join(' ').trim();
+    },
+    get innerText() {
+      return this.textContent;
+    },
+    getAttribute(attr) {
+      if (attr === 'aria-required') return ariaRequired || null;
+      if (attr === 'for') return this.htmlFor || null;
+      return null;
+    },
+    click() {
+      if (this.disabled) return;
+      if (this.tagName === 'INPUT' && this.type === 'radio') {
+        this.checked = true;
+      } else if (this.tagName === 'INPUT' && this.type === 'checkbox') {
+        this.checked = !this.checked;
+      }
+    },
+    dispatchEvent() {
+      return true;
+    },
+    closest(selectorList) {
+      let cur = this;
+      while (cur) {
+        if (matchesSelectorList(cur, selectorList)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    querySelectorAll(selectorList) {
+      const out = [];
+      const walk = (n) => {
+        for (const child of n.children) {
+          if (matchesSelectorList(child, selectorList)) out.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    querySelector(selectorList) {
+      return this.querySelectorAll(selectorList)[0] || null;
+    },
+  };
+
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    child.parentElement = node;
+    node.children.push(child);
+  }
+  for (let i = 0; i < node.children.length; i += 1) {
+    node.children[i].nextElementSibling = node.children[i + 1] || null;
+    node.children[i].nextSibling = node.children[i + 1] || null;
+  }
+  return node;
+}
+
+function makeFakeDocument(rootChildren = []) {
+  const root = makeFakeNode({ tagName: 'body', children: rootChildren });
+  return {
+    body: root,
+    querySelectorAll: (sel) => root.querySelectorAll(sel),
+    querySelector: (sel) => root.querySelector(sel),
+  };
+}
+
+function runWithFakeDocument(doc, fn, arg) {
+  const hadDoc = Object.prototype.hasOwnProperty.call(globalThis, 'document');
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    return fn(arg);
+  } finally {
+    if (hadDoc) {
+      globalThis.document = prevDoc;
+    } else {
+      delete globalThis.document;
+    }
+  }
 }
 
 test('normalizeAllowedArtist enforces ArtaQuest/ArtaCEO allowlist and maps legacy aliases', () => {
@@ -203,9 +365,23 @@ test('isMandatoryAgreementCheckbox accepts mandatory confirmations and rejects p
   assert.equal(
     isMandatoryAgreementCheckbox({
       name: 'extra_loudness',
-      labelText: 'Loudness Normalization ($2.99 one-time)',
+      labelText: 'Loudness Normalisation ($2.99 one-time)',
     }),
     false
+  );
+  assert.equal(
+    isPaidExtraCheckbox({
+      name: 'extra_dolby',
+      labelText: 'Dolby Atmos spatial audio',
+    }),
+    true
+  );
+  assert.equal(
+    isPaidExtraCheckbox({
+      name: 'extra_wheel',
+      labelText: 'Wheel of Playlist promo',
+    }),
+    true
   );
   assert.equal(
     isMandatoryAgreementCheckbox({
@@ -376,58 +552,222 @@ test('fillDistroKidUploadForm fails closed when either AI disclosure flag or agr
   );
 });
 
-test('setAiDisclosureFlags and checkMandatoryAgreements work via DOM evaluation and never enable Mixea/extras', async () => {
-  // Simulate DOM evaluate returning success for both AI disclosure questions
-  const seenPatterns = [];
-  const domAiPage = makeMockPage({
-    present: [],
-    evaluateImpl: (_fn, arg) => {
-      seenPatterns.push(arg.patternSource);
-      return { ok: true, method: 'dom_radio' };
-    },
+test('setAiDisclosureFlags executes real DOM callback and fails closed when one AI question is missing in a shared <form>', async () => {
+  // Happy path: both AI disclosure questions have dedicated containers (radio + select)
+  const artYes = makeFakeNode({ tagName: 'input', type: 'radio', id: 'art_yes', name: 'dk_ai_art', value: 'yes' });
+  const artNo = makeFakeNode({ tagName: 'input', type: 'radio', id: 'art_no', name: 'dk_ai_art', value: 'no' });
+  const songSelect = makeFakeNode({
+    tagName: 'select',
+    id: 'dk_ai_song',
+    name: 'dk_ai_song',
+    options: [
+      { value: 'no', text: 'No' },
+      { value: 'yes', text: 'Yes' },
+    ],
   });
-  const aiRes = await setAiDisclosureFlags(domAiPage);
-  assert.equal(aiRes.artwork.ok, true);
-  assert.equal(aiRes.song.ok, true);
-  assert.equal(seenPatterns.length, 2);
-  assert.match(seenPatterns[0], /artwork/i);
-  assert.match(seenPatterns[1], /vocals/i);
+  const explicitYes = makeFakeNode({ tagName: 'input', type: 'radio', id: 'exp_yes', name: 'explicit_flag', value: 'yes' });
 
-  // Simulate DOM checkboxes containing both mandatory agreements and paid extras/Mixea
-  const domCheckboxes = [
-    { name: 'extra_mixea', id: 'mixea', className: 'album-extras', required: false, labelText: 'Mixea Mastering ($9.99/yr)', checked: false },
-    { name: 'extra_legacy', id: 'legacy', className: 'album-extras', required: false, labelText: 'Leave a Legacy ($29 one-time)', checked: false },
-    { name: 'confirm_1', id: 'c1', className: 'mandatory', required: true, labelText: 'I recorded this music and am authorized to sell it.', checked: false },
-    { name: 'confirm_2', id: 'c2', className: 'mandatory', required: false, labelText: 'I have read and agree to the DistroKid Distribution Agreement.', checked: false },
-  ];
+  const happyDoc = makeFakeDocument([
+    makeFakeNode({
+      tagName: 'form',
+      children: [
+        makeFakeNode({
+          tagName: 'div',
+          text: 'Explicit lyrics?',
+          children: [makeFakeNode({ tagName: 'label', text: 'Yes', children: [explicitYes] })],
+        }),
+        makeFakeNode({
+          tagName: 'fieldset',
+          text: 'Does this artwork contain mostly AI-generated content?',
+          children: [
+            makeFakeNode({ tagName: 'label', text: 'Yes', children: [artYes] }),
+            makeFakeNode({ tagName: 'label', text: 'No', children: [artNo] }),
+          ],
+        }),
+        makeFakeNode({
+          tagName: 'div',
+          text: 'Does this song include AI-generated music, vocals, or lyrics?',
+          children: [songSelect],
+        }),
+      ],
+    }),
+  ]);
+
+  const happyPage = makeMockPage({
+    present: [],
+    evaluateImpl: (fn, arg) => runWithFakeDocument(happyDoc, fn, arg),
+  });
+  const aiRes = await setAiDisclosureFlags(happyPage);
+  assert.equal(aiRes.artwork.ok, true);
+  assert.equal(aiRes.artwork.method, 'dom_radio');
+  assert.equal(artYes.checked, true);
+  assert.equal(aiRes.song.ok, true);
+  assert.equal(aiRes.song.method, 'dom_select');
+  assert.equal(songSelect.value, 'yes');
+  assert.equal(explicitYes.checked, false, 'Unrelated explicit radio must not be clicked');
+
+  // Regression: artwork AI question has NO radio control, while explicit "Yes" radio and song AI radio exist in the same <form> and wrapper <div>
+  const regExplicitYes = makeFakeNode({ tagName: 'input', type: 'radio', id: 'reg_exp_yes', name: 'explicit_flag', value: 'yes' });
+  const regSongYes = makeFakeNode({ tagName: 'input', type: 'radio', id: 'reg_song_yes', name: 'dk_ai_song', value: 'yes' });
+  const regSongNo = makeFakeNode({ tagName: 'input', type: 'radio', id: 'reg_song_no', name: 'dk_ai_song', value: 'no' });
+
+  const missingArtworkDoc = makeFakeDocument([
+    makeFakeNode({
+      tagName: 'form',
+      children: [
+        makeFakeNode({
+          tagName: 'div',
+          children: [
+            makeFakeNode({ tagName: 'div', text: 'Does this artwork contain mostly AI-generated content?' }),
+            makeFakeNode({
+              tagName: 'div',
+              text: 'Explicit lyrics?',
+              children: [makeFakeNode({ tagName: 'label', text: 'Yes', children: [regExplicitYes] })],
+            }),
+            makeFakeNode({
+              tagName: 'div',
+              text: 'Does this song include AI-generated music, vocals, or lyrics?',
+              children: [
+                makeFakeNode({ tagName: 'label', text: 'Yes', children: [regSongYes] }),
+                makeFakeNode({ tagName: 'label', text: 'No', children: [regSongNo] }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    }),
+  ]);
+
+  const missingArtworkPage = makeMockPage({
+    present: [],
+    evaluateImpl: (fn, arg) => runWithFakeDocument(missingArtworkDoc, fn, arg),
+  });
+  await assert.rejects(
+    () => setAiDisclosureYes(missingArtworkPage, 'artwork'),
+    (err) => err && err.code === 'missing_ai_artwork_flag'
+  );
+  assert.equal(regExplicitYes.checked, false, 'Must not click unrelated explicit Yes radio');
+  assert.equal(regSongYes.checked, false, 'Must not click the other AI question radio');
+
+  // Regression: container holding multiple distinct radio name groups is rejected
+  const multiArtYes = makeFakeNode({ tagName: 'input', type: 'radio', name: 'dk_ai_art', value: 'yes' });
+  const multiOtherYes = makeFakeNode({ tagName: 'input', type: 'radio', name: 'previously_released', value: 'yes' });
+  const multiGroupDoc = makeFakeDocument([
+    makeFakeNode({
+      tagName: 'div',
+      text: 'Does this artwork contain mostly AI-generated content?',
+      children: [
+        makeFakeNode({ tagName: 'label', text: 'Yes', children: [multiArtYes] }),
+        makeFakeNode({ tagName: 'label', text: 'Yes', children: [multiOtherYes] }),
+      ],
+    }),
+  ]);
+  const multiGroupPage = makeMockPage({
+    present: [],
+    evaluateImpl: (fn, arg) => runWithFakeDocument(multiGroupDoc, fn, arg),
+  });
+  await assert.rejects(
+    () => setAiDisclosureYes(multiGroupPage, 'artwork'),
+    (err) => err && err.code === 'missing_ai_artwork_flag'
+  );
+  assert.equal(multiArtYes.checked, false);
+  assert.equal(multiOtherYes.checked, false);
+});
+
+test('checkMandatoryAgreements executes real DOM callback, skips Mixea/paid extras/disabled, and never falls through on live DOM', async () => {
+  const mixeaCb = makeFakeNode({ tagName: 'input', type: 'checkbox', id: 'mixea_cb', name: 'confirm_mixea' });
+  const legacyCb = makeFakeNode({ tagName: 'input', type: 'checkbox', id: 'legacy_cb', name: 'extra_legacy' });
+  const disabledCb = makeFakeNode({ tagName: 'input', type: 'checkbox', id: 'disabled_cb', name: 'confirm_disabled', disabled: true, required: true });
+  const mand1 = makeFakeNode({ tagName: 'input', type: 'checkbox', id: 'c1', name: 'confirm_1', required: true });
+  const mand2 = makeFakeNode({ tagName: 'input', type: 'checkbox', id: 'c2', name: 'confirm_2' });
+
+  const agreeDoc = makeFakeDocument([
+    makeFakeNode({
+      tagName: 'div',
+      className: 'album-extras-section',
+      children: [
+        makeFakeNode({ tagName: 'label', text: 'Mixea Mastering ($9.99/yr)', children: [mixeaCb] }),
+        makeFakeNode({ tagName: 'label', text: 'Leave a Legacy ($29 one-time)', children: [legacyCb] }),
+      ],
+    }),
+    makeFakeNode({
+      tagName: 'div',
+      className: 'mandatoryCheckboxes',
+      children: [
+        makeFakeNode({ tagName: 'label', text: 'I recorded this music and am authorized to sell it.', children: [mand1] }),
+        makeFakeNode({ tagName: 'label', text: 'I have read and agree to the DistroKid Distribution Agreement.', children: [mand2] }),
+        makeFakeNode({ tagName: 'label', text: 'I confirm this disabled item.', children: [disabledCb] }),
+      ],
+    }),
+  ]);
+
   const domAgreePage = makeMockPage({
     present: [],
-    evaluateImpl: (_fn, arg) => {
-      const paidRe = new RegExp(arg.paidSource, arg.paidFlags);
-      const mandatoryRe = new RegExp(arg.mandatorySource, arg.mandatoryFlags);
-      let checkedCount = 0;
-      let skippedPaidCount = 0;
-      for (const cb of domCheckboxes) {
-        const combined = `${cb.name} ${cb.id} ${cb.className} ${cb.labelText}`;
-        if (paidRe.test(combined)) {
-          skippedPaidCount += 1;
-          continue;
-        }
-        if (cb.required || mandatoryRe.test(combined)) {
-          cb.checked = true;
-          checkedCount += 1;
-        }
-      }
-      return { checkedCount, failedCount: 0, skippedPaidCount };
-    },
+    evaluateImpl: (fn, arg) => runWithFakeDocument(agreeDoc, fn, arg),
   });
 
   const count = await checkMandatoryAgreements(domAgreePage);
   assert.equal(count, 2);
-  assert.equal(domCheckboxes[0].checked, false, 'Mixea must stay unchecked');
-  assert.equal(domCheckboxes[1].checked, false, 'Leave a Legacy must stay unchecked');
-  assert.equal(domCheckboxes[2].checked, true, 'Mandatory confirmation 1 must be checked');
-  assert.equal(domCheckboxes[3].checked, true, 'Mandatory agreement 2 must be checked');
+  assert.equal(mixeaCb.checked, false, 'Mixea must stay unchecked');
+  assert.equal(legacyCb.checked, false, 'Leave a Legacy must stay unchecked');
+  assert.equal(disabledCb.checked, false, 'Disabled checkbox must stay unchecked');
+  assert.equal(mand1.checked, true, 'Mandatory confirmation 1 must be checked');
+  assert.equal(mand2.checked, true, 'Mandatory agreement 2 must be checked');
+
+  // If live DOM scan ran and only paid extras existed (checkedCount === 0), MUST fail closed without falling through to locator
+  const onlyPaidCb = makeFakeNode({ tagName: 'input', type: 'checkbox', id: 'only_mixea', name: 'confirm_mixea' });
+  const onlyPaidDoc = makeFakeDocument([
+    makeFakeNode({
+      tagName: 'div',
+      className: 'album-extras',
+      children: [makeFakeNode({ tagName: 'label', text: 'Mixea AI Mastering ($9.99/yr)', children: [onlyPaidCb] })],
+    }),
+  ]);
+  const noFallthroughPage = makeMockPage({
+    present: [DISTROKID_SELECTORS.agreements],
+    evaluateImpl: (fn, arg) => runWithFakeDocument(onlyPaidDoc, fn, arg),
+  });
+  await assert.rejects(
+    () => checkMandatoryAgreements(noFallthroughPage),
+    (err) => err && err.code === 'missing_agreement_checkboxes'
+  );
+  assert.equal(noFallthroughPage.checks.length, 0, 'Must not fall through to unfiltered locator loop');
+});
+
+test('checkMandatoryAgreements locator fallback skips disabled and paid-extra/Mixea checkboxes', async () => {
+  const mixeaEl = makeFakeNode({ tagName: 'input', type: 'checkbox', name: 'confirm_mixea', id: 'mixea1' });
+  makeFakeNode({ tagName: 'div', className: 'mixea-upsell', children: [makeFakeNode({ tagName: 'label', text: 'Confirm Mixea ($9.99/yr)', children: [mixeaEl] })] });
+  const disabledEl = makeFakeNode({ tagName: 'input', type: 'checkbox', name: 'confirm_old', disabled: true });
+  const validEl = makeFakeNode({ tagName: 'input', type: 'checkbox', name: 'confirm_recorded' });
+  makeFakeNode({ tagName: 'label', text: 'I recorded this music and am authorized to sell it.', children: [validEl] });
+
+  const fallbackPage = makeMockPage({
+    present: [DISTROKID_SELECTORS.agreements],
+    locatorElements: {
+      [DISTROKID_SELECTORS.agreements]: [mixeaEl, disabledEl, validEl],
+    },
+    evaluateImpl: () => null,
+  });
+
+  const checked = await checkMandatoryAgreements(fallbackPage);
+  assert.equal(checked, 1);
+  assert.equal(mixeaEl.checked, false, 'Locator fallback must skip Mixea');
+  assert.equal(disabledEl.checked, false, 'Locator fallback must skip disabled checkbox');
+  assert.equal(validEl.checked, true, 'Locator fallback must check valid mandatory agreement');
+  assert.deepEqual(fallbackPage.checks, [`${DISTROKID_SELECTORS.agreements}[2]`]);
+
+  // If locator fallback only matches paid extras / disabled checkboxes, fail closed
+  const allBlockedPage = makeMockPage({
+    present: [DISTROKID_SELECTORS.agreements],
+    locatorElements: {
+      [DISTROKID_SELECTORS.agreements]: [mixeaEl, disabledEl],
+    },
+    evaluateImpl: () => null,
+  });
+  await assert.rejects(
+    () => checkMandatoryAgreements(allBlockedPage),
+    (err) => err && err.code === 'missing_agreement_checkboxes'
+  );
 });
 
 test('fillDistroKidUploadForm falls back to defaults and supports case-insensitive dropdown matching', async () => {
