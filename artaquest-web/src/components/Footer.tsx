@@ -11,8 +11,8 @@ import { LEGAL, SOCIALS } from "../lib/brand-links";
  *   • below lg, as a full-width band under the page (<Footer>).
  * Both share lib/brand-links.ts, so they cannot drift.
  *
- * The four marks (operator 2026-10-08: "also show the same four for the artasite footer") match the
- * profile row — Instagram, Facebook, LinkedIn, X for artafather — same 32px circle / 16px glyph.
+ * The four marks link to the official ArtaQuest accounts — Bluesky, YouTube, Facebook, Audiomack —
+ * same 32px circle / 16px glyph as the profile row.
  */
 export function SiteFooter({ className = "" }: { className?: string }) {
   const year = new Date().getFullYear();

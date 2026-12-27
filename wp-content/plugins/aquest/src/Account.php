@@ -98,9 +98,56 @@ final class Account {
 		}
 		delete_transient( self::code_key( $uid ) ); // burn it — one shot
 
+		$archived = false;
+		if ( class_exists( '\\AQ\\DriveArchive' ) ) {
+			$arch = DriveArchive::archive_user( $uid );
+			if ( is_wp_error( $arch ) ) { return $arch; }
+			$archived = ! empty( $arch['archived'] );
+		}
+
 		self::purge( $uid );
 		wp_logout(); // session destroyed + cookies cleared so the SPA bounces to a logged-out state
-		return [ 'ok' => true, 'redirect' => '/' ];
+		return [ 'ok' => true, 'archived' => $archived, 'redirect' => '/' ];
+	}
+
+	/**
+	 * POST /account/delete {confirm: true} or DELETE /account — immediate KVKK-compliant self-deletion
+	 * without email code round-trip (#383). Archives the user's profile snapshot to Google Drive before
+	 * running the full purge cascade and signing out.
+	 */
+	public static function delete_immediate( $req ) {
+		$uid = Rest::uid();
+		if ( ! $uid ) { return Rest::err( 'auth', 'Please sign in.', 401 ); }
+		if ( $blocked = self::undeletable( $uid ) ) { return $blocked; }
+		if ( Rest::throttle( 'del_imm_' . $uid, 5, 3600 ) ) {
+			return Rest::err( 'rate_limited', 'Too many requests. Try again shortly.', 429 );
+		}
+		$method = ( is_object( $req ) && method_exists( $req, 'get_method' ) )
+			? strtoupper( (string) $req->get_method() )
+			: 'POST';
+		if ( $method === 'POST' ) {
+			$c = Rest::p( $req, 'confirm', null );
+			$ok = ( $c === true || $c === 1 || $c === '1' || $c === 'true' || trim( (string) $c ) === self::CONFIRM_WORD );
+			if ( ! $ok ) {
+				return Rest::err( 'bad_confirm', 'Confirmation is required to delete your account.' );
+			}
+		}
+
+		$archived = false;
+		if ( class_exists( '\\AQ\\DriveArchive' ) ) {
+			$arch = DriveArchive::archive_user( $uid );
+			if ( is_wp_error( $arch ) ) { return $arch; }
+			$archived = ! empty( $arch['archived'] );
+		}
+
+		self::purge( $uid );
+		wp_logout();
+		return [ 'ok' => true, 'archived' => $archived, 'redirect' => '/' ];
+	}
+
+	/** Public entry point for server-side / admin-initiated purges (e.g. SeedProfiles::admin_delete). */
+	public static function purge_user( $uid ) {
+		self::purge( (int) $uid );
 	}
 
 	// ── Guards / helpers ──────────────────────────────────────────────────────
@@ -332,7 +379,7 @@ final class Account {
 
 		// 6. The rest of the member's own rows: bursary grants, the follow graph (both directions),
 		//    contribution tickets + their message threads, the Arta conversation, issue reports, grant
-		//    claims, peer endorsements (given + received), and notifications.
+		//    claims, peer endorsements (given + received), notifications, and happy score.
 		$wpdb->delete( Data::t( 'aq_bursary' ), [ 'user_id' => $uid ] );
 		$wpdb->delete( Data::t( 'aq_follows' ), [ 'follower_id' => $uid ] );
 		$wpdb->delete( Data::t( 'aq_follows' ), [ 'target_id' => $uid ] );
@@ -345,6 +392,9 @@ final class Account {
 		$wpdb->delete( Data::t( 'aq_endorsements' ),     [ 'user_id' => $uid ] );   // endorsements the member GAVE
 		$wpdb->delete( Data::t( 'aq_endorsements' ),     [ 'target_id' => $uid ] ); // endorsements the member RECEIVED
 		$wpdb->delete( Data::t( 'aq_notifications' ),    [ 'user_id' => $uid ] );
+		if ( class_exists( '\\AQ\\HappyScore' ) ) {
+			HappyScore::purge_user( $uid );
+		}
 
 		// 7. Uploaded files — the avatar, the palm "back photo" and the banner on disk. wp_delete_user
 		//    clears the usermeta that points at them, but not the files wp_upload_bits wrote, so unlink
@@ -372,6 +422,22 @@ final class Account {
 		//     with an author_id is covered before anybody thinks about it, and one that must be kept
 		//     has to be NAMED here with a reason.
 		self::sweep( $uid );
+
+		// 10b. Explicit PII/claim/biometric meta wipe before wp_delete_user (defense-in-depth for #383).
+		if ( isset( $wpdb->usermeta ) ) {
+			foreach ( [ 'aq_ig_', 'aq_claim_', 'aq_happy_', 'aq_face_print' ] as $prefix ) {
+				$wpdb->query( $wpdb->prepare(
+					"DELETE FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key LIKE %s",
+					$uid,
+					$wpdb->esc_like( $prefix ) . '%'
+				) );
+			}
+			$wpdb->query( $wpdb->prepare(
+				"DELETE FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s",
+				$uid,
+				'aq_seed_source'
+			) );
+		}
 
 		// 11. Finally the WordPress account itself — wp_users + ALL usermeta (the PII purge). reassign=null
 		//    also removes any stray wp_posts the user owns (ArtaQuest keeps no content there, so none).
