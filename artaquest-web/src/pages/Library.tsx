@@ -13,6 +13,7 @@ import {
   Chip, EmptyState, LoadMoreButton, PageHero, SearchPill, SkeletonGrid, StatusNote, Toolbar,
 } from "../components/ui";
 import { LibraryCard, LIBRARY_CLASSES } from "../components/library";
+import { CreatorAutoPublishPanel } from "../components/AutoPublishPanels";
 
 export default function Library() {
   const logged = isLoggedIn();
@@ -107,6 +108,12 @@ export default function Library() {
           </ul>
           {next != null ? <LoadMoreButton onClick={loadMore} loading={more} /> : null}
         </>
+      )}
+
+      {logged && mine && (
+        <section className="mt-4 border-t border-line pt-6">
+          <CreatorAutoPublishPanel compact />
+        </section>
       )}
     </div>
   );

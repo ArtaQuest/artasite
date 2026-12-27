@@ -8,6 +8,7 @@ import {
 import { Button, Card, StatusNote, Pill, BackLink, LinkButton, cx } from "../components/ui";
 import { SharePanel } from "../components/SharePanel";
 import { KIND_LABEL, artStateLabel, WorkHeart } from "../components/studio";
+import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 
 function shareUrl(path: string): string {
   const p = localePath(path);
@@ -103,6 +104,7 @@ function OwnerStudio({ art, reload, onDeleted }: { art: Illustration; reload: ()
           </div>
         </div>
       )}
+      {art.status === "published" && <AutoPublishItemStatusCard kind="illustration" itemId={art.id} />}
       <div className="mt-1 border-t border-line pt-3">
         <LinkButton onClick={() => { if (window.confirm("Delete this illustration? This cannot be undone.")) act("del", () => deleteIllustration(art.id)); }} disabled={!!busy} className="text-rose-400">Delete this illustration</LinkButton>
       </div>

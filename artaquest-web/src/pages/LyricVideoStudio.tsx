@@ -14,6 +14,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { CreatorAutoPublishPanel } from "../components/AutoPublishPanels";
+import { isLoggedIn } from "../lib/wp";
 import {
   LyricVideoApi,
   type LyricVideoConfigResponse,
@@ -924,6 +926,12 @@ export default function LyricVideoStudio() {
           )}
         </section>
       </div>
+
+      {isLoggedIn() && (
+        <section className="mt-2 border-t border-line pt-6">
+          <CreatorAutoPublishPanel kindFilter="lyric_video" compact />
+        </section>
+      )}
     </div>
   );
 }

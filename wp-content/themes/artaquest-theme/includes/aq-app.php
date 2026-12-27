@@ -2044,7 +2044,6 @@ add_action( 'parse_request', function () {
 		'competition'      => '/datasets/',
 		'game'             => '/2d-games/',
 		// Retired audio surfaces → the music hub (every kind funnels to its own hub).
-		'listen'           => '/music/',
 		'artasound'        => '/music/',
 		// Retired studio / discovery surfaces → the feed front door.
 		'artatranslate'    => '/works/',
