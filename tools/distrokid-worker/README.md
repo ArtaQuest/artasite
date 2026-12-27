@@ -14,22 +14,22 @@ Automatically submits AI music releases published on `artaquest.com` to DistroKi
    - `GET /jobs` (signed-in creator sees own tracks; operator sees all jobs + counts).
    - `POST /jobs/{id}/retry` (operator-only): re-queues a `needs_verification` or `failed` job back to `pending`.
 3. **Compliance & Upload Safety (`#435`)**:
-   - **Fail-closed AI disclosure**: Explicitly sets both `Does this artwork contain mostly AI-generated content?` and `Does this song include AI-generated music, vocals, or lyrics?` to **Yes**; refuses to submit if either cannot be located and confirmed.
-   - **Two-account artist allowlist**: Supports DistroKid's `<select>` artist dropdown as well as text input, allowing only `ArtaQuest` (default; legacy `ArtaSong`/`ArtaMusic` map to `ArtaQuest`) or `ArtaCEO`.
+   - **Fail-closed AI disclosure**: Explicitly sets both `Does this artwork contain mostly AI-generated content?` and `Does this song include AI-generated music, vocals, or lyrics?` to **Yes**; refuses to submit (`missing_ai_artwork_disclosure` / `missing_ai_song_disclosure`) if either cannot be located and confirmed.
+   - **Two-account artist allowlist**: Supports DistroKid's `<select>` artist dropdown as well as text input, allowing only `ArtaQuest` (default; legacy `ArtaSong`/`ArtaMusic` map to `ArtaQuest`) or `ArtaCEO`. Refuses any other artist with `disallowed_artist`.
    - **Mandatory agreements only**: Automatically checks required DistroKid confirmation/agreement checkboxes while strictly excluding paid extras and Mixea mastering.
 4. **2FA / Verification Pause**:
    - When DistroKid prompts for 2FA, an email security code, or CAPTCHA, the worker immediately pauses the job as `needs_verification` and does **not** retry in a loop.
    - Once an operator completes verification (and optionally saves the Playwright `DISTROKID_STORAGE_STATE` session), click **Resume** on the track or ArtaSound page to re-queue the job.
 
-### Compliance Error Codes
+## Compliance Error Codes (Operator Triage)
 
-| Error Code | Meaning |
+| Error code | Meaning |
 |---|---|
-| `disallowed_artist` | Release artist is not in the allowlist (`ArtaQuest`, `ArtaCEO`, or legacy `ArtaSong`/`ArtaMusic`). |
-| `missing_artist_option` | DistroKid artist `<select>` dropdown does not contain the allowlisted artist and no text input fallback is present. |
-| `missing_ai_artwork_disclosure` | Artwork AI-generated disclosure question could not be located or confirmed as **Yes**. |
-| `missing_ai_song_disclosure` | Song AI-generated disclosure question could not be located or confirmed as **Yes**. |
-| `missing_agreement_checkboxes` | Zero mandatory DistroKid agreement checkboxes could be located and checked. |
+| `disallowed_artist` | Artist name is outside `ArtaQuest` / `ArtaCEO` (after legacy `ArtaSong`/`ArtaMusic` mapping). |
+| `missing_artist_option` | DistroKid `<select>` artist dropdown does not contain the allowed artist and no text input fallback is present. |
+| `missing_ai_artwork_disclosure` | Artwork AI disclosure question could not be located or confirmed as **Yes**. |
+| `missing_ai_song_disclosure` | Song AI disclosure question could not be located or confirmed as **Yes**. |
+| `missing_agreement_checkboxes` | No mandatory DistroKid agreement checkboxes could be located and confirmed. |
 
 ## Running on the Worker Host
 

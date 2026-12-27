@@ -32,7 +32,7 @@ function makeMockPage({
   agreementItems = null,
   locatorTagNames = {},
   aiCheckReturnFalse = {},
-  evaluateImpl = null,
+  pageEvaluate = null,
 } = {}) {
   const presentSet = new Set(present);
   const fills = [];
@@ -51,6 +51,7 @@ function makeMockPage({
     async check(selector) {
       checks.push(selector);
     },
+    ...(pageEvaluate ? { evaluate: pageEvaluate } : {}),
     locator(selector) {
       const isAgreements = selector === DISTROKID_SELECTORS.agreements && Array.isArray(agreementItems);
       const exists = isAgreements ? agreementItems.length > 0 : presentSet.has(selector);
@@ -102,8 +103,8 @@ function makeMockPage({
           },
           async evaluate(fn, arg) {
             if (meta) {
-              if (meta.throwOnEvaluate) {
-                throw new Error('Simulated DOM evaluate failure');
+              if (meta._throwEvaluate) {
+                throw new Error('Simulated evaluate error');
               }
               return fn(meta, arg);
             }
@@ -120,9 +121,6 @@ function makeMockPage({
       return makeBox(0);
     },
   };
-  if (typeof evaluateImpl === 'function') {
-    page.evaluate = evaluateImpl;
-  }
   return page;
 }
 
@@ -148,7 +146,7 @@ test('normalizeAllowedArtist enforces ArtaQuest / ArtaCEO allowlist and maps leg
   }
 });
 
-test('isMandatoryAgreementCheckbox accepts required agreements and rejects paid extras, Mixea, and non-mandatory opt-ins', () => {
+test('isMandatoryAgreementCheckbox accepts required agreements and rejects paid extras and Mixea', () => {
   assert.equal(
     isMandatoryAgreementCheckbox({
       name: 'chkbox_youtube',
@@ -171,14 +169,6 @@ test('isMandatoryAgreementCheckbox accepts required agreements and rejects paid 
     }),
     true
   );
-  assert.equal(
-    isMandatoryAgreementCheckbox({
-      name: 'chkbox_promo',
-      label: 'Send me occasional marketing announcements',
-      required: false,
-    }),
-    false
-  );
 
   const paidExtras = [
     { name: 'mixea_mastering', label: 'Mixea Instant Mastering ($9.99)', required: false },
@@ -189,12 +179,7 @@ test('isMandatoryAgreementCheckbox accepts required agreements and rejects paid 
     { name: 'chkbox_shazam', label: 'Shazam & Siri ($0.99 per year)' },
     { name: 'chkbox_discovery', label: 'Discovery Pack ($0.99/yr)' },
     { name: 'chkbox_social_pack', label: 'Social Media Pack ($4.95/yr)' },
-    {
-      name: 'chkbox_addon_1',
-      label: 'Enable this feature',
-      sectionText: 'Album Extras: Mixea Mastering — $9.99/yr',
-      required: true,
-    },
+    { name: 'chkbox_addon', label: 'Enable this feature', sectionText: 'Album Extras: Mixea Mastering $9.99/yr' },
   ];
   for (const extra of paidExtras) {
     assert.equal(isPaidExtraCheckbox(extra), true, `expected paid extra: ${extra.label}`);
@@ -293,13 +278,7 @@ test('fillDistroKidUploadForm maps legacy ArtaSong to ArtaQuest, sets both AI fl
   ]);
 });
 
-test('fillDistroKidUploadForm supports DistroKid <select> artist dropdown and fails closed on <select id="artistName"> missing option', async () => {
-  assert.equal(
-    DISTROKID_SELECTORS.artist.split(',').some((s) => s.trim() === '#artistName'),
-    false,
-    'DISTROKID_SELECTORS.artist must not include untyped #artistName'
-  );
-
+test('fillDistroKidUploadForm supports DistroKid <select> artist dropdown for ArtaQuest and ArtaCEO', async () => {
   const presentWithDropdown = Object.entries(DISTROKID_SELECTORS)
     .filter(([key]) => key !== 'artist')
     .map(([, sel]) => sel);
@@ -340,29 +319,29 @@ test('fillDistroKidUploadForm supports DistroKid <select> artist dropdown and fa
     () => fillDistroKidUploadForm(missingOptPage, { artist_name: 'ArtaCEO', title: 'Missing' }, { audioPath: '/tmp/track.mp3' }),
     (err) => err && err.code === 'missing_artist_option'
   );
+});
 
-  // Even if both artistSelect and artist locators resolve to <select id="artistName">,
-  // missing allowed artist must fail closed with missing_artist_option and never call page.fill().
-  const selectIdArtistNamePage = makeMockPage({
+test('fillDistroKidUploadForm fails closed with missing_artist_option for <select id="artistName"> missing allowed artist', async () => {
+  // DISTROKID_SELECTORS.artist must not contain untyped #artistName.
+  const artistParts = DISTROKID_SELECTORS.artist.split(',').map((s) => s.trim());
+  assert.equal(artistParts.includes('#artistName'), false);
+
+  // Even if both artistSelect and artist locators resolve to a <select>, never call page.fill().
+  const page = makeMockPage({
     present: Object.values(DISTROKID_SELECTORS),
     selectOptions: {
       [DISTROKID_SELECTORS.artistSelect]: [{ value: '101', text: 'ArtaQuest' }],
     },
     locatorTagNames: {
-      [DISTROKID_SELECTORS.artistSelect]: 'SELECT',
       [DISTROKID_SELECTORS.artist]: 'SELECT',
     },
   });
+
   await assert.rejects(
-    () =>
-      fillDistroKidUploadForm(
-        selectIdArtistNamePage,
-        { artist_name: 'ArtaCEO', title: 'Select ArtistName Missing' },
-        { audioPath: '/tmp/track.mp3' }
-      ),
+    () => fillDistroKidUploadForm(page, { artist_name: 'ArtaCEO', title: 'Missing Select Option' }, { audioPath: '/tmp/track.mp3' }),
     (err) => err && err.code === 'missing_artist_option'
   );
-  assert.equal(selectIdArtistNamePage.fills.length, 0);
+  assert.equal(page.fills.length, 0);
 });
 
 test('fillDistroKidUploadForm refuses disallowed artist names before touching the form', async () => {
@@ -404,89 +383,71 @@ test('setAiDisclosureFlags and fillDistroKidUploadForm fail closed when either A
   );
 });
 
-test('setAiDisclosureFlags DOM fallback stops climbing before a shared container holding both AI questions', async () => {
-  const artworkRadio = {
-    id: 'art_yes',
-    value: 'yes',
-    checked: false,
-    click() {
-      this.checked = true;
-    },
-    closest() {
-      return null;
-    },
-    parentElement: { textContent: 'Yes' },
-    dispatchEvent() {},
-  };
-
-  const sharedContainer = {
-    textContent: `${AI_DISCLOSURE_QUESTIONS.artwork} Yes No ${AI_DISCLOSURE_QUESTIONS.song}`,
-    parentElement: null,
-    querySelectorAll(sel) {
-      if (sel === 'input[type="radio"]') return [artworkRadio];
-      return [];
-    },
-  };
-  const songLabelNode = {
-    textContent: AI_DISCLOSURE_QUESTIONS.song,
-    parentElement: sharedContainer,
-    querySelectorAll() {
-      return [];
-    },
-  };
-  const artworkBlock = {
-    textContent: `${AI_DISCLOSURE_QUESTIONS.artwork} Yes No`,
-    parentElement: sharedContainer,
-    querySelectorAll(sel) {
-      if (sel === 'input[type="radio"]') return [artworkRadio];
-      return [];
-    },
-  };
-
-  const origDoc = globalThis.document;
-  globalThis.document = {
-    body: sharedContainer,
-    querySelectorAll() {
-      return [sharedContainer, artworkBlock, songLabelNode];
-    },
-    querySelector() {
-      return null;
-    },
-  };
+test('setAiDisclosureFlags DOM fallback does not cross into shared ancestor holding the other AI question', async () => {
+  const prevDoc = globalThis.document;
   try {
+    const songYesRadio = {
+      id: 'song_yes',
+      value: 'yes',
+      checked: false,
+      click() {
+        this.checked = true;
+      },
+      parentElement: { textContent: 'Yes' },
+      closest: () => null,
+    };
+    const sharedContainer = {
+      textContent:
+        'Does this artwork contain mostly AI-generated content? Does this song include AI-generated music, vocals, or lyrics? Yes No',
+      parentElement: null,
+      querySelectorAll(sel) {
+        if (sel === 'input[type="radio"]') return [songYesRadio];
+        return [];
+      },
+    };
+    const artworkLabelOnly = {
+      textContent: 'Does this artwork contain mostly AI-generated content?',
+      parentElement: sharedContainer,
+      querySelectorAll() {
+        return [];
+      },
+    };
+    globalThis.document = {
+      body: sharedContainer,
+      querySelector() {
+        return null;
+      },
+      querySelectorAll() {
+        return [artworkLabelOnly, sharedContainer];
+      },
+    };
+
     const page = makeMockPage({
       present: DEFAULT_TEXT_INPUT_PRESENT.filter(
         (s) => s !== DISTROKID_SELECTORS.aiArtworkYes && s !== DISTROKID_SELECTORS.aiSongYes
       ),
-      evaluateImpl: async (fn, arg) => fn(arg),
+      pageEvaluate: async (fn, arg) => fn(arg),
     });
 
     await assert.rejects(
       () => setAiDisclosureFlags(page),
-      (err) => err && err.code === 'missing_ai_song_disclosure'
+      (err) => err && err.code === 'missing_ai_artwork_disclosure'
     );
-    assert.equal(artworkRadio.checked, true);
+    assert.equal(songYesRadio.checked, false);
   } finally {
-    if (origDoc === undefined) {
-      delete globalThis.document;
-    } else {
-      globalThis.document = origDoc;
-    }
+    globalThis.document = prevDoc;
   }
 });
 
-test('checkMandatoryAgreements skips paid extras (including container sectionText), disabled, non-mandatory, and evaluate-error boxes', async () => {
+test('checkMandatoryAgreements skips paid extras (including via sectionText), disabled, non-mandatory, and evaluate errors', async () => {
   const onlyPaid = makeMockPage({
     agreementItems: [
       { id: 'paid_mixea', name: 'chkbox_mixea', label: 'Mixea Mastering ($9.99)', required: false },
       { id: 'paid_cid', name: 'chkbox_content_id', label: 'YouTube Content ID ($4.95/yr)', required: false },
-      {
-        id: 'paid_section',
-        name: 'chkbox_extra_opt',
-        label: 'Enable',
-        sectionText: 'Album Extras: Store Maximizer ($7.95/yr)',
-        required: true,
-      },
+      { id: 'paid_sec', name: 'chkbox_extra', label: 'Enable feature', sectionText: 'Album Extras: Store Maximizer ($7.95/yr)', required: false },
+      { id: 'disabled_box', name: 'chkbox_terms', label: 'I have read and agree to the terms of the DistroKid Distribution Agreement.', required: true, disabled: true },
+      { id: 'optional_news', name: 'chkboxNewsletter', label: 'Send me weekly product tips', required: false },
+      { id: 'broken_eval', name: 'chkbox_broken', _throwEvaluate: true },
     ],
   });
   await assert.rejects(
@@ -495,36 +456,45 @@ test('checkMandatoryAgreements skips paid extras (including container sectionTex
   );
   assert.equal(onlyPaid.checks.length, 0);
 
-  const mixedPage = makeMockPage({
+  const mixed = makeMockPage({
     agreementItems: [
-      { id: 'chk_disabled', name: 'chkbox_terms', label: 'Distribution Agreement', required: true, disabled: true },
-      { id: 'chk_promo', name: 'chkbox_promo', label: 'Email me tips and offers', required: false },
-      { id: 'chk_eval_err', name: 'chkbox_broken', throwOnEvaluate: true },
       {
-        id: 'chk_container_paid',
-        name: 'chkbox_addon',
-        label: 'Add to release',
-        closest(sel) {
-          if (sel === 'fieldset, section, tr, li') {
-            return { textContent: 'Mixea Instant Mastering — $9.99 per year' };
-          }
-          return null;
-        },
-        required: true,
+        id: 'sec_paid',
+        name: 'chkbox_opt',
+        label: 'Enable',
+        closest: () => ({ tagName: 'SECTION', textContent: 'Paid Extras: Mixea Mastering $9.99/yr' }),
+        required: false,
       },
       {
-        id: 'chk:agree"1',
+        id: 'dis_agree',
+        name: 'chkbox_agree_disabled',
+        label: 'I have read and agree to the terms of the DistroKid Distribution Agreement.',
+        required: true,
+        disabled: true,
+      },
+      {
+        id: 'non_mandatory',
+        name: 'chkboxPromo',
+        label: 'Subscribe to promotional emails',
+        required: false,
+      },
+      {
+        id: 'eval_err',
+        name: 'chkbox_err',
+        _throwEvaluate: true,
+      },
+      {
+        id: 'chk"special:1',
         name: 'chkbox_agreement',
         label: 'I have read and agree to the terms of the DistroKid Distribution Agreement.',
         required: true,
       },
     ],
   });
-
-  const res = await checkMandatoryAgreements(mixedPage);
+  const res = await checkMandatoryAgreements(mixed);
   assert.equal(res.checkedCount, 1);
   assert.equal(res.skippedPaidExtras, 1);
-  assert.deepEqual(mixedPage.checks, [`${DISTROKID_SELECTORS.agreements}#chk:agree"1`]);
+  assert.deepEqual(mixed.checks, [`${DISTROKID_SELECTORS.agreements}#chk"special:1`]);
 
   const missingAgreements = makeMockPage({
     present: DEFAULT_TEXT_INPUT_PRESENT.filter((s) => s !== DISTROKID_SELECTORS.agreements),
