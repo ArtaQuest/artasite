@@ -5,8 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  ALLOWED_ARTISTS,
+  AI_DISCLOSURE_QUESTIONS,
   DISTROKID_SELECTORS,
   DistroKidWorker,
+  normalizeAllowedArtist,
+  isPaidExtraCheckbox,
+  isMandatoryAgreementCheckbox,
+  setAiDisclosureFlags,
+  checkMandatoryAgreements,
   detectVerificationChallenge,
   scrubSecrets,
   sanitizeDistroKidUrl,
@@ -15,7 +22,17 @@ import {
   fillDistroKidUploadForm,
 } from './worker.mjs';
 
-function makeMockPage({ present = Object.values(DISTROKID_SELECTORS), selectOptions = {} } = {}) {
+const DEFAULT_TEXT_INPUT_PRESENT = Object.entries(DISTROKID_SELECTORS)
+  .filter(([key]) => key !== 'artistSelect')
+  .map(([, sel]) => sel);
+
+function makeMockPage({
+  present = DEFAULT_TEXT_INPUT_PRESENT,
+  selectOptions = {},
+  agreementItems = null,
+  locatorTagNames = {},
+  aiCheckReturnFalse = {},
+} = {}) {
   const presentSet = new Set(present);
   const fills = [];
   const selects = [];
@@ -34,51 +51,135 @@ function makeMockPage({ present = Object.values(DISTROKID_SELECTORS), selectOpti
       checks.push(selector);
     },
     locator(selector) {
-      const exists = presentSet.has(selector);
+      const isAgreements = selector === DISTROKID_SELECTORS.agreements && Array.isArray(agreementItems);
+      const exists = isAgreements ? agreementItems.length > 0 : presentSet.has(selector);
       const opts = selectOptions[selector] || null;
-      const item = {
-        async count() {
-          return exists ? 1 : 0;
-        },
-        first() {
-          return item;
-        },
-        async setInputFiles(filePath) {
-          files.push({ selector, filePath });
-        },
-        async selectOption(arg) {
-          if (opts) {
-            if (typeof arg === 'string') {
-              const hit = opts.find((o) => o.value === arg);
-              if (!hit) throw new Error(`Option value not found: ${arg}`);
-              selects.push({ selector, option: arg, resolved: hit });
-              return [hit.value];
+      const makeBox = (index) => {
+        const meta = isAgreements ? agreementItems[index] : null;
+        return {
+          async count() {
+            return isAgreements ? agreementItems.length : exists ? 1 : 0;
+          },
+          first() {
+            return makeBox(0);
+          },
+          nth(idx) {
+            return makeBox(idx);
+          },
+          async check() {
+            checks.push(meta ? `${selector}#${meta.id || meta.name || index}` : selector);
+          },
+          async isChecked() {
+            return !aiCheckReturnFalse[selector];
+          },
+          async setInputFiles(filePath) {
+            files.push({ selector, filePath });
+          },
+          async selectOption(arg) {
+            if (opts) {
+              if (typeof arg === 'string') {
+                const hit = opts.find((o) => o.value === arg);
+                if (!hit) throw new Error(`Option value not found: ${arg}`);
+                selects.push({ selector, option: arg, resolved: hit });
+                return [hit.value];
+              }
+              if (arg && typeof arg.label === 'string') {
+                const hit = opts.find((o) => o.text === arg.label);
+                if (!hit) throw new Error(`Option label not found: ${arg.label}`);
+                selects.push({ selector, option: arg, resolved: hit });
+                return [hit.value];
+              }
+              if (arg && typeof arg.value === 'string') {
+                const hit = opts.find((o) => o.value === arg.value);
+                if (!hit) throw new Error(`Option value not found: ${arg.value}`);
+                selects.push({ selector, option: arg, resolved: hit });
+                return [hit.value];
+              }
             }
-            if (arg && typeof arg.label === 'string') {
-              const hit = opts.find((o) => o.text === arg.label);
-              if (!hit) throw new Error(`Option label not found: ${arg.label}`);
-              selects.push({ selector, option: arg, resolved: hit });
-              return [hit.value];
+            selects.push({ selector, option: arg });
+            return [];
+          },
+          async evaluate(fn, arg) {
+            if (meta) {
+              return fn(meta, arg);
             }
-            if (arg && typeof arg.value === 'string') {
-              const hit = opts.find((o) => o.value === arg.value);
-              if (!hit) throw new Error(`Option value not found: ${arg.value}`);
-              selects.push({ selector, option: arg, resolved: hit });
-              return [hit.value];
-            }
-          }
-          selects.push({ selector, option: arg });
-          return [];
-        },
-        async evaluate(fn, arg) {
-          return fn({ options: opts || [] }, arg);
-        },
+            return fn(
+              {
+                tagName: locatorTagNames[selector] || (opts ? 'SELECT' : 'INPUT'),
+                options: opts || [],
+              },
+              arg
+            );
+          },
+        };
       };
-      return item;
+      return makeBox(0);
     },
   };
   return page;
 }
+
+test('normalizeAllowedArtist enforces ArtaQuest / ArtaCEO allowlist and maps legacy ArtaSong/ArtaMusic', () => {
+  assert.deepEqual(ALLOWED_ARTISTS, ['ArtaQuest', 'ArtaCEO']);
+  assert.equal(normalizeAllowedArtist(''), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('   '), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist(null), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('ArtaQuest'), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('artaquest'), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('ArtaSong'), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('artasong'), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('ArtaMusic'), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('ARTAMUSIC'), 'ArtaQuest');
+  assert.equal(normalizeAllowedArtist('ArtaCEO'), 'ArtaCEO');
+  assert.equal(normalizeAllowedArtist('artaceo'), 'ArtaCEO');
+
+  for (const bad of ['Random Artist', 'Taylor Swift', 'ArtaSound', 'ArtaFather', 'Some Creator']) {
+    assert.throws(
+      () => normalizeAllowedArtist(bad),
+      (err) => err && err.code === 'disallowed_artist'
+    );
+  }
+});
+
+test('isMandatoryAgreementCheckbox accepts required agreements and rejects paid extras and Mixea', () => {
+  assert.equal(
+    isMandatoryAgreementCheckbox({
+      name: 'chkbox_youtube',
+      label: 'I selected YouTube Music as a store, so I will not email DistroKid asking why...',
+    }),
+    true
+  );
+  assert.equal(
+    isMandatoryAgreementCheckbox({
+      name: 'chkbox_recorded',
+      label: 'I recorded this music, and I am authorized to sell it in stores worldwide and collect all royalties.',
+    }),
+    true
+  );
+  assert.equal(
+    isMandatoryAgreementCheckbox({
+      name: 'chkbox_agreement',
+      label: 'I have read and agree to the terms of the DistroKid Distribution Agreement.',
+      required: true,
+    }),
+    true
+  );
+
+  const paidExtras = [
+    { name: 'mixea_mastering', label: 'Mixea Instant Mastering ($9.99)', required: false },
+    { name: 'chkbox_mixea', label: 'Enable Mixea loudness normalization ($9.99/yr)', required: true },
+    { name: 'chkbox_store_maximizer', label: 'Store Maximizer ($7.95/yr)' },
+    { name: 'chkbox_content_id', label: 'YouTube Content ID ($4.95/yr + 20%)' },
+    { name: 'chkbox_legacy', label: 'Leave a Legacy ($29.00)' },
+    { name: 'chkbox_shazam', label: 'Shazam & Siri ($0.99 per year)' },
+    { name: 'chkbox_discovery', label: 'Discovery Pack ($0.99/yr)' },
+    { name: 'chkbox_social_pack', label: 'Social Media Pack ($4.95/yr)' },
+  ];
+  for (const extra of paidExtras) {
+    assert.equal(isPaidExtraCheckbox(extra), true, `expected paid extra: ${extra.label}`);
+    assert.equal(isMandatoryAgreementCheckbox(extra), false, `must not check paid extra: ${extra.label}`);
+  }
+});
 
 test('detectVerificationChallenge flags 2FA URLs and prompts, ignores normal upload page', () => {
   assert.equal(detectVerificationChallenge('https://distrokid.com/new/', 'Upload your music').needed, false);
@@ -114,7 +215,7 @@ test('scrubSecrets redacts worker token, passwords, and bearer tokens', () => {
   assert.ok(cleaned.includes('[REDACTED]'));
 });
 
-test('fillDistroKidUploadForm fills ArtaSong artist, Japanese language, and custom genre', async () => {
+test('fillDistroKidUploadForm maps legacy ArtaSong to ArtaQuest, sets both AI flags to Yes, and checks mandatory agreements', async () => {
   const page = makeMockPage({
     selectOptions: {
       [DISTROKID_SELECTORS.language]: [
@@ -126,6 +227,11 @@ test('fillDistroKidUploadForm fills ArtaSong artist, Japanese language, and cust
         { value: '27', text: 'J-Pop' },
       ],
     },
+    agreementItems: [
+      { id: 'chk_yt', name: 'chkbox_yt', label: 'I selected YouTube Music as a store', required: true },
+      { id: 'chk_mixea', name: 'chkbox_mixea', label: 'Mixea Mastering ($9.99)', required: false },
+      { id: 'chk_terms', name: 'chkbox_terms', label: 'I have read and agree to the terms of the DistroKid Distribution Agreement.', required: true },
+    ],
   });
 
   await fillDistroKidUploadForm(
@@ -135,16 +241,16 @@ test('fillDistroKidUploadForm fills ArtaSong artist, Japanese language, and cust
       title: 'Sakura Horizon',
       language: 'Japanese',
       genre: 'J-Pop',
-      songwriter_credits: 'ArtaSong (AI-assisted via ArtaSound)',
+      songwriter_credits: 'ArtaQuest (AI-assisted via ArtaSound)',
       explicit: false,
     },
     { audioPath: '/tmp/track.mp3', coverPath: '/tmp/cover.jpg' }
   );
 
   assert.deepEqual(page.fills, [
-    { selector: DISTROKID_SELECTORS.artist, value: 'ArtaSong' },
+    { selector: DISTROKID_SELECTORS.artist, value: 'ArtaQuest' },
     { selector: DISTROKID_SELECTORS.title, value: 'Sakura Horizon' },
-    { selector: DISTROKID_SELECTORS.songwriter, value: 'ArtaSong (AI-assisted via ArtaSound)' },
+    { selector: DISTROKID_SELECTORS.songwriter, value: 'ArtaQuest (AI-assisted via ArtaSound)' },
   ]);
   assert.deepEqual(
     page.selects.map((s) => ({ selector: s.selector, option: s.option, value: s.resolved?.value })),
@@ -153,11 +259,121 @@ test('fillDistroKidUploadForm fills ArtaSong artist, Japanese language, and cust
       { selector: DISTROKID_SELECTORS.genre, option: { label: 'J-Pop' }, value: '27' },
     ]
   );
-  assert.deepEqual(page.checks, []);
+  assert.deepEqual(page.checks, [
+    DISTROKID_SELECTORS.aiArtworkYes,
+    DISTROKID_SELECTORS.aiSongYes,
+    `${DISTROKID_SELECTORS.agreements}#chk_yt`,
+    `${DISTROKID_SELECTORS.agreements}#chk_terms`,
+  ]);
+  assert.ok(!page.checks.some((c) => c.includes('chk_mixea')));
   assert.deepEqual(page.files, [
     { selector: DISTROKID_SELECTORS.cover, filePath: '/tmp/cover.jpg' },
     { selector: DISTROKID_SELECTORS.audio, filePath: '/tmp/track.mp3' },
   ]);
+});
+
+test('fillDistroKidUploadForm supports DistroKid <select> artist dropdown for ArtaQuest and ArtaCEO', async () => {
+  const presentWithDropdown = Object.entries(DISTROKID_SELECTORS)
+    .filter(([key]) => key !== 'artist')
+    .map(([, sel]) => sel);
+
+  const page = makeMockPage({
+    present: presentWithDropdown,
+    selectOptions: {
+      [DISTROKID_SELECTORS.artistSelect]: [
+        { value: '101', text: 'ArtaQuest' },
+        { value: '202', text: 'ArtaCEO' },
+      ],
+      [DISTROKID_SELECTORS.language]: [{ value: 'en', text: 'English' }],
+      [DISTROKID_SELECTORS.genre]: [{ value: '14', text: 'Electronic' }],
+    },
+  });
+
+  await fillDistroKidUploadForm(
+    page,
+    { artist_name: 'ArtaCEO', title: 'Founder Anthem', language: 'English', genre: 'Electronic' },
+    { audioPath: '/tmp/track.mp3' }
+  );
+
+  assert.equal(page.fills.some((f) => f.selector === DISTROKID_SELECTORS.artist), false);
+  assert.deepEqual(page.selects[0], {
+    selector: DISTROKID_SELECTORS.artistSelect,
+    option: { label: 'ArtaCEO' },
+    resolved: { value: '202', text: 'ArtaCEO' },
+  });
+
+  // Missing option in dropdown with no text fallback fails closed.
+  const missingOptPage = makeMockPage({
+    present: presentWithDropdown,
+    selectOptions: {
+      [DISTROKID_SELECTORS.artistSelect]: [{ value: '101', text: 'ArtaQuest' }],
+    },
+  });
+  await assert.rejects(
+    () => fillDistroKidUploadForm(missingOptPage, { artist_name: 'ArtaCEO', title: 'Missing' }, { audioPath: '/tmp/track.mp3' }),
+    (err) => err && err.code === 'missing_artist_option'
+  );
+});
+
+test('fillDistroKidUploadForm refuses disallowed artist names before touching the form', async () => {
+  const page = makeMockPage();
+  await assert.rejects(
+    () => fillDistroKidUploadForm(page, { artist_name: 'Unauthorized Band', title: 'Nope' }, { audioPath: '/tmp/track.mp3' }),
+    (err) => err && err.code === 'disallowed_artist'
+  );
+  assert.equal(page.fills.length, 0);
+  assert.equal(page.checks.length, 0);
+});
+
+test('setAiDisclosureFlags and fillDistroKidUploadForm fail closed when either AI disclosure flag is missing or unchecked', async () => {
+  assert.match(AI_DISCLOSURE_QUESTIONS.artwork, /artwork contain mostly AI-generated/i);
+  assert.match(AI_DISCLOSURE_QUESTIONS.song, /song include AI-generated music, vocals, or lyrics/i);
+
+  const missingArtwork = makeMockPage({
+    present: DEFAULT_TEXT_INPUT_PRESENT.filter((s) => s !== DISTROKID_SELECTORS.aiArtworkYes),
+  });
+  await assert.rejects(
+    () => setAiDisclosureFlags(missingArtwork),
+    (err) => err && err.code === 'missing_ai_artwork_disclosure'
+  );
+
+  const missingSong = makeMockPage({
+    present: DEFAULT_TEXT_INPUT_PRESENT.filter((s) => s !== DISTROKID_SELECTORS.aiSongYes),
+  });
+  await assert.rejects(
+    () => fillDistroKidUploadForm(missingSong, { artist_name: 'ArtaQuest', title: 'No Song AI Flag' }, { audioPath: '/tmp/track.mp3' }),
+    (err) => err && err.code === 'missing_ai_song_disclosure'
+  );
+
+  const unconfirmedSong = makeMockPage({
+    aiCheckReturnFalse: { [DISTROKID_SELECTORS.aiSongYes]: true },
+  });
+  await assert.rejects(
+    () => setAiDisclosureFlags(unconfirmedSong),
+    (err) => err && err.code === 'missing_ai_song_disclosure'
+  );
+});
+
+test('checkMandatoryAgreements skips paid extras / Mixea and fails closed if zero agreements exist', async () => {
+  const onlyPaid = makeMockPage({
+    agreementItems: [
+      { id: 'paid_mixea', name: 'chkbox_mixea', label: 'Mixea Mastering ($9.99)', required: false },
+      { id: 'paid_cid', name: 'chkbox_content_id', label: 'YouTube Content ID ($4.95/yr)', required: false },
+    ],
+  });
+  await assert.rejects(
+    () => checkMandatoryAgreements(onlyPaid),
+    (err) => err && err.code === 'missing_agreement_checkboxes'
+  );
+  assert.equal(onlyPaid.checks.length, 0);
+
+  const missingAgreements = makeMockPage({
+    present: DEFAULT_TEXT_INPUT_PRESENT.filter((s) => s !== DISTROKID_SELECTORS.agreements),
+  });
+  await assert.rejects(
+    () => checkMandatoryAgreements(missingAgreements),
+    (err) => err && err.code === 'missing_agreement_checkboxes'
+  );
 });
 
 test('fillDistroKidUploadForm falls back to defaults and supports case-insensitive dropdown matching', async () => {
@@ -197,7 +413,12 @@ test('fillDistroKidUploadForm falls back to defaults and supports case-insensiti
       { selector: DISTROKID_SELECTORS.genre, value: '27' },
     ]
   );
-  assert.deepEqual(page.checks, [DISTROKID_SELECTORS.explicit]);
+  assert.deepEqual(page.checks, [
+    DISTROKID_SELECTORS.explicit,
+    DISTROKID_SELECTORS.aiArtworkYes,
+    DISTROKID_SELECTORS.aiSongYes,
+    DISTROKID_SELECTORS.agreements,
+  ]);
 
   const defaultsPage = makeMockPage();
   await fillDistroKidUploadForm(defaultsPage, {}, { audioPath: '/tmp/track.mp3' });
@@ -224,7 +445,7 @@ test('DistroKidWorker.runOnce returns idle when queue is empty', async () => {
   assert.equal(reports.length, 0);
 });
 
-test('DistroKidWorker.runOnce publishes release, forwards artist/language/genre, and cleans temp dir', async () => {
+test('DistroKidWorker.runOnce publishes release, normalizes legacy ArtaSong to ArtaQuest, and cleans temp dir', async () => {
   const reports = [];
   let capturedTmpDir = '';
 
@@ -238,7 +459,7 @@ test('DistroKidWorker.runOnce publishes release, forwards artist/language/genre,
       audio_url: 'https://artaquest.com/uploads/music/sakura.mp3',
       audio_mime: 'audio/mpeg',
       cover_url: 'https://artaquest.com/uploads/music/sakura.jpg',
-      songwriter_credits: 'ArtaSong (AI-assisted via ArtaSound)',
+      songwriter_credits: 'ArtaQuest (AI-assisted via ArtaSound)',
       language: 'Japanese',
       genre: 'J-Pop',
       explicit: false,
@@ -261,7 +482,7 @@ test('DistroKidWorker.runOnce publishes release, forwards artist/language/genre,
     driver: {
       async submitRelease({ release, audioPath, coverPath }) {
         assert.equal(release.title, 'Sakura Signal');
-        assert.equal(release.artist_name, 'ArtaSong');
+        assert.equal(release.artist_name, 'ArtaQuest');
         assert.equal(release.language, 'Japanese');
         assert.equal(release.genre, 'J-Pop');
         assert.ok(audioPath.endsWith('track.mp3'));
@@ -269,7 +490,7 @@ test('DistroKidWorker.runOnce publishes release, forwards artist/language/genre,
         return {
           status: 'published',
           album_uuid: 'DK-ALBUM-998877',
-          hyperfollow_url: 'https://distrokid.com/hyperfollow/artasong/sakura-signal',
+          hyperfollow_url: 'https://distrokid.com/hyperfollow/artaquest/sakura-signal',
           distrokid_url: 'https://distrokid.com/dashboard/album/?albumuuid=DK-ALBUM-998877',
         };
       },
@@ -285,11 +506,52 @@ test('DistroKidWorker.runOnce publishes release, forwards artist/language/genre,
     claim_token: 'lease_abc123',
     status: 'published',
     album_uuid: 'DK-ALBUM-998877',
-    hyperfollow_url: 'https://distrokid.com/hyperfollow/artasong/sakura-signal',
+    hyperfollow_url: 'https://distrokid.com/hyperfollow/artaquest/sakura-signal',
     distrokid_url: 'https://distrokid.com/dashboard/album/?albumuuid=DK-ALBUM-998877',
   });
 
   await assert.rejects(() => fs.access(capturedTmpDir));
+});
+
+test('DistroKidWorker.runOnce rejects disallowed artist before downloading assets or calling driver', async () => {
+  const reports = [];
+  let fetcherCalled = false;
+  let driverCalled = false;
+
+  const worker = new DistroKidWorker({
+    api: {
+      async claim() {
+        return {
+          id: 46,
+          claim_token: 'lease_bad_artist',
+          release: {
+            title: 'Unauthorized Track',
+            artist_name: 'Other Artist',
+            audio_url: 'https://artaquest.com/uploads/music/other.mp3',
+          },
+        };
+      },
+      async reportStatus(p) { reports.push(p); },
+    },
+    assetFetcher: async () => {
+      fetcherCalled = true;
+      throw new Error('should not fetch');
+    },
+    driver: {
+      async submitRelease() {
+        driverCalled = true;
+        throw new Error('should not submit');
+      },
+    },
+  });
+
+  const res = await worker.runOnce();
+  assert.equal(fetcherCalled, false);
+  assert.equal(driverCalled, false);
+  assert.equal(res.status, 'failed');
+  assert.equal(res.error_code, 'disallowed_artist');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].error_code, 'disallowed_artist');
 });
 
 test('DistroKidWorker.runOnce rejects unconfirmed published outcome stuck on /new/', async () => {
