@@ -8,6 +8,7 @@ import { IdentityGate } from "./components/IdentityGate";
 import { isLoggedIn, localePath } from "./lib/wp";
 import { dismissBootScreen } from "./lib/boot";
 import { canOutreach } from "./lib/api";
+import { isListenPath } from "./lib/release";
 // Pages are lazy-loaded so the initial bundle ships only the shell + router + the current route's
 // chunk, not all 17 pages up-front (the heavy ones — Lesson's YT player, Donate, Wallet — defer
 // until visited). The persistent AppShell stays eager, so only the content area suspends on nav.
@@ -73,6 +74,8 @@ const NotebookPage = lazy(() => import("./pages/NotebookPage"));
 const NotebookBook = lazy(() => import("./pages/NotebookBook"));
 const NotebookStudio = lazy(() => import("./pages/NotebookStudio"));
 const LyricVideoStudio = lazy(() => import("./pages/LyricVideoStudio"));
+const ReleaseUploadPage = lazy(() => import("./pages/ReleaseUploadPage"));
+const Listen = lazy(() => import("./pages/Listen"));
 const Lab = lazy(() => import("./pages/Lab")); // run + edit any notebook on-device (Pyodide)
 const Library = lazy(() => import("./pages/Library")); // every published file, attachable to any member's post
 
@@ -143,7 +146,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/artacast": "ArtaCast", "/artaoutreach": "Outreach",
   "/login": "Sign in", "/sponsors": "Sponsors",
   "/fearometer": "ArtaMod",
-  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/studio/lyric-video": "Lyric Video Producer", "/console": "Operator console",
+  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/studio/lyric-video": "Lyric Video Producer", "/studio/release": "Release Upload", "/console": "Operator console",
   // /topics is titled here because pages/Fields.tsx sets no title of its own; /lab is deliberately
   // absent — pages/Lab.tsx names the open notebook, and this would clobber it.
   "/topics": "Topics",
@@ -189,7 +192,7 @@ const STATIC_ROUTES = new Set([
   "/my-library", "/library", "/ceo",
   "/user-account", "/login", "/donate", "/messages", "/meet", "/calendar", "/book", "/artacast", "/artaoutreach",
   "/finances",
-  "/sponsors", "/offline", "/studio", "/studio/dev", "/studio/lyric-video", "/console", "/fearometer",
+  "/sponsors", "/offline", "/studio", "/studio/dev", "/studio/lyric-video", "/studio/release", "/console", "/fearometer",
   "/works", "/challenges", "/rankings", "/topics", "/lab",
   "/surveys", "/datasets", "/models", "/articles",
   "/2d-illustrations", "/3d-illustrations", "/2d-animations", "/3d-animations", "/2d-games", "/3d-games",
@@ -208,6 +211,7 @@ function isReactRoute(pathname: string): boolean {
   if (/^\/artacast\/live\/[A-Za-z0-9]+$/.test(p)) return true; // one ArtaCast audience room
   if (/^\/nb\/\d+(\/[^/]+)?(\/book)?$/.test(p)) return true;
   if (/^\/studio\/nb\/\d+(\/edit)?$/.test(p)) return true;       // the Studio editor for one notebook
+  if (isListenPath(p)) return true;                              // restored /listen/{id} track page (#417)
   return false;
 }
 
@@ -452,6 +456,8 @@ export default function App() {
           <Route path="/studio/dev/" element={<StudioDev />} />
           <Route path="/studio/lyric-video" element={<LyricVideoStudio />} />
           <Route path="/studio/lyric-video/" element={<LyricVideoStudio />} />
+          <Route path="/studio/release" element={<ReleaseUploadPage />} />
+          <Route path="/studio/release/" element={<ReleaseUploadPage />} />
           <Route path="/studio/nb/:id" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/" element={<NotebookStudio />} />
           <Route path="/studio/nb/:id/edit" element={<NotebookStudio />} />
@@ -549,8 +555,8 @@ export default function App() {
           <Route path="/artaread/" element={<ArtaRead />} />
           <Route path="/read/:id" element={<Navigate to="/books" replace />} />
           <Route path="/read/:id/" element={<Navigate to="/books" replace />} />
-          <Route path="/listen/:id" element={<Navigate to="/works" replace />} />
-          <Route path="/listen/:id/" element={<Navigate to="/works" replace />} />
+          <Route path="/listen/:id" element={<Listen />} />
+          <Route path="/listen/:id/" element={<Listen />} />
           <Route path="/watch/:id" element={<Navigate to="/animations" replace />} />
           <Route path="/watch/:id/" element={<Navigate to="/animations" replace />} />
           <Route path="/films" element={<Navigate to="/animations" replace />} />
