@@ -20,6 +20,7 @@ import { FIELDS, PEDAGOGIES, PEDAGOGY_LABEL, MOTIVATION_LABEL, CATEGORY_GROUPS }
 import { BalancePanel, balancePct } from "../components/balance";
 import { HealthPanel } from "../components/health";
 import { KIND_LABEL } from "../components/studio";
+import { AdminAutoPublishPanel, CreatorAutoPublishPanel } from "../components/AutoPublishPanels";
 
 /* Creator Studio — create and edit YOUR courses (operator rule 2026-06-12: creator tiers have all
    edit access to their courses). List → editor; lesson edits run through the backend's
@@ -29,7 +30,7 @@ import { KIND_LABEL } from "../components/studio";
    A second mode edits TOPICS — the DB-backed typology systems (the author or an operator can change
    anything about a topic, to enable diverse formats). The two modes share the same gate + style. */
 
-type Mode = "courses" | "books" | "music" | "animations" | "illustrations" | "topics" | "grants" | "artaai" | "console" | "members" | "disciplines" | "videos" | "houses" | "shop" | "health";
+type Mode = "courses" | "books" | "music" | "animations" | "illustrations" | "autopublish" | "topics" | "grants" | "artaai" | "autopublish_ops" | "console" | "members" | "disciplines" | "videos" | "houses" | "shop" | "health";
 
 // Offline/initial FALLBACK for the course editor's House picker: the 12 fields (Psychology … Spirituality)
 // from the bundled registry. At runtime the picker PREFERS the LIVE backend houses (Disciplines.list() →
@@ -57,9 +58,11 @@ const TAB_TIPS: Record<Mode, string> = {
   music: "Your ArtaSound tracks — compose new ones and open your drafts",
   animations: "Your ArtaMotion animations — script new ones and open your drafts",
   illustrations: "Your ArtaIllustration artwork — commission new pieces, book covers and plates",
+  autopublish: "Track external distribution status and ArtaCoin earnings for your published AI works",
   topics: "Edit the typology topics — the DB-backed personality/identity systems",
   grants: "Edit sponsors and grant opportunities",
   artaai: "Operator: monitor and control every AI system on the platform",
+  autopublish_ops: "Operator: auto-publish kill switch, distribution queue, platform connections, and revenue imports",
   console: "Operator: monitor and control the video-discovery pipeline",
   members: "Operator: the member directory — grant course-creation access",
   disciplines: "Operator: disciplines under each house + the house-distribution chart",
@@ -113,7 +116,7 @@ export default function Studio() {
       <PageHero title="Console" lede="The operator console — books, music, topics, sponsors and the surfaces the platform is run from. To publish a Kaggle notebook, use the Studio." />
 
       <Tabs label="Studio sections" active={mode} onChange={(k) => switchMode(k as Mode)}
-        tabs={(([["courses", "Courses"], ["books", "Books"], ["music", "Music"], ["animations", "Animations"], ["illustrations", "Illustrations"], ["topics", "Topics"], ["grants", "Sponsors"], ...(status?.operator ? [["health", "Health"], ["artaai", "ArtaAI"], ["shop", "Shop"], ["houses", "Houses"], ["disciplines", "Disciplines"], ["videos", "Videos"], ["console", "Console"], ["members", "Members"]] : [])]) as [Mode, string][]).map(([m, label]) => ({ key: m, label, title: TAB_TIPS[m] }))} />
+        tabs={(([["courses", "Courses"], ["books", "Books"], ["music", "Music"], ["animations", "Animations"], ["illustrations", "Illustrations"], ["autopublish", "Auto-publish"], ["topics", "Topics"], ["grants", "Sponsors"], ...(status?.operator ? [["health", "Health"], ["artaai", "ArtaAI"], ["autopublish_ops", "Auto-publish Ops"], ["shop", "Shop"], ["houses", "Houses"], ["disciplines", "Disciplines"], ["videos", "Videos"], ["console", "Console"], ["members", "Members"]] : [])]) as [Mode, string][]).map(([m, label]) => ({ key: m, label, title: TAB_TIPS[m] }))} />
 
       {err && <StatusNote error>{err}</StatusNote>}
 
@@ -125,10 +128,14 @@ export default function Studio() {
         <AnimationsMode />
       ) : mode === "illustrations" ? (
         <IllustrationsMode />
+      ) : mode === "autopublish" ? (
+        <CreatorAutoPublishPanel />
       ) : mode === "health" ? (
         <HealthPanel />
       ) : mode === "artaai" ? (
         <ArtaaiMode />
+      ) : mode === "autopublish_ops" ? (
+        <AdminAutoPublishPanel />
       ) : mode === "houses" ? (
         <HousesMode />
       ) : mode === "disciplines" ? (

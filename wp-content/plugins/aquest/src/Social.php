@@ -319,7 +319,7 @@ final class Social {
 	 * list that cosmetic edge beats a composite cursor (the same stance as ::feed's cursor).
 	 */
 	public static function follows( $req ) {
-		$slug = Arta::resolve_alias( sanitize_title( (string) Rest::p( $req, 'slug', '' ) ) ); // old @arta → @artabot
+		$slug = Arta::resolve_alias( Auth::normalize_slug( (string) Rest::p( $req, 'slug', '' ) ) ); // old @arta → @artabot
 		$u    = $slug ? get_user_by( 'slug', $slug ) : null;
 		if ( ! $u ) { return Rest::err( 'not_found', 'Profile not found', 404 ); }
 		// followers = rows pointing AT the member (show who cast the follow);
@@ -696,7 +696,7 @@ final class Social {
 	 *  whole DB is public (see Extra::db / /data/), so this mirrors it — identity, email, standing, and
 	 *  the wallet (coin) balance are all public. Nothing here is hidden that the data explorer shows. */
 	public static function profile( $req ) {
-		$slug = Arta::resolve_alias( sanitize_title( (string) Rest::p( $req, 'slug', '' ) ) ); // old @arta → @artabot
+		$slug = Arta::resolve_alias( Auth::normalize_slug( (string) Rest::p( $req, 'slug', '' ) ) ); // old @arta → @artabot
 		$u    = $slug ? get_user_by( 'slug', $slug ) : null;
 		if ( ! $u ) { return Rest::err( 'not_found', 'Profile not found', 404 ); }
 		$id     = (int) $u->ID;
@@ -767,13 +767,15 @@ final class Social {
 		$mcount = (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_tracks' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] );
 		$tracks = $mcount ? Data::all(
 			'SELECT id, slug, title, summary, cover, seconds, play_count, created FROM ' . Data::t( 'aq_tracks' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// Animations this member has PUBLISHED via ArtaMotion (their own original explainers) — public. Each → /watch/<id>.
 		$acount = (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_animations' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] );
 		$anims  = $acount ? Data::all(
 			'SELECT id, slug, title, summary, poster, seconds, play_count, created FROM ' . Data::t( 'aq_animations' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// Films this member has PUBLISHED via ArtaFilm (their own AI text-to-video shorts) — public. Each → /film/<id>.
 		$ftable = $GLOBALS['wpdb']->prefix . 'aq_films';
@@ -781,7 +783,8 @@ final class Social {
 			? (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_films' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] ) : 0;
 		$films  = $fcount ? Data::all(
 			'SELECT id, slug, title, summary, poster, seconds, play_count, created FROM ' . Data::t( 'aq_films' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// Illustrations this member has PUBLISHED via ArtaIllustration (their own AI-refined artwork,
 		// book covers + plates) — public. Each → /illustration/<id>.
@@ -790,7 +793,8 @@ final class Social {
 			? (int) Data::col( 'SELECT COUNT(*) FROM ' . Data::t( 'aq_illustrations' ) . " WHERE author_id = %d AND status = 'published'", [ $id ] ) : 0;
 		$illust = $icount ? Data::all(
 			'SELECT id, slug, title, summary, image_url, kind, rounds, view_count, created FROM ' . Data::t( 'aq_illustrations' ) .
-			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12", [ $id ] ) : [];
+			" WHERE author_id = %d AND status = 'published' ORDER BY id DESC LIMIT 12",
+			[ $id ] ) : [];
 
 		// The "/day" badge = the LIVE average of each course's videos' rolling comment rates
 		// (Courses::live_rates), NOT the stored rank_score: rank_score is frozen at 0 for 24h after any
@@ -824,6 +828,9 @@ final class Social {
 			'banner'     => Verify::banner_url( $id ),       // the picture behind the header; '' → the gold→blue band
 			'ad_label'   => $ad['label'],                    // optional profile ad button label (issue #336)
 			'ad_url'     => $ad['url'],                      // optional profile ad button http(s) URL (issue #336)
+			'claim_status' => class_exists( '\\AQ\\SeedProfiles' ) ? SeedProfiles::claim_status( $id ) : 'claimed',
+			'ig_handle'    => class_exists( '\\AQ\\SeedProfiles' ) ? SeedProfiles::ig_handle( $id ) : null,
+			'ig_url'       => class_exists( '\\AQ\\SeedProfiles' ) ? SeedProfiles::ig_url( $id ) : null,
 			// EMAIL IS NOT A RESEARCH ARTEFACT — it is this platform's account identifier. Sign-in is
 			// an emailed one-time code (Auth::harden disables password login entirely), so the address
 			// IS half of every member's credential, and it is collected mandatorily. It was emitted
