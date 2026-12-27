@@ -1441,7 +1441,6 @@ function IdentityVerification() {
       // Auto-crop ONLY the profile photo tile; NEVER auto-crop government ID front/back or liveness selfie.
       if (shouldAutoCropPhotoKind(kind)) {
         setProfileNotice("");
-        setPreCheck(null);
         const prepared = await prepareProfilePhoto(file, kind, 1600, 0.85);
         if (prepared.status === "cropped" && prepared.cropped) {
           setProfileCrop({ cropped: prepared.cropped, original: prepared.original, useCropped: true });
@@ -1455,6 +1454,7 @@ function IdentityVerification() {
               : "Auto-crop unavailable — using your original photo.",
           );
         }
+        setPreCheck(null);
         return;
       }
       const url = await fileToImage(file);
