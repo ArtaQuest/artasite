@@ -1,16 +1,23 @@
 #!/usr/bin/env node
 /**
- * DistroKid browser-automation worker for ArtaQuest (#378).
+ * DistroKid browser-automation worker for ArtaQuest (#378, #435).
  *
  * Pulls queued `distrokid` music-release jobs from artaquest.com via the
  * authenticated worker API (`X-AQ-Worker`), submits them through DistroKid's
  * web upload flow using Playwright, and reports back the DistroKid album UUID,
  * HyperFollow URL, `needs_verification` pause state, or scrubbed error status.
  *
- * Security invariants:
+ * Compliance & security invariants:
  *   - Credentials (`AQ_WORKER_TOKEN`, `DISTROKID_EMAIL`, `DISTROKID_PASSWORD`)
  *     are read exclusively from environment variables (or local mode-600 env
  *     files managed outside the repo) — never hardcoded or logged.
+ *   - Both DistroKid AI-generated disclosure flags (artwork + song) MUST be
+ *     located and explicitly set to Yes before submission; missing or unset
+ *     controls fail closed so a release is never submitted without disclosure.
+ *   - Two-account artist allowlist: only `ArtaQuest` (default; legacy
+ *     `ArtaSong`/`ArtaMusic` map to `ArtaQuest`) or `ArtaCEO` are permitted.
+ *   - Mandatory agreement checkboxes are checked automatically while paid
+ *     Album Extras and Mixea upsells are explicitly excluded.
  *   - 2FA / email verification / CAPTCHA challenges pause the job cleanly as
  *     `needs_verification` instead of retrying in a loop.
  *   - Downloaded audio/cover temp files are always removed in `finally`,
@@ -30,8 +37,36 @@ export const DISTROKID_SIGNIN_URL = 'https://distrokid.com/signin/';
 export const MAX_AUDIO_BYTES = 150 * 1024 * 1024; // 150 MB
 export const MAX_COVER_BYTES = 20 * 1024 * 1024;  // 20 MB
 
+export const ALLOWED_ARTISTS = ['ArtaQuest', 'ArtaCEO'];
+export const LEGACY_ARTIST_ALIASES = {
+  artasong: 'ArtaQuest',
+  artamusic: 'ArtaQuest',
+};
+
+export const AI_DISCLOSURE_QUESTIONS = {
+  artwork: {
+    key: 'artwork',
+    label: 'Does this artwork contain mostly AI-generated content?',
+    pattern: /does\s+this\s+artwork\s+contain\s+mostly\s+ai[- ]generated\s+content/i,
+    errorCode: 'missing_ai_artwork_flag',
+  },
+  song: {
+    key: 'song',
+    label: 'Does this song include AI-generated music, vocals, or lyrics?',
+    pattern: /does\s+this\s+song\s+include\s+ai[- ]generated\s+music,?\s*vocals,?\s*or\s+lyrics/i,
+    errorCode: 'missing_ai_song_flag',
+  },
+};
+
+export const PAID_EXTRA_RE =
+  /\b(mixea|mastering|store maximizer|leave a legacy|social media pack|youtube content id|content id|shazam|discovery pack|loudness normalization|tidal master|apple digital master|album extras|paid extras?|optional extras?|upsell|add[- ]on|upgrade)\b|\$\s*\d+(?:\.\d{2})?|\bper\s+year\b|\/\s*yr\b|\bone[- ]time\b/i;
+
+export const MANDATORY_AGREEMENT_RE =
+  /\b(mandatory|agreement|distribution agreement|terms of|i have read|i agree|i understand|i confirm|i recorded this music|authorized to sell|not using any other artist|won['’]t email distrokid|acknowledge|certify|legal)\b/i;
+
 export const DISTROKID_SELECTORS = {
-  artist: 'input[name="artistName"], #artistName',
+  artistSelect: 'select[name="artistName"], select#artistName, select[name="bandName"], select#bandName',
+  artist: 'input[name="artistName"], input#artistName, input[name="bandName"], input#bandName',
   title: 'input[name="title"], input[name="songTitle1"], #songTitle1',
   language: 'select[name="language"], #language, select[name="albumLanguage"]',
   genre: 'select[name="genrePrimary"], #genrePrimary, select[name="genre"], #genre',
@@ -39,12 +74,61 @@ export const DISTROKID_SELECTORS = {
   explicit: 'input[name="explicit1"][value="1"], input[name="explicit"][value="yes"]',
   cover: 'input[type="file"][accept*="image"], #artwork',
   audio: 'input[type="file"][accept*="audio"], #audioFile1',
+  aiArtworkYes:
+    'input[type="radio"][name*="ai" i][name*="art" i][value="1"], input[type="radio"][name*="ai" i][name*="art" i][value="yes" i], input[type="radio"][name*="artwork" i][name*="ai" i][value="1"], input[type="radio"][name*="artwork" i][name*="ai" i][value="yes" i]',
+  aiSongYes:
+    'input[type="radio"][name*="ai" i][name*="song" i][value="1"], input[type="radio"][name*="ai" i][name*="song" i][value="yes" i], input[type="radio"][name*="ai" i][name*="track" i][value="1"], input[type="radio"][name*="ai" i][name*="track" i][value="yes" i], input[type="radio"][name*="aiGenerated" i][value="1"], input[type="radio"][name*="aiGenerated" i][value="yes" i]',
+  agreements:
+    'input[type="checkbox"][name*="confirm" i], input[type="checkbox"][name*="agree" i], input[type="checkbox"][name*="mandatory" i], input[type="checkbox"].mandatoryCheckbox, .mandatoryCheckboxes input[type="checkbox"]',
   submit: 'button[type="submit"], input[type="submit"], #doneButton',
 };
 
 const VERIFICATION_URL_RE = /\/(twofactor|2fa|verify|verification|challenge|captcha|security-check)\b/i;
 const VERIFICATION_TEXT_RE = /\b(two[- ]factor|2fa|verification code|security code|enter the code|check your email|confirm it['’]s you|captcha|human verification|one[- ]time code)\b/i;
 const UNCONFIRMED_DK_PATH_RE = /^\/(new|signin)(\/|$)/i;
+
+/**
+ * Enforce the two-account DistroKid brand allowlist:
+ *   - Empty/missing defaults to `ArtaQuest` (company AI releases).
+ *   - Legacy `ArtaSong` / `ArtaMusic` normalize to `ArtaQuest`.
+ *   - `ArtaQuest` and `ArtaCEO` are accepted (case-insensitive, canonical casing returned).
+ *   - Any other artist name is rejected with `code: 'invalid_artist_name'`.
+ */
+export function normalizeAllowedArtist(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return 'ArtaQuest';
+  }
+  const key = trimmed.toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(LEGACY_ARTIST_ALIASES, key)) {
+    return LEGACY_ARTIST_ALIASES[key];
+  }
+  const exact = ALLOWED_ARTISTS.find((a) => a.toLowerCase() === key);
+  if (exact) {
+    return exact;
+  }
+  throw Object.assign(
+    new Error(`Artist "${trimmed}" is not in the DistroKid allowlist (allowed: ${ALLOWED_ARTISTS.join(', ')})`),
+    { code: 'invalid_artist_name' }
+  );
+}
+
+/**
+ * Classify whether a checkbox on DistroKid's upload form is a mandatory
+ * confirmation/agreement checkbox that must be checked before submit.
+ * Paid Album Extras and Mixea upsells are always rejected.
+ */
+export function isMandatoryAgreementCheckbox({ name = '', id = '', labelText = '', required = false, className = '' } = {}) {
+  const combined = `${name} ${id} ${className} ${labelText}`.trim();
+  if (!combined) return false;
+  if (PAID_EXTRA_RE.test(combined)) {
+    return false;
+  }
+  if (required) {
+    return true;
+  }
+  return MANDATORY_AGREEMENT_RE.test(combined);
+}
 
 /**
  * Detect whether a DistroKid page URL or visible text indicates a 2FA,
@@ -342,28 +426,307 @@ async function selectDropdownOption(page, selector, target) {
       await page.selectOption(selector, { label: value });
       return true;
     } catch {
-      await page.selectOption(selector, { value });
-      return true;
+      try {
+        await page.selectOption(selector, { value });
+        return true;
+      } catch {
+        return false;
+      }
     }
   }
   return false;
 }
 
 /**
+ * Set the DistroKid artist field using either the `<select>` artist dropdown or
+ * text `<input>`, strictly enforcing `normalizeAllowedArtist()`.
+ */
+async function setArtistField(page, rawArtistName) {
+  const artistName = normalizeAllowedArtist(rawArtistName);
+
+  if (await page.locator(DISTROKID_SELECTORS.artistSelect).count()) {
+    const selected = await selectDropdownOption(page, DISTROKID_SELECTORS.artistSelect, artistName);
+    if (!selected) {
+      throw Object.assign(
+        new Error(`Could not select allowed artist "${artistName}" in DistroKid artist dropdown`),
+        { code: 'artist_select_failed' }
+      );
+    }
+    return artistName;
+  }
+
+  if (await page.locator(DISTROKID_SELECTORS.artist).count()) {
+    await page.fill(DISTROKID_SELECTORS.artist, artistName);
+    return artistName;
+  }
+
+  throw Object.assign(
+    new Error('DistroKid upload form is missing the required artist select/input control'),
+    { code: 'missing_artist_control' }
+  );
+}
+
+/**
+ * Locate and explicitly set one DistroKid AI-generated disclosure question
+ * ('artwork' or 'song') to Yes. Fails closed if the control cannot be found
+ * or verified as Yes.
+ */
+export async function setAiDisclosureYes(page, kind) {
+  const q = AI_DISCLOSURE_QUESTIONS[kind];
+  if (!q) {
+    throw Object.assign(new Error(`Unknown AI disclosure question: ${kind}`), { code: 'invalid_ai_question' });
+  }
+  const selector = kind === 'artwork' ? DISTROKID_SELECTORS.aiArtworkYes : DISTROKID_SELECTORS.aiSongYes;
+
+  // Strategy A: direct radio selector
+  const loc = page.locator(selector);
+  if (await loc.count()) {
+    const first = typeof loc.first === 'function' ? loc.first() : loc;
+    if (typeof first.check === 'function') {
+      await first.check();
+    } else if (typeof page.check === 'function') {
+      await page.check(selector);
+    } else if (typeof first.click === 'function') {
+      await first.click();
+    }
+    if (typeof first.isChecked === 'function') {
+      const checked = await first.isChecked();
+      if (!checked) {
+        throw Object.assign(
+          new Error(`AI disclosure flag could not be verified as Yes: "${q.label}"`),
+          { code: q.errorCode }
+        );
+      }
+    }
+    return { ok: true, method: 'selector' };
+  }
+
+  // Strategy B: DOM text/label discovery for resilient matching on DistroKid's live form
+  if (typeof page.evaluate === 'function') {
+    const domResult = await page
+      .evaluate(
+        ({ patternSource, patternFlags }) => {
+          if (typeof document === 'undefined' || !document.querySelectorAll) {
+            return { ok: false };
+          }
+          const qRe = new RegExp(patternSource, patternFlags);
+          const yesTextRe = /^\s*yes\b/i;
+          const yesValRe = /^(1|yes|true)$/i;
+
+          const getLabelText = (el) => {
+            const wrapping = el.closest ? el.closest('label') : null;
+            if (wrapping) return String(wrapping.innerText || wrapping.textContent || '').trim();
+            if (el.id) {
+              const lbl = document.querySelector(`label[for="${el.id.replace(/"/g, '\\"')}"]`);
+              if (lbl) return String(lbl.innerText || lbl.textContent || '').trim();
+            }
+            const next = el.nextElementSibling || el.nextSibling;
+            if (next) return String(next.innerText || next.textContent || '').trim();
+            return '';
+          };
+
+          const candidates = Array.from(document.querySelectorAll('fieldset, section, div, tr, li, form'))
+            .filter((el) => {
+              const txt = String(el.innerText || el.textContent || '');
+              return qRe.test(txt) && el.querySelector('input[type="radio"], select');
+            })
+            .sort(
+              (a, b) =>
+                String(a.innerText || a.textContent || '').length - String(b.innerText || b.textContent || '').length
+            );
+
+          for (const container of candidates) {
+            const radios = Array.from(container.querySelectorAll('input[type="radio"]')).filter((r) => !r.disabled);
+            for (const radio of radios) {
+              const lbl = getLabelText(radio);
+              const val = String(radio.value || '').trim();
+              if (yesTextRe.test(lbl) || yesValRe.test(val)) {
+                if (typeof radio.click === 'function') {
+                  radio.click();
+                }
+                if (!radio.checked) {
+                  radio.checked = true;
+                  radio.dispatchEvent?.(new Event('input', { bubbles: true }));
+                  radio.dispatchEvent?.(new Event('change', { bubbles: true }));
+                }
+                if (radio.checked) {
+                  return { ok: true, method: 'dom_radio' };
+                }
+              }
+            }
+
+            const selects = Array.from(container.querySelectorAll('select')).filter((s) => !s.disabled);
+            for (const sel of selects) {
+              const opts = Array.from(sel.options || []);
+              const yesOpt = opts.find(
+                (o) => yesTextRe.test(String(o.text || '')) || yesValRe.test(String(o.value || '').trim())
+              );
+              if (yesOpt) {
+                sel.value = yesOpt.value;
+                sel.dispatchEvent?.(new Event('input', { bubbles: true }));
+                sel.dispatchEvent?.(new Event('change', { bubbles: true }));
+                if (sel.value === yesOpt.value) {
+                  return { ok: true, method: 'dom_select' };
+                }
+              }
+            }
+          }
+          return { ok: false };
+        },
+        { patternSource: q.pattern.source, patternFlags: q.pattern.flags }
+      )
+      .catch(() => ({ ok: false }));
+
+    if (domResult?.ok) {
+      return domResult;
+    }
+  }
+
+  throw Object.assign(
+    new Error(`Could not locate and set required AI disclosure flag to Yes: "${q.label}"`),
+    { code: q.errorCode }
+  );
+}
+
+/**
+ * Enforce BOTH mandatory DistroKid AI disclosure flags (artwork + song) to Yes.
+ */
+export async function setAiDisclosureFlags(page) {
+  const artwork = await setAiDisclosureYes(page, 'artwork');
+  const song = await setAiDisclosureYes(page, 'song');
+  return { artwork, song };
+}
+
+/**
+ * Check all mandatory DistroKid confirmation/agreement checkboxes before submit,
+ * while strictly skipping any paid Album Extras or Mixea upsells.
+ * Fails closed if no mandatory agreement checkboxes can be located and checked.
+ */
+export async function checkMandatoryAgreements(page) {
+  if (typeof page.evaluate === 'function') {
+    const domRes = await page
+      .evaluate(
+        ({ paidSource, paidFlags, mandatorySource, mandatoryFlags }) => {
+          if (typeof document === 'undefined' || !document.querySelectorAll) {
+            return null;
+          }
+          const paidRe = new RegExp(paidSource, paidFlags);
+          const mandatoryRe = new RegExp(mandatorySource, mandatoryFlags);
+
+          const getLabelText = (cb) => {
+            const wrapping = cb.closest ? cb.closest('label') : null;
+            if (wrapping) return String(wrapping.innerText || wrapping.textContent || '').trim();
+            if (cb.id) {
+              const lbl = document.querySelector(`label[for="${cb.id.replace(/"/g, '\\"')}"]`);
+              if (lbl) return String(lbl.innerText || lbl.textContent || '').trim();
+            }
+            const parent = cb.parentElement;
+            if (parent) return String(parent.innerText || parent.textContent || '').trim().slice(0, 300);
+            return '';
+          };
+
+          const boxes = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter((cb) => !cb.disabled);
+          let checkedCount = 0;
+          let failedCount = 0;
+          let skippedPaidCount = 0;
+
+          for (const cb of boxes) {
+            const extraAncestor = cb.closest?.('[class*="extra" i], [id*="extra" i], [class*="mixea" i], [id*="mixea" i]');
+            const ancestorHint = extraAncestor
+              ? `${extraAncestor.className || ''} ${extraAncestor.id || ''}`
+              : '';
+            const labelText = getLabelText(cb);
+            const combined = `${cb.name || ''} ${cb.id || ''} ${cb.className || ''} ${ancestorHint} ${labelText}`.trim();
+            if (!combined) continue;
+
+            if (paidRe.test(combined)) {
+              skippedPaidCount += 1;
+              continue;
+            }
+            const isRequired = Boolean(cb.required || cb.getAttribute?.('aria-required') === 'true');
+            if (!isRequired && !mandatoryRe.test(combined)) {
+              continue;
+            }
+            if (!cb.checked) {
+              if (typeof cb.click === 'function') {
+                cb.click();
+              }
+              if (!cb.checked) {
+                cb.checked = true;
+                cb.dispatchEvent?.(new Event('input', { bubbles: true }));
+                cb.dispatchEvent?.(new Event('change', { bubbles: true }));
+              }
+            }
+            if (cb.checked) {
+              checkedCount += 1;
+            } else {
+              failedCount += 1;
+            }
+          }
+          return { checkedCount, failedCount, skippedPaidCount };
+        },
+        {
+          paidSource: PAID_EXTRA_RE.source,
+          paidFlags: PAID_EXTRA_RE.flags,
+          mandatorySource: MANDATORY_AGREEMENT_RE.source,
+          mandatoryFlags: MANDATORY_AGREEMENT_RE.flags,
+        }
+      )
+      .catch(() => null);
+
+    if (domRes !== null) {
+      if (domRes.failedCount > 0) {
+        throw Object.assign(
+          new Error('One or more mandatory DistroKid agreement checkboxes failed to stay checked'),
+          { code: 'missing_agreement_checkboxes' }
+        );
+      }
+      if (domRes.checkedCount > 0) {
+        return domRes.checkedCount;
+      }
+    }
+  }
+
+  const loc = page.locator(DISTROKID_SELECTORS.agreements);
+  const count = await loc.count();
+  if (count > 0) {
+    for (let i = 0; i < count; i += 1) {
+      const item =
+        typeof loc.nth === 'function' ? loc.nth(i) : typeof loc.first === 'function' ? loc.first() : loc;
+      if (typeof item.check === 'function') {
+        await item.check();
+      } else if (typeof page.check === 'function') {
+        await page.check(DISTROKID_SELECTORS.agreements);
+      }
+      if (typeof item.isChecked === 'function' && !(await item.isChecked())) {
+        throw Object.assign(
+          new Error('Mandatory DistroKid agreement checkbox could not be verified as checked'),
+          { code: 'missing_agreement_checkboxes' }
+        );
+      }
+    }
+    return count;
+  }
+
+  throw Object.assign(
+    new Error('Could not locate and check required DistroKid agreement checkboxes before submit'),
+    { code: 'missing_agreement_checkboxes' }
+  );
+}
+
+/**
  * Populate DistroKid's `/new/` upload form fields from release metadata, including
- * `artist_name`, `title`, `language`, primary `genre`, songwriter credits, explicit flag,
- * optional cover artwork, and required audio file.
+ * allowlisted `artist_name` (`<select>` or `<input>`), `title`, `language`, primary
+ * `genre`, songwriter credits, explicit flag, optional cover artwork, required audio
+ * file, BOTH fail-closed AI-generated disclosure flags, and mandatory agreement checkboxes.
  */
 export async function fillDistroKidUploadForm(page, release, { audioPath = '', coverPath = null } = {}) {
-  const artistName = String(release?.artist_name || '').trim() || 'ArtaQuest';
+  const artistName = await setArtistField(page, release?.artist_name);
   const title = String(release?.title || '').trim() || 'Untitled';
   const language = String(release?.language || '').trim() || 'English';
   const genre = String(release?.genre || '').trim() || 'Electronic';
   const songwriterCredits = String(release?.songwriter_credits || '').trim();
 
-  if (await page.locator(DISTROKID_SELECTORS.artist).count()) {
-    await page.fill(DISTROKID_SELECTORS.artist, artistName);
-  }
   if (await page.locator(DISTROKID_SELECTORS.title).count()) {
     await page.fill(DISTROKID_SELECTORS.title, title);
   }
@@ -394,6 +757,10 @@ export async function fillDistroKidUploadForm(page, release, { audioPath = '', c
     }
     await audioInput.first().setInputFiles(audioPath);
   }
+
+  await setAiDisclosureFlags(page);
+  await checkMandatoryAgreements(page);
+  return { artistName };
 }
 
 /**
@@ -533,10 +900,13 @@ export class DistroKidWorker {
 
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), `aq-dk-${job.id}-`));
     try {
-      const assets = await this.assetFetcher(job.release, tmpDir);
+      const canonicalArtist = normalizeAllowedArtist(job.release?.artist_name);
+      const normalizedRelease = { ...(job.release || {}), artist_name: canonicalArtist };
+
+      const assets = await this.assetFetcher(normalizedRelease, tmpDir);
       const outcome = await this.driver.submitRelease({
         job,
-        release: job.release,
+        release: normalizedRelease,
         audioPath: assets.audioPath,
         coverPath: assets.coverPath,
       });
