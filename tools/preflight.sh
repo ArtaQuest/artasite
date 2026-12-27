@@ -415,6 +415,7 @@ run_aq_php_test "Doi — short links and resolver redirects"            test-doi
 run_aq_php_test "ExternalRevenue — tier splits, FX, idempotency, REST auth" test-external-revenue.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
+run_aq_php_test "HappyScore — storage, profile API, leaderboard, stale, purge" test-happy-score.php
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
