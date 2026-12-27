@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, ErrorNote, Input, LogoMark } from "../components/ui";
+import { ClaimOnboarding } from "../components/ClaimOnboarding";
 import { currentUser, googleClientId, googleSignIn, isLoggedIn, requestLoginCode, verifyLoginCode } from "../lib/auth";
 import { currentTheme, type Theme } from "../lib/theme";
 import { arta } from "../generated/arta/rig/arta";
+import { buildInstagramAuthUrl, canRenderClaimOnboarding, parseClaimCallback } from "./profile-claim";
 
 // Passwordless sign-in. Enter your email, get a one-time 6-digit
-// code, you're in (the account is created on first use). Or "Continue with Google".
+// code, you're in (the account is created on first use). Or "Continue with Google" / "Continue with Instagram".
 // There is no password field anywhere: nothing to remember, set, reset, or leak.
+
+const IG_ICON = (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="3" y="3" width="18" height="18" rx="5" />
+    <circle cx="12" cy="12" r="4" />
+    <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+  </svg>
+);
 
 type GsiCredential = { credential: string };
 type GsiId = {
@@ -63,22 +73,48 @@ function loadGsi(lang: string): Promise<void> {
 }
 
 export default function Login() {
-  const sp = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
+  const search = typeof window !== "undefined" ? window.location.search : "";
+  const sp = new URLSearchParams(search);
   const redirect = safeRedirect(sp.get("redirect_to") || sp.get("redirect") || "/");
   const clientId = googleClientId();
+  const claimCallback = parseClaimCallback(search);
+  const instagramAuthHref = buildInstagramAuthUrl();
 
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() =>
+    claimCallback.kind === "error" ? claimCallback.message : "",
+  );
   const [notice, setNotice] = useState("");
   const [cooldown, setCooldown] = useState(0);
   const [expiresIn, setExpiresIn] = useState(600); // code validity window (seconds) — server-driven
   const [googleErr, setGoogleErr] = useState("");
   const [switching, setSwitching] = useState(false);
+  const [claimDismissed, setClaimDismissed] = useState(false);
   const gbtn = useRef<HTMLDivElement>(null);
-  const alreadyIn = isLoggedIn() && !switching;
+  const loggedIn = isLoggedIn();
+  const alreadyIn = loggedIn && !switching;
+  const showClaimOnboarding =
+    !claimDismissed &&
+    canRenderClaimOnboarding({
+      callback: claimCallback,
+      loggedIn,
+      isOwn: true,
+      requireOwn: false,
+    });
+
+  const dismissClaimOnboarding = useCallback(() => {
+    setClaimDismissed(true);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("claim");
+      url.searchParams.delete("ig_login");
+      url.searchParams.delete("claim_error");
+      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    }
+  }, []);
 
   // The active theme, tracked live (ticket #51): the GSI button is a one-shot render,
   // not CSS-themed, so when the topbar toggle flips <html data-theme> mid-visit the
@@ -119,7 +155,7 @@ export default function Login() {
   // Render the official Google button on the email step (no-op without a client ID,
   // or while the "already signed in" card is showing).
   useEffect(() => {
-    if (!clientId || step !== "email" || alreadyIn) return;
+    if (!clientId || step !== "email" || alreadyIn || showClaimOnboarding) return;
     let cancelled = false;
     loadGsi(uiLang())
       .then(() => {
@@ -156,7 +192,7 @@ export default function Login() {
     return () => {
       cancelled = true;
     };
-  }, [clientId, step, alreadyIn, onGoogle, theme]);
+  }, [clientId, step, alreadyIn, showClaimOnboarding, onGoogle, theme]);
 
   async function sendCode(e?: FormEvent, resend = false) {
     e?.preventDefault();
@@ -239,6 +275,22 @@ export default function Login() {
     return () => window.clearTimeout(t);
   }, [alreadyIn]);
 
+  if (showClaimOnboarding) {
+    const u = currentUser();
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 py-10">
+        <ClaimOnboarding
+          slug={u?.slug}
+          source={claimCallback.kind === "success" ? claimCallback.source : "login"}
+          onDone={() => {
+            dismissClaimOnboarding();
+            window.location.assign(redirect);
+          }}
+        />
+      </div>
+    );
+  }
+
   // Already signed in: don't show a pointless form — offer to continue, or switch account.
   if (alreadyIn) {
     const u = currentUser();
@@ -253,6 +305,7 @@ export default function Login() {
         <p className="mt-1 text-center text-[14px] text-ink-3">
           {u?.name ? <>Signed in as <span data-ay-skip="1">{u.name}</span></> : "You're already signed in to ArtaQuest."}
         </p>
+        {error && <ErrorNote className="mt-4 w-full max-w-[360px]">{error}</ErrorNote>}
         <div className="mt-7 flex w-full max-w-[360px] flex-col gap-3">
           <Button type="button" onClick={() => window.location.assign(redirect)} className="h-11 w-full text-[15px]">Continue</Button>
           <button type="button" onClick={() => { setSwitching(true); setStep("email"); }} className="text-center text-[13px] text-ink-3 hover:text-ink">Sign in as someone else</button>
@@ -279,20 +332,30 @@ export default function Login() {
 
         {step === "email" ? (
           <>
-            {clientId && (
-              <>
-                {/* [color-scheme:light] (ticket #51): the personalised "Continue as …" button is a
-                    Google iframe whose document is light-scheme; on our color-scheme:dark page that
-                    mismatch makes the browser paint the iframe's transparent canvas opaque white —
-                    a white box around the dark pill. Declaring light here (it inherits to the
-                    iframe element) keeps the canvas transparent in both themes. */}
-                <div ref={gbtn} className="flex min-h-[44px] justify-center [color-scheme:light]" />
-                {googleErr && <p role="status" className="mt-2 text-center text-[12px] text-ink-3">{googleErr}</p>}
-                <div className="my-5 flex items-center gap-3 text-[12px] uppercase tracking-wide text-ink-3">
-                  <span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" />
-                </div>
-              </>
-            )}
+            <div className="flex flex-col gap-3">
+              {clientId && (
+                <>
+                  {/* [color-scheme:light] (ticket #51): the personalised "Continue as …" button is a
+                      Google iframe whose document is light-scheme; on our color-scheme:dark page that
+                      mismatch makes the browser paint the iframe's transparent canvas opaque white —
+                      a white box around the dark pill. Declaring light here (it inherits to the
+                      iframe element) keeps the canvas transparent in both themes. */}
+                  <div ref={gbtn} className="flex min-h-[44px] justify-center [color-scheme:light]" />
+                  {googleErr && <p role="status" className="text-center text-[12px] text-ink-3">{googleErr}</p>}
+                </>
+              )}
+              <Button
+                href={instagramAuthHref}
+                variant="outline"
+                className="h-11 w-full bg-space-2 text-[14.5px] font-semibold text-ink hover:border-yang hover:text-ink"
+              >
+                {IG_ICON}
+                <span>Continue with Instagram</span>
+              </Button>
+            </div>
+            <div className="my-5 flex items-center gap-3 text-[12px] uppercase tracking-wide text-ink-3">
+              <span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" />
+            </div>
 
             <form onSubmit={sendCode} className="flex flex-col gap-3">
               <label className="flex flex-col gap-1 text-[13px] text-ink-2">
