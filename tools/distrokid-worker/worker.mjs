@@ -84,7 +84,7 @@ const AI_SONG_QUESTION_RE = /does\s+this\s+song\s+include\s+ai[- ]generated\s+mu
 
 const PAID_EXTRA_RE = /\b(mixea|mastering|loudness\s+normali[sz]ation|store\s+maximizer|content\s+id|social\s+media\s+pack|discovery\s+pack|leave\s+a\s+legacy|shazam|dolby\s+atmos|tidal\s+master|wheel\s+of\s+playlist|album\s+extras?|paid\s+extras?)\b|\$\s*\d+(?:\.\d{2})?|\bper\s+year\b|\/yr\b/i;
 const MANDATORY_AGREEMENT_LABEL_RE = /\b(i\s+have\s+read\s+and\s+agree|distribution\s+agreement|terms\s+of\s+(service|use|the\s+distrokid)|i\s+recorded\s+this\s+music|authorized\s+to\s+sell|collect\s+all\s+royalties|not\s+using\s+any\s+other\s+artist|selected\s+youtube\s+music|mandatory\s+checkbox|important\s+checkbox)\b/i;
-const MANDATORY_AGREEMENT_ATTR_RE = /(^|[_-])(chkbox|agree|agreement|terms|mandatory|tos)([_-]|$)/i;
+const MANDATORY_AGREEMENT_ATTR_RE = /(^|[\s_-])(?<!(?:^|[\s_-])(?:non|not)[_-])(chkbox|agree|agreement|terms|mandatory|tos)([\s_-]|$)/i;
 
 /**
  * Enforce the two-account ArtaQuest DistroKid artist brand rule:
