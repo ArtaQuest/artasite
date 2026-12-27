@@ -540,6 +540,7 @@ run_web_unit_test "autopublish"    src/lib/autopublish.test.ts
 run_web_unit_test "release"        src/lib/release.test.ts
 run_web_unit_test "face autocrop"  src/lib/face-autocrop.test.ts
 run_web_unit_test "brand links"    src/lib/brand-links.test.ts
+run_web_unit_test "profile claim"  src/pages/profile-claim.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
