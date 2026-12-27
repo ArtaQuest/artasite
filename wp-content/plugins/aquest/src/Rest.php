@@ -90,6 +90,7 @@ final class Rest {
 		// coins rather than minting them (Economy::transfer_coins).
 		[ 'POST', 'wallet/transfer',               'Economy::transfer_rest', 'user'   ],
 		[ 'GET',  'leaderboard',                   'Economy::leaderboard', 'public' ],
+		[ 'GET',  'happy/leaderboard',             'HappyScore::leaderboard', 'public' ],
 		[ 'GET',  'reserve',                       'Economy::reserve',  'public' ],
 		[ 'GET',  'coins/price',                   'Economy::price',    'public' ],
 		[ 'POST', 'coins/buy',                     'Economy::buy',      'user'   ],
@@ -221,6 +222,7 @@ final class Rest {
 		[ 'POST', 'profile/photo',                 'Verify::set_photo',       'user' ], // change avatar only — no ID-verify, free
 		[ 'POST', 'profile/palm',                  'Verify::set_palm_photo',  'user' ], // palm "back photo" — opt-in self-verify, free
 		[ 'POST', 'profile/banner',                'Verify::set_banner_photo', 'user' ], // the profile banner — set or {remove:true}, free
+		[ 'POST', 'profile/happy',                 'HappyScore::update',      'user' ], // save own happy score or opt_out toggle (#364)
 		[ 'POST', 'verify/identity',               'Verify::verify_identity', 'user' ], // ID + selfie → AI check (free)
 
 		// ── Offline / "take it with you" (selective full-platform download) ───
@@ -937,6 +939,8 @@ final class Rest {
 		// harm the opt-out exemption above was written for. Mute/pin/archive ride along because they
 		// are the same kind of act: arranging your own inbox, creating nothing.
 		'Chat::relation',
+		// Opting out of (or saving) a happy score on one's own avatar must work even before DOB is set.
+		'HappyScore::update',
 	];
 
 	/**
