@@ -7,6 +7,13 @@
  * vision check; the originals never leave the device beyond the single verification call).
  */
 
+import {
+  autoCropPortrait,
+  notifyAvatarUploadedHooks,
+  shouldAutoCropPhotoKind,
+  type PhotoUploadKind,
+} from "./face-autocrop";
+
 const BASE = "/wp-json/aq/v1";
 const NONCE =
   (typeof window !== "undefined" && (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE) || "";
@@ -19,48 +26,18 @@ export type VerifyStatus = {
    *  granted badge does not unlock cash-out — `verified` (the ID check) still does. */
   badge?: boolean; badge_granted?: boolean;
 };
-
-/** Advisory on-device face-match telemetry (never carries embeddings or raw images). */
-export type EdgeFaceCheck = {
-  id_vs_selfie: number | null;
-  selfie_vs_profile: number | null;
-  model: string;
-  liveness_passed: boolean;
-};
-
-export type EdgeFaceCheckTelemetry = EdgeFaceCheck;
-
 export type VerifyResult = { ok?: boolean; verified?: boolean; reason?: string; error?: string; message?: string };
 
-export type SimilarProfileItem = {
-  id: number;
-  name: string;
-  slug: string;
-  avatar: string;
-  happy_score?: number | null;
-  happy_status?: string | null;
-  similarity: number;
-  nameLtr?: string;
-  nameRtl?: string;
-  name_ltr?: string;
-  name_rtl?: string;
+export type PreparedPhotoUpload = {
+  kind: PhotoUploadKind;
+  original: string;
+  cropped: string | null;
+  status: "cropped" | "no_face" | "error" | "skipped";
+  angleDeg: number | null;
+  ipdPx: number | null;
 };
 
-export type SimilarProfilesResponse = {
-  items: SimilarProfileItem[];
-  status?: string;
-  error?: string;
-  message?: string;
-};
-
-export type FacePrintToggleResponse = {
-  ok?: boolean;
-  opt_out?: boolean;
-  error?: string;
-  message?: string;
-};
-
-async function req<T>(path: string, method: "GET" | "POST" | "DELETE", body?: unknown): Promise<T> {
+async function req<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
     method,
     credentials: "include",
@@ -89,6 +66,14 @@ export async function profileVerification(slug: string): Promise<{ verified: boo
   }
 }
 
+function triggerOwnAvatarHappyScore(opts: { avatar?: string; imageDataUrl?: string }): void {
+  void import("./happy-score")
+    .then((m) => m.scoreAndSaveOwnAvatar({ ...opts, force: true }))
+    .catch(() => {
+      /* happy score is best-effort and must never fail an avatar upload */
+    });
+}
+
 export const VerifyApi = {
   status: () => req<VerifyStatus>("/verify/status", "GET"),
   // The date of birth — the whole sign-up step since 2026-10-08 — and, optionally, the full legal
@@ -107,21 +92,21 @@ export const VerifyApi = {
       `/identity/check-handle?handle=${encodeURIComponent(handle)}`, "GET"),
   // Save the "fine-tune" birth time (minutes past local midnight) that positions the member's long-term goal.
   setBirthTime: (min: number) => req<{ ok?: boolean; min?: number }>("/identity/birthtime", "POST", { min }),
-  verify: (imgs: { profile_pic: string; id_front: string; id_back: string; selfie: string; edge_face_check?: EdgeFaceCheck }) =>
-    req<VerifyResult>("/verify/identity", "POST", imgs),
-  // Public similar-profile-pics lookup (issue #370 / #371). Never returns raw embeddings.
-  similarProfiles: (slug: string, limit = 12) =>
-    req<SimilarProfilesResponse>(
-      `/profile/similar?slug=${encodeURIComponent(slug)}&limit=${encodeURIComponent(String(limit))}`,
-      "GET",
-    ),
-  // Facial fingerprint opt-out / opt-in for the signed-in member's public profile avatar (#370 / #371).
-  optOutFacePrint: () => req<FacePrintToggleResponse>("/profile/face-print", "DELETE"),
-  setFacePrintOptOut: (optOut: boolean) =>
-    req<FacePrintToggleResponse>("/profile/face-print", "POST", { opt_out: optOut }),
+  verify: async (imgs: { profile_pic: string; id_front: string; id_back: string; selfie: string }) => {
+    const r = await req<VerifyResult>("/verify/identity", "POST", imgs);
+    if (r?.verified) {
+      triggerOwnAvatarHappyScore({ imageDataUrl: imgs.profile_pic });
+    }
+    return r;
+  },
   // Change ONLY the avatar — no ID-verify, free. Independent of the blue check.
-  setPhoto: (image: string) =>
-    req<{ ok?: boolean; avatar?: string; error?: string; message?: string }>("/profile/photo", "POST", { image }),
+  setPhoto: async (image: string) => {
+    const r = await req<{ ok?: boolean; avatar?: string; error?: string; message?: string }>("/profile/photo", "POST", { image });
+    if (r?.avatar) {
+      triggerOwnAvatarHappyScore({ avatar: r.avatar, imageDataUrl: image });
+    }
+    return r;
+  },
   // The palm "back photo" (ticket #94) — an opt-in image flipped behind the avatar. Free, public,
   // and independent of the blue check. Pass an image data-URL to set; call removePalm() to take it down.
   setPalm: (image: string) =>
@@ -164,4 +149,47 @@ export async function fileToImage(file: File, maxDim = 1600, quality = 0.85): Pr
   if (!ctx) return dataUrl;
   ctx.drawImage(img, 0, 0, w, h);
   return c.toDataURL("image/jpeg", quality);
+}
+
+/**
+ * Prepare an uploaded image for either profile avatar or verification tiles.
+ * - Always computes the existing shrink-only `original` via `fileToImage`
+ *   (defaults `512 / 0.9` for direct avatars; verification tiles pass `1600 / 0.85` for ID legibility).
+ * - Runs reference-aligned `autoCropPortrait` ONLY for `avatar` and `profile_pic`.
+ * - Strictly skips auto-crop for `id_front`, `id_back`, `selfie`, `palm`, and `banner`.
+ */
+export async function prepareProfilePhoto(
+  file: File,
+  kind: PhotoUploadKind,
+  maxDim = 512,
+  quality = 0.9,
+): Promise<PreparedPhotoUpload> {
+  const original = await fileToImage(file, maxDim, quality);
+  if (!shouldAutoCropPhotoKind(kind)) {
+    return { kind, original, cropped: null, status: "skipped", angleDeg: null, ipdPx: null };
+  }
+  const res = await autoCropPortrait(file);
+  if (res.status === "cropped" && res.dataUrl) {
+    return {
+      kind,
+      original,
+      cropped: res.dataUrl,
+      status: "cropped",
+      angleDeg: res.angleDeg,
+      ipdPx: res.ipdPx,
+    };
+  }
+  return {
+    kind,
+    original,
+    cropped: null,
+    status: res.status === "no_face" ? "no_face" : "error",
+    angleDeg: null,
+    ipdPx: null,
+  };
+}
+
+/** Best-effort trigger for happy-score and face-print hooks on a newly uploaded avatar. */
+export function triggerAvatarMlHooks(avatar: string | undefined, imageDataUrl: string): Promise<void> {
+  return notifyAvatarUploadedHooks({ avatar, imageDataUrl });
 }
