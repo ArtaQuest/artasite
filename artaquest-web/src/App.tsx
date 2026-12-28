@@ -69,7 +69,6 @@ const ArtaChatDock = lazy(() => import("./components/ArtaChatDock").then((m) => 
 const Feed = lazy(() => import("./pages/Feed"));
 const ChallengesPage = lazy(() => import("./pages/ChallengesPage"));
 const Rankings = lazy(() => import("./pages/Rankings"));
-const Happy = lazy(() => import("./pages/Happy"));
 const NotebookPage = lazy(() => import("./pages/NotebookPage"));
 // The JupyterBook page — every work read as a book through ArtaReader (operator 2026-07-29).
 const NotebookBook = lazy(() => import("./pages/NotebookBook"));
@@ -147,7 +146,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/artacast": "ArtaCast", "/artaoutreach": "Outreach",
   "/login": "Sign in", "/sponsors": "Sponsors",
   "/fearometer": "ArtaMod",
-  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/happy": "Happy leaderboard", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/studio/lyric-video": "Lyric Video Producer", "/studio/release": "Release Upload", "/console": "Operator console",
+  "/works": "Home", "/challenges": "Challenges", "/rankings": "Rankings", "/studio": "Your Studio", "/studio/dev": "Dev Dashboard", "/studio/lyric-video": "Lyric Video Producer", "/studio/release": "Release Upload", "/console": "Operator console",
   // /topics is titled here because pages/Fields.tsx sets no title of its own; /lab is deliberately
   // absent — pages/Lab.tsx names the open notebook, and this would clobber it.
   "/topics": "Topics",
@@ -194,7 +193,7 @@ const STATIC_ROUTES = new Set([
   "/user-account", "/login", "/donate", "/messages", "/meet", "/calendar", "/book", "/artacast", "/artaoutreach",
   "/finances",
   "/sponsors", "/offline", "/studio", "/studio/dev", "/studio/lyric-video", "/studio/release", "/console", "/fearometer",
-  "/works", "/challenges", "/rankings", "/happy", "/topics", "/lab",
+  "/works", "/challenges", "/rankings", "/topics", "/lab",
   "/surveys", "/datasets", "/models", "/articles",
   "/2d-illustrations", "/3d-illustrations", "/2d-animations", "/3d-animations", "/2d-games", "/3d-games",
   "/music",
@@ -475,8 +474,6 @@ export default function App() {
           <Route path="/courses/*" element={<Navigate to="/playlists" replace />} />
           <Route path="/rankings" element={<Rankings />} />
           <Route path="/rankings/" element={<Rankings />} />
-          <Route path="/happy" element={<Happy />} />
-          <Route path="/happy/" element={<Happy />} />
           <Route path="/about" element={<About />} />
           <Route path="/about/" element={<About />} />
           <Route path="/wallet" element={<Wallet />} />

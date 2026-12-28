@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.183
+ * Version:     1.25.182
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.183' );
+define( 'AQ_VERSION', '1.25.182' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -237,7 +237,6 @@ add_action( 'plugins_loaded', function () {
 	if ( ! wp_next_scheduled( 'aq_tr_gc' ) ) { wp_schedule_event( time() + 900, 'daily', 'aq_tr_gc' ); }
 } );
 aq_cron_on( 'aq_tr_gc', 'aq_tr_gc', [ 'AQ\\Translate', 'gc' ], 1800 );
-
 /** ArtaCloud housekeeping: reap uploads abandoned mid-flight (closed laptop, lost connection) so their
  *  reserved bytes stop counting against the member's shelf. See Media::sweep_now(). */
 add_action( 'plugins_loaded', function () {
