@@ -6,20 +6,19 @@ import { SocialIcon } from "../components/SocialLinks";
 import { SocialOrder, PROFILE_SHOW } from "../components/SocialOrder";
 import { Sessions, Funds, BURSARY_GROUPS, Account as AccountApi, ApiError, ApiTokens, KaggleIds, Passkeys, ShellAccount, UsageApi, myParticipation, type PasskeyItem, type ApiTokenItem, type ApiTokenScope, type KaggleIdItem, type SessionItem, type ShellInfo, type ShellKey, type UsageInfo, type BursaryResult, type BursaryStatus, type ShareKit , type Footprint } from "../lib/api";
 import { signOut } from "../lib/auth";
-import { VerifyApi, fileToImage, prepareProfilePhoto, triggerAvatarMlHooks, type EdgeFaceCheckTelemetry, type VerifyStatus } from "../lib/verify";
+import { VerifyApi, fileToImage, prepareProfilePhoto, triggerAvatarMlHooks, type VerifyStatus } from "../lib/verify";
 import { shouldAutoCropPhotoKind } from "../lib/face-autocrop";
 import { AvatarCropPreview } from "../components/AvatarCropPreview";
 import { BlueCheck } from "../components/BlueCheck";
 import { Avatar, Button, Card, CertBadge, Chip, ErrorNote, Field, Input, Pill, Select, SignInGate, StatusNote, Textarea } from "../components/ui";
+import { formatHappyPercent, HAPPY_UPDATED_EVENT, happyProps, isHappyScored, type HappyUpdatedDetail } from "../components/happy-ring";
+import { setHappyOptOut } from "../lib/happy-api";
 import { availableLangs } from "../lib/i18n";
 import CitySelect from "../components/CitySelect";
 import { cityLabel } from "../lib/api";
 import { nameClass } from "../lib/fmt";
 import { AD_LABEL_MAX, AD_URL_MAX, validateProfileAdDraft } from "./profile-ad";
 import { PROFILE_NAME_MAX, profileNamesPatch, resolveProfileName } from "../lib/profile-names";
-import { FacePrintToggle } from "../components/FacePrintToggle";
-import { LiveSelfieCapture } from "../components/LiveSelfieCapture";
-import { runEdgeIdPreCheck, type EdgeIdPreCheckResult } from "../lib/id-verify-edge";
 
 /** code → LangMeta, built once: the picker and the chips both resolve names, and availableLangs()
  *  rebuilds an array of 132 on every call. */
@@ -1342,6 +1341,79 @@ function PhotoTile({ label, hint, value, onPick }: { label: string; hint: string
   );
 }
 
+// Happy score (issue #365): on-device profile-picture score + opt-out/opt-in toggle.
+function HappyScoreCard({
+  user,
+  onChange,
+}: {
+  user: Dashboard["user"];
+  onChange: (score: number | null, status: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const scored = isHappyScored(user.happyScore, user.happyStatus);
+  const optedOut = user.happyStatus === "opted_out";
+  const noFace = user.happyStatus === "no_face";
+
+  async function toggleOptOut() {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const nextOptOut = !optedOut;
+      const r = await setHappyOptOut(nextOptOut);
+      onChange(r.happy_score, r.happy_status);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not update your happy score setting.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="aq-happy-score-heading">
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <h2 id="aq-happy-score-heading" className="text-[18px] font-bold tracking-tight">Happy score</h2>
+              {scored ? (
+                <span data-ay-skip="1" className="rounded-full border border-yang/40 bg-yang/10 px-2.5 py-0.5 text-[13px] font-bold tabular-nums text-yang">
+                  {formatHappyPercent(user.happyScore as number)}
+                </span>
+              ) : (
+                <span className="text-[13px] font-medium text-ink-3">
+                  {optedOut ? "Opted out" : noFace ? "No face detected" : "Not scored yet"}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-[13.5px] text-ink-3">
+              Computed on-device from your profile picture. When enabled, your score appears as a ring around your avatar and on the{" "}
+              <a href={localePath("/happy/")} className="text-yang hover:underline">
+                Happy leaderboard <span aria-hidden className="inline-block rtl:-scale-x-100">→</span>
+              </a>
+              .
+            </p>
+            {err && <p className="mt-2 text-[13px] text-rose-300">{err}</p>}
+          </div>
+          <div className="shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={optedOut}
+              disabled={busy}
+              onClick={() => void toggleOptOut()}
+              className="h-9 px-4 text-[13px]"
+            >
+              {busy ? "Updating…" : optedOut ? "Opt back in" : "Opt out"}
+            </Button>
+          </div>
+        </div>
+      </Card>
+    </section>
+  );
+}
+
 // Palm "back photo" (ticket #94): an opt-in, public image of the member's open palm that flips into
 // view behind their profile picture — a human, self-chosen "I'm a real person" signal, separate from
 // the blue-check identity verification. Upload / replace / remove here; the header avatar (which the
@@ -1375,7 +1447,7 @@ function PalmBackPhoto({ user, onChange }: { user: Dashboard["user"]; onChange: 
     <section>
       <Card className="p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-6">
-          <Avatar src={user.avatar} name={user.name} palm={palm || undefined} className="h-20 w-20 shrink-0 ring-2 ring-line" />
+          <Avatar src={user.avatar} name={user.name} palm={palm || undefined} {...happyProps(user)} showHappyPct className="h-20 w-20 shrink-0 ring-2 ring-line" />
           <div className="min-w-0 flex-1">
             <h2 className="text-[18px] font-bold tracking-tight">Palm back photo</h2>
             <p className="mt-1 text-[14px] text-ink-3">
@@ -1409,13 +1481,8 @@ function IdentityVerification() {
   const [imgs, setImgs] = useState<{ profile_pic?: string; id_front?: string; id_back?: string; selfie?: string }>({});
   const [profileCrop, setProfileCrop] = useState<{ cropped: string; original: string; useCropped: boolean } | null>(null);
   const [profileNotice, setProfileNotice] = useState("");
-  const [checking, setChecking] = useState(false);
-  const [preCheck, setPreCheck] = useState<EdgeIdPreCheckResult | null>(null);
-  const [liveOpen, setLiveOpen] = useState(false);
-  const [livenessPassed, setLivenessPassed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [vmsg, setVmsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const canLiveCamera = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   // No nationality here since 2026-10-08 (operator: "I want the nationality removed") — it is not
   // asked anywhere on the platform, and the blue check no longer reads it.
   const load = () => VerifyApi.status().then((s) => {
@@ -1454,60 +1521,29 @@ function IdentityVerification() {
               : "Auto-crop unavailable — using your original photo.",
           );
         }
-        setPreCheck(null);
         return;
       }
       const url = await fileToImage(file);
       setImgs((p) => ({ ...p, [kind]: url }));
-      setPreCheck(null);
-      if (kind === "selfie") setLivenessPassed(false);
     } catch {
       setVmsg({ ok: false, text: "Couldn't read that image." });
     }
   }
-  async function submitToServer(telemetry?: EdgeFaceCheckTelemetry | null) {
+  async function submit() {
     if (!imgs.profile_pic || !imgs.id_front || !imgs.id_back || !imgs.selfie) { setVmsg({ ok: false, text: "Attach all four photos first." }); return; }
     const submittedProfilePic = imgs.profile_pic;
-    setBusy(true);
-    const r = await VerifyApi.verify({
-      profile_pic: imgs.profile_pic,
-      id_front: imgs.id_front,
-      id_back: imgs.id_back,
-      selfie: imgs.selfie,
-      ...(telemetry ? { edge_face_check: telemetry } : {}),
-    });
+    setBusy(true); setVmsg(null);
+    const r = await VerifyApi.verify({ profile_pic: imgs.profile_pic, id_front: imgs.id_front, id_back: imgs.id_back, selfie: imgs.selfie });
     setBusy(false);
     if (r.verified) {
       setVmsg({ ok: true, text: "Verified — you've earned the blue check." });
       setImgs({});
       setProfileCrop(null);
       setProfileNotice("");
-      setPreCheck(null);
-      setLivenessPassed(false);
-      setLiveOpen(false);
       void triggerAvatarMlHooks(undefined, submittedProfilePic);
-    } else {
-      setVmsg({ ok: false, text: r.reason || r.message || "We couldn't verify your identity." });
     }
+    else { setVmsg({ ok: false, text: r.reason || r.message || "We couldn't verify your identity." }); }
     load();
-  }
-  async function submit() {
-    if (!imgs.profile_pic || !imgs.id_front || !imgs.id_back || !imgs.selfie) { setVmsg({ ok: false, text: "Attach all four photos first." }); return; }
-    setChecking(true); setPreCheck(null); setVmsg(null);
-    const check = await runEdgeIdPreCheck({
-      idFront: imgs.id_front,
-      selfie: imgs.selfie,
-      profilePic: imgs.profile_pic,
-      livenessPassed,
-    });
-    setChecking(false);
-    setPreCheck(check);
-    if (check.status === "retake") {
-      setVmsg({ ok: false, text: check.message });
-      return;
-    }
-
-    await submitToServer(check.telemetry);
   }
 
   const ready = !!(imgs.profile_pic && imgs.id_front && imgs.id_back && imgs.selfie);
@@ -1567,13 +1603,13 @@ function IdentityVerification() {
         ) : (
           <>
             <h3 className="text-[16px] font-bold">Get the blue check</h3>
-            <p className="text-[13px] text-ink-3">Verifying is free. Add a clear photo of your face (it becomes your profile picture), the front and back of a government photo ID from any country — a passport, national ID card, driver licence or residence permit — and a selfie. A quick on-device face check helps catch blurry or mismatched photos before submitting; our server vision check then confirms the ID is genuine and that the name (given name and surname) and date of birth on it are yours. Your ID and selfie are used only for this check and are never stored.</p>
+            <p className="text-[13px] text-ink-3">Verifying is free. Add a clear photo of your face (it becomes your profile picture), the front and back of a government photo ID from any country — a passport, national ID card, driver licence or residence permit — and a selfie. An AI vision check confirms the ID is genuine and that the name (given name and surname) and date of birth on it are yours, and that the same face appears on the ID, the selfie and your photo. Your ID and selfie are used only for this check and are never stored.</p>
             {/* A 59px preview of a passport at 1100 was not a preview. 8rem minimum. */}
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
               <PhotoTile label="Profile photo" hint="your face" value={imgs.profile_pic} onPick={(f) => pick("profile_pic", f)} />
               <PhotoTile label="ID front" hint="government ID" value={imgs.id_front} onPick={(f) => pick("id_front", f)} />
               <PhotoTile label="ID back" hint="government ID" value={imgs.id_back} onPick={(f) => pick("id_back", f)} />
-              <PhotoTile label="Selfie" hint={livenessPassed ? "live check ✓" : "holding still"} value={imgs.selfie} onPick={(f) => pick("selfie", f)} />
+              <PhotoTile label="Selfie" hint="holding still" value={imgs.selfie} onPick={(f) => pick("selfie", f)} />
             </div>
             {profileCrop && (
               <AvatarCropPreview
@@ -1581,67 +1617,23 @@ function IdentityVerification() {
                 cropped={profileCrop.cropped}
                 original={profileCrop.original}
                 useCropped={profileCrop.useCropped}
-                busy={checking || busy}
+                busy={busy}
                 onToggle={(useCropped) => {
                   setProfileCrop((prev) => (prev ? { ...prev, useCropped } : prev));
                   setImgs((p) => ({
                     ...p,
                     profile_pic: useCropped ? profileCrop.cropped : profileCrop.original,
                   }));
-                  setPreCheck(null);
                 }}
               />
             )}
             {profileNotice && (
               <p role="status" className="text-[12.5px] text-ink-3">{profileNotice}</p>
             )}
-            {canLiveCamera && (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setLiveOpen((v) => !v)}
-                    disabled={checking || busy}
-                    className="h-9 px-3.5 text-[13px]"
-                  >
-                    {liveOpen ? "Hide live camera" : "Use live camera for selfie (optional)"}
-                  </Button>
-                  {livenessPassed && imgs.selfie && (
-                    <Pill className="px-2.5 py-0.5 text-[11.5px] text-yang">Live pose check passed</Pill>
-                  )}
-                </div>
-                {liveOpen && (
-                  <LiveSelfieCapture
-                    onCapture={({ dataUrl, livenessPassed: passed }) => {
-                      setImgs((p) => ({ ...p, selfie: dataUrl }));
-                      setLivenessPassed(passed);
-                      setPreCheck(null);
-                      setLiveOpen(false);
-                    }}
-                    onClose={() => setLiveOpen(false)}
-                  />
-                )}
-              </div>
-            )}
             <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={submit} disabled={checking || busy || !ready} className="h-10 px-5 text-[14px]">
-                {checking ? "Checking photos on device…" : busy ? "Verifying…" : "Verify"}
+              <Button onClick={submit} disabled={busy || !ready} className="h-10 px-5 text-[14px]">
+                {busy ? "Verifying…" : "Verify"}
               </Button>
-              {preCheck?.status === "retake" && !checking && !busy && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void submitToServer(preCheck.telemetry)}
-                  disabled={!ready}
-                  className="h-10 px-4 text-[13.5px]"
-                >
-                  Submit anyway for server review
-                </Button>
-              )}
-              {preCheck && preCheck.status === "pass" && busy && (
-                <span className="text-[12.5px] text-ink-3">{preCheck.message}</span>
-              )}
             </div>
           </>
         )}
@@ -1987,6 +1979,17 @@ export default function Account() {
     else { setLoaded(true); }
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHappy = (ev: Event) => {
+      const detail = (ev as CustomEvent<HappyUpdatedDetail>).detail;
+      if (!detail) return;
+      setD((prev) => (prev ? { ...prev, user: { ...prev.user, happyScore: detail.score, happyStatus: detail.status } } : prev));
+    };
+    window.addEventListener(HAPPY_UPDATED_EVENT, onHappy);
+    return () => window.removeEventListener(HAPPY_UPDATED_EVENT, onHappy);
+  }, []);
+
   // Change just the avatar — one click on the camera badge, pick a file, preview auto-cropped
   // vs original framing, and save. Falls back cleanly to shrink-only upload on no_face/error.
   const photoRef = useRef<HTMLInputElement>(null);
@@ -2053,11 +2056,11 @@ export default function Account() {
         <div className="flex min-w-0 grow shrink basis-0 items-center gap-4 sm:basis-auto">
           <div className="relative shrink-0">
             <span data-ay-skip="1" className="inline-flex">
-              <Avatar src={d.user.avatar} name={displayName} palm={d.user.palm} className="h-16 w-16 ring-2 ring-line" />
+              <Avatar src={d.user.avatar} name={displayName} palm={d.user.palm} {...happyProps(d.user)} showHappyPct className="h-16 w-16 ring-2 ring-line" />
             </span>
             <button type="button" data-goal="change-photo" onClick={() => photoRef.current?.click()} disabled={photoBusy}
               aria-label="Change profile picture" title="Change profile picture"
-              className="absolute -bottom-1 -right-1 grid h-7 w-7 place-items-center rounded-full border border-line bg-space-2 text-ink-2 shadow-md transition-colors hover:border-yang/50 hover:text-yang disabled:opacity-50">
+              className="absolute -bottom-1 -end-1 z-20 grid h-7 w-7 place-items-center rounded-full border border-line bg-space-2 text-ink-2 shadow-md transition-colors hover:border-yang/50 hover:text-yang disabled:opacity-50">
               {photoBusy
                 ? <svg viewBox="0 0 24 24" width="13" height="13" className="animate-spin" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M21 12a9 9 0 1 1-6.2-8.5" strokeLinecap="round" /></svg>
                 : <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>}
@@ -2142,9 +2145,14 @@ export default function Account() {
 
       <ParticipationCerts />
 
-      <PalmBackPhoto user={d.user} onChange={(palm) => setD((prev) => (prev ? { ...prev, user: { ...prev.user, palm } } : prev))} />
+      <HappyScoreCard
+        user={d.user}
+        onChange={(happyScore, happyStatus) =>
+          setD((prev) => (prev ? { ...prev, user: { ...prev.user, happyScore, happyStatus } } : prev))
+        }
+      />
 
-      <FacePrintToggle initialOptOut={d.user.face_print_opt_out} />
+      <PalmBackPhoto user={d.user} onChange={(palm) => setD((prev) => (prev ? { ...prev, user: { ...prev.user, palm } } : prev))} />
 
       <IdentityVerification />
 
