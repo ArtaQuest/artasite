@@ -1,9 +1,11 @@
 /**
- * Pure release-upload, distribution, /listen/{id} routing, and AI-notebook payload helpers (#417).
+ * Pure release-upload, distribution, /listen/{id} routing, and AI-notebook payload helpers (#417, #450).
  *
  * Kept free of browser/React/api.ts imports so `node --test src/lib/release.test.ts` exercises
  * the exact routing predicates, FormData builders, and REST request dispatchers used in production.
  */
+
+export const MIN_SCHEDULE_LEAD_MS = 24 * 60 * 60 * 1000;
 
 export const RELEASE_LANGUAGES = [
   "English",
@@ -43,10 +45,13 @@ export type ReleaseIngestInput = {
   ai_generated?: boolean;
   notebook_url?: string;
   publish_now?: boolean;
+  publish_at?: string;
   audio: Blob;
   audioFilename?: string;
   video?: Blob | null;
   videoFilename?: string;
+  short_video?: Blob | null;
+  shortVideoFilename?: string;
   cover?: Blob | null;
   coverFilename?: string;
   notebook_file?: Blob | null;
@@ -61,8 +66,10 @@ export type ReleaseIngestResponse = {
   media?: {
     audio_path?: string;
     video_path?: string;
+    short_video_path?: string;
     thumb_path?: string;
   };
+  publish_at?: string | null;
   state?: string;
 };
 
@@ -72,8 +79,14 @@ export type ReleaseDistributeResponse = {
   queued_platforms?: string[];
   distrokid_job_id?: number | null;
   queue_enabled?: boolean;
+  publish_at?: string | null;
+  scheduled?: boolean;
   message?: string;
 };
+
+export type PublishAtValidation =
+  | { ok: true; iso: string; timestampMs: number }
+  | { ok: false; error: string };
 
 export type KernelImportPayload = {
   url: string;
@@ -83,6 +96,40 @@ export type KernelImportPayload = {
 export type ReleaseFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 const API_BASE = "/wp-json/aq/v1";
+
+/**
+ * Validate a scheduled release date/time string against the >=24-hour advance window (#450).
+ *
+ * Accepts ISO-8601 strings or HTML `datetime-local` values and normalizes valid timestamps
+ * to UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`) for `POST /wp-json/aq/v1/releases/ingest`.
+ */
+export function validatePublishAt(raw: string, nowMs: number = Date.now()): PublishAtValidation {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) {
+    return { ok: false, error: "Choose a scheduled publish date and time." };
+  }
+  const ts = Date.parse(trimmed);
+  if (!Number.isFinite(ts)) {
+    return { ok: false, error: "Invalid publish date/time. Enter a valid date and time." };
+  }
+  if (ts < nowMs + MIN_SCHEDULE_LEAD_MS) {
+    return {
+      ok: false,
+      error:
+        "Releases must be submitted at least 24 hours in advance (next day at earliest) so DistroKid (~24–28h Spotify/Apple Music ingestion) and social platforms publish in synchrony.",
+    };
+  }
+  const iso = new Date(ts).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return { ok: true, iso, timestampMs: ts };
+}
+
+/** Return the earliest valid `datetime-local` string (`YYYY-MM-DDTHH:MM`) >= 24h from `nowMs`. */
+export function minScheduleDatetimeLocal(nowMs: number = Date.now()): string {
+  const minMs = Math.ceil((nowMs + MIN_SCHEDULE_LEAD_MS) / 60_000) * 60_000;
+  const d = new Date(minMs);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 /** Match `/listen/:id` and `/listen/:id/` (numeric track IDs only) for ClientNav SPA routing. */
 export function isListenPath(pathname: string): boolean {
@@ -172,12 +219,21 @@ export function buildReleaseIngestFormData(input: ReleaseIngestInput): FormData 
   if (input.notebook_url && input.notebook_url.trim()) {
     fd.append("notebook_url", input.notebook_url.trim());
   }
-  if (input.publish_now !== undefined) {
+  if (input.publish_at && input.publish_at.trim()) {
+    fd.append("publish_at", input.publish_at.trim());
+  } else if (input.publish_now !== undefined) {
     fd.append("publish_now", input.publish_now ? "1" : "0");
   }
   fd.append("audio", input.audio, fileLabel(input.audio, input.audioFilename, "track.mp3"));
   if (input.video) {
     fd.append("video", input.video, fileLabel(input.video, input.videoFilename, "video.mp4"));
+  }
+  if (input.short_video) {
+    fd.append(
+      "short_video",
+      input.short_video,
+      fileLabel(input.short_video, input.shortVideoFilename, "short_video.mp4"),
+    );
   }
   if (input.cover) {
     fd.append("cover", input.cover, fileLabel(input.cover, input.coverFilename, "cover.png"));
@@ -197,13 +253,15 @@ export async function postDistributeRelease(
   trackId: number,
   fetchFn: ReleaseFetch = fetch,
   headers: Record<string, string> = {},
+  publishAt?: string,
 ): Promise<ReleaseDistributeResponse> {
   const path = releaseDistributePath(trackId);
+  const payload = publishAt && publishAt.trim() ? { publish_at: publishAt.trim() } : {};
   const res = await fetchFn(`${API_BASE}${path}`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({}),
+    body: JSON.stringify(payload),
   });
   const body = (await res.json().catch(() => ({}))) as { message?: string } & Partial<ReleaseDistributeResponse>;
   if (!res.ok) {
@@ -257,6 +315,9 @@ export async function postIngestRelease(
 export function formatDistributeSummary(res: ReleaseDistributeResponse): string {
   const platforms = Array.isArray(res.queued_platforms) ? res.queued_platforms : [];
   const parts: string[] = [];
+  if (res.scheduled && res.publish_at) {
+    parts.push(`Scheduled for ${res.publish_at}`);
+  }
   if (platforms.length > 0) {
     parts.push(`Queued for ${platforms.join(", ")}`);
   } else {

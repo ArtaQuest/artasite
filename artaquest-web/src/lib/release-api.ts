@@ -1,5 +1,5 @@
 /**
- * Authenticated REST client for Release Upload, Distribution, and AI-tagged Notebook Studio (#417).
+ * Authenticated REST client for Release Upload, Distribution, and AI-tagged Notebook Studio (#417, #450).
  *
  * Wraps `release.ts` with `aqFetch`, live REST nonce handling, and a single refresh-and-retry
  * on `rest_cookie_invalid_nonce` (matching `api.ts` / `autopublish-api.ts`).
@@ -62,10 +62,11 @@ export async function ingestRelease(input: ReleaseIngestInput): Promise<ReleaseI
   return j as ReleaseIngestResponse;
 }
 
-/** POST /wp-json/aq/v1/releases/{id}/distribute (owner or admin). */
-export function distributeRelease(trackId: number): Promise<ReleaseDistributeResponse> {
+/** POST /wp-json/aq/v1/releases/{id}/distribute (owner or admin), with optional UTC `publishAt`. */
+export function distributeRelease(trackId: number, publishAt?: string): Promise<ReleaseDistributeResponse> {
   const path = releaseDistributePath(trackId);
-  return relJson<ReleaseDistributeResponse>(path, {}, "Could not queue release distribution.");
+  const body = publishAt && publishAt.trim() ? { publish_at: publishAt.trim() } : {};
+  return relJson<ReleaseDistributeResponse>(path, body, "Could not queue release distribution.");
 }
 
 /** POST /wp-json/aq/v1/studio/kernels with `ai_generated` flag (#417). */

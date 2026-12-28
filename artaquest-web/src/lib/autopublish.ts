@@ -1,5 +1,5 @@
 /**
- * Auto-publish status & earnings types and pure UI helpers (#357).
+ * Auto-publish status & earnings types and pure UI helpers (#357, #450).
  *
  * Shared by Creator Studio pages (`Studio.tsx`, `Film.tsx`, `Illustration.tsx`,
  * `NotebookStudio.tsx`, `LyricVideoStudio.tsx`, `Library.tsx`) and the Admin
@@ -22,6 +22,7 @@ export type AutoPublishPlatformEntry = {
   external_post_id?: string;
   attempts?: number;
   updated_at?: number;
+  next_attempt_at?: number;
   error?: string;
 };
 
@@ -41,10 +42,20 @@ export type AutoPublishItem = {
   title: string;
   public_url: string;
   outbox_status: string;
+  publish_at?: string | null;
   created: number;
   updated: number;
   platforms: AutoPublishPlatformEntry[];
   earnings: AutoPublishItemEarnings;
+};
+
+export type AutoPublishScheduledItem = {
+  kind: string;
+  item_id: number;
+  title: string;
+  publish_at: string;
+  publish_at_ts: number;
+  public_url: string;
 };
 
 export type AutoPublishMineResponse = {
@@ -87,6 +98,7 @@ export type AutoPublishAdminJob = {
   attempts: number;
   error: string;
   updated_at: number;
+  next_attempt_at?: number;
 };
 
 export type AutoPublishAdminResponse = {
@@ -108,6 +120,7 @@ export type AutoPublishAdminResponse = {
     counts: Record<string, number>;
     recent: AutoPublishAdminJob[];
   };
+  scheduled?: AutoPublishScheduledItem[];
   platforms: AutoPublishPlatformConnection[];
   revenue: {
     available: boolean;
