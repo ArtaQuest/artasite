@@ -100,6 +100,9 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `BLUESKY_HANDLE` | Social publishing | none | — | optional | — |
 | `BLUESKY_APP_PASSWORD` | Social publishing | standard | annual | optional | — |
 | `TIKTOK_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `TIKTOK_CLIENT_KEY` | Social publishing | none | — | optional | — |
+| `TIKTOK_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
+| `TIKTOK_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
 | `SOUNDCLOUD_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `LINKEDIN_ORG_URN` | Social publishing | none | — | optional | — |
 | `LINKEDIN_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
@@ -796,12 +799,39 @@ Admin-only and auto-publish credentials for official ArtaQuest pages/channels on
 
 ### `TIKTOK_ACCESS_TOKEN`
 
-- **Purpose:** TikTok Content Posting API v2 OAuth 2.0 access token (video.publish scope) for the official ArtaQuest TikTok account.
+- **Purpose:** TikTok Content Posting API v2 OAuth 2.0 access token (video.publish scope, 24h TTL) for the official ArtaQuest TikTok account. Refreshed automatically when TIKTOK_REFRESH_TOKEN + TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET are set.
 - **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
 - **Get / rotate:** developers.tiktok.com → the app → Content Posting API → authorize the official ArtaQuest account with video.publish scope.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
-- **If missing:** TikTok publishing returns not_connected.
+- **If missing:** Falls back to refreshing via TIKTOK_REFRESH_TOKEN + TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET; with neither set, TikTok publishing returns not_connected.
+
+### `TIKTOK_CLIENT_KEY`
+
+- **Purpose:** TikTok OAuth v2 client key for refreshing the official ArtaQuest TikTok publishing token (pairs with TIKTOK_CLIENT_SECRET and TIKTOK_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developers.tiktok.com → Manage apps → the official ArtaQuest app → Client key.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** TikTok OAuth refresh is off; falls back to short-lived TIKTOK_ACCESS_TOKEN if set.
+
+### `TIKTOK_CLIENT_SECRET`
+
+- **Purpose:** TikTok OAuth v2 client secret for refreshing the official ArtaQuest TikTok publishing token (pairs with TIKTOK_CLIENT_KEY and TIKTOK_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developers.tiktok.com → Manage apps → the official ArtaQuest app → Client secret.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** TikTok OAuth refresh is off; falls back to short-lived TIKTOK_ACCESS_TOKEN if set.
+
+### `TIKTOK_REFRESH_TOKEN`
+
+- **Purpose:** TikTok OAuth v2 refresh token (365-day TTL, video.publish scope) for refreshing expired 24h access tokens automatically. Updated access and rotated refresh tokens are persisted back to AQ Security.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Authorize TIKTOK_CLIENT_KEY as the official ArtaQuest TikTok account with video.publish scope.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** TikTok publishing cannot refresh expired access tokens; falls back to TIKTOK_ACCESS_TOKEN if set, else returns not_connected.
 
 ### `SOUNDCLOUD_ACCESS_TOKEN`
 
