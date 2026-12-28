@@ -6,6 +6,7 @@ import { Button, Card, StatusNote, Pill, BackLink, LinkButton } from "../compone
 import { SharePanel } from "../components/SharePanel";
 import ReviewRecord from "../components/ReviewRecord";
 import { WorkHeart } from "../components/studio";
+import { AutoPublishItemStatusCard } from "../components/AutoPublishPanels";
 
 function shareUrl(path: string): string {
   const p = localePath(path);
@@ -45,6 +46,7 @@ function OwnerStudio({ film, reload }: { film: Film; reload: () => void }) {
           </div>
         </div>
       )}
+      {film.status === "published" && <AutoPublishItemStatusCard kind="film" itemId={film.id} />}
       <div className="mt-1 border-t border-line pt-3">
         <LinkButton onClick={() => { if (window.confirm("Delete this film? This cannot be undone.")) act("del", () => deleteFilm(film.id)); }} disabled={!!busy} className="text-rose-400">Delete this film</LinkButton>
       </div>

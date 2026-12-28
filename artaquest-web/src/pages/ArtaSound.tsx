@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Card, PageHero, cx } from "../components/ui";
+import { DistroKidQueuePanel } from "../components/DistroKidStatus";
 import { localePath } from "../lib/wp";
 import { getMusicStudio, type MusicStudioStatus } from "../lib/api";
 import { PROMPT_BLOCKS, STUDIO_MODEL, STUDIO_EFFORT, type PromptBlock } from "../data/artasound-prompt";
@@ -145,6 +146,7 @@ export default function ArtaSound() {
       </div>
 
       <StudioPulse />
+      <DistroKidQueuePanel />
 
       <p className="mt-5 rounded-card border border-yin-ink/30 bg-yin/[0.06] p-4 text-[15px] leading-relaxed text-ink-2">
         The platform's ethos is <b className="text-ink">radical transparency</b> — the entire database is public. In that spirit,
