@@ -4,7 +4,7 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Real server-side publishing to ArtaQuest's official social pages/channels (#349, #355).
+ * Real server-side publishing to ArtaQuest's official social pages/channels (#349, #355, #450).
  *
  * Supported API platforms (ArtaQuest pages/channels ONLY — never @artafather YOUTUBE_LIVE_*
  * or personal accounts):
@@ -18,6 +18,10 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   - tiktok           : TikTok Content Posting API v2 (video/init + chunked PUT + status/fetch)
  *   - soundcloud       : SoundCloud POST /tracks multipart audio upload (with optional artwork)
  *   - linkedin         : LinkedIn organization-only Posts/Videos REST API (urn:li:organization:*)
+ *
+ * Streaming & large media (#450):
+ *   - Accepts either in-memory `video_bytes`/`audio_bytes` OR disk paths `video_path`/`audio_path`
+ *     so >100 MiB master videos (up to 512 MiB) stream in chunks without PHP memory exhaustion.
  *
  * Author attribution & collaboration (#355):
  *   - Resolves the ArtaQuest author's per-platform handle (from explicit media overrides or the
@@ -311,7 +315,8 @@ final class LyricVideoPublisher {
 	 * Publish rendered media to one official ArtaQuest platform account.
 	 *
 	 * @param string   $platform   Platform key (youtube|shorts|instagram|facebook|x|bsky|tiktok|soundcloud|linkedin).
-	 * @param array    $media      [ video_bytes, video_mime, video_name, audio_bytes, audio_mime, audio_name,
+	 * @param array    $media      [ video_bytes, video_path, video_size, video_mime, video_name,
+	 *                               audio_bytes, audio_path, audio_size, audio_mime, audio_name,
 	 *                               thumb_bytes, thumb_mime, title, caption, privacy, url,
 	 *                               creator_id, author_id, author_handle, author_handles, author_aq_handle,
 	 *                               invite_collaborator ]
@@ -433,6 +438,213 @@ final class LyricVideoPublisher {
 		return $res;
 	}
 
+	// ── Media source & streaming helpers (#450) ───────────────────────────────
+
+	/**
+	 * Resolve either in-memory bytes (`video_bytes`/`audio_bytes`) or a readable file path
+	 * (`video_path`/`audio_path`) so large >100 MiB uploads stream in chunks without OOM.
+	 *
+	 * @return array{path:string,bytes:?string,size:int}
+	 */
+	private static function media_source( array $media, $prefix ) {
+		if ( isset( $media[ $prefix . '_bytes' ] ) && is_string( $media[ $prefix . '_bytes' ] ) && $media[ $prefix . '_bytes' ] !== '' ) {
+			return [
+				'path'  => '',
+				'bytes' => $media[ $prefix . '_bytes' ],
+				'size'  => strlen( $media[ $prefix . '_bytes' ] ),
+			];
+		}
+		$path = trim( (string) ( $media[ $prefix . '_path' ] ?? '' ) );
+		if ( $path !== '' && is_file( $path ) && is_readable( $path ) ) {
+			$size = @filesize( $path );
+			if ( $size !== false && $size > 0 ) {
+				return [
+					'path'  => $path,
+					'bytes' => null,
+					'size'  => (int) $size,
+				];
+			}
+		}
+		return [
+			'path'  => '',
+			'bytes' => '',
+			'size'  => 0,
+		];
+	}
+
+	/** Read a byte slice from an in-memory buffer or disk file without loading the entire file. */
+	private static function read_media_slice( array $src, $offset, $length ) {
+		$offset = max( 0, (int) $offset );
+		$length = max( 0, (int) $length );
+		if ( $length === 0 ) {
+			return '';
+		}
+		if ( $src['bytes'] !== null ) {
+			return substr( $src['bytes'], $offset, $length );
+		}
+		$fh = @fopen( $src['path'], 'rb' );
+		if ( ! is_resource( $fh ) ) {
+			return '';
+		}
+		try {
+			if ( fseek( $fh, $offset ) !== 0 ) {
+				return '';
+			}
+			$buf = '';
+			while ( strlen( $buf ) < $length && ! feof( $fh ) ) {
+				$chunk = fread( $fh, min( 1048576, $length - strlen( $buf ) ) );
+				if ( $chunk === false || $chunk === '' ) {
+					break;
+				}
+				$buf .= $chunk;
+			}
+			return $buf;
+		} finally {
+			fclose( $fh );
+		}
+	}
+
+	/**
+	 * Stream a local file as a raw binary request body via cURL `CURLOPT_INFILE`,
+	 * falling back to `http_full()` when a test `$http` seam is active or cURL is unavailable.
+	 */
+	private static function http_stream_file( $method, $url, $file_path, $file_size, array $headers, $timeout = 300 ) {
+		if ( is_callable( self::$http ) || ! function_exists( 'curl_init' ) ) {
+			$bytes = (string) @file_get_contents( $file_path );
+			return self::http_full( $method, $url, [
+				'headers' => $headers,
+				'body'    => $bytes,
+				'timeout' => $timeout,
+			] );
+		}
+		$fh = @fopen( $file_path, 'rb' );
+		if ( ! is_resource( $fh ) ) {
+			return [ 0, null, 'Could not open local media file for streaming.', [] ];
+		}
+		$ch   = curl_init( $url );
+		$hdrs = [];
+		try {
+			$curl_headers = [ 'Expect:' ];
+			foreach ( $headers as $hk => $hv ) {
+				$curl_headers[] = $hk . ': ' . $hv;
+			}
+			curl_setopt_array( $ch, [
+				CURLOPT_CUSTOMREQUEST  => strtoupper( (string) $method ),
+				CURLOPT_UPLOAD         => true,
+				CURLOPT_INFILE         => $fh,
+				CURLOPT_INFILESIZE     => (int) $file_size,
+				CURLOPT_RETURNTRANSFER => true,
+				CURLOPT_TIMEOUT        => (int) $timeout,
+				CURLOPT_HTTPHEADER     => $curl_headers,
+				CURLOPT_HEADERFUNCTION => static function ( $c, $line ) use ( &$hdrs ) {
+					$pos = strpos( $line, ':' );
+					if ( $pos !== false ) {
+						$k          = strtolower( trim( substr( $line, 0, $pos ) ) );
+						$v          = trim( substr( $line, $pos + 1 ) );
+						$hdrs[ $k ] = $v;
+					}
+					return strlen( $line );
+				},
+			] );
+			$raw = curl_exec( $ch );
+			if ( $raw === false ) {
+				return [ 0, null, (string) curl_error( $ch ), $hdrs ];
+			}
+			$code = (int) curl_getinfo( $ch, CURLINFO_HTTP_CODE );
+			$json = json_decode( (string) $raw, true );
+			return [ $code, is_array( $json ) ? $json : null, (string) $raw, $hdrs ];
+		} finally {
+			curl_close( $ch );
+			fclose( $fh );
+		}
+	}
+
+	/**
+	 * Stream a multipart/form-data POST with disk-backed `CURLFile` entries, falling back to
+	 * `build_multipart()` + `http_full()` when a test `$http` seam is active or cURL is unavailable.
+	 */
+	private static function http_stream_multipart( $url, array $fields, array $file_specs, array $headers, $timeout = 300 ) {
+		if ( is_callable( self::$http ) || ! function_exists( 'curl_init' ) || ! class_exists( '\\CURLFile' ) ) {
+			$mem_files = [];
+			foreach ( $file_specs as $k => $f ) {
+				$bytes = isset( $f['bytes'] )
+					? (string) $f['bytes']
+					: ( ! empty( $f['path'] ) ? (string) @file_get_contents( (string) $f['path'] ) : '' );
+				$mem_files[ $k ] = [
+					'filename' => (string) ( $f['filename'] ?? 'file.bin' ),
+					'mime'     => (string) ( $f['mime'] ?? 'application/octet-stream' ),
+					'bytes'    => $bytes,
+				];
+			}
+			[ $boundary, $body ] = self::build_multipart( $fields, $mem_files );
+			return self::http_full( 'POST', $url, [
+				'headers' => $headers + [ 'Content-Type' => 'multipart/form-data; boundary=' . $boundary ],
+				'body'    => $body,
+				'timeout' => $timeout,
+			] );
+		}
+
+		$post      = $fields;
+		$tmp_files = [];
+		$ch        = curl_init( $url );
+		$hdrs      = [];
+		try {
+			foreach ( $file_specs as $k => $f ) {
+				$fname = (string) ( $f['filename'] ?? 'file.bin' );
+				$mime  = (string) ( $f['mime'] ?? 'application/octet-stream' );
+				if ( ! empty( $f['path'] ) && is_file( (string) $f['path'] ) ) {
+					$post[ $k ] = new \CURLFile( (string) $f['path'], $mime, $fname );
+				} elseif ( isset( $f['bytes'] ) ) {
+					if ( class_exists( '\\CURLStringFile' ) ) {
+						$post[ $k ] = new \CURLStringFile( (string) $f['bytes'], $fname, $mime );
+					} else {
+						$tmp = tempnam( sys_get_temp_dir(), 'aq_mp_' );
+						if ( is_string( $tmp ) ) {
+							@file_put_contents( $tmp, (string) $f['bytes'] );
+							$tmp_files[] = $tmp;
+							$post[ $k ]  = new \CURLFile( $tmp, $mime, $fname );
+						}
+					}
+				}
+			}
+			$curl_headers = [ 'Expect:' ];
+			foreach ( $headers as $hk => $hv ) {
+				if ( strtolower( (string) $hk ) === 'content-type' ) {
+					continue;
+				}
+				$curl_headers[] = $hk . ': ' . $hv;
+			}
+			curl_setopt_array( $ch, [
+				CURLOPT_POST           => true,
+				CURLOPT_POSTFIELDS     => $post,
+				CURLOPT_RETURNTRANSFER => true,
+				CURLOPT_TIMEOUT        => (int) $timeout,
+				CURLOPT_HTTPHEADER     => $curl_headers,
+				CURLOPT_HEADERFUNCTION => static function ( $c, $line ) use ( &$hdrs ) {
+					$pos = strpos( $line, ':' );
+					if ( $pos !== false ) {
+						$k          = strtolower( trim( substr( $line, 0, $pos ) ) );
+						$v          = trim( substr( $line, $pos + 1 ) );
+						$hdrs[ $k ] = $v;
+					}
+					return strlen( $line );
+				},
+			] );
+			$raw = curl_exec( $ch );
+			if ( $raw === false ) {
+				return [ 0, null, (string) curl_error( $ch ), $hdrs ];
+			}
+			$code = (int) curl_getinfo( $ch, CURLINFO_HTTP_CODE );
+			$json = json_decode( (string) $raw, true );
+			return [ $code, is_array( $json ) ? $json : null, (string) $raw, $hdrs ];
+		} finally {
+			curl_close( $ch );
+			foreach ( $tmp_files as $tf ) {
+				@unlink( $tf );
+			}
+		}
+	}
+
 	// ── YouTube / YouTube Shorts (official ArtaQuest channel ONLY, never @artafather) ──
 
 	private static function publish_youtube( $platform, array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
@@ -472,9 +684,15 @@ final class LyricVideoPublisher {
 				$privacy = 'unlisted';
 			}
 
-			$bytes = (string) ( $media['video_bytes'] ?? '' );
-			$total = strlen( $bytes );
-			$mime  = (string) ( $media['video_mime'] ?? 'video/mp4' );
+			$vsrc  = self::media_source( $media, 'video' );
+			$total = $vsrc['size'];
+			if ( $total <= 0 ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'YouTube publish requires rendered video media.',
+				];
+			}
+			$mime = (string) ( $media['video_mime'] ?? 'video/mp4' );
 
 			$metadata = [
 				'snippet' => [
@@ -513,7 +731,7 @@ final class LyricVideoPublisher {
 			$off = 0;
 			while ( $off < $total ) {
 				$end   = min( $total - 1, $off + CastLive::FINAL_CHUNK - 1 );
-				$chunk = substr( $bytes, $off, $end - $off + 1 );
+				$chunk = self::read_media_slice( $vsrc, $off, $end - $off + 1 );
 				[ $uc, $uj, , $uhdrs ] = CastLive::http_full( 'PUT', $upload_uri, [
 					'headers' => [
 						'Content-Type'   => $mime,
@@ -590,7 +808,13 @@ final class LyricVideoPublisher {
 	private static function publish_instagram( array $media, array $secrets, $author_tag = '', $bare_author = '' ) {
 		$token   = $secrets['IG_PUBLISH_ACCESS_TOKEN'];
 		$ig_user = $secrets['IG_USER_ID'];
-		$bytes   = (string) ( $media['video_bytes'] ?? '' );
+		$vsrc    = self::media_source( $media, 'video' );
+		if ( $vsrc['size'] <= 0 ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Instagram publish requires rendered video media.',
+			];
+		}
 		$caption = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
 
 		// 1. Initialize resumable Reels media container (with optional Reels collaborator invite).
@@ -654,17 +878,22 @@ final class LyricVideoPublisher {
 			$collab_status = 'invited';
 		}
 
-		// 2. Upload video bytes to rupload endpoint.
-		[ $c2, $j2 ] = self::http_full( 'POST', $upload_uri, [
-			'headers' => [
-				'Authorization' => 'OAuth ' . $token,
-				'offset'        => '0',
-				'file_size'     => (string) strlen( $bytes ),
-				'Content-Type'  => 'application/octet-stream',
-			],
-			'body'    => $bytes,
-			'timeout' => 120,
-		] );
+		// 2. Upload video to rupload endpoint (streams from disk when video_path is used).
+		$upload_headers = [
+			'Authorization' => 'OAuth ' . $token,
+			'offset'        => '0',
+			'file_size'     => (string) $vsrc['size'],
+			'Content-Type'  => 'application/octet-stream',
+		];
+		if ( $vsrc['path'] !== '' ) {
+			[ $c2, $j2 ] = self::http_stream_file( 'POST', $upload_uri, $vsrc['path'], $vsrc['size'], $upload_headers, 300 );
+		} else {
+			[ $c2, $j2 ] = self::http_full( 'POST', $upload_uri, [
+				'headers' => $upload_headers,
+				'body'    => (string) $vsrc['bytes'],
+				'timeout' => 120,
+			] );
+		}
 		if ( $c2 < 200 || $c2 >= 300 ) {
 			return [
 				'status' => 'failed',
@@ -758,20 +987,24 @@ final class LyricVideoPublisher {
 		$token   = $secrets['FB_PAGE_ACCESS_TOKEN'];
 		$title   = self::clip_utf8( (string) ( $media['title'] ?? '' ), 255 );
 		$desc    = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 5000 );
-		$bytes   = (string) ( $media['video_bytes'] ?? '' );
-		$mime    = (string) ( $media['video_mime'] ?? 'video/mp4' );
-		$name    = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
+		$vsrc    = self::media_source( $media, 'video' );
+		if ( $vsrc['size'] <= 0 ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Facebook publish requires rendered video media.',
+			];
+		}
+		$mime = (string) ( $media['video_mime'] ?? 'video/mp4' );
+		$name = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
 
 		$fields = [
 			'title'       => $title,
 			'description' => $desc,
 		];
 		$files = [
-			'source' => [
-				'filename' => $name,
-				'mime'     => $mime,
-				'bytes'    => $bytes,
-			],
+			'source' => $vsrc['path'] !== ''
+				? [ 'filename' => $name, 'mime' => $mime, 'path' => $vsrc['path'] ]
+				: [ 'filename' => $name, 'mime' => $mime, 'bytes' => (string) $vsrc['bytes'] ],
 		];
 		$thumb_bytes = (string) ( $media['thumb_bytes'] ?? '' );
 		$thumb_mime  = (string) ( $media['thumb_mime'] ?? 'image/png' );
@@ -784,16 +1017,24 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		[ $boundary, $body ] = self::build_multipart( $fields, $files );
-		[ $code, $j ] = self::http_full( 'POST', self::META_VIDEO_API . rawurlencode( $page_id ) . '/videos', [
-			'headers' => [
+		$fb_url = self::META_VIDEO_API . rawurlencode( $page_id ) . '/videos';
+		if ( $vsrc['path'] !== '' ) {
+			[ $code, $j ] = self::http_stream_multipart( $fb_url, $fields, $files, [
 				'Authorization' => 'Bearer ' . $token,
-				'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
 				'Accept'        => 'application/json',
-			],
-			'body'    => $body,
-			'timeout' => 120,
-		] );
+			], 300 );
+		} else {
+			[ $boundary, $body ] = self::build_multipart( $fields, $files );
+			[ $code, $j ] = self::http_full( 'POST', $fb_url, [
+				'headers' => [
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
+					'Accept'        => 'application/json',
+				],
+				'body'    => $body,
+				'timeout' => 120,
+			] );
+		}
 		$vid = (string) ( $j['id'] ?? '' );
 		if ( $code < 200 || $code >= 300 || $vid === '' ) {
 			return [
@@ -858,11 +1099,17 @@ final class LyricVideoPublisher {
 			$token = (string) ( $secrets['X_PUBLISH_ACCESS_TOKEN'] ?? '' );
 		}
 
-		$bytes = (string) ( $media['video_bytes'] ?? '' );
-		$total = strlen( $bytes );
-		$mime  = (string) ( $media['video_mime'] ?? 'video/mp4' );
-		$name  = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
-		$text  = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 280 );
+		$vsrc  = self::media_source( $media, 'video' );
+		$total = $vsrc['size'];
+		if ( $total <= 0 ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'X publish requires rendered video media.',
+			];
+		}
+		$mime = (string) ( $media['video_mime'] ?? 'video/mp4' );
+		$name = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
+		$text = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 280 );
 
 		// 1. INIT
 		[ $c1, $j1 ] = self::http_full( 'POST', self::X_API . 'media/upload/initialize', [
@@ -888,7 +1135,7 @@ final class LyricVideoPublisher {
 		// 2. APPEND chunks
 		$seg = 0;
 		for ( $off = 0; $off < $total; $off += self::X_CHUNK_BYTES ) {
-			$chunk = substr( $bytes, $off, self::X_CHUNK_BYTES );
+			$chunk = self::read_media_slice( $vsrc, $off, self::X_CHUNK_BYTES );
 			[ $boundary, $body ] = self::build_multipart(
 				[ 'segment_index' => (string) $seg ],
 				[ 'media' => [ 'filename' => $name, 'mime' => $mime, 'bytes' => $chunk ] ]
@@ -995,11 +1242,17 @@ final class LyricVideoPublisher {
 	private static function publish_bsky( array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
 		$handle   = $secrets['BLUESKY_HANDLE'];
 		$password = $secrets['BLUESKY_APP_PASSWORD'];
-		$bytes    = (string) ( $media['video_bytes'] ?? '' );
-		$mime     = (string) ( $media['video_mime'] ?? 'video/mp4' );
-		$name     = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
-		$title    = self::clip_utf8( (string) ( $media['title'] ?? '' ), 160 );
-		$text     = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 300 );
+		$vsrc     = self::media_source( $media, 'video' );
+		if ( $vsrc['size'] <= 0 ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Bluesky publish requires rendered video media.',
+			];
+		}
+		$mime  = (string) ( $media['video_mime'] ?? 'video/mp4' );
+		$name  = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
+		$title = self::clip_utf8( (string) ( $media['title'] ?? '' ), 160 );
+		$text  = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 300 );
 
 		// 1. Authenticate session.
 		[ $c1, $j1 ] = self::http_full( 'POST', self::BSKY_PDS . 'com.atproto.server.createSession', [
@@ -1066,17 +1319,22 @@ final class LyricVideoPublisher {
 		}
 
 		// 3. Upload video to Bluesky video service (HTTP 409 already_exists with jobStatus/jobId is reusable).
-		$up_url = self::BSKY_VIDEO . 'app.bsky.video.uploadVideo?did=' . rawurlencode( $did ) . '&name=' . rawurlencode( $name );
-		[ $c3, $j3 ] = self::http_full( 'POST', $up_url, [
-			'headers' => [
-				'Authorization'  => 'Bearer ' . $svc_token,
-				'Content-Type'   => $mime,
-				'Content-Length' => (string) strlen( $bytes ),
-				'Accept'         => 'application/json',
-			],
-			'body'    => $bytes,
-			'timeout' => 120,
-		] );
+		$up_url     = self::BSKY_VIDEO . 'app.bsky.video.uploadVideo?did=' . rawurlencode( $did ) . '&name=' . rawurlencode( $name );
+		$up_headers = [
+			'Authorization'  => 'Bearer ' . $svc_token,
+			'Content-Type'   => $mime,
+			'Content-Length' => (string) $vsrc['size'],
+			'Accept'         => 'application/json',
+		];
+		if ( $vsrc['path'] !== '' ) {
+			[ $c3, $j3 ] = self::http_stream_file( 'POST', $up_url, $vsrc['path'], $vsrc['size'], $up_headers, 300 );
+		} else {
+			[ $c3, $j3 ] = self::http_full( 'POST', $up_url, [
+				'headers' => $up_headers,
+				'body'    => (string) $vsrc['bytes'],
+				'timeout' => 120,
+			] );
+		}
 		$is_already_exists = ( 409 === $c3 )
 			&& is_array( $j3 )
 			&& (
@@ -1171,8 +1429,8 @@ final class LyricVideoPublisher {
 
 	private static function publish_tiktok( array $media, array $secrets, $author_tag = '' ) {
 		$token = $secrets['TIKTOK_ACCESS_TOKEN'];
-		$bytes = (string) ( $media['video_bytes'] ?? '' );
-		$total = strlen( $bytes );
+		$vsrc  = self::media_source( $media, 'video' );
+		$total = $vsrc['size'];
 		if ( $total <= 0 ) {
 			return [
 				'status' => 'failed',
@@ -1243,7 +1501,7 @@ final class LyricVideoPublisher {
 		// 2. Upload chunks with Content-Range.
 		foreach ( $slices as $idx => $range ) {
 			[ $start, $end ] = $range;
-			$chunk           = substr( $bytes, $start, $end - $start + 1 );
+			$chunk           = self::read_media_slice( $vsrc, $start, $end - $start + 1 );
 			[ $cu, $ju ]     = self::http_full( 'PUT', $upload_url, [
 				'headers' => [
 					'Content-Type'   => $mime,
@@ -1326,11 +1584,11 @@ final class LyricVideoPublisher {
 
 	private static function publish_soundcloud( array $media, array $secrets, $author_tag = '' ) {
 		$token = $secrets['SOUNDCLOUD_ACCESS_TOKEN'];
-		$bytes = (string) ( $media['audio_bytes'] ?? '' );
-		if ( strlen( $bytes ) <= 0 ) {
+		$asrc  = self::media_source( $media, 'audio' );
+		if ( $asrc['size'] <= 0 ) {
 			return [
 				'status' => 'failed',
-				'error'  => 'SoundCloud publish requires audio media (audio_bytes).',
+				'error'  => 'SoundCloud publish requires audio media (audio_bytes or audio_path).',
 			];
 		}
 		$mime    = (string) ( $media['audio_mime'] ?? 'audio/mpeg' );
@@ -1345,11 +1603,9 @@ final class LyricVideoPublisher {
 			'track[sharing]'     => $sharing,
 		];
 		$files = [
-			'track[asset_data]' => [
-				'filename' => $name,
-				'mime'     => $mime,
-				'bytes'    => $bytes,
-			],
+			'track[asset_data]' => $asrc['path'] !== ''
+				? [ 'filename' => $name, 'mime' => $mime, 'path' => $asrc['path'] ]
+				: [ 'filename' => $name, 'mime' => $mime, 'bytes' => (string) $asrc['bytes'] ],
 		];
 		$thumb_bytes = (string) ( $media['thumb_bytes'] ?? '' );
 		$thumb_mime  = (string) ( $media['thumb_mime'] ?? 'image/png' );
@@ -1362,16 +1618,24 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		[ $boundary, $body ] = self::build_multipart( $fields, $files );
-		[ $code, $j ] = self::http_full( 'POST', self::SOUNDCLOUD_API . 'tracks', [
-			'headers' => [
+		$sc_url = self::SOUNDCLOUD_API . 'tracks';
+		if ( $asrc['path'] !== '' ) {
+			[ $code, $j ] = self::http_stream_multipart( $sc_url, $fields, $files, [
 				'Authorization' => 'Bearer ' . $token,
-				'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
 				'Accept'        => 'application/json; charset=utf-8',
-			],
-			'body'    => $body,
-			'timeout' => 120,
-		] );
+			], 300 );
+		} else {
+			[ $boundary, $body ] = self::build_multipart( $fields, $files );
+			[ $code, $j ] = self::http_full( 'POST', $sc_url, [
+				'headers' => [
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
+					'Accept'        => 'application/json; charset=utf-8',
+				],
+				'body'    => $body,
+				'timeout' => 120,
+			] );
+		}
 		$tid = (string) ( $j['id'] ?? $j['urn'] ?? '' );
 		if ( $code < 200 || $code >= 300 || $tid === '' ) {
 			return [
@@ -1415,8 +1679,8 @@ final class LyricVideoPublisher {
 
 		$title      = self::clip_utf8( (string) ( $media['title'] ?? '' ), 200 );
 		$commentary = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 3000 );
-		$bytes      = (string) ( $media['video_bytes'] ?? '' );
-		$total      = strlen( $bytes );
+		$vsrc       = self::media_source( $media, 'video' );
+		$total      = $vsrc['size'];
 		$video_urn  = '';
 
 		if ( $total > 0 ) {
@@ -1455,7 +1719,7 @@ final class LyricVideoPublisher {
 						'error'  => 'LinkedIn returned an invalid upload instruction (part ' . $idx . ').',
 					];
 				}
-				$slice = substr( $bytes, $first, $last - $first + 1 );
+				$slice = self::read_media_slice( $vsrc, $first, $last - $first + 1 );
 				[ $cu, $ju, , $uhdrs ] = self::http_full( 'PUT', $part_url, [
 					'headers' => [
 						'Content-Type'   => 'application/octet-stream',
