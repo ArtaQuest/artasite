@@ -392,6 +392,7 @@ export function CreatorAutoPublishPanel({
  */
 export function AdminAutoPublishPanel() {
   const [data, setData] = useState<AutoPublishAdminResponse | null>(null);
+  const [loadedAtSec, setLoadedAtSec] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [toggling, setToggling] = useState(false);
@@ -400,7 +401,9 @@ export function AdminAutoPublishPanel() {
     setBusy(true);
     setErr("");
     try {
-      setData(await AutoPublishApi.admin());
+      const res = await AutoPublishApi.admin();
+      setData(res);
+      setLoadedAtSec(Math.floor(Date.now() / 1000));
     } catch {
       setErr("Could not load auto-publish admin overview. Verify you are signed in as an administrator.");
     } finally {
@@ -672,7 +675,8 @@ export function AdminAutoPublishPanel() {
                       const futureNext =
                         normalized === "pending" &&
                         typeof job.next_attempt_at === "number" &&
-                        job.next_attempt_at * 1000 > Date.now() + 60_000;
+                        loadedAtSec > 0 &&
+                        job.next_attempt_at > loadedAtSec + 60;
                       return (
                         <tr key={job.id} className="border-b border-line/50 last:border-b-0">
                           <td className="py-2 pe-3 font-medium text-ink" data-ay-skip="1">
