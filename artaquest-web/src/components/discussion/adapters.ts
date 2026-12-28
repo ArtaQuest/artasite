@@ -1,5 +1,6 @@
 // The ONLY place that knows the two legacy comment shapes. Everything downstream sees BoardComment.
 import { renderRich, relAgo, type ThreadComment, type SectionComment } from "../../lib/wp";
+import { happyProps } from "../happy-ring";
 import type { BoardComment } from "./types";
 
 /** Public free-thread comment → board. Arrives flat (parent id); <CommentThread> rebuilds the tree.
@@ -13,6 +14,7 @@ export function threadCommentToBoard(c: ThreadComment): BoardComment {
     authorRtl: c.author_rtl || undefined,
     authorSlug: c.slug || undefined,
     avatar: c.avatar || undefined,
+    ...happyProps(c),
     country: c.country || undefined,
     verified: !!c.verified,
     bodyHtml: c.body_html,
@@ -39,6 +41,7 @@ export function sectionCommentToBoard(c: SectionComment): BoardComment {
     authorRtl: c.author_rtl || undefined,
     authorSlug: c.slug || undefined,
     avatar: c.avatar || undefined,
+    ...happyProps(c),
     country: c.country || undefined,
     verified: !!c.verified,
     bodyHtml: renderRich(c.body),

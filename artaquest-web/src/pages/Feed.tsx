@@ -30,6 +30,7 @@ import { EmojiPicker } from "../components/EmojiPicker";
 
 import { PostThread } from "./NotebookPage";
 import { ConfirmDialog, Avatar, Button, cx, EmptyState, HeartGlyph } from "../components/ui";
+import { happyProps } from "../components/happy-ring";
 import { BlueCheck } from "../components/BlueCheck";
 import { RailPortal } from "../components/RightRail";
 import { ChallengesCard, HappeningCard, NewsCard, TodaysNewsCard, WhoToFollowCard } from "../components/RailCards";
@@ -119,7 +120,7 @@ function PostReplies({ postId, onCount, reloadKey = 0, pill }: { postId: number;
           {/* X's inline composer: your avatar, an auto-growing field, Reply sitting on its baseline. */}
           <div className="flex items-start gap-2.5">
             <span data-ay-skip="1" className="inline-flex shrink-0">
-              <Avatar name={meName} src={me?.avatar} className="mt-0.5 h-8 w-8 shrink-0 text-[12px]" />
+              <Avatar name={meName} src={me?.avatar} {...happyProps(me)} className="mt-0.5 h-8 w-8 shrink-0 text-[12px]" />
             </span>
             <div className="flex min-w-0 flex-1 items-end gap-2 rounded-2xl border border-line bg-space-1 py-1 pe-1 ps-3 transition-colors focus-within:border-yin-ink focus-within:ring-2 focus-within:ring-yin/15">
               <MentionTextarea value={text} onValue={setText} onSubmit={send} rows={1} maxLength={CHAR_LIMIT + 60} maxGrow={160}
@@ -533,7 +534,7 @@ function FeedPost({ post, onDeleted, onHiddenChange, hearted, watchArta, openRep
         <Link to={`/u/${post.author.slug}`} className="shrink-0 self-start" aria-label={authorName} data-ay-skip="1" tabIndex={-1}>
           {bot
             ? <ArtaAvatar className={nested ? "h-8 w-8 sm:h-9 sm:w-9" : "h-10 w-10"} />
-            : <Avatar name={authorName} src={post.author.avatar} className={nested ? "h-8 w-8 sm:h-9 sm:w-9" : "h-10 w-10"} />}
+            : <Avatar name={authorName} src={post.author.avatar} {...happyProps(post.author)} className={nested ? "h-8 w-8 sm:h-9 sm:w-9" : "h-10 w-10"} />}
         </Link>
         <div className="min-w-0 flex-1" ref={bodyRef}>
           {/* X's byline: bold name, muted @handle, dot, relative time — then the ⋯ corner menu on
@@ -609,7 +610,7 @@ function FeedPost({ post, onDeleted, onHiddenChange, hearted, watchArta, openRep
               <div className="mt-2.5 rounded-2xl border border-line bg-space-2/50 px-3.5 py-3">
                 <p className="flex items-center gap-1.5 text-[13px]">
                   <span data-ay-skip="1" className="inline-flex shrink-0">
-                    <Avatar name={repostAuthorName} src={post.repost.author.avatar} className="h-5 w-5 text-[9px]" />
+                    <Avatar name={repostAuthorName} src={post.repost.author.avatar} {...happyProps(post.repost.author)} className="h-5 w-5 text-[9px]" />
                   </span>
                   <span data-ay-skip="1" dir={repostAuthorDir} className="truncate font-bold text-ink">{repostAuthorName}</span>
                   {post.repost.author.verified ? <BlueCheck size={14} className="-ms-0.5 shrink-0" /> : null}
@@ -839,7 +840,7 @@ function Composer({ onPosted, initialText = "" }: { onPosted: (p: FeedPostT) => 
     <div className="border-b border-line bg-space-2/30 px-4 py-3.5 transition-colors focus-within:bg-space-2/50 sm:px-5">
       <div className="flex gap-3">
         <span data-ay-skip="1" className="inline-flex shrink-0">
-          <Avatar name={meName} src={me?.avatar} className="h-10 w-10 shrink-0" />
+          <Avatar name={meName} src={me?.avatar} {...happyProps(me)} className="h-10 w-10 shrink-0" />
         </span>
         <div className="min-w-0 flex-1">
           <MentionTextarea textareaRef={box} value={text} onValue={setText} onSubmit={() => post()} onFocus={() => setOpen(true)}
