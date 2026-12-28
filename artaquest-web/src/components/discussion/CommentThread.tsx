@@ -1,5 +1,6 @@
 import { type FormEvent, useMemo, useState } from "react";
 import { Avatar, Button, RichText, VoteControl, cx } from "../ui";
+import { happyProps } from "../happy-ring";
 import { BlueCheck } from "../BlueCheck";
 import { nameClass } from "../../lib/fmt";
 import { resolveProfileName } from "../../lib/profile-names";
@@ -169,7 +170,7 @@ function CommentNode(p: NodeProps) {
           <div className="flex items-start justify-between gap-3">
             <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-ink-3">
               <span data-ay-skip="1" className="inline-flex shrink-0">
-                <Avatar src={c.avatar} name={authorName} country={c.country} className="h-6 w-6 text-[11px]" />
+                <Avatar src={c.avatar} name={authorName} country={c.country} {...happyProps(c)} className="h-6 w-6 text-[11px]" />
               </span>
               {caps.showAuthorLink && c.authorSlug
                 ? <a href={`/u/${c.authorSlug}/`} data-ay-skip="1" className="font-semibold text-ink-2 hover:text-yang">{authorName}{c.verified && <BlueCheck size={14} className="ms-1" />}</a>
