@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   - x                : X API v2 OAuth 2.0 refresh (offline.access + rotated token persistence) +
  *                        chunked media upload (INIT/APPEND/FINALIZE/STATUS) + POST /2/tweets
  *   - bsky             : AT Protocol session + PDS service auth + app.bsky.video.uploadVideo + createRecord
- *   - tiktok           : TikTok Content Posting API v2 (video/init + chunked PUT + status/fetch)
+ *   - tiktok           : TikTok Content Posting API v2 (OAuth v2 token refresh + video/init + chunked PUT + status/fetch)
  *   - soundcloud       : SoundCloud POST /tracks multipart audio upload (with optional artwork)
  *   - linkedin         : LinkedIn organization-only Posts/Videos REST API (urn:li:organization:*)
  *
@@ -45,6 +45,8 @@ final class LyricVideoPublisher {
 	const BSKY_PDS               = 'https://bsky.social/xrpc/';
 	const BSKY_VIDEO             = 'https://video.bsky.app/xrpc/';
 	const TIKTOK_API             = 'https://open.tiktokapis.com/v2/';
+	const TIKTOK_VERIFY_PATH     = '/tiktokszd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ.txt';
+	const TIKTOK_VERIFY_TOKEN    = 'tiktok-developers-site-verification=szd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ';
 	const SOUNDCLOUD_API         = 'https://api.soundcloud.com/';
 	const LINKEDIN_API           = 'https://api.linkedin.com/rest/';
 	const LINKEDIN_VERSION       = '202611';
@@ -78,6 +80,66 @@ final class LyricVideoPublisher {
 	/** Test seam: callable( $user_id, $platform ) => string|array{handle?:string,aq_handle?:string}. Null in production. */
 	public static $author_resolver = null;
 
+	/**
+	 * Build the HTTP response for the TikTok Developer URL prefix verification file (#437),
+	 * or return null when the request does not match.
+	 *
+	 * @param string $request_uri Raw REQUEST_URI (may include query string).
+	 * @param string $method      HTTP method (GET or HEAD).
+	 * @return array{status:int,headers:array<string,string>,body:string}|null
+	 */
+	public static function tiktok_verification_response( $request_uri, $method = 'GET' ) {
+		$verb = strtoupper( trim( (string) $method ) );
+		if ( $verb !== 'GET' && $verb !== 'HEAD' ) {
+			return null;
+		}
+		$path = function_exists( 'wp_parse_url' )
+			? (string) wp_parse_url( (string) $request_uri, PHP_URL_PATH )
+			: (string) parse_url( (string) $request_uri, PHP_URL_PATH );
+		if ( $path !== self::TIKTOK_VERIFY_PATH ) {
+			return null;
+		}
+		return [
+			'status'  => 200,
+			'headers' => [
+				'Content-Type'           => 'text/plain; charset=utf-8',
+				'Cache-Control'          => 'public, max-age=3600',
+				'X-Content-Type-Options' => 'nosniff',
+			],
+			'body' => $verb === 'HEAD' ? '' : self::TIKTOK_VERIFY_TOKEN,
+		];
+	}
+
+	/**
+	 * Serve the TikTok Developer URL prefix verification file at the site root (#437).
+	 * Hooked on `init` priority 0 before WordPress would 404 the path.
+	 */
+	public static function maybe_serve_tiktok_verification() {
+		$uri    = (string) ( $_SERVER['REQUEST_URI'] ?? '' );
+		$method = (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' );
+		if ( function_exists( 'wp_unslash' ) ) {
+			$uri    = (string) wp_unslash( $uri );
+			$method = (string) wp_unslash( $method );
+		}
+		$resp = self::tiktok_verification_response( $uri, $method );
+		if ( null === $resp ) {
+			return;
+		}
+		while ( ob_get_level() > 0 ) {
+			@ob_end_clean();
+		}
+		if ( function_exists( 'status_header' ) ) {
+			status_header( (int) $resp['status'] );
+		} else {
+			http_response_code( (int) $resp['status'] );
+		}
+		foreach ( $resp['headers'] as $hk => $hv ) {
+			header( $hk . ': ' . $hv );
+		}
+		echo $resp['body'];
+		exit;
+	}
+
 	/** Check whether a platform has all required posting credentials configured. */
 	public static function is_configured( $platform, callable $get_secret ) {
 		$has = static function ( $name ) use ( $get_secret ) {
@@ -99,7 +161,8 @@ final class LyricVideoPublisher {
 			case 'bsky':
 				return $has( 'BLUESKY_HANDLE' ) && $has( 'BLUESKY_APP_PASSWORD' );
 			case 'tiktok':
-				return $has( 'TIKTOK_ACCESS_TOKEN' );
+				return $has( 'TIKTOK_ACCESS_TOKEN' )
+					|| ( $has( 'TIKTOK_REFRESH_TOKEN' ) && $has( 'TIKTOK_CLIENT_KEY' ) && $has( 'TIKTOK_CLIENT_SECRET' ) );
 			case 'soundcloud':
 				return $has( 'SOUNDCLOUD_ACCESS_TOKEN' );
 			case 'linkedin':
@@ -353,6 +416,24 @@ final class LyricVideoPublisher {
 				if ( $refresh === '' ) { $missing[] = 'X_PUBLISH_REFRESH_TOKEN'; }
 				if ( $cid === '' ) { $missing[] = 'X_PUBLISH_CLIENT_ID'; }
 			}
+		} elseif ( $platform === 'tiktok' ) {
+			$access            = trim( (string) $get_secret( 'TIKTOK_ACCESS_TOKEN' ) );
+			$ckey              = trim( (string) $get_secret( 'TIKTOK_CLIENT_KEY' ) );
+			$csec              = trim( (string) $get_secret( 'TIKTOK_CLIENT_SECRET' ) );
+			$refresh           = trim( (string) $get_secret( 'TIKTOK_REFRESH_TOKEN' ) );
+			$has_refresh_triad = ( $refresh !== '' && $ckey !== '' && $csec !== '' );
+
+			if ( $access !== '' ) {
+				$secrets['TIKTOK_ACCESS_TOKEN'] = $access;
+			}
+			if ( $has_refresh_triad ) {
+				$secrets['TIKTOK_CLIENT_KEY']    = $ckey;
+				$secrets['TIKTOK_CLIENT_SECRET'] = $csec;
+				$secrets['TIKTOK_REFRESH_TOKEN'] = $refresh;
+			}
+			if ( $access === '' && ! $has_refresh_triad ) {
+				$missing[] = 'TIKTOK_ACCESS_TOKEN';
+			}
 		} else {
 			foreach ( self::required_secrets( $platform ) as $name ) {
 				$val = trim( (string) $get_secret( $name ) );
@@ -397,7 +478,7 @@ final class LyricVideoPublisher {
 					$res = self::publish_bsky( $media, $secrets, $extra_secrets, $author_tag );
 					break;
 				case 'tiktok':
-					$res = self::publish_tiktok( $media, $secrets, $author_tag );
+					$res = self::publish_tiktok( $media, $secrets, $extra_secrets, $author_tag );
 					break;
 				case 'soundcloud':
 					$res = self::publish_soundcloud( $media, $secrets, $author_tag );
@@ -1167,10 +1248,62 @@ final class LyricVideoPublisher {
 		];
 	}
 
-	// ── TikTok (Content Posting API v2 FILE_UPLOAD) ───────────────────────────
+	// ── TikTok (OAuth v2 token refresh + Content Posting API v2 FILE_UPLOAD) ─
 
-	private static function publish_tiktok( array $media, array $secrets, $author_tag = '' ) {
-		$token = $secrets['TIKTOK_ACCESS_TOKEN'];
+	private static function refresh_tiktok_token( array $secrets, array &$extra_secrets = [] ) {
+		$ckey    = (string) ( $secrets['TIKTOK_CLIENT_KEY'] ?? '' );
+		$csec    = (string) ( $secrets['TIKTOK_CLIENT_SECRET'] ?? '' );
+		$refresh = (string) ( $secrets['TIKTOK_REFRESH_TOKEN'] ?? '' );
+		if ( $ckey === '' || $csec === '' || $refresh === '' ) {
+			return [
+				'ok'    => false,
+				'error' => 'TikTok OAuth token refresh requires TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET, and TIKTOK_REFRESH_TOKEN.',
+			];
+		}
+
+		[ $rc, $rj ] = self::http_full( 'POST', self::TIKTOK_API . 'oauth/token/', [
+			'headers' => [
+				'Content-Type' => 'application/x-www-form-urlencoded',
+				'Accept'       => 'application/json',
+			],
+			'body' => http_build_query( [
+				'client_key'    => $ckey,
+				'client_secret' => $csec,
+				'grant_type'    => 'refresh_token',
+				'refresh_token' => $refresh,
+			], '', '&' ),
+		] );
+
+		$new_access = ( $rc >= 200 && $rc < 300 && is_array( $rj ) && ! empty( $rj['access_token'] ) )
+			? trim( (string) $rj['access_token'] )
+			: '';
+		if ( $new_access === '' ) {
+			return [
+				'ok'    => false,
+				'error' => 'TikTok OAuth token refresh failed: ' . self::tiktok_error( $rc, $rj ),
+			];
+		}
+
+		$extra_secrets[] = $new_access;
+		self::persist_secret( 'TIKTOK_ACCESS_TOKEN', $new_access );
+
+		$rotated     = false;
+		$new_refresh = is_array( $rj ) ? trim( (string) ( $rj['refresh_token'] ?? '' ) ) : '';
+		if ( $new_refresh !== '' ) {
+			$extra_secrets[] = $new_refresh;
+			if ( $new_refresh !== $refresh ) {
+				$rotated = self::persist_secret( 'TIKTOK_REFRESH_TOKEN', $new_refresh );
+			}
+		}
+
+		return [
+			'ok'           => true,
+			'access_token' => $new_access,
+			'rotated'      => $rotated,
+		];
+	}
+
+	private static function publish_tiktok( array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
 		$bytes = (string) ( $media['video_bytes'] ?? '' );
 		$total = strlen( $bytes );
 		if ( $total <= 0 ) {
@@ -1179,6 +1312,33 @@ final class LyricVideoPublisher {
 				'error'  => 'TikTok publish requires rendered video bytes.',
 			];
 		}
+
+		$token           = trim( (string) ( $secrets['TIKTOK_ACCESS_TOKEN'] ?? '' ) );
+		$can_refresh     = ! empty( $secrets['TIKTOK_CLIENT_KEY'] )
+			&& ! empty( $secrets['TIKTOK_CLIENT_SECRET'] )
+			&& ! empty( $secrets['TIKTOK_REFRESH_TOKEN'] );
+		$token_refreshed = false;
+		$refresh_rotated = false;
+
+		if ( $token === '' ) {
+			if ( ! $can_refresh ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'TikTok publish requires TIKTOK_ACCESS_TOKEN or refresh credentials.',
+				];
+			}
+			$rf = self::refresh_tiktok_token( $secrets, $extra_secrets );
+			if ( empty( $rf['ok'] ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => (string) ( $rf['error'] ?? 'TikTok OAuth token refresh failed.' ),
+				];
+			}
+			$token           = (string) $rf['access_token'];
+			$token_refreshed = true;
+			$refresh_rotated = ! empty( $rf['rotated'] );
+		}
+
 		$mime    = (string) ( $media['video_mime'] ?? 'video/mp4' );
 		$title   = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
 		$privacy = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' )
@@ -1205,27 +1365,52 @@ final class LyricVideoPublisher {
 		}
 		$chunk_size = count( $slices ) === 1 ? $total : self::TIKTOK_CHUNK_BYTES;
 
-		// 1. Initialize direct-post upload session.
-		[ $c1, $j1 ] = self::http_full( 'POST', self::TIKTOK_API . 'post/publish/video/init/', [
-			'headers' => [
-				'Authorization' => 'Bearer ' . $token,
-				'Content-Type'  => 'application/json; charset=UTF-8',
-				'Accept'        => 'application/json',
+		// 1. Initialize direct-post upload session (refresh and retry once on 401 / access_token_invalid).
+		$init_body = wp_json_encode( [
+			'post_info' => [
+				'title'         => $title,
+				'privacy_level' => $privacy,
 			],
-			'body' => wp_json_encode( [
-				'post_info' => [
-					'title'         => $title,
-					'privacy_level' => $privacy,
-				],
-				'source_info' => [
-					'source'            => 'FILE_UPLOAD',
-					'video_size'        => $total,
-					'chunk_size'        => $chunk_size,
-					'total_chunk_count' => count( $slices ),
-				],
-			] ),
+			'source_info' => [
+				'source'            => 'FILE_UPLOAD',
+				'video_size'        => $total,
+				'chunk_size'        => $chunk_size,
+				'total_chunk_count' => count( $slices ),
+			],
 		] );
-		$err_code   = strtolower( (string) ( $j1['error']['code'] ?? '' ) );
+		$do_init = static function ( $bearer ) use ( $init_body ) {
+			return self::http_full( 'POST', self::TIKTOK_API . 'post/publish/video/init/', [
+				'headers' => [
+					'Authorization' => 'Bearer ' . $bearer,
+					'Content-Type'  => 'application/json; charset=UTF-8',
+					'Accept'        => 'application/json',
+				],
+				'body' => $init_body,
+			] );
+		};
+
+		[ $c1, $j1 ] = $do_init( $token );
+		$err_code    = ( is_array( $j1 ) && isset( $j1['error'] ) && is_array( $j1['error'] ) )
+			? strtolower( (string) ( $j1['error']['code'] ?? '' ) )
+			: '';
+
+		if ( ( 401 === $c1 || 'access_token_invalid' === $err_code ) && ! $token_refreshed && $can_refresh ) {
+			$rf = self::refresh_tiktok_token( $secrets, $extra_secrets );
+			if ( empty( $rf['ok'] ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => (string) ( $rf['error'] ?? 'TikTok OAuth token refresh failed.' ),
+				];
+			}
+			$token           = (string) $rf['access_token'];
+			$token_refreshed = true;
+			$refresh_rotated = ! empty( $rf['rotated'] );
+			[ $c1, $j1 ]     = $do_init( $token );
+			$err_code        = ( is_array( $j1 ) && isset( $j1['error'] ) && is_array( $j1['error'] ) )
+				? strtolower( (string) ( $j1['error']['code'] ?? '' ) )
+				: '';
+		}
+
 		$publish_id = (string) ( $j1['data']['publish_id'] ?? '' );
 		$upload_url = trim( (string) ( $j1['data']['upload_url'] ?? '' ) );
 		if (
@@ -1274,7 +1459,9 @@ final class LyricVideoPublisher {
 				],
 				'body' => wp_json_encode( [ 'publish_id' => $publish_id ] ),
 			] );
-			$serr = strtolower( (string) ( $js['error']['code'] ?? '' ) );
+			$serr = ( is_array( $js ) && isset( $js['error'] ) && is_array( $js['error'] ) )
+				? strtolower( (string) ( $js['error']['code'] ?? '' ) )
+				: '';
 			if ( $cs < 200 || $cs >= 300 || ( $serr !== '' && $serr !== 'ok' ) ) {
 				return [
 					'status' => 'failed',
@@ -1314,12 +1501,19 @@ final class LyricVideoPublisher {
 			? $share_url
 			: ( $post_id !== '' ? 'https://www.tiktok.com/@artaquest/video/' . rawurlencode( $post_id ) : 'https://www.tiktok.com/' );
 
-		return [
+		$out = [
 			'status'  => 'published',
 			'id'      => $id,
 			'url'     => $url,
 			'message' => 'Published to TikTok.',
 		];
+		if ( $token_refreshed ) {
+			$out['token_refreshed'] = true;
+		}
+		if ( $refresh_rotated ) {
+			$out['refresh_token_rotated'] = true;
+		}
+		return $out;
 	}
 
 	// ── SoundCloud (Track Upload API for audio items) ─────────────────────────
@@ -1652,7 +1846,14 @@ final class LyricVideoPublisher {
 	}
 
 	private static function tiktok_error( $code, $j ) {
-		$msg = (string) ( $j['error']['message'] ?? $j['error']['code'] ?? $j['message'] ?? '' );
+		$err_obj = ( is_array( $j ) && isset( $j['error'] ) && is_array( $j['error'] ) ) ? $j['error'] : null;
+		$err_str = ( is_array( $j ) && isset( $j['error'] ) && is_string( $j['error'] ) ) ? $j['error'] : '';
+		$msg     = (string) (
+			( $err_obj['message'] ?? null )
+			?? ( $err_obj['code'] ?? null )
+			?? ( is_array( $j ) ? ( $j['error_description'] ?? $j['message'] ?? null ) : null )
+			?? $err_str
+		);
 		return self::clip_err( $msg !== '' ? $msg : ( $code ? 'HTTP ' . $code : 'no answer' ) );
 	}
 
