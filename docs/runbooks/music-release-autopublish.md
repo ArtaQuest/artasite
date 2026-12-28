@@ -55,3 +55,32 @@ Each language releases at 09:00 in its own local time. There are six releases pe
 
 - Record the result per track: status (`published`, `partially_published`, or `failed`), the publish timestamp, and each channel's URL or failure reason.
 - Report missed or failed channels promptly, with the cause, and keep retrying them without waiting for Arash.
+
+## 6. Mandatory Pre-Publication Quality Control Gate
+
+> Standing rule from Arash Ashrafnejad, 2026-12-28, after the Day 10 Persian release was rejected for bad quality (no subtitles, lyrics missing from the description, and a random lightning effect instead of a carefully traced and animated illustration).
+
+Every incoming ArtaSong video must pass quality control **before it is accepted or published** on any platform. Run this gate during staging, before the release window, so a failing render can be re-rendered in time.
+
+Check all three items on the full video and on the Short:
+
+1. **Synced subtitles:** synced subtitles are present and readable, and they follow the sung lyrics in time. A video without subtitles fails.
+2. **Lyrics in the description:** the track's full lyrics are included in the video and post description prepared for every platform that supports description text.
+3. **Traced and animated illustration:** the illustration itself is carefully traced and animated. A random lightning effect or other generic overlay effect fails.
+
+If any check fails:
+
+- **Reject** the render. Do not accept it and do not publish it on any platform.
+- **Notify ArtaSong to re-render**, stating which checks failed.
+- Record the rejection in the staging index with the failed checks, and do not let the auto-publish routine publish the rejected render.
+- Re-run this gate on the replacement render before it is accepted or published.
+
+This gate decides whether a render is acceptable. It is not a reason to wait for Arash's approval: a render that passes is published automatically at its window under the mandate above.
+
+## 7. Mandatory Video & Metadata Quality Standards (All Future Iterations)
+
+These standards apply to every ArtaSong / ArtaQuest music video release, in every language, on every platform, for all future iterations.
+
+- **Subtitles required:** Every music video must have synced subtitles burned in or attached. Never publish a video without subtitles.
+- **Lyrics in descriptions:** Include the track's full lyrics in the video and post descriptions on every platform that supports description text.
+- **Traced and animated illustration (no random lightning):** Do not use random lightning or generic overlay effects. Carefully trace and animate the illustration itself.
