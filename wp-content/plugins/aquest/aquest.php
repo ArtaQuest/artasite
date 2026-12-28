@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.162
+ * Version:     1.25.183
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.162' );
+define( 'AQ_VERSION', '1.25.183' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -37,7 +37,7 @@ spl_autoload_register( function ( $class ) {
  * that worker, yielding "Class AQ\Db not found". Loading all classes up-front (each guarded
  * by class_exists) makes the backend deterministic regardless of autoload/opcache timing.
  */
-foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'LyricVideo', 'LyricVideoPublisher', 'AutoPublishOutbox', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'FeedHide', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'ProfileAd', 'ProfileNames', 'ProfileNamesSurfaces', 'Mcp', 'NeonActivity', 'McpCreateIssue' ] as $aq_cls ) {
+foreach ( [ 'Data', 'Schema', 'Cron', 'SecretRegistry', 'Secrets', 'Vault', 'Watchdog', 'Integrity', 'Health', 'Rest', 'Auth', 'Sessions', 'Account', 'Verify', 'Courses', 'Topics', 'Typology', 'Learn', 'Economy', 'Season', 'Social', 'Search', 'I18n', 'Funds', 'Extra', 'Offline', 'Notify', 'Meetings', 'Calendar', 'Booking', 'Cast', 'CastPostQueue', 'CastLive', 'CastRelay', 'CastRelayOps', 'CastQA', 'Record', 'Assistant', 'Arta', 'Relay', 'Science', 'Library', 'Music', 'LyricVideo', 'LyricVideoPublisher', 'AutoPublishOutbox', 'AutoPublishQueue', 'AutoPublishStatus', 'ReleaseIngest', 'ExternalRevenue', 'DistroKid', 'Motion', 'Narrate', 'Film', 'Illustration', 'Fearometer', 'Tickets', 'TaskSync', 'Outreach', 'ArashAcceptance', 'Stripe', 'YouTube', 'Console', 'Trends', 'Houses', 'Competitions', 'Translate', 'Artaai', 'Games', 'Challenges', 'Demo', 'Doi', 'Notebook', 'FeedHide', 'Chat', 'Rooms', 'RoomWpm', 'Shell', 'Api', 'Passkey', 'News', 'Kaggle', 'Kernel', 'Gist', 'Mirror', 'Credits', 'KaggleId', 'Cities', 'Books', 'Pdf', 'ShareCard', 'AlumniSearch', 'Founder', 'ProfileAd', 'ProfileNames', 'ProfileNamesSurfaces', 'SeedProfiles', 'InstagramAuth', 'DriveArchive', 'HappyScore', 'Mcp', 'NeonActivity', 'McpCreateIssue' ] as $aq_cls ) {
 	$aq_file = AQ_DIR . '/src/' . $aq_cls . '.php';
 	if ( ! class_exists( 'AQ\\' . $aq_cls, false ) && is_readable( $aq_file ) ) { require_once $aq_file; }
 }
@@ -174,6 +174,10 @@ add_action( 'plugins_loaded', function () {
 	AQ\Arta::ensure_tables(); // self-installs aq_mentions — @arta's public mention queue (2026-10-08)
 	AQ\Notebook::ensure_tables(); // self-installs aq_notebooks + aq_nb_runs + aq_nb_reviews — THE feed substrate (2026-07-13)
 	AQ\AutoPublishOutbox::ensure_table(); // self-installs aq_autopublish_outbox — AI auto-publish outbox (#353)
+	AQ\AutoPublishQueue::ensure_table(); // self-installs aq_autopublish_jobs — idempotent distribution queue (#354)
+	AQ\ExternalRevenue::ensure_table(); // self-installs aq_external_revenue — external platform revenue ledger (#356)
+	AQ\DistroKid::ensure_table(); // self-installs aq_distrokid_jobs — DistroKid music auto-publish queue (#378)
+	AQ\HappyScore::ensure_table(); // self-installs aq_happy_scores — profile happy-score leaderboard index (#364)
 	AQ\Api::ensure_table(); // self-installs aq_api_tokens — the developer API layer (2026-07-23)
 	AQ\Passkey::ensure_table(); // self-installs aq_passkeys — publication co-signing keys (2026-07-24)
 	AQ\Mcp::ensure_mailbox_tables(); // self-installs aq_mcp_msgs + aq_mcp_reads — Neon-to-Neon mailbox
@@ -315,6 +319,8 @@ add_action( 'plugins_loaded', function () {
 	if ( ! wp_next_scheduled( 'aq_retriage' ) )      { wp_schedule_event( time() + 240, 'aq_15min', 'aq_retriage' ); }
 	// ArtaMod moderation queue (subscription-only): drain queued section comments through the relay.
 	if ( ! wp_next_scheduled( 'aq_moderate' ) )      { wp_schedule_event( time() + 120, 'aq_5min', 'aq_moderate' ); }
+	// Auto-publish distribution queue worker (#354, kill-switch default OFF).
+	if ( ! wp_next_scheduled( 'aq_autopublish_tick' ) ) { wp_schedule_event( time() + 180, 'aq_5min', 'aq_autopublish_tick' ); }
 	// ArtaMeet: end-of-meeting disposal AND the reminders before one starts. Registered here
 	// because a tick() nobody calls is a sweep that never sweeps — the room disposal shipped last
 	// week with no cron behind it, which is a promise kept only in the tests.
@@ -341,6 +347,7 @@ aq_cron_on( 'aq_video_sync', 'aq_video_sync:compact', [ 'AQ\\YouTube', 'compact_
 aq_cron_on( 'aq_trend_sweep', 'aq_trend_sweep', [ 'AQ\\YouTube', 'recompute_all_trends' ], 1800 ); // hourly safety re-score of every course
 aq_cron_on( 'aq_retriage', 'aq_retriage', [ 'AQ\\Assistant', 'retriage_stale' ], 900 );
 aq_cron_on( 'aq_moderate', 'aq_moderate', [ 'AQ\\Fearometer', 'process_queue' ], 600 );            // every 5 min — skip overlap if a relay batch runs long
+aq_cron_on( 'aq_autopublish_tick', 'aq_autopublish_tick', [ 'AQ\\AutoPublishQueue', 'tick' ], 600 ); // every 5 min — idempotent AI distribution queue (#354)
 aq_cron_on( 'aq_seed_boards', 'aq_seed_boards', [ 'AQ\\Learn', 'seed_pending' ], 900 );            // seed video boards with their top YouTube comment
 aq_cron_on( 'aq_purge_zero_rate', 'aq_purge_zero_rate', [ 'AQ\\YouTube', 'purge_zero_rate' ], 3600 ); // daily: delete videos measured at 0 comments/day (+ now-empty courses)
 aq_cron_on( 'aq_discover', 'aq_discover', [ 'AQ\\YouTube', 'discover' ], 1800 );                    // hourly: rotate search.list, track promising new candidates
@@ -480,6 +487,7 @@ register_deactivation_hook( __FILE__, function () {
 	wp_clear_scheduled_hook( 'aq_retriage' );
 	wp_clear_scheduled_hook( 'aq_arta_reconcile' );
 	wp_clear_scheduled_hook( 'aq_moderate' );
+	wp_clear_scheduled_hook( 'aq_autopublish_tick' );
 	wp_clear_scheduled_hook( 'aq_purge_zero_rate' );
 	wp_clear_scheduled_hook( 'aq_seed_boards' );
 	wp_clear_scheduled_hook( 'aq_discover' );
@@ -547,9 +555,30 @@ AQ\AutoPublishOutbox::hooks();
 /** Propagate LTR/RTL untranslated profile names across feed, notebook, leaderboard, and titles — see AQ\ProfileNamesSurfaces. */
 AQ\ProfileNamesSurfaces::hooks();
 
+/** Propagate profile happy_score and happy_status across person-avatar REST payloads and invalidate on avatar change (#364). */
+AQ\HappyScore::hooks();
+
+/** Preserve Instagram-style dots and underscores in profile URL slugs (/u/<handle>) without
+ *  altering WordPress post/page slug sanitization elsewhere (#383). */
+add_filter( 'sanitize_title', function ( $title, $raw_title = '', $context = 'display' ) {
+	if ( $context !== 'save' && $context !== 'display' ) { return $title; }
+	global $wp_query;
+	if ( ! is_object( $wp_query ) ) { return $title; }
+	$qv = function_exists( 'get_query_var' ) ? (string) get_query_var( 'aq_profile' ) : '';
+	if ( $qv === '' || (string) $raw_title !== $qv ) { return $title; }
+	$lower = strtolower( trim( (string) $raw_title ) );
+	if ( preg_match( '/^[a-z0-9_][a-z0-9._-]{1,28}[a-z0-9_]$/', $lower ) && strpos( $lower, '..' ) === false ) {
+		return $lower;
+	}
+	return $title;
+}, 10, 3 );
+
 /** Register the REST API. This is the only entry point into the backend.
  *  Priority 99 → registered AFTER the theme's legacy aq/v1 routes, so the new plugin
  *  authoritatively owns every /aq/v1/* path during and after the cutover (WordPress
  *  last-registration-wins). Lets the SPA run on the new backend without theme surgery. */
 add_action( 'rest_api_init', [ 'AQ\\Rest', 'register' ], 99 );
 add_action( 'rest_api_init', [ 'AQ\\NeonActivity', 'register_rest' ], 100 );
+add_action( 'rest_api_init', [ 'AQ\\DistroKid', 'register_rest' ], 100 );
+add_action( 'rest_api_init', [ 'AQ\\AutoPublishStatus', 'register_rest' ], 100 );
+add_action( 'rest_api_init', [ 'AQ\\ReleaseIngest', 'register_rest' ], 100 );
