@@ -9,6 +9,13 @@ import { watchMath } from "../../lib/math";
 import { nameClass } from "../../lib/fmt";
 import { MessageBody } from "./MessageBody";
 import { insideFence } from "./fence";
+import {
+  classifyRoomError,
+  isRoomReadOnly,
+  shouldStopRoomPolling,
+  type RoomLoadError,
+  type RoomWithAccess,
+} from "./room-thread-state";
 
 /**
  * A ROOM — a conversation with N people in it, and the place a call lives.
@@ -72,7 +79,9 @@ export function RoomThread({
    * not have loaded at all — so it was 0. Every room response carries `me`, and that is always right.
    */
   const [me, setMe] = useState(meProp);
-  const [room, setRoom] = useState<Room | null>(null);
+  const [roomState, setRoomState] = useState<RoomWithAccess | null>(null);
+  const [loadErrorState, setLoadErrorState] = useState<{ roomId: number; error: RoomLoadError } | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
   const [rows, setRows] = useState<Row[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -102,6 +111,9 @@ export function RoomThread({
   // every cleanup function watchMath returned. An effect runs it once per mount and hands the
   // disconnect back to React, which is the only arrangement where the teardown actually runs.
   useEffect(() => watchMath(scroller.current, "auto"), []);
+  const room = roomState && roomState.id === roomId ? roomState : null;
+  const loadError = loadErrorState && loadErrorState.roomId === roomId ? loadErrorState.error : null;
+  const readOnly = isRoomReadOnly(room);
   const inCall = !!room?.in_call.includes(me);
 
   /** Server rows → display rows. A legacy row has no readable body and gets a null payload. */
@@ -113,39 +125,59 @@ export function RoomThread({
   // travels as room messages, so the poll IS the signalling channel.
   useEffect(() => {
     let stop = false;
+    let loaded = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight = false;
     async function tick(first: boolean) {
-      if (inFlight) return;
+      if (stop || inFlight) return;
       inFlight = true;
       timer = undefined;
       try {
         const page = await roomsMessages(roomId, first ? {} : { after: lastId.current });
         if (stop) return;
-        setRoom(page.room);
+        loaded = true;
+        setLoadErrorState(null);
+        setRoomState(page.room as RoomWithAccess);
         if (page.me) setMe(page.me);
         if (page.items.length) {
           const ordered = first ? [...page.items].reverse() : page.items;
           lastId.current = Math.max(lastId.current, ...ordered.map((m) => m.id));
           const opened = open(ordered);
           setRows((cur) => {
+            if (first) return opened;
             const seen = new Set(cur.map((r) => r.id));
             const fresh = opened.filter((r) => !seen.has(r.id));
             return fresh.length ? [...cur.filter((r) => r.id > 0), ...fresh] : cur;
           });
+        } else if (first) {
+          setRows([]);
         }
         if (pollNote.current) { pollNote.current = false; setNote(null); }
-      } catch {
-        if (!stop) { pollNote.current = true; setNote("Couldn’t reach the room — retrying."); }
+      } catch (err) {
+        if (!stop) {
+          const classified = classifyRoomError(err);
+          const fatal = shouldStopRoomPolling(err);
+          if (!loaded) {
+            setLoadErrorState({ roomId, error: classified });
+            stop = true;
+          } else if (fatal) {
+            stop = true;
+            pollNote.current = false;
+            setNote(classified.detail);
+          } else {
+            pollNote.current = true;
+            setNote("Couldn’t reach the room — retrying.");
+          }
+        }
       }
       inFlight = false;
       if (!stop && !timer && !document.hidden) {
         timer = setTimeout(() => tick(false), inCallRef.current ? CALL_POLL_MS : POLL_MS);
       }
     }
-    setRows([]); lastId.current = 0;
-    tick(true);
-    const onVis = () => { if (!document.hidden && !timer && !inFlight) void tick(false); };
+    lastId.current = 0;
+    void tick(true);
+    const onVis = () => { if (!stop && !document.hidden && !timer && !inFlight) void tick(false); };
     document.addEventListener("visibilitychange", onVis);
     return () => {
       stop = true;
@@ -154,8 +186,7 @@ export function RoomThread({
     };
     // `inCall` is read through a ref deliberately: re-creating this effect on it would restart the
     // poll (and the load) mid-conversation.
-     
-  }, [roomId, me, open]);
+  }, [roomId, open, retrySeq]);
 
   useEffect(() => { inCallRef.current = inCall; }, [inCall]);
 
@@ -173,7 +204,7 @@ export function RoomThread({
 
   async function send() {
     const text = draft.trim();
-    if (!text || busy || !room) return;
+    if (!text || busy || !room || readOnly) return;
     setBusy(true);
     try {
       const payload: ChatPayload = { v: 2, t: "text", body: text };
@@ -190,11 +221,11 @@ export function RoomThread({
 
   async function addMember() {
     const handle = invite.trim().replace(/^@/, "");
-    if (!handle || !room) return;
+    if (!handle || !room || readOnly) return;
     setBusy(true);
     try {
       const r = await roomsInvite(roomId, handle);
-      setRoom(r.room);
+      setRoomState(r.room as RoomWithAccess);
       said();
       setInvite("");
       setPanel("people");
@@ -208,14 +239,14 @@ export function RoomThread({
    *  is what stops the camera — so this has to update the roster, not just hide something. */
   async function leaveCall() {
     const r = await roomsCall(roomId, "leave").catch(() => null);
-    setRoom((cur) => (cur ? { ...cur, in_call: r?.in_call ?? cur.in_call.filter((u) => u !== me) } : cur));
+    setRoomState((cur) => (cur ? { ...cur, in_call: r?.in_call ?? cur.in_call.filter((u) => u !== me) } : cur));
   }
 
   async function toggleCall() {
-    if (!room) return;
+    if (!room || readOnly) return;
     try {
       const r = await roomsCall(roomId, inCall ? "leave" : "join");
-      setRoom((cur) => (cur ? { ...cur, in_call: r.in_call } : cur));
+      setRoomState((cur) => (cur ? { ...cur, in_call: r.in_call } : cur));
       said();
     } catch (e) {
       say(e instanceof Error && e.message ? e.message : "Couldn’t join the call.");
@@ -223,6 +254,41 @@ export function RoomThread({
   }
 
   if (!room) {
+    if (loadError) {
+      return (
+        <section
+          className={`flex min-h-0 flex-col items-center justify-center gap-3 bg-space-2 p-8 text-center ${
+            compact ? "flex-1" : "h-[calc(100dvh-10.5rem)] min-h-[380px] md:h-auto md:min-h-0 md:flex-1 rounded-card border border-line shadow-card"
+          }`}
+          aria-label="Room error"
+          role="alert"
+        >
+          <p className="text-[15px] font-semibold text-ink">{loadError.title}</p>
+          <p className="max-w-sm text-[13px] leading-relaxed text-ink-3">{loadError.detail}</p>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={onLeave}
+              className="rounded-pill border border-line px-4 py-1.5 text-[12.5px] font-semibold text-ink-2 hover:text-ink"
+            >
+              Back
+            </button>
+            {loadError.retryable && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLoadErrorState(null);
+                  setRetrySeq((n) => n + 1);
+                }}
+                className="rounded-pill bg-yang px-4 py-1.5 text-[12.5px] font-bold text-on-accent hover:opacity-90"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        </section>
+      );
+    }
     return <div className="grid flex-1 place-items-center p-8 text-[13px] text-ink-3">Opening the room…</div>;
   }
 
@@ -240,13 +306,16 @@ export function RoomThread({
           <span className="block truncate text-[11.5px] text-ink-3">
             {room.count} {room.count === 1 ? "member" : "members"}
             {room.in_call.length > 0 ? ` · ${room.in_call.length} in the call` : ""}
+            {readOnly ? " · Read-only admin view" : ""}
           </span>
         </span>
-        <button type="button" onClick={() => void toggleCall()}
-          className={`inline-flex min-h-[44px] items-center rounded-pill px-3.5 py-1.5 text-[12px] font-bold transition-opacity hover:opacity-90 sm:min-h-0 sm:px-3 ${
-            inCall ? "border border-line text-ink-2" : "bg-yang text-on-accent"}`}>
-          {inCall ? "Leave call" : room.in_call.length ? "Join call" : "Start a call"}
-        </button>
+        {!readOnly && (
+          <button type="button" onClick={() => void toggleCall()}
+            className={`inline-flex min-h-[44px] items-center rounded-pill px-3.5 py-1.5 text-[12px] font-bold transition-opacity hover:opacity-90 sm:min-h-0 sm:px-3 ${
+              inCall ? "border border-line text-ink-2" : "bg-yang text-on-accent"}`}>
+            {inCall ? "Leave call" : room.in_call.length ? "Join call" : "Start a call"}
+          </button>
+        )}
         <button type="button" aria-label="People in this room" aria-expanded={panel === "people"}
           onClick={() => setPanel((p) => (p === "people" ? "" : "people"))}
           className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-veil/[0.07] hover:text-ink sm:h-9 sm:w-9">⋯</button>
@@ -263,25 +332,27 @@ export function RoomThread({
               </li>
             ))}
           </ul>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {!managed && (
-              <button type="button" onClick={() => setPanel("invite")}
-                className="rounded-pill bg-yang px-3 py-1 text-[12px] font-bold text-on-accent hover:opacity-90">Invite someone</button>
-            )}
-            <button type="button" onClick={() => void roomsMute(roomId, !room.muted).then(() => setRoom({ ...room, muted: !room.muted }))}
-              className="rounded-pill border border-line px-3 py-1 text-[12px] font-semibold text-ink-2 hover:text-ink">
-              {room.muted ? "Unmute" : "Mute"}
-            </button>
-            {!managed && (
-              <button type="button"
-                onClick={() => void roomsLeave(roomId).then(() => { onLeave(); })}
-                className="rounded-pill border border-line px-3 py-1 text-[12px] font-semibold text-yang hover:opacity-90">Leave room</button>
-            )}
-          </div>
+          {!readOnly && (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {!managed && (
+                <button type="button" onClick={() => setPanel("invite")}
+                  className="rounded-pill bg-yang px-3 py-1 text-[12px] font-bold text-on-accent hover:opacity-90">Invite someone</button>
+              )}
+              <button type="button" onClick={() => void roomsMute(roomId, !room.muted).then(() => setRoomState({ ...room, muted: !room.muted }))}
+                className="rounded-pill border border-line px-3 py-1 text-[12px] font-semibold text-ink-2 hover:text-ink">
+                {room.muted ? "Unmute" : "Mute"}
+              </button>
+              {!managed && (
+                <button type="button"
+                  onClick={() => void roomsLeave(roomId).then(() => { onLeave(); })}
+                  className="rounded-pill border border-line px-3 py-1 text-[12px] font-semibold text-yang hover:opacity-90">Leave room</button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {panel === "invite" && (
+      {!readOnly && panel === "invite" && (
         <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
           <Input value={invite} onChange={(e) => setInvite(e.target.value)} placeholder="@username"
             aria-label="Invite a member by username"
@@ -291,7 +362,7 @@ export function RoomThread({
         </div>
       )}
 
-      {renderCall?.(room, me, leaveCall)}
+      {!readOnly && renderCall?.(room, me, leaveCall)}
 
       {/* watchMath typesets LaTeX as it arrives and re-typesets if React re-renders over it — the
           same watcher the DM thread uses, so there is one maths implementation, not two. */}
@@ -299,7 +370,7 @@ export function RoomThread({
         className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {rows.length === 0 ? (
           <p className="py-10 text-center text-[13px] leading-relaxed text-ink-3">
-            {alone
+            {alone && !readOnly
               ? "This room is yours. Sit here with the camera on, or invite someone in — it works the same with one person or five."
               : "Nothing said yet. Rooms are not encrypted — the server can read what is sent here."}
           </p>
@@ -341,16 +412,22 @@ export function RoomThread({
 
       <footer className="shrink-0 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         {note && <ErrorNote className="mb-2">{note}</ErrorNote>}
-        <div className="flex items-end gap-1.5">
-          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={4000}
-            placeholder={alone ? "Leave yourself a note…" : "Message the room…"}
-            aria-label="Room message" data-aq-room-composer="1" dir="auto"
-            onFocus={(e) => { e.currentTarget.scrollIntoView({ block: "nearest" }); }}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !insideFence(draft)) { e.preventDefault(); void send(); } }}
-            className="max-h-[120px] min-h-[44px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-2 focus:border-yin-ink" />
-          <button type="button" onClick={() => void send()} disabled={busy || !draft.trim()} aria-label="Send"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-yang text-on-accent disabled:opacity-40 sm:h-10 sm:w-10">→</button>
-        </div>
+        {readOnly ? (
+          <p className="py-1.5 text-center text-[12.5px] text-ink-3">
+            Viewing this room in read-only admin mode.
+          </p>
+        ) : (
+          <div className="flex items-end gap-1.5">
+            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={4000}
+              placeholder={alone ? "Leave yourself a note…" : "Message the room…"}
+              aria-label="Room message" data-aq-room-composer="1" dir="auto"
+              onFocus={(e) => { e.currentTarget.scrollIntoView({ block: "nearest" }); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !insideFence(draft)) { e.preventDefault(); void send(); } }}
+              className="max-h-[120px] min-h-[44px] flex-1 resize-none rounded-field border border-line bg-space-1 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-2 focus:border-yin-ink" />
+            <button type="button" onClick={() => void send()} disabled={busy || !draft.trim()} aria-label="Send"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-yang text-on-accent disabled:opacity-40 sm:h-10 sm:w-10">→</button>
+          </div>
+        )}
       </footer>
     </section>
   );
