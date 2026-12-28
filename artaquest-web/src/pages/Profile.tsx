@@ -13,7 +13,6 @@ import { NB_KIND_META, NbCard } from "../components/nbview";
 import { BlueCheck, BlueCheckButton } from "../components/BlueCheck";
 import { ClaimOnboarding } from "../components/ClaimOnboarding";
 import { Avatar, Button, EmptyState, ErrorNote, HeartGlyph, Input, LoadMoreButton, Pill, StatusNote, cx } from "../components/ui";
-import { HAPPY_UPDATED_EVENT, happyProps, type HappyUpdatedDetail } from "../components/happy-ring";
 import {
   currentUser, fmtBirthday, followUser, getFollows, getProfile, isLoggedIn, lastSeenLabel, localePath, relAgo,
   type FollowRow, type Profile as ProfileData,
@@ -184,7 +183,7 @@ function FollowPanel({ slug, dir, count, onClose }: {
           const body = (
             <>
               <span data-ay-skip="1" className="inline-flex shrink-0">
-                <Avatar src={r.avatar} name={rowName} {...happyProps(r)} className="h-10 w-10 text-[15px]" />
+                <Avatar src={r.avatar} name={rowName} className="h-10 w-10 text-[15px]" />
               </span>
               <span className="min-w-0 flex-1">
                 <span data-ay-skip="1" dir={rowDir} className={cx("block font-semibold text-ink", nameClass(rowName, 15))}>{rowName}{r.verified && <BlueCheck size={15} className="ms-1" />}</span>
@@ -314,7 +313,6 @@ function SendCoins({ slug, name, onSent, compact }: { slug: string; name: string
 export default function Profile() {
   const { slug = "" } = useParams();
   const [p, setP] = useState<ProfileData | null>(null);
-  const isOwn = !!slug && currentUser()?.slug === slug;
   const [claimMeta, setClaimMeta] = useState<ProfileClaimMeta | null>(null);
 
   const search = typeof window !== "undefined" ? window.location.search : "";
@@ -372,18 +370,6 @@ export default function Profile() {
     });
     return () => { live = false; };
   }, [slug]);
-
-  useEffect(() => {
-    if (!isOwn) return;
-    const onHappy = (e: Event) => {
-      const detail = (e as CustomEvent<HappyUpdatedDetail>).detail;
-      if (detail) {
-        setP((prev) => (prev ? { ...prev, happyScore: detail.score, happyStatus: detail.status } : prev));
-      }
-    };
-    window.addEventListener(HAPPY_UPDATED_EVENT, onHappy);
-    return () => window.removeEventListener(HAPPY_UPDATED_EVENT, onHappy);
-  }, [isOwn]);
 
   const displayName = p ? resolveProfileName(p) : "";
   const displayDir = p ? profileNameDir(p) : "ltr";
@@ -491,6 +477,7 @@ export default function Profile() {
   }
 
   const loggedIn = isLoggedIn();
+  const isOwn = !!slug && currentUser()?.slug === slug;
   const unclaimed = isUnclaimedProfile(claimMeta);
   const claimHref = buildInstagramAuthUrl(claimMeta?.igHandle || p?.slug || slug);
   const showClaimOnboarding =
@@ -676,7 +663,7 @@ export default function Profile() {
                 2026-10-08 defect on live mobile). From `sm` they sit on the avatar baseline again. */}
             <div className="relative z-10 -mt-8 flex items-start justify-between gap-3 sm:-mt-11 sm:gap-4">
               <span data-ay-skip="1" className="inline-flex shrink-0">
-                <Avatar priority src={p.avatar} name={displayName} palm={p.palm || undefined} {...happyProps(p)} showHappyPct
+                <Avatar priority src={p.avatar} name={displayName} palm={p.palm || undefined}
                   className="h-16 w-16 shrink-0 bg-space-2 text-[22px] ring-[3px] ring-space-2 sm:h-[6.5rem] sm:w-[6.5rem] sm:text-[1.75rem] sm:ring-[3px]" />
               </span>
               {/* ACTIONS + COUNTS — Book first. mt clears the cover overhang on EVERY breakpoint so a
@@ -741,7 +728,7 @@ export default function Profile() {
             {!isOwn && loggedIn ? (
               <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 sm:hidden">
                 <Button href={localePath(`/messages/?with=${encodeURIComponent(p.slug)}`)} variant="outline" aria-label="Message"
-                  className="h-9 bg-space-2 px-3.5 text-[13px] font-semibold" title="Send a message">Message</Button>
+                  className="h-9 bg-space-2 px-3.5 text-[13.5px] font-semibold" title="Send a message">Message</Button>
                 <SendCoins slug={p.slug} name={displayName} onSent={() => undefined} />
               </div>
             ) : null}
