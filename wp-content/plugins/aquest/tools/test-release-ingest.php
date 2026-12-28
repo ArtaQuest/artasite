@@ -611,8 +611,9 @@ namespace {
 	$check( ( $m_yt['video_bytes'] ?? '' ) === $mp4_bytes, 'youtube uses master landscape video_path' );
 
 	// Before publish_at: tick() does NOT publish scheduled track or claim its jobs.
-	// Clear earlier immediate jobs so tick() only sees our scheduled track's jobs.
+	// Clear earlier immediate outbox & job rows so tick() only sees our scheduled track.
 	$pdo->exec( 'DELETE FROM wp_aq_autopublish_jobs WHERE item_id != ' . $tid_s );
+	$pdo->exec( 'DELETE FROM wp_aq_autopublish_outbox WHERE item_id != ' . $tid_s );
 	\AQ\AutoPublishQueue::set_enabled( true );
 	$dispatched = [];
 	\AQ\AutoPublishQueue::$secret_resolver = static fn( $n ) => 'test_secret_' . $n;
