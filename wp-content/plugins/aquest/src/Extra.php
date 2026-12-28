@@ -1149,7 +1149,7 @@ final class Extra {
 	 *  aq_artaoutreach: Outreach's queue (Outreach.php) of accounts the platforms suggested to
 	 *  Arash (names, bios, photos, counts of people who never joined ArtaQuest). Admin-only; never
 	 *  public. */
-	const PRIVATE_TABLES = [ 'aq_doc_sources', 'aq_order_ship', 'aq_chats', 'aq_chat_msgs', 'aq_task_sync', 'aq_artaoutreach', 'aq_cast_requests', 'aq_alumni', 'aq_cast_chat', 'aq_cast_questions', 'aq_cast_votes', 'aq_cast_post_jobs' ];
+	const PRIVATE_TABLES = [ 'aq_doc_sources', 'aq_order_ship', 'aq_chats', 'aq_chat_msgs', 'aq_task_sync', 'aq_artaoutreach', 'aq_cast_requests', 'aq_alumni', 'aq_cast_chat', 'aq_cast_questions', 'aq_cast_votes', 'aq_cast_post_jobs', 'aq_face_prints' ];
 
 	public static function all_table_names() {
 		global $wpdb;
