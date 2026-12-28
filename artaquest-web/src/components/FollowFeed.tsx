@@ -4,6 +4,7 @@ import { nameClass } from "../lib/fmt";
 import { resolveProfileName } from "../lib/profile-names";
 import { currentUser, localePath, relAgo } from "../lib/wp";
 import { Avatar, Button, Card, Chip, FlagBadge, LoadMoreButton, SectionHeader, VoteControl, cx } from "./ui";
+import { happyProps } from "./happy-ring";
 import { BlueCheck } from "./BlueCheck";
 import { displayMentions } from "../lib/mentions";
 
@@ -122,11 +123,11 @@ function GroupRow({ g, voteBusy, voteErr, onVote }: {
     <div className="flex items-start gap-3 px-4 py-3.5 transition-colors hover:bg-veil/[0.025]">
       <div className="relative shrink-0">
         {profile
-          ? <a href={profile} aria-label={actorName} data-ay-skip="1"><Avatar src={actor.avatar} name={actorName} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
-          : <span data-ay-skip="1" className="inline-flex"><Avatar src={actor.avatar} name={actorName} className="h-9 w-9 text-sm ring-1 ring-line" /></span>}
+          ? <a href={profile} aria-label={actorName} data-ay-skip="1"><Avatar src={actor.avatar} name={actorName} {...happyProps(actor)} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
+          : <span data-ay-skip="1" className="inline-flex"><Avatar src={actor.avatar} name={actorName} {...happyProps(actor)} className="h-9 w-9 text-sm ring-1 ring-line" /></span>}
         {/* Nationality flag bottom-LEFT — the bottom-right corner belongs to the event glyph. */}
         <FlagBadge country={actor.country} className="-left-1 right-auto w-4" />
-        {single && <Glyph type={items[0].type} solid className="absolute -bottom-1 -right-1" />}
+        {single && <Glyph type={items[0].type} solid className="absolute -bottom-1 -right-1 z-20" />}
       </div>
       <div className="min-w-0 flex-1">
         {single ? (
@@ -211,8 +212,8 @@ function PeerRail({ followedIds, onFollowed }: { followedIds: number[]; onFollow
           return (
             <li key={p.id} className="flex items-center gap-2.5">
               {profile
-                ? <a href={profile} aria-label={peerName} data-ay-skip="1"><Avatar src={p.avatar} name={peerName} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
-                : <span data-ay-skip="1" className="inline-flex"><Avatar src={p.avatar} name={peerName} className="h-9 w-9 text-sm ring-1 ring-line" /></span>}
+                ? <a href={profile} aria-label={peerName} data-ay-skip="1"><Avatar src={p.avatar} name={peerName} {...happyProps(p)} className="h-9 w-9 text-sm ring-1 ring-line" /></a>
+                : <span data-ay-skip="1" className="inline-flex"><Avatar src={p.avatar} name={peerName} {...happyProps(p)} className="h-9 w-9 text-sm ring-1 ring-line" /></span>}
               <div className="min-w-0 flex-1">
                 {profile
                   ? <a href={profile} data-ay-skip="1" className={`block font-semibold text-ink transition-colors hover:text-yang ${nameClass(peerName)}`}>{peerName}</a>
