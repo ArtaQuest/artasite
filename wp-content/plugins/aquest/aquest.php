@@ -538,6 +538,9 @@ add_action( 'init', [ 'AQ\\Auth', 'harden' ] );
  *  offline service worker controls the whole SPA (priority 0 — before WP would 404 these paths). */
 add_action( 'init', [ 'AQ\\Offline', 'serve_pwa_assets' ], 0 );
 
+/** Serve the TikTok Developer URL prefix verification file at the site root (#437). */
+add_action( 'init', [ 'AQ\\LyricVideoPublisher', 'maybe_serve_tiktok_verification' ], 0 );
+
 /** A verified member's uploaded profile photo replaces the gravatar default everywhere get_avatar() runs. */
 add_filter( 'get_avatar_data', [ 'AQ\\Verify', 'filter_avatar' ], 10, 2 );
 
