@@ -430,6 +430,7 @@ run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-pro
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "ReleaseIngest — release ingest, outbox media paths, distribute" test-release-ingest.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
+run_aq_php_test "RoomsAdmin — admin read-only view and member-only writes" test-rooms-admin.php
 run_aq_php_test "RoomsMobileCall — TURN 443, stale cleanup, compact poll" test-rooms-mobile-call.php
 run_aq_php_test "Search — envelope, throttle, domains, limits, cards" test-search.php
 run_aq_php_test "Season — new-moon resets, DST, full moon, labels"    test-season.php
@@ -521,6 +522,7 @@ run_web_unit_test "wpm stats"      src/lib/wpm-stats.test.ts
 run_web_unit_test "frame clock"    src/lib/frame-clock.test.ts
 run_web_unit_test "device select"  src/lib/device-select.test.ts
 run_web_unit_test "call toolbar"   src/components/chat/call-toolbar.test.ts
+run_web_unit_test "room thread state" src/components/chat/room-thread-state.test.ts
 run_web_unit_test "webrtc opus"    src/lib/webrtc.opus.test.ts
 run_web_unit_test "webrtc agc"     src/lib/webrtc.agc.test.ts
 run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
@@ -540,6 +542,7 @@ run_web_unit_test "autopublish"    src/lib/autopublish.test.ts
 run_web_unit_test "release"        src/lib/release.test.ts
 run_web_unit_test "face autocrop"  src/lib/face-autocrop.test.ts
 run_web_unit_test "brand links"    src/lib/brand-links.test.ts
+run_web_unit_test "profile claim"  src/pages/profile-claim.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
