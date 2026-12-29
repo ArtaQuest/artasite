@@ -847,6 +847,11 @@ final class Rest {
 		[ 'POST',   'admin/autopublish/toggle',                  'AutoPublishQueue::rest_admin_toggle',   'admin' ],
 		[ 'POST',   'admin/autopublish/retry',                   'AutoPublishQueue::rest_admin_retry',    'admin' ],
 		[ 'GET',    'studio/autopublish/status',                 'AutoPublishQueue::rest_creator_status', 'user'  ],
+		// ── Facial fingerprint & similar-profile search (src/FacePrint.php, #370) ──
+		[ 'POST',   'profile/face-print',                'FacePrint::update',           'user'   ],
+		[ 'DELETE', 'profile/face-print',                'FacePrint::delete',           'user'   ],
+		[ 'GET',    'profile/similar',                   'FacePrint::similar',          'public' ],
+		[ 'GET',    'admin/face-duplicates',             'FacePrint::admin_duplicates', 'admin'  ],
 	];
 
 	public static function register() {
@@ -941,6 +946,9 @@ final class Rest {
 		'Chat::relation',
 		// Opting out of (or saving) a happy score on one's own avatar must work even before DOB is set.
 		'HappyScore::update',
+		// Opting out of or deleting a facial fingerprint must stay reachable regardless of onboarding state.
+		'FacePrint::update',
+		'FacePrint::delete',
 	];
 
 	/**
