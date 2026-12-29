@@ -50,11 +50,28 @@ if [ ! -f "$KEY" ]; then
   exit 2
 fi
 
+CFG=""
+cleanup() {
+  local rc=$?
+  if [ -n "${CFG:-}" ] && [ -d "$CFG" ]; then
+    rm -rf -- "$CFG" || true
+  fi
+  CFG=""
+  return "$rc"
+}
+on_signal() {
+  local sig="$1"
+  cleanup
+  trap - "$sig" EXIT
+  kill -s "$sig" "$$"
+}
+trap cleanup EXIT
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+
 CFG="$(mktemp -d)"
-trap 'rm -rf "$CFG"' EXIT
 chmod 700 "$CFG"
-cp "$KEY" "$CFG/kaggle.json"
-chmod 600 "$CFG/kaggle.json"
+install -m 600 -- "$KEY" "$CFG/kaggle.json"
 export KAGGLE_CONFIG_DIR="$CFG"
 
 case "$CMD" in
