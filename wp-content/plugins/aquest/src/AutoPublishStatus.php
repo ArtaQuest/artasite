@@ -4,18 +4,18 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Auto-publish status, earnings, and admin overview endpoints (#357).
+ * Auto-publish status, earnings, and admin overview endpoints (#357, #450).
  *
  * Step 5 of auto-publish:
  *   - Creator view (`GET /autopublish/mine`): strictly owner-scoped to the signed-in user.
  *     Returns each of the creator's AI-published items from `aq_autopublish_outbox` (#353),
- *     joined with per-platform distribution status and live URLs from `aq_autopublish_jobs`
- *     (#354) and creator earnings (credited ArtaCoins, tier, tier share) from
- *     `aq_external_revenue` (#356).
+ *     including any scheduled `publish_at` timestamp, joined with per-platform distribution
+ *     status and live URLs from `aq_autopublish_jobs` (#354) and creator earnings (credited
+ *     ArtaCoins, tier, tier share) from `aq_external_revenue` (#356).
  *   - Admin overview (`GET /autopublish/admin`, `manage_options` only): queue overview,
- *     per-platform connection state (configured / not connected, secret NAMES only — NEVER
- *     secret values), kill switch state (`aq_autopublish_enabled`, default OFF), and external
- *     revenue import summary.
+ *     upcoming scheduled releases, per-platform connection state (configured / not connected,
+ *     secret NAMES only — NEVER secret values), kill switch state (`aq_autopublish_enabled`,
+ *     default OFF), and external revenue import summary.
  *   - Admin kill switch (`POST /autopublish/admin/toggle`, `manage_options` only): toggles
  *     `aq_autopublish_enabled` ON or OFF.
  *
@@ -350,7 +350,7 @@ final class AutoPublishStatus {
 				$jargs[]  = $item_id;
 			}
 			$jrows = Data::all(
-				"SELECT kind, item_id, platform, status, published_url, platform_post_id, attempts, last_error, updated_at FROM {$jt} WHERE "
+				"SELECT kind, item_id, platform, status, published_url, platform_post_id, attempts, next_attempt_at, last_error, updated_at FROM {$jt} WHERE "
 					. implode( ' AND ', $jwhere ) . ' ORDER BY id ASC',
 				$jargs
 			);
@@ -370,6 +370,7 @@ final class AutoPublishStatus {
 					'url'              => self::safe_url( $jr['published_url'] ?? '' ),
 					'external_post_id' => (string) ( $jr['platform_post_id'] ?? '' ),
 					'attempts'         => (int) ( $jr['attempts'] ?? 0 ),
+					'next_attempt_at'  => (int) ( $jr['next_attempt_at'] ?? 0 ),
 					'updated_at'       => (int) ( $jr['updated_at'] ?? 0 ),
 					'error'            => self::safe_error( $jr['last_error'] ?? '', $secret_values ),
 				];
@@ -439,6 +440,7 @@ final class AutoPublishStatus {
 				$meta = [];
 			}
 			$title         = trim( (string) ( $meta['title'] ?? '' ) );
+			$publish_at    = trim( (string) ( $meta['publish_at'] ?? '' ) );
 			$outbox_status = strtolower( trim( (string) ( $orow['status'] ?? 'pending' ) ) );
 
 			$platforms = [];
@@ -469,6 +471,7 @@ final class AutoPublishStatus {
 						'url'              => '',
 						'external_post_id' => '',
 						'attempts'         => 0,
+						'next_attempt_at'  => 0,
 						'updated_at'       => (int) ( $orow['updated'] ?? 0 ),
 						'error'            => '',
 					];
@@ -501,6 +504,7 @@ final class AutoPublishStatus {
 				'title'         => $title !== '' ? $title : ucfirst( str_replace( '_', ' ', $k ) ) . ' #' . $iid,
 				'public_url'    => self::safe_url( $orow['public_url'] ?? '' ),
 				'outbox_status' => $outbox_status,
+				'publish_at'    => $publish_at !== '' ? $publish_at : null,
 				'created'       => (int) ( $orow['created'] ?? 0 ),
 				'updated'       => (int) ( $orow['updated'] ?? 0 ),
 				'platforms'     => $platforms,
@@ -532,7 +536,8 @@ final class AutoPublishStatus {
 
 	/**
 	 * GET /autopublish/admin (auth: 'admin', manage_options only).
-	 * Queue overview, per-platform connection state (names only), kill switch, and revenue import status.
+	 * Queue overview, upcoming scheduled releases, per-platform connection state (names only),
+	 * kill switch, and revenue import status.
 	 */
 	public static function admin_overview( $req ) {
 		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
@@ -548,6 +553,7 @@ final class AutoPublishStatus {
 			'pending'     => 0,
 			'unpublished' => 0,
 		];
+		$scheduled    = [];
 		if ( $has_outbox ) {
 			$ot   = Data::t( AutoPublishOutbox::TABLE );
 			$rows = Data::all( "SELECT status, COUNT(*) AS n FROM {$ot} GROUP BY status" );
@@ -561,6 +567,52 @@ final class AutoPublishStatus {
 					$outbox_stats['unpublished'] += $n;
 				}
 			}
+
+			$now        = time();
+			$has_tracks = self::table_exists( 'aq_tracks' );
+			if ( $has_tracks ) {
+				$tt    = Data::t( 'aq_tracks' );
+				$srows = Data::all(
+					"SELECT o.kind, o.item_id, o.public_url, o.meta_json
+					 FROM {$ot} o
+					 LEFT JOIN {$tt} t ON o.kind = 'track' AND t.id = o.item_id
+					 WHERE o.status = %s
+					   AND o.meta_json LIKE %s
+					   AND ( o.kind != 'track' OR ( t.id IS NOT NULL AND t.status = %s AND t.track_state = %s ) )
+					 ORDER BY o.id DESC
+					 LIMIT 100",
+					[ AutoPublishOutbox::STATUS_PENDING, '%publish_at%', 'draft', 'scheduled' ]
+				);
+			} else {
+				$srows = Data::all(
+					"SELECT kind, item_id, public_url, meta_json FROM {$ot} WHERE status = %s AND meta_json LIKE %s ORDER BY id DESC LIMIT 100",
+					[ AutoPublishOutbox::STATUS_PENDING, '%publish_at%' ]
+				);
+			}
+			foreach ( $srows as $sr ) {
+				$meta = json_decode( (string) ( $sr['meta_json'] ?? '{}' ), true );
+				if ( ! is_array( $meta ) || empty( $meta['publish_at'] ) ) {
+					continue;
+				}
+				$pub_iso = trim( (string) $meta['publish_at'] );
+				$pub_ts  = strtotime( $pub_iso );
+				if ( $pub_ts === false || $pub_ts <= $now ) {
+					continue;
+				}
+				$k     = (string) ( $sr['kind'] ?? '' );
+				$iid   = (int) ( $sr['item_id'] ?? 0 );
+				$title = trim( (string) ( $meta['title'] ?? '' ) );
+				$scheduled[] = [
+					'kind'          => $k,
+					'item_id'       => $iid,
+					'title'         => $title !== '' ? $title : ucfirst( str_replace( '_', ' ', $k ) ) . ' #' . $iid,
+					'publish_at'    => $pub_iso,
+					'publish_at_ts' => (int) $pub_ts,
+					'public_url'    => self::safe_url( $sr['public_url'] ?? '' ),
+				];
+			}
+			usort( $scheduled, static fn( $a, $b ) => (int) $a['publish_at_ts'] <=> (int) $b['publish_at_ts'] );
+			$scheduled = array_slice( $scheduled, 0, 25 );
 		}
 
 		$queue_counts = [
@@ -588,21 +640,22 @@ final class AutoPublishStatus {
 				}
 			}
 			$jrows = Data::all(
-				"SELECT id, kind, item_id, platform, status, published_url, attempts, last_error, updated_at FROM {$jt} ORDER BY updated_at DESC, id DESC LIMIT 25"
+				"SELECT id, kind, item_id, platform, status, published_url, attempts, next_attempt_at, last_error, updated_at FROM {$jt} ORDER BY updated_at DESC, id DESC LIMIT 25"
 			);
 			foreach ( $jrows as $jr ) {
 				$raw_st        = strtolower( trim( (string) ( $jr['status'] ?? '' ) ) );
 				$recent_jobs[] = [
-					'id'         => (int) ( $jr['id'] ?? 0 ),
-					'kind'       => (string) ( $jr['kind'] ?? '' ),
-					'item_id'    => (int) ( $jr['item_id'] ?? 0 ),
-					'platform'   => strtolower( trim( (string) ( $jr['platform'] ?? '' ) ) ),
-					'status'     => self::normalize_status( $raw_st ),
-					'raw_status' => $raw_st,
-					'url'        => self::safe_url( $jr['published_url'] ?? '' ),
-					'attempts'   => (int) ( $jr['attempts'] ?? 0 ),
-					'error'      => self::safe_error( $jr['last_error'] ?? '', $secret_values ),
-					'updated_at' => (int) ( $jr['updated_at'] ?? 0 ),
+					'id'              => (int) ( $jr['id'] ?? 0 ),
+					'kind'            => (string) ( $jr['kind'] ?? '' ),
+					'item_id'         => (int) ( $jr['item_id'] ?? 0 ),
+					'platform'        => strtolower( trim( (string) ( $jr['platform'] ?? '' ) ) ),
+					'status'          => self::normalize_status( $raw_st ),
+					'raw_status'      => $raw_st,
+					'url'             => self::safe_url( $jr['published_url'] ?? '' ),
+					'attempts'        => (int) ( $jr['attempts'] ?? 0 ),
+					'next_attempt_at' => (int) ( $jr['next_attempt_at'] ?? 0 ),
+					'error'           => self::safe_error( $jr['last_error'] ?? '', $secret_values ),
+					'updated_at'      => (int) ( $jr['updated_at'] ?? 0 ),
 				];
 			}
 		}
@@ -657,6 +710,7 @@ final class AutoPublishStatus {
 				'paused'  => ! $enabled,
 			],
 			'outbox'      => $outbox_stats,
+			'scheduled'   => $scheduled,
 			'queue'       => [
 				'available' => $has_queue,
 				'total'     => $queue_total,

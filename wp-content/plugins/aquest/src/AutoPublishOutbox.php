@@ -80,25 +80,28 @@ final class AutoPublishOutbox {
 		],
 	];
 
-	/** Local media path keys preserved in `meta_json` across updates (#416). */
+	/** Local media path keys preserved in `meta_json` across updates (#416, #450). */
 	const MEDIA_PATH_KEYS = [
 		'video_path',
+		'short_video_path',
 		'audio_path',
 		'thumb_path',
 	];
 
-	/** Local media MIME keys preserved in `meta_json` across updates (#416). */
+	/** Local media MIME keys preserved in `meta_json` across updates (#416, #450). */
 	const MEDIA_MIME_KEYS = [
 		'video_mime',
+		'short_video_mime',
 		'audio_mime',
 		'thumb_mime',
 	];
 
-	/** Release metadata text keys preserved in `meta_json` across updates (#416). */
+	/** Release metadata text keys preserved in `meta_json` across updates (#416, #450). */
 	const RELEASE_TEXT_KEYS = [
 		'artist_name',
 		'language',
 		'genre',
+		'publish_at',
 	];
 
 	/** Test seam: when true (or callable returning true), simulates an outbox DB failure. */
@@ -287,8 +290,9 @@ final class AutoPublishOutbox {
 	 * @param int    $item_id    Positive content ID.
 	 * @param int    $creator_id Creator's WordPress user ID.
 	 * @param array  $meta       Must include truthy `ai_generated`; optional `studio`, `ai_model`, `public_url`, `title`,
-	 *                           `video_path`, `video_mime`, `audio_path`, `audio_mime`, `thumb_path`, `thumb_mime`,
-	 *                           `artist_name`, `language`, `genre`, `caption`, `notebook_id`, etc.
+	 *                           `video_path`, `video_mime`, `short_video_path`, `short_video_mime`, `audio_path`,
+	 *                           `audio_mime`, `thumb_path`, `thumb_mime`, `artist_name`, `language`, `genre`,
+	 *                           `publish_at`, `caption`, `notebook_id`, etc.
 	 * @return bool True if an outbox entry was written/updated, false if skipped (non-AI/invalid) or failed.
 	 */
 	public static function record( $kind, $item_id, $creator_id, array $meta = [] ) {
@@ -347,7 +351,7 @@ final class AutoPublishOutbox {
 			} elseif ( isset( $prev_meta['caption'] ) && (string) $prev_meta['caption'] !== '' ) {
 				$payload['caption'] = self::clip_text( (string) $prev_meta['caption'], 2000 );
 			}
-			// Preserve local media paths, MIME types, and release metadata (#416); carry forward
+			// Preserve local media paths, MIME types, and release metadata (#416, #450); carry forward
 			// prior values on updates when the caller omits them (e.g. generic status-change hooks).
 			foreach ( self::MEDIA_PATH_KEYS as $k ) {
 				$val = array_key_exists( $k, $meta ) ? self::clean_path( (string) $meta[ $k ] ) : ( isset( $prev_meta[ $k ] ) ? self::clean_path( (string) $prev_meta[ $k ] ) : '' );

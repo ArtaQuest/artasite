@@ -4,22 +4,24 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Finished release ingest and one-click distribution endpoints (#416).
+ * Finished release ingest and one-click distribution endpoints (#416, #450).
  *
  * Lets a logged-in creator upload a finished release package (audio WAV/MP3, optional video MP4,
- * optional cover JPG/PNG, optional notebook .ipynb/URL) into `wp-content/uploads/aq-releases/{track_id}/`,
- * creates the `aq_tracks` row (and optional `aq_notebooks` row), and exposes a dedicated
- * `POST /wp-json/aq/v1/releases/{id}/distribute` endpoint that publishes the track, writes full
- * local media paths & release metadata into `aq_autopublish_outbox`, and enqueues both social
- * platform jobs (`aq_autopublish_jobs`) and the DistroKid release job (`aq_distrokid_jobs`).
+ * optional vertical 9:16 short_video MP4, optional cover JPG/PNG, optional notebook .ipynb/URL)
+ * into `wp-content/uploads/aq-releases/{track_id}/`, creates the `aq_tracks` row (and optional
+ * `aq_notebooks` row), supports server-side scheduled releases (`publish_at`, >=24h advance window),
+ * and exposes `POST /wp-json/aq/v1/releases/{id}/distribute` to publish (or schedule) the track,
+ * write full local media paths & release metadata into `aq_autopublish_outbox`, and enqueue both
+ * social platform jobs (`aq_autopublish_jobs`) and the DistroKid release job (`aq_distrokid_jobs`).
  */
 final class ReleaseIngest {
 
 	const SUBDIR              = 'aq-releases';
 	const META_FILENAME       = 'release-meta.json';
-	const MAX_MEDIA_BYTES     = 104857600; // 100 MiB
+	const MAX_MEDIA_BYTES     = 536870912; // 512 MiB
 	const MAX_COVER_BYTES     = 10485760;  // 10 MiB
 	const MAX_NOTEBOOK_BYTES  = 10485760;  // 10 MiB
+	const MIN_SCHEDULE_LEAD_S = 86400;     // 24 hours minimum advance scheduling window
 
 	/** Test seam: override `wp_upload_dir()['basedir']`. */
 	public static $uploads_dir = null;
@@ -30,11 +32,65 @@ final class ReleaseIngest {
 	/** Test seam: allow local temp files (not `is_uploaded_file`) during CLI unit tests only. */
 	public static $allow_local_tmp_files = false;
 
+	/** Test seam: optional callable(): int returning current Unix timestamp. */
+	public static $now_fn = null;
+
+	/** Current Unix timestamp (supports deterministic tests via `$now_fn`). */
+	public static function now() {
+		return is_callable( self::$now_fn ) ? (int) call_user_func( self::$now_fn ) : time();
+	}
+
 	/** Reset all test seams. */
 	public static function reset_seams() {
 		self::$uploads_dir           = null;
 		self::$uploads_url           = null;
 		self::$allow_local_tmp_files = false;
+		self::$now_fn                = null;
+	}
+
+	/**
+	 * Parse and validate an optional ISO-8601 UTC `publish_at` timestamp.
+	 * When `$enforce_min_lead` is true, requires at least 24 hours of advance notice so
+	 * DistroKid (~24-28h Spotify/Apple Music ingestion) and social platforms publish in synchrony.
+	 *
+	 * @return array{ts:int,iso:string}|\WP_REST_Response
+	 */
+	public static function parse_publish_at( $raw, $enforce_min_lead = true ) {
+		$str = trim( (string) $raw );
+		if ( $str === '' ) {
+			return [ 'ts' => 0, 'iso' => '' ];
+		}
+		if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i', $str ) ) {
+			return Rest::err(
+				'invalid_publish_at',
+				'publish_at must be a valid ISO-8601 UTC timestamp (for example, 2026-12-30T15:00:00Z).',
+				400
+			);
+		}
+		try {
+			$dt = new \DateTimeImmutable( $str );
+		} catch ( \Throwable $e ) {
+			return Rest::err(
+				'invalid_publish_at',
+				'publish_at could not be parsed as a valid ISO-8601 timestamp.',
+				400
+			);
+		}
+		$ts = (int) $dt->getTimestamp();
+		if ( $ts <= 0 ) {
+			return Rest::err( 'invalid_publish_at', 'publish_at must be a valid future timestamp.', 400 );
+		}
+		if ( $enforce_min_lead && $ts < ( self::now() + self::MIN_SCHEDULE_LEAD_S ) ) {
+			return Rest::err(
+				'publish_at_too_soon',
+				'Scheduled releases must be submitted at least 24 hours in advance (next day at earliest) so DistroKid (~24-28h Spotify/Apple Music ingestion) and social platforms publish in synchrony.',
+				400
+			);
+		}
+		return [
+			'ts'  => $ts,
+			'iso' => gmdate( 'Y-m-d\TH:i:s\Z', $ts ),
+		];
 	}
 
 	/** Self-register REST routes on `rest_api_init`. */
@@ -112,6 +168,14 @@ final class ReleaseIngest {
 		$ai_generated = ( null === $ai_param || $ai_param === '' ) ? true : AutoPublishOutbox::is_truthy_flag( $ai_param );
 		$publish_now  = AutoPublishOutbox::is_truthy_flag( self::param( $req, 'publish_now', false ) );
 
+		$sched = self::parse_publish_at( self::param( $req, 'publish_at', '' ), true );
+		if ( $sched instanceof \WP_REST_Response ) {
+			return $sched;
+		}
+		$publish_at_ts  = (int) $sched['ts'];
+		$publish_at_iso = (string) $sched['iso'];
+		$is_scheduled   = ( $publish_at_ts > 0 );
+
 		$notebook_url = trim( (string) self::param( $req, 'notebook_url', '' ) );
 		if ( $notebook_url !== '' ) {
 			$notebook_url = self::clean_http_url( $notebook_url, 300 );
@@ -137,6 +201,14 @@ final class ReleaseIngest {
 			$video_spec = self::validate_video_file( $files['video'] );
 			if ( $video_spec instanceof \WP_REST_Response ) {
 				return $video_spec;
+			}
+		}
+
+		$short_video_spec = null;
+		if ( isset( $files['short_video'] ) && is_array( $files['short_video'] ) && ! empty( $files['short_video']['tmp_name'] ) ) {
+			$short_video_spec = self::validate_video_file( $files['short_video'] );
+			if ( $short_video_spec instanceof \WP_REST_Response ) {
+				return $short_video_spec;
 			}
 		}
 
@@ -168,10 +240,15 @@ final class ReleaseIngest {
 		AutoPublishOutbox::ensure_table();
 		AutoPublishOutbox::ensure_columns_for( 'aq_tracks', 1 );
 
-		$now         = Data::now();
-		$slug        = self::unique_track_slug( $title );
-		$track_state = $publish_now ? 'live' : 'review';
-		$track_status = $publish_now ? 'published' : 'draft';
+		$now  = Data::now();
+		$slug = self::unique_track_slug( $title );
+		if ( $is_scheduled ) {
+			$track_state  = 'scheduled';
+			$track_status = 'draft';
+		} else {
+			$track_state  = $publish_now ? 'live' : 'review';
+			$track_status = $publish_now ? 'published' : 'draft';
+		}
 
 		$track_id = (int) Data::insert(
 			'aq_tracks',
@@ -223,6 +300,18 @@ final class ReleaseIngest {
 			if ( ! self::store_file( $video_spec['tmp_name'], $video_path ) ) {
 				self::cleanup_failed_ingest( $track_id, $release_dir );
 				return Rest::err( 'video_store_failed', 'Could not store uploaded video file.', 500 );
+			}
+		}
+
+		$short_video_path = '';
+		$short_video_mime = '';
+		if ( is_array( $short_video_spec ) ) {
+			$short_video_name = 'short_video.' . $short_video_spec['ext'];
+			$short_video_path = $release_dir . DIRECTORY_SEPARATOR . $short_video_name;
+			$short_video_mime = $short_video_spec['mime'];
+			if ( ! self::store_file( $short_video_spec['tmp_name'], $short_video_path ) ) {
+				self::cleanup_failed_ingest( $track_id, $release_dir );
+				return Rest::err( 'short_video_store_failed', 'Could not store uploaded short video file.', 500 );
 			}
 		}
 
@@ -282,28 +371,31 @@ final class ReleaseIngest {
 		}
 
 		$release_meta = [
-			'track_id'     => $track_id,
-			'title'        => $title,
-			'slug'         => $slug,
-			'artist_name'  => $artist_name,
-			'language'     => $language,
-			'genre'        => $genre,
-			'caption'      => $caption,
-			'ai_generated' => $ai_generated,
-			'notebook_id'  => $notebook_id,
-			'notebook_url' => $notebook_url,
-			'audio_path'   => $audio_path,
-			'audio_mime'   => $audio_spec['mime'],
-			'audio_url'    => $audio_url,
-			'video_path'   => $video_path,
-			'video_mime'   => $video_mime,
-			'thumb_path'   => $thumb_path,
-			'thumb_mime'   => $thumb_mime,
-			'cover_url'    => $cover_url,
+			'track_id'         => $track_id,
+			'title'            => $title,
+			'slug'             => $slug,
+			'artist_name'      => $artist_name,
+			'language'         => $language,
+			'genre'            => $genre,
+			'caption'          => $caption,
+			'ai_generated'     => $ai_generated,
+			'notebook_id'      => $notebook_id,
+			'notebook_url'     => $notebook_url,
+			'audio_path'       => $audio_path,
+			'audio_mime'       => $audio_spec['mime'],
+			'audio_url'        => $audio_url,
+			'video_path'       => $video_path,
+			'video_mime'       => $video_mime,
+			'short_video_path' => $short_video_path,
+			'short_video_mime' => $short_video_mime,
+			'thumb_path'       => $thumb_path,
+			'thumb_mime'       => $thumb_mime,
+			'cover_url'        => $cover_url,
+			'publish_at'       => $publish_at_iso,
 		];
 		self::write_release_meta( $release_dir, $release_meta );
 
-		if ( $publish_now && $ai_generated ) {
+		if ( ( $publish_now || $is_scheduled ) && $ai_generated ) {
 			AutoPublishOutbox::record(
 				'track',
 				$track_id,
@@ -318,11 +410,13 @@ final class ReleaseIngest {
 			'public_url'  => '/listen/' . $track_id . '/',
 			'notebook_id' => $notebook_id > 0 ? $notebook_id : null,
 			'media'       => [
-				'audio_path' => $audio_path,
-				'video_path' => $video_path !== '' ? $video_path : null,
-				'thumb_path' => $thumb_path !== '' ? $thumb_path : null,
+				'audio_path'       => $audio_path,
+				'video_path'       => $video_path !== '' ? $video_path : null,
+				'short_video_path' => $short_video_path !== '' ? $short_video_path : null,
+				'thumb_path'       => $thumb_path !== '' ? $thumb_path : null,
 			],
-			'state'       => $publish_now ? 'published' : 'review',
+			'publish_at'  => $publish_at_iso !== '' ? $publish_at_iso : null,
+			'state'       => $is_scheduled ? 'scheduled' : ( $publish_now ? 'published' : 'review' ),
 		];
 	}
 
@@ -368,8 +462,44 @@ final class ReleaseIngest {
 			return Rest::err( 'not_ai_generated', 'Only AI-generated releases can be auto-distributed.', 400 );
 		}
 
-		// Publish the track if it is still in review / draft.
-		if ( (string) ( $track['status'] ?? '' ) !== 'published' ) {
+		// Resolve optional `publish_at`: enforce >=24h lead when supplied on request;
+		// honor an already-stored future `publish_at` from ingest without re-failing if <24h remains.
+		$req_publish_at = trim( (string) self::param( $req, 'publish_at', '' ) );
+		$publish_at_ts  = 0;
+		$publish_at_iso = '';
+		if ( $req_publish_at !== '' ) {
+			$sched = self::parse_publish_at( $req_publish_at, true );
+			if ( $sched instanceof \WP_REST_Response ) {
+				return $sched;
+			}
+			$publish_at_ts  = (int) $sched['ts'];
+			$publish_at_iso = (string) $sched['iso'];
+		} elseif ( ! empty( $stored_meta['publish_at'] ) ) {
+			$sched = self::parse_publish_at( (string) $stored_meta['publish_at'], false );
+			if ( is_array( $sched ) && (int) $sched['ts'] > self::now() ) {
+				$publish_at_ts  = (int) $sched['ts'];
+				$publish_at_iso = (string) $sched['iso'];
+			}
+		}
+		$is_scheduled = ( $publish_at_ts > self::now() );
+
+		if ( $is_scheduled ) {
+			// Keep track non-public (`draft` / `scheduled`) until `publish_at` is reached by AutoPublishQueue::tick().
+			if ( (string) ( $track['status'] ?? '' ) !== 'draft' || (string) ( $track['track_state'] ?? '' ) !== 'scheduled' ) {
+				Data::update(
+					'aq_tracks',
+					[
+						'status'      => 'draft',
+						'track_state' => 'scheduled',
+						'updated'     => Data::now(),
+					],
+					[ 'id' => $track_id ]
+				);
+				$track['status']      = 'draft';
+				$track['track_state'] = 'scheduled';
+			}
+		} elseif ( (string) ( $track['status'] ?? '' ) !== 'published' ) {
+			// Publish immediately when no future schedule is active.
 			Data::update(
 				'aq_tracks',
 				[
@@ -408,8 +538,10 @@ final class ReleaseIngest {
 		}
 		$audio_mime = trim( (string) ( $stored_meta['audio_mime'] ?? $track['audio_mime'] ?? '' ) );
 
-		$video_path = trim( (string) ( $stored_meta['video_path'] ?? '' ) );
-		$video_mime = trim( (string) ( $stored_meta['video_mime'] ?? '' ) );
+		$video_path       = trim( (string) ( $stored_meta['video_path'] ?? '' ) );
+		$video_mime       = trim( (string) ( $stored_meta['video_mime'] ?? '' ) );
+		$short_video_path = trim( (string) ( $stored_meta['short_video_path'] ?? '' ) );
+		$short_video_mime = trim( (string) ( $stored_meta['short_video_mime'] ?? '' ) );
 
 		$thumb_path = trim( (string) ( $stored_meta['thumb_path'] ?? '' ) );
 		if ( $thumb_path === '' && ! empty( $track['cover'] ) ) {
@@ -418,23 +550,36 @@ final class ReleaseIngest {
 		$thumb_mime = trim( (string) ( $stored_meta['thumb_mime'] ?? '' ) );
 
 		$merged_meta = [
-			'title'        => (string) ( $track['title'] ?? $stored_meta['title'] ?? '' ),
-			'slug'         => (string) ( $track['slug'] ?? $stored_meta['slug'] ?? '' ),
-			'artist_name'  => $artist_name,
-			'language'     => $language !== '' ? $language : 'English',
-			'genre'        => $genre !== '' ? $genre : 'Electronic',
-			'caption'      => $caption,
-			'ai_generated' => true,
-			'notebook_id'  => $notebook_id,
-			'audio_path'   => $audio_path,
-			'audio_mime'   => $audio_mime,
-			'audio_url'    => (string) ( $track['audio_url'] ?? $stored_meta['audio_url'] ?? '' ),
-			'video_path'   => $video_path,
-			'video_mime'   => $video_mime,
-			'thumb_path'   => $thumb_path,
-			'thumb_mime'   => $thumb_mime,
-			'cover_url'    => (string) ( $track['cover'] ?? $stored_meta['cover_url'] ?? '' ),
+			'title'            => (string) ( $track['title'] ?? $stored_meta['title'] ?? '' ),
+			'slug'             => (string) ( $track['slug'] ?? $stored_meta['slug'] ?? '' ),
+			'artist_name'      => $artist_name,
+			'language'         => $language !== '' ? $language : 'English',
+			'genre'            => $genre !== '' ? $genre : 'Electronic',
+			'caption'          => $caption,
+			'ai_generated'     => true,
+			'notebook_id'      => $notebook_id,
+			'audio_path'       => $audio_path,
+			'audio_mime'       => $audio_mime,
+			'audio_url'        => (string) ( $track['audio_url'] ?? $stored_meta['audio_url'] ?? '' ),
+			'video_path'       => $video_path,
+			'video_mime'       => $video_mime,
+			'short_video_path' => $short_video_path,
+			'short_video_mime' => $short_video_mime,
+			'thumb_path'       => $thumb_path,
+			'thumb_mime'       => $thumb_mime,
+			'cover_url'        => (string) ( $track['cover'] ?? $stored_meta['cover_url'] ?? '' ),
+			'publish_at'       => $publish_at_iso,
 		];
+
+		if ( $publish_at_iso !== '' ) {
+			[ $basedir ] = self::uploads_base();
+			if ( $basedir !== '' ) {
+				$release_dir = rtrim( $basedir, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . self::SUBDIR . DIRECTORY_SEPARATOR . $track_id;
+				if ( is_dir( $release_dir ) ) {
+					self::write_release_meta( $release_dir, array_merge( $stored_meta, $merged_meta ) );
+				}
+			}
+		}
 
 		$outbox_meta = self::build_outbox_meta( $track_id, $merged_meta );
 		$recorded    = AutoPublishOutbox::record( 'track', $track_id, $creator_id, $outbox_meta );
@@ -446,8 +591,9 @@ final class ReleaseIngest {
 		$outbox_id = is_array( $outbox ) ? (int) ( $outbox['id'] ?? 0 ) : 0;
 
 		// Determine applicable social platforms: video-bearing tracks target all video platforms + SoundCloud.
+		// (`shorts` skips cleanly at dispatch time if no dedicated `short_video` was uploaded.)
 		$target_platforms = [];
-		if ( $video_path !== '' ) {
+		if ( $video_path !== '' || $short_video_path !== '' ) {
 			$target_platforms = AutoPublishQueue::TARGET_PLATFORMS;
 		} elseif ( $audio_path !== '' || ! empty( $track['audio_url'] ) ) {
 			$target_platforms = AutoPublishQueue::AUDIO_PLATFORMS;
@@ -464,6 +610,8 @@ final class ReleaseIngest {
 			'queued_platforms' => $queued_platforms,
 			'distrokid_job_id' => $distrokid_job_id > 0 ? $distrokid_job_id : null,
 			'queue_enabled'    => AutoPublishQueue::is_enabled(),
+			'publish_at'       => $publish_at_iso !== '' ? $publish_at_iso : null,
+			'scheduled'        => $is_scheduled,
 		];
 	}
 
@@ -483,10 +631,13 @@ final class ReleaseIngest {
 			'language'     => (string) ( $m['language'] ?? 'English' ),
 			'genre'        => (string) ( $m['genre'] ?? 'Electronic' ),
 		];
-		foreach ( [ 'video_path', 'video_mime', 'audio_path', 'audio_mime', 'thumb_path', 'thumb_mime' ] as $k ) {
+		foreach ( [ 'video_path', 'video_mime', 'short_video_path', 'short_video_mime', 'audio_path', 'audio_mime', 'thumb_path', 'thumb_mime' ] as $k ) {
 			if ( ! empty( $m[ $k ] ) ) {
 				$meta[ $k ] = (string) $m[ $k ];
 			}
+		}
+		if ( ! empty( $m['publish_at'] ) ) {
+			$meta['publish_at'] = (string) $m['publish_at'];
 		}
 		if ( ! empty( $m['notebook_id'] ) && (int) $m['notebook_id'] > 0 ) {
 			$meta['notebook_id'] = (int) $m['notebook_id'];

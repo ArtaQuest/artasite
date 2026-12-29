@@ -43,14 +43,15 @@ final class Health {
 
 	/** WP-cron hooks that must stay scheduled, with how stale a last-run may get before it worries us. */
 	const CRONS = [
-		'aq_watchdog'      => 6 * HOUR_IN_SECONDS,
-		'aq_video_refresh' => 6 * HOUR_IN_SECONDS,
-		'aq_trend_sweep'   => 2 * DAY_IN_SECONDS,
-		'aq_moderate'      => 2 * DAY_IN_SECONDS,
-		'aq_nb_settle'     => 2 * DAY_IN_SECONDS,
-		'aq_gold_rate'     => 2 * DAY_IN_SECONDS,
-		'aq_prune'         => 3 * DAY_IN_SECONDS,
-		'aq_tr_gc'         => 3 * DAY_IN_SECONDS,
+		'aq_watchdog'         => 6 * HOUR_IN_SECONDS,
+		'aq_video_refresh'    => 6 * HOUR_IN_SECONDS,
+		'aq_autopublish_tick' => HOUR_IN_SECONDS,
+		'aq_trend_sweep'      => 2 * DAY_IN_SECONDS,
+		'aq_moderate'         => 2 * DAY_IN_SECONDS,
+		'aq_nb_settle'        => 2 * DAY_IN_SECONDS,
+		'aq_gold_rate'        => 2 * DAY_IN_SECONDS,
+		'aq_prune'            => 3 * DAY_IN_SECONDS,
+		'aq_tr_gc'            => 3 * DAY_IN_SECONDS,
 	];
 
 	// ── The two REST handlers ────────────────────────────────────────────────

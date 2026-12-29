@@ -4,20 +4,22 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Idempotent AI auto-publish distribution queue worker (#354).
+ * Idempotent AI auto-publish distribution queue worker (#354, #450).
  *
  * Consumes `pending` rows from `aq_autopublish_outbox` (#353), expands them into per-platform
- * jobs in `aq_autopublish_jobs` (UNIQUE on `kind, item_id, platform`), atomically claims due
- * jobs with lease expiration/reclamation, checkpoints `platform_post_id` immediately after upload
- * so retries/reclaims never double-post, and dispatches exclusively through `AQ\LyricVideoPublisher`.
+ * jobs in `aq_autopublish_jobs` (UNIQUE on `kind, item_id, platform`), honors optional scheduled
+ * `publish_at` timestamps (transitioning scheduled tracks to `published`/`live` when due),
+ * atomically claims due jobs with lease expiration/reclamation, checkpoints `platform_post_id`
+ * immediately after upload so retries/reclaims never double-post, and dispatches exclusively
+ * through `AQ\LyricVideoPublisher`.
  *
  * Safety invariants:
  *   - Admin kill switch (`aq_autopublish_enabled`) defaults to OFF (`false`) until enabled.
  *   - Missing credentials mark a job `not_connected` (never retried forever; other platforms proceed).
- *   - Unsupported kind/platform media combinations or missing media bytes mark a job `skipped`
+ *   - Unsupported kind/platform media combinations or missing media mark a job `skipped`
  *     with an explicit reason — never fakes success.
  *   - Local media reads are strictly confined to the WordPress uploads directory via `realpath()`
- *     and bounded by a byte cap before reading.
+ *     and bounded by a byte cap (512 MiB); files >16 MiB stream from disk via `video_path`/`audio_path`.
  *   - All persisted `last_error` messages are scrubbed through `LyricVideoPublisher::scrub_secrets()`.
  *   - Admin REST endpoints enforce cookie-session `manage_options` (rejecting API tokens); creator
  *     status endpoint returns only the caller's own items.
@@ -31,12 +33,13 @@ final class AutoPublishQueue {
 	const CRON_HOOK           = 'aq_autopublish_tick';
 
 	const MAX_ATTEMPTS        = 5;
-	const LEASE_SECONDS       = 300;
+	const LEASE_SECONDS       = 600;
 	const BASE_BACKOFF_S      = 60;
 	const MAX_BACKOFF_S       = 3600;
 	const DEFAULT_BATCH_SIZE  = 10;
 	const MAX_BATCH_SIZE      = 50;
-	const MAX_MEDIA_BYTES     = 104857600; // 100 MiB cap for local video/audio reads
+	const MAX_MEDIA_BYTES     = 536870912; // 512 MiB cap for local video/audio files
+	const INLINE_MEDIA_BYTES  = 16777216;  // 16 MiB inline read threshold; larger files stream via path
 	const MAX_THUMB_BYTES     = 10485760;  // 10 MiB cap for local thumbnail reads
 
 	const STATUS_QUEUED        = 'queued';
@@ -233,6 +236,20 @@ final class AutoPublishQueue {
 		return min( self::MAX_BACKOFF_S, $s );
 	}
 
+	/** Parse optional scheduled `publish_at` ISO-8601 timestamp from an outbox row's `meta_json`. */
+	public static function parse_outbox_publish_at( array $outbox_row ) {
+		$raw_m = (string) ( $outbox_row['meta_json'] ?? '' );
+		if ( $raw_m === '' ) {
+			return 0;
+		}
+		$meta = Data::dec( $raw_m );
+		if ( ! is_array( $meta ) || empty( $meta['publish_at'] ) ) {
+			return 0;
+		}
+		$ts = strtotime( trim( (string) $meta['publish_at'] ) );
+		return ( $ts !== false && $ts > 0 ) ? (int) $ts : 0;
+	}
+
 	/** Secret resolver used for platform checks and dispatching. */
 	private static function secret_getter() {
 		if ( is_callable( self::$secret_resolver ) ) {
@@ -278,7 +295,79 @@ final class AutoPublishQueue {
 	}
 
 	/**
+	 * Transition due scheduled `aq_tracks` rows (`status='draft'`, `track_state='scheduled'`)
+	 * whose outbox `publish_at <= now` to `status='published'`, `track_state='live'`.
+	 */
+	public static function publish_due_scheduled_tracks() {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return 0;
+		}
+		AutoPublishOutbox::ensure_table();
+		$outbox_t = Data::t( AutoPublishOutbox::TABLE );
+		$tracks_t = Data::t( 'aq_tracks' );
+		$now      = self::now();
+
+		$prev  = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
+		$count = 0;
+		try {
+			$rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT o.item_id, o.meta_json FROM {$outbox_t} o
+					 INNER JOIN {$tracks_t} t
+					    ON t.id = o.item_id AND t.status = %s AND t.track_state = %s
+					 WHERE o.kind = %s AND o.status = %s AND o.meta_json LIKE %s
+					 ORDER BY o.id ASC LIMIT 200",
+					'draft',
+					'scheduled',
+					'track',
+					AutoPublishOutbox::STATUS_PENDING,
+					'%publish_at%'
+				),
+				ARRAY_A
+			);
+			if ( is_array( $rows ) ) {
+				foreach ( $rows as $row ) {
+					$item_id = (int) ( $row['item_id'] ?? 0 );
+					if ( $item_id <= 0 ) {
+						continue;
+					}
+					$pub_ts = self::parse_outbox_publish_at( $row );
+					if ( $pub_ts <= 0 || $pub_ts > $now ) {
+						continue;
+					}
+					$rc = $wpdb->query(
+						$wpdb->prepare(
+							"UPDATE {$tracks_t}
+							 SET status = %s, track_state = %s, updated = %d
+							 WHERE id = %d AND status = %s AND track_state = %s",
+							'published',
+							'live',
+							$now,
+							$item_id,
+							'draft',
+							'scheduled'
+						)
+					);
+					if ( is_int( $rc ) && $rc > 0 ) {
+						$count += $rc;
+					}
+				}
+			}
+		} catch ( \Throwable $e ) {
+			// aq_tracks may be absent in isolated queue-only fixtures or pre-schema installs.
+			$count = 0;
+		} finally {
+			if ( method_exists( $wpdb, 'suppress_errors' ) ) {
+				$wpdb->suppress_errors( $prev );
+			}
+		}
+		return $count;
+	}
+
+	/**
 	 * Expand one pending AI outbox item into per-platform queued jobs (idempotent).
+	 * Honors optional `publish_at` in outbox `meta_json` by setting `next_attempt_at = max(now, publish_at)`.
 	 * Returns the list of target platforms present for `(kind, item_id)` after expansion.
 	 */
 	public static function expand_item( $kind, $item_id, array $platforms = null ) {
@@ -303,6 +392,8 @@ final class AutoPublishQueue {
 
 		$jobs_t     = Data::t( self::TABLE );
 		$now        = self::now();
+		$pub_ts     = self::parse_outbox_publish_at( $outbox );
+		$next_at    = $pub_ts > $now ? $pub_ts : $now;
 		$outbox_id  = (int) ( $outbox['id'] ?? 0 );
 		$creator_id = (int) ( $outbox['creator_id'] ?? 0 );
 		$k          = (string) ( $outbox['kind'] ?? '' );
@@ -320,9 +411,24 @@ final class AutoPublishQueue {
 					$creator_id,
 					$platform,
 					self::STATUS_QUEUED,
-					$now,
+					$next_at,
 					$now,
 					$now
+				)
+			);
+		}
+
+		if ( $pub_ts > $now ) {
+			$wpdb->query(
+				$wpdb->prepare(
+					"UPDATE {$jobs_t}
+					 SET next_attempt_at = %d, updated_at = %d
+					 WHERE kind = %s AND item_id = %d AND status = %s AND attempts = 0",
+					$next_at,
+					$now,
+					$k,
+					$iid,
+					self::STATUS_QUEUED
 				)
 			);
 		}
@@ -430,6 +536,8 @@ final class AutoPublishQueue {
 			if ( $kind === '' || $item_id <= 0 ) {
 				continue;
 			}
+			$pub_ts  = self::parse_outbox_publish_at( $row );
+			$next_at = $pub_ts > $now ? $pub_ts : $now;
 			foreach ( $targets as $platform ) {
 				$rc = $wpdb->query(
 					$wpdb->prepare(
@@ -442,7 +550,7 @@ final class AutoPublishQueue {
 						$creator_id,
 						$platform,
 						self::STATUS_QUEUED,
-						$now,
+						$next_at,
 						$now,
 						$now
 					)
@@ -653,8 +761,10 @@ final class AutoPublishQueue {
 
 		$is_audio_pf = in_array( $platform, self::AUDIO_PLATFORMS, true );
 		if ( $is_audio_pf ) {
-			$audio = (string) ( $media['audio_bytes'] ?? '' );
-			if ( $audio !== '' ) {
+			$audio      = (string) ( $media['audio_bytes'] ?? '' );
+			$audio_path = trim( (string) ( $media['audio_path'] ?? '' ) );
+			$audio_size = (int) ( $media['audio_size'] ?? 0 );
+			if ( $audio !== '' || ( $audio_path !== '' && $audio_size > 0 ) ) {
 				return null;
 			}
 			if ( ! in_array( $kind, self::AUDIO_KINDS, true ) ) {
@@ -663,10 +773,16 @@ final class AutoPublishQueue {
 			return "No audio bytes available for {$kind} upload to '{$platform}'.";
 		}
 
-		// All remaining API platforms in LyricVideoPublisher require video_bytes.
-		// Tracks that include a rendered video asset (`video_bytes`) are allowed on all video platforms (#416).
-		$video = (string) ( $media['video_bytes'] ?? '' );
-		if ( $video !== '' ) {
+		if ( $platform === 'shorts' && ! empty( $media['short_video_missing'] ) ) {
+			return "Platform 'shorts' requires a dedicated vertical short_video asset; skipped to avoid uploading a landscape video as a YouTube Short.";
+		}
+
+		// All remaining API platforms in LyricVideoPublisher require video media (`video_bytes` or `video_path`).
+		// Tracks that include a rendered video asset are allowed on all video platforms (#416, #450).
+		$video      = (string) ( $media['video_bytes'] ?? '' );
+		$video_path = trim( (string) ( $media['video_path'] ?? '' ) );
+		$video_size = (int) ( $media['video_size'] ?? 0 );
+		if ( $video !== '' || ( $video_path !== '' && $video_size > 0 ) ) {
 			return null;
 		}
 		if ( ! in_array( $kind, self::VIDEO_KINDS, true ) ) {
@@ -678,7 +794,7 @@ final class AutoPublishQueue {
 	/**
 	 * Map a WordPress uploads URL (absolute `baseurl` or root-relative uploads path) to a local
 	 * filesystem path under the uploads directory. Returns '' if the URL does not match uploads.
-	 * Callers must still pass the result through `read_safe_upload_bytes()` for realpath containment.
+	 * Callers must still pass the result through `validate_safe_upload_path()` / `read_safe_upload_bytes()`.
 	 */
 	public static function upload_url_to_path( $url ) {
 		$url = trim( (string) $url );
@@ -753,10 +869,12 @@ final class AutoPublishQueue {
 	}
 
 	/**
-	 * Safely read local media bytes only if `$path` resolves inside the WordPress uploads directory
-	 * and does not exceed `$max_bytes`. Rejects path traversal, symlinks outside uploads, and oversized files.
+	 * Validate that `$path` resolves inside the WordPress uploads directory and does not exceed `$max_bytes`.
+	 * Rejects path traversal, symlinks outside uploads, unreadable files, and oversized files.
+	 *
+	 * @return array{path:string,size:int}|null
 	 */
-	public static function read_safe_upload_bytes( $path, $max_bytes = self::MAX_MEDIA_BYTES ) {
+	public static function validate_safe_upload_path( $path, $max_bytes = self::MAX_MEDIA_BYTES ) {
 		$path = trim( (string) $path );
 		if ( $path === '' ) {
 			return null;
@@ -785,15 +903,33 @@ final class AutoPublishQueue {
 		if ( $size === false || $size <= 0 || $size > (int) $max_bytes ) {
 			return null;
 		}
-		$bytes = @file_get_contents( $real_file );
+		return [
+			'path' => $real_file,
+			'size' => (int) $size,
+		];
+	}
+
+	/**
+	 * Safely read local media bytes only if `$path` resolves inside the WordPress uploads directory
+	 * and does not exceed `$max_bytes`. Rejects path traversal, symlinks outside uploads, and oversized files.
+	 */
+	public static function read_safe_upload_bytes( $path, $max_bytes = self::MAX_MEDIA_BYTES ) {
+		$info = self::validate_safe_upload_path( $path, $max_bytes );
+		if ( $info === null ) {
+			return null;
+		}
+		$bytes = @file_get_contents( $info['path'] );
 		return ( is_string( $bytes ) && $bytes !== '' ) ? $bytes : null;
 	}
 
 	/**
 	 * Default production media resolver: builds a LyricVideoPublisher `$media` payload from
 	 * the outbox row's metadata and local upload file paths (if present inside wp_upload_dir),
-	 * falling back to mapping `aq_tracks.audio_url` and `aq_tracks.cover` URLs to local uploads
-	 * paths for `track` items (#416). Never fakes bytes or reads outside the uploads directory.
+	 * routing `short_video_path` to `shorts` (skipping `shorts` on landscape-only tracks) and
+	 * preferring `short_video_path` on `tiktok`/`instagram`, falling back to mapping
+	 * `aq_tracks.audio_url` and `aq_tracks.cover` URLs to local uploads paths (#416, #450).
+	 * Files larger than `INLINE_MEDIA_BYTES` (16 MiB) are passed via `video_path`/`audio_path`
+	 * so `LyricVideoPublisher` streams them in chunks without PHP memory exhaustion.
 	 */
 	public static function resolve_media( array $outbox_row, $platform ) {
 		$meta  = [];
@@ -833,12 +969,14 @@ final class AutoPublishQueue {
 			$media['notebook_id'] = (int) $meta['notebook_id'];
 		}
 
-		$video_path = trim( (string) ( $meta['video_path'] ?? '' ) );
-		$video_mime = trim( (string) ( $meta['video_mime'] ?? '' ) );
-		$audio_path = trim( (string) ( $meta['audio_path'] ?? '' ) );
-		$audio_mime = trim( (string) ( $meta['audio_mime'] ?? '' ) );
-		$thumb_path = trim( (string) ( $meta['thumb_path'] ?? '' ) );
-		$thumb_mime = trim( (string) ( $meta['thumb_mime'] ?? '' ) );
+		$video_path       = trim( (string) ( $meta['video_path'] ?? '' ) );
+		$video_mime       = trim( (string) ( $meta['video_mime'] ?? '' ) );
+		$short_video_path = trim( (string) ( $meta['short_video_path'] ?? '' ) );
+		$short_video_mime = trim( (string) ( $meta['short_video_mime'] ?? '' ) );
+		$audio_path       = trim( (string) ( $meta['audio_path'] ?? '' ) );
+		$audio_mime       = trim( (string) ( $meta['audio_mime'] ?? '' ) );
+		$thumb_path       = trim( (string) ( $meta['thumb_path'] ?? '' ) );
+		$thumb_mime       = trim( (string) ( $meta['thumb_mime'] ?? '' ) );
 
 		// Fallback for `track` items: map `aq_tracks.audio_url` / `cover` URLs to local uploads paths (#416).
 		$kind    = (string) ( $outbox_row['kind'] ?? '' );
@@ -871,19 +1009,55 @@ final class AutoPublishQueue {
 			}
 		}
 
-		// Load local media bytes only if inside uploads dir and within size cap (never SSRF or arbitrary local read).
-		$video_bytes = self::read_safe_upload_bytes( $video_path, self::MAX_MEDIA_BYTES );
-		if ( $video_bytes !== null ) {
-			$media['video_bytes'] = $video_bytes;
-			$media['video_mime']  = $video_mime !== '' ? $video_mime : self::infer_mime_from_path( $video_path, 'video/mp4' );
-			$media['video_name']  = basename( $video_path );
+		// Route vertical short_video for Shorts (required on tracks) and prefer it on TikTok/Instagram (#450).
+		$pf                  = (string) $platform;
+		$selected_video_path = $video_path;
+		$selected_video_mime = $video_mime;
+		if ( $pf === 'shorts' ) {
+			if ( $short_video_path !== '' ) {
+				$selected_video_path = $short_video_path;
+				$selected_video_mime = $short_video_mime;
+			} elseif ( $kind === 'track' && $video_path !== '' ) {
+				$media['short_video_missing'] = true;
+				$selected_video_path          = '';
+				$selected_video_mime          = '';
+			}
+		} elseif ( in_array( $pf, [ 'tiktok', 'instagram' ], true ) && $short_video_path !== '' ) {
+			if ( self::validate_safe_upload_path( $short_video_path, self::MAX_MEDIA_BYTES ) !== null ) {
+				$selected_video_path = $short_video_path;
+				$selected_video_mime = $short_video_mime;
+			}
 		}
-		$audio_bytes = self::read_safe_upload_bytes( $audio_path, self::MAX_MEDIA_BYTES );
-		if ( $audio_bytes !== null ) {
-			$media['audio_bytes'] = $audio_bytes;
-			$media['audio_mime']  = $audio_mime !== '' ? $audio_mime : self::infer_mime_from_path( $audio_path, 'audio/mpeg' );
-			$media['audio_name']  = basename( $audio_path );
+
+		// Validate local media paths inside uploads dir and within 512 MiB cap (never SSRF or arbitrary local read).
+		$vinfo = self::validate_safe_upload_path( $selected_video_path, self::MAX_MEDIA_BYTES );
+		if ( $vinfo !== null ) {
+			$media['video_path'] = $vinfo['path'];
+			$media['video_size'] = $vinfo['size'];
+			$media['video_mime'] = $selected_video_mime !== '' ? $selected_video_mime : self::infer_mime_from_path( $vinfo['path'], 'video/mp4' );
+			$media['video_name'] = basename( $vinfo['path'] );
+			if ( $vinfo['size'] <= self::INLINE_MEDIA_BYTES ) {
+				$vbytes = @file_get_contents( $vinfo['path'] );
+				if ( is_string( $vbytes ) && $vbytes !== '' ) {
+					$media['video_bytes'] = $vbytes;
+				}
+			}
 		}
+
+		$ainfo = self::validate_safe_upload_path( $audio_path, self::MAX_MEDIA_BYTES );
+		if ( $ainfo !== null ) {
+			$media['audio_path'] = $ainfo['path'];
+			$media['audio_size'] = $ainfo['size'];
+			$media['audio_mime'] = $audio_mime !== '' ? $audio_mime : self::infer_mime_from_path( $ainfo['path'], 'audio/mpeg' );
+			$media['audio_name'] = basename( $ainfo['path'] );
+			if ( $ainfo['size'] <= self::INLINE_MEDIA_BYTES ) {
+				$abytes = @file_get_contents( $ainfo['path'] );
+				if ( is_string( $abytes ) && $abytes !== '' ) {
+					$media['audio_bytes'] = $abytes;
+				}
+			}
+		}
+
 		$thumb_bytes = self::read_safe_upload_bytes( $thumb_path, self::MAX_THUMB_BYTES );
 		if ( $thumb_bytes !== null ) {
 			$media['thumb_bytes'] = $thumb_bytes;
@@ -1116,30 +1290,34 @@ final class AutoPublishQueue {
 	}
 
 	/**
-	 * WP-Cron tick handler (registered via `aq_cron_on( 'aq_autopublish_tick', ... )`).
+	 * WP-Cron / relay tick handler (registered via `aq_cron_on( 'aq_autopublish_tick', ... )`
+	 * and also invoked from `CastRelay::rest_tick()`).
 	 * Respects the admin kill switch: when OFF, claims and dispatches zero jobs.
 	 */
 	public static function tick( $batch_size = self::DEFAULT_BATCH_SIZE, array $platforms = null ) {
 		self::ensure_table();
 		if ( ! self::is_enabled() ) {
 			return [
-				'enabled'   => false,
-				'expanded'  => 0,
-				'claimed'   => 0,
-				'processed' => 0,
-				'results'   => [],
+				'enabled'             => false,
+				'scheduled_published' => 0,
+				'expanded'            => 0,
+				'claimed'             => 0,
+				'processed'           => 0,
+				'results'             => [],
 			];
 		}
 
-		$exp     = self::expand_outbox( 50, $platforms );
-		$claimed = self::claim_next( (int) $batch_size );
-		$results = [];
+		$scheduled_published = self::publish_due_scheduled_tracks();
+		$exp                 = self::expand_outbox( 50, $platforms );
+		$claimed             = self::claim_next( (int) $batch_size );
+		$results             = [];
 		foreach ( $claimed as $job ) {
 			$results[] = self::process_job( $job );
 		}
 
 		return [
 			'enabled'             => true,
+			'scheduled_published' => $scheduled_published,
 			'outbox_seen'         => (int) ( $exp['outbox_seen'] ?? 0 ),
 			'expanded'            => (int) ( $exp['jobs_created'] ?? 0 ),
 			'unpublished_skipped' => (int) ( $exp['unpublished_skipped'] ?? 0 ),

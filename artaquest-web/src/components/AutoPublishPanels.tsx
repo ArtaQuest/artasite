@@ -1,5 +1,5 @@
 /**
- * Auto-publish Creator & Admin UI panels (#357).
+ * Auto-publish Creator & Admin UI panels (#357, #450).
  *
  * Follows the Orbit design system (two accents: `yang` gold + `yin` blue on dark neutral
  * surfaces), RTL-safe logical spacing/alignment (`text-start`, `rtl:-scale-x-100`), and
@@ -100,6 +100,11 @@ function ItemAutoPublishCard({ item }: { item: AutoPublishItem }) {
             <span className="text-[12px] text-ink-3" data-ay-skip="1">
               #{item.item_id}
             </span>
+            {item.publish_at && (
+              <span className="rounded-full border border-yin/40 bg-yin/10 px-2 py-0.5 text-[11px] font-medium text-yin-ink">
+                Scheduled · <span data-ay-skip="1">{item.publish_at}</span>
+              </span>
+            )}
             {item.outbox_status === "unpublished" && (
               <span className="rounded-full border border-line bg-veil/[0.06] px-2 py-0.5 text-[11px] text-ink-3">
                 Unpublished
@@ -381,11 +386,13 @@ export function CreatorAutoPublishPanel({
  * Admin-only (`manage_options`) auto-publish operations panel in Studio.tsx:
  *   - Kill switch toggle (`aq_autopublish_enabled`, default OFF)
  *   - Queue overview & recent jobs
+ *   - Upcoming scheduled releases (#450)
  *   - Per-platform connection state (configured / not connected, secret names only)
  *   - Revenue import status
  */
 export function AdminAutoPublishPanel() {
   const [data, setData] = useState<AutoPublishAdminResponse | null>(null);
+  const [loadedAtSec, setLoadedAtSec] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [toggling, setToggling] = useState(false);
@@ -394,7 +401,9 @@ export function AdminAutoPublishPanel() {
     setBusy(true);
     setErr("");
     try {
-      setData(await AutoPublishApi.admin());
+      const res = await AutoPublishApi.admin();
+      setData(res);
+      setLoadedAtSec(Math.floor(Date.now() / 1000));
     } catch {
       setErr("Could not load auto-publish admin overview. Verify you are signed in as an administrator.");
     } finally {
@@ -425,6 +434,7 @@ export function AdminAutoPublishPanel() {
     () => summarizeAdminQueue(data?.queue.counts),
     [data?.queue.counts],
   );
+  const scheduledItems = data?.scheduled ?? [];
 
   return (
     <div className="flex flex-col gap-5 text-start">
@@ -432,7 +442,7 @@ export function AdminAutoPublishPanel() {
         <div>
           <h2 className="text-lg font-bold text-ink">Auto-publish operations</h2>
           <p className="mt-0.5 text-[13px] text-ink-3">
-            Monitor the distribution queue, platform connections, kill switch, and external revenue imports.
+            Monitor the distribution queue, scheduled releases, platform connections, kill switch, and external revenue imports.
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void load()} disabled={busy}>
@@ -517,6 +527,46 @@ export function AdminAutoPublishPanel() {
                 .join(", ")}
               . Counts will populate automatically once those migrations land.
             </StatusNote>
+          )}
+
+          {/* Upcoming scheduled releases (#450) */}
+          {scheduledItems.length > 0 && (
+            <Card className="flex flex-col gap-2.5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[15px] font-bold text-ink">Upcoming scheduled releases</h3>
+                <Pill className="border-yin/40 bg-yin/10 text-yin-ink" data-ay-skip="1">
+                  {scheduledItems.length}
+                </Pill>
+              </div>
+              <div className="flex flex-col gap-2">
+                {scheduledItems.map((s) => {
+                  const link = safeExternalUrl(s.public_url);
+                  return (
+                    <div
+                      key={`${s.kind}:${s.item_id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-field border border-line bg-veil/[0.02] px-3 py-2 text-[13px]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Pill>{kindDisplayName(s.kind)}</Pill>
+                        <span className="text-[12px] text-ink-3" data-ay-skip="1">#{s.item_id}</span>
+                        <span className="font-semibold text-ink" data-ay-skip="1">
+                          {link ? (
+                            <a href={link} className="hover:text-yang hover:underline">
+                              {s.title}
+                            </a>
+                          ) : (
+                            s.title
+                          )}
+                        </span>
+                      </div>
+                      <span className="text-[12px] font-medium text-yin-ink" data-ay-skip="1">
+                        {s.publish_at_ts ? fmtDate(s.publish_at_ts) : s.publish_at}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
           )}
 
           {/* Platform connections (names only — never values) */}
@@ -621,6 +671,12 @@ export function AdminAutoPublishPanel() {
                   <tbody>
                     {data.queue.recent.map((job) => {
                       const liveUrl = safeExternalUrl(job.url);
+                      const normalized = normalizeAutoPublishStatus(job.status);
+                      const futureNext =
+                        normalized === "pending" &&
+                        typeof job.next_attempt_at === "number" &&
+                        loadedAtSec > 0 &&
+                        job.next_attempt_at > loadedAtSec + 60;
                       return (
                         <tr key={job.id} className="border-b border-line/50 last:border-b-0">
                           <td className="py-2 pe-3 font-medium text-ink" data-ay-skip="1">
@@ -631,10 +687,10 @@ export function AdminAutoPublishPanel() {
                             <span
                               className={cx(
                                 "rounded-full border px-2 py-0.5 text-[11px]",
-                                STATUS_BADGE_CLS[normalizeAutoPublishStatus(job.status)],
+                                STATUS_BADGE_CLS[normalized],
                               )}
                             >
-                              {AUTOPUBLISH_STATUS_LABELS[normalizeAutoPublishStatus(job.status)]}
+                              {AUTOPUBLISH_STATUS_LABELS[normalized]}
                             </span>
                           </td>
                           <td className="py-2 pe-3 text-ink-3" data-ay-skip="1">{job.attempts}</td>
@@ -648,8 +704,14 @@ export function AdminAutoPublishPanel() {
                               >
                                 Live link <span aria-hidden="true" className="inline-block rtl:-scale-x-100">↗</span>
                               </a>
+                            ) : job.error ? (
+                              <span data-ay-skip="1">{job.error}</span>
+                            ) : futureNext && job.next_attempt_at ? (
+                              <span>
+                                Scheduled <span data-ay-skip="1">{fmtDate(job.next_attempt_at)}</span>
+                              </span>
                             ) : (
-                              <span data-ay-skip="1">{job.error || "—"}</span>
+                              <span>—</span>
                             )}
                           </td>
                         </tr>

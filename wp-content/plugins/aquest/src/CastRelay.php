@@ -718,16 +718,27 @@ final class CastRelay {
 	}
 
 	/** POST /aq/v1/artacast/relay/tick — the outside ticker (an Azure Logic App, every 5 minutes).
-	 *  Also ticks CastLive (broadcast create retries, move/cancel sync, idle auto-end) and Cast::pipeline_tick
-	 *  (Kaggle finishing + automatic YouTube final upload) so none of ArtaCast depends on visitor WP-Cron. */
+	 *  Also ticks CastLive (broadcast create retries, move/cancel sync, idle auto-end), Cast::pipeline_tick
+	 *  (Kaggle finishing + automatic YouTube final upload), and AutoPublishQueue::tick (scheduled releases
+	 *  & due distribution jobs) so none of them depend on visitor WP-Cron. */
 	public static function rest_tick( $req ) {
+		$act = self::tick( false );
 		if ( class_exists( '\\AQ\\CastLive' ) && method_exists( '\\AQ\\CastLive', 'tick' ) ) {
 			try { CastLive::tick(); } catch ( \Throwable $e ) {}
 		}
 		if ( class_exists( '\\AQ\\Cast' ) && method_exists( '\\AQ\\Cast', 'pipeline_tick' ) ) {
 			try { Cast::pipeline_tick(); } catch ( \Throwable $e ) {}
 		}
-		$act = self::tick( false );
+		if ( class_exists( '\\AQ\\AutoPublishQueue' ) && method_exists( '\\AQ\\AutoPublishQueue', 'is_enabled' ) && AutoPublishQueue::is_enabled() ) {
+			$run_ap = static function () {
+				AutoPublishQueue::tick( 3 );
+			};
+			if ( class_exists( '\\AQ\\Cron' ) && method_exists( '\\AQ\\Cron', 'guard' ) ) {
+				Cron::guard( 'aq_autopublish_tick', $run_ap, 600 );
+			} else {
+				try { $run_ap(); } catch ( \Throwable $e ) {}
+			}
+		}
 		return [ 'ok' => true, 'did' => $act ];
 	}
 

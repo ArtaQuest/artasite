@@ -1,17 +1,20 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  MIN_SCHEDULE_LEAD_MS,
   buildKernelImportPayload,
   buildNotebookSavePayload,
   buildReleaseIngestFormData,
   buildSelectOutputsPayload,
   formatDistributeSummary,
   isListenPath,
+  minScheduleDatetimeLocal,
   postDistributeRelease,
   postImportKernel,
   postIngestRelease,
   releaseDistributePath,
   releaseListenPath,
+  validatePublishAt,
 } from "./release.ts";
 
 describe("/listen/:id routing (#417)", () => {
@@ -83,13 +86,15 @@ describe("AI-generated payload in importKernel & notebook save (#417)", () => {
   });
 });
 
-describe("Distribute button POST & ReleaseUpload FormData (#417)", () => {
+describe("Distribute button POST & ReleaseUpload FormData (#417, #450)", () => {
   it("POSTs to /wp-json/aq/v1/releases/{id}/distribute and formats status summary", async () => {
     let seenUrl = "";
     let seenMethod = "";
+    let seenBody = "";
     const mockFetch = async (url: string, init?: RequestInit) => {
       seenUrl = url;
       seenMethod = String(init?.method || "");
+      seenBody = String(init?.body || "");
       return new Response(
         JSON.stringify({
           ok: true,
@@ -105,6 +110,7 @@ describe("Distribute button POST & ReleaseUpload FormData (#417)", () => {
     const res = await postDistributeRelease(42, mockFetch);
     assert.equal(seenUrl, "/wp-json/aq/v1/releases/42/distribute");
     assert.equal(seenMethod, "POST");
+    assert.deepEqual(JSON.parse(seenBody), {});
     assert.equal(res.ok, true);
     assert.equal(res.outbox_id, 12);
     assert.equal(res.distrokid_job_id, 7);
@@ -117,11 +123,43 @@ describe("Distribute button POST & ReleaseUpload FormData (#417)", () => {
       formatDistributeSummary({ ok: true, queued_platforms: [], queue_enabled: false }),
       /paused/i,
     );
+    assert.equal(
+      formatDistributeSummary({
+        ok: true,
+        queued_platforms: ["youtube", "shorts"],
+        publish_at: "2026-12-30T12:00:00Z",
+        scheduled: true,
+      }),
+      "Scheduled for 2026-12-30T12:00:00Z · Queued for youtube, shorts",
+    );
   });
 
-  it("builds multipart/form-data for /releases/ingest with defaults and optional media", async () => {
+  it("POSTs optional publish_at when distributing a scheduled release (#450)", async () => {
+    let seenBody = "";
+    const mockFetch = async (_url: string, init?: RequestInit) => {
+      seenBody = String(init?.body || "");
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          outbox_id: 15,
+          queued_platforms: ["youtube", "shorts"],
+          publish_at: "2026-12-30T12:00:00Z",
+          scheduled: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const res = await postDistributeRelease(42, mockFetch, {}, "2026-12-30T12:00:00Z");
+    assert.deepEqual(JSON.parse(seenBody), { publish_at: "2026-12-30T12:00:00Z" });
+    assert.equal(res.scheduled, true);
+    assert.equal(res.publish_at, "2026-12-30T12:00:00Z");
+  });
+
+  it("builds multipart/form-data for /releases/ingest with defaults, short_video, and publish_at", async () => {
     const audio = new Blob(["FAKEWAV"], { type: "audio/wav" });
     const video = new Blob(["FAKEMP4"], { type: "video/mp4" });
+    const shortVideo = new Blob(["FAKESHORTMP4"], { type: "video/mp4" });
     const cover = new Blob(["FAKEPNG"], { type: "image/png" });
     const nb = new Blob(["{}"], { type: "application/json" });
 
@@ -138,6 +176,8 @@ describe("Distribute button POST & ReleaseUpload FormData (#417)", () => {
       audioFilename: "track03.wav",
       video,
       videoFilename: "track03.mp4",
+      short_video: shortVideo,
+      shortVideoFilename: "track03_short.mp4",
       cover,
       coverFilename: "cover.png",
       notebook_file: nb,
@@ -154,8 +194,18 @@ describe("Distribute button POST & ReleaseUpload FormData (#417)", () => {
     assert.equal(fd.get("publish_now"), "1");
     assert.ok(fd.get("audio") instanceof Blob);
     assert.ok(fd.get("video") instanceof Blob);
+    assert.ok(fd.get("short_video") instanceof Blob);
     assert.ok(fd.get("cover") instanceof Blob);
     assert.ok(fd.get("notebook_file") instanceof Blob);
+
+    const scheduledFd = buildReleaseIngestFormData({
+      title: "Scheduled Track",
+      audio,
+      publish_now: true,
+      publish_at: "2026-12-30T15:00:00Z",
+    });
+    assert.equal(scheduledFd.get("publish_at"), "2026-12-30T15:00:00Z");
+    assert.equal(scheduledFd.get("publish_now"), null);
 
     let seenUrl = "";
     let seenIsFormData = false;
@@ -182,5 +232,47 @@ describe("Distribute button POST & ReleaseUpload FormData (#417)", () => {
     assert.equal(seenIsFormData, true);
     assert.equal(res.track_id, 303);
     assert.equal(res.public_url, "/listen/303/");
+  });
+});
+
+describe("Scheduled release >=24h advance validation (#450)", () => {
+  const fixedNow = Date.parse("2026-12-28T12:00:00Z");
+
+  it("rejects empty, invalid, and <24h timestamps with DistroKid sync guidance", () => {
+    const empty = validatePublishAt("", fixedNow);
+    assert.equal(empty.ok, false);
+
+    const invalid = validatePublishAt("not-a-date", fixedNow);
+    assert.equal(invalid.ok, false);
+
+    const sameDay = validatePublishAt("2026-12-28T18:00:00Z", fixedNow);
+    assert.equal(sameDay.ok, false);
+    if (!sameDay.ok) {
+      assert.match(sameDay.error, /24 hours/i);
+      assert.match(sameDay.error, /DistroKid/i);
+    }
+
+    const almost24h = validatePublishAt("2026-12-29T11:59:59Z", fixedNow);
+    assert.equal(almost24h.ok, false);
+  });
+
+  it("accepts >=24h timestamps and normalizes to UTC ISO-8601", () => {
+    const exact24h = validatePublishAt("2026-12-29T12:00:00Z", fixedNow);
+    assert.equal(exact24h.ok, true);
+    if (exact24h.ok) {
+      assert.equal(exact24h.iso, "2026-12-29T12:00:00Z");
+      assert.equal(exact24h.timestampMs, fixedNow + MIN_SCHEDULE_LEAD_MS);
+    }
+
+    const futureOffset = validatePublishAt("2026-12-30T15:30:00+03:00", fixedNow);
+    assert.equal(futureOffset.ok, true);
+    if (futureOffset.ok) {
+      assert.equal(futureOffset.iso, "2026-12-30T12:30:00Z");
+    }
+  });
+
+  it("formats minScheduleDatetimeLocal as YYYY-MM-DDTHH:MM", () => {
+    const minStr = minScheduleDatetimeLocal(fixedNow);
+    assert.match(minStr, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
   });
 });

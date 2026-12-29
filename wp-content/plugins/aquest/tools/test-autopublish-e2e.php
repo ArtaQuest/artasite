@@ -256,6 +256,7 @@ namespace {
 			published_url TEXT NOT NULL DEFAULT "",
 			platform_post_id TEXT NOT NULL DEFAULT "",
 			attempts INTEGER NOT NULL DEFAULT 0,
+			next_attempt_at INTEGER NOT NULL DEFAULT 0,
 			last_error TEXT NOT NULL DEFAULT "",
 			updated_at INTEGER NOT NULL DEFAULT 0,
 			UNIQUE (kind, item_id, platform)

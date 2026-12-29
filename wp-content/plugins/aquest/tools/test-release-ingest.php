@@ -1,8 +1,9 @@
 <?php
 /**
  * Standalone unit + SQLite integration test harness for AQ\ReleaseIngest,
- * AutoPublishOutbox media/release meta preservation, and AutoPublishQueue
- * resolve_media() URL fallback (#416).
+ * AutoPublishOutbox media/release meta preservation, AutoPublishQueue
+ * resolve_media() URL fallback (#416), and server-side scheduled auto-publish,
+ * vertical short_video routing, and >100 MiB streaming support (#450).
  *
  * Run: php wp-content/plugins/aquest/tools/test-release-ingest.php
  * Exit codes: 0 = pass, 1 = fail, 2 = skip (missing pdo_sqlite).
@@ -34,6 +35,10 @@ namespace {
 	}
 	function update_option( $k, $v, $auto = null ) {
 		$GLOBALS['aq_test_options'][ $k ] = $v;
+		return true;
+	}
+	function delete_option( $k ) {
+		unset( $GLOBALS['aq_test_options'][ $k ] );
 		return true;
 	}
 	function home_url( $path = '' ) {
@@ -240,6 +245,7 @@ namespace AQ {
 namespace {
 	$src_dir = dirname( __DIR__ ) . '/src/';
 	require_once $src_dir . 'Data.php';
+	require_once $src_dir . 'Cron.php';
 	require_once $src_dir . 'LyricVideoPublisher.php';
 	require_once $src_dir . 'DistroKid.php';
 	require_once $src_dir . 'AutoPublishOutbox.php';
@@ -313,29 +319,36 @@ namespace {
 	mkdir( $uploads_dir, 0755, true );
 	mkdir( $fixture_dir, 0755, true );
 
+	$base_now = 1766700000;
+	$cur_now  = $base_now;
+
 	\AQ\ReleaseIngest::$uploads_dir           = $uploads_dir;
 	\AQ\ReleaseIngest::$uploads_url           = $uploads_url;
 	\AQ\ReleaseIngest::$allow_local_tmp_files = true;
+	\AQ\ReleaseIngest::$now_fn                = static function () use ( &$cur_now ) { return $cur_now; };
 	\AQ\AutoPublishQueue::$uploads_dir        = $uploads_dir;
 	\AQ\AutoPublishQueue::$uploads_url        = $uploads_url;
-	\AQ\AutoPublishQueue::$now_fn             = static fn() => 1766700000;
+	\AQ\AutoPublishQueue::$now_fn             = static function () use ( &$cur_now ) { return $cur_now; };
 
 	// Build minimal valid fixture files with real magic headers.
-	$wav_bytes = "RIFF\x24\x00\x00\x00WAVEfmt " . str_repeat( "\x00", 64 );
-	$mp3_bytes = "ID3\x03\x00\x00\x00\x00\x00\x20" . str_repeat( "\x00", 64 );
-	$mp4_bytes = "\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" . str_repeat( "\x00", 64 );
-	$png_bytes = "\x89PNG\r\n\x1a\n" . str_repeat( "\x00", 64 );
-	$nb_bytes  = json_encode( [ 'nbformat' => 4, 'nbformat_minor' => 5, 'cells' => [], 'metadata' => new \stdClass() ] );
+	$wav_bytes   = "RIFF\x24\x00\x00\x00WAVEfmt " . str_repeat( "\x00", 64 );
+	$mp3_bytes   = "ID3\x03\x00\x00\x00\x00\x00\x20" . str_repeat( "\x00", 64 );
+	$mp4_bytes   = "\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" . str_repeat( "\x00", 64 );
+	$short_bytes = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" . str_repeat( "\x01", 80 );
+	$png_bytes   = "\x89PNG\r\n\x1a\n" . str_repeat( "\x00", 64 );
+	$nb_bytes    = json_encode( [ 'nbformat' => 4, 'nbformat_minor' => 5, 'cells' => [], 'metadata' => new \stdClass() ] );
 
-	$f_wav = $fixture_dir . '/track03.wav';
-	$f_mp3 = $fixture_dir . '/audio_only.mp3';
-	$f_mp4 = $fixture_dir . '/track03.mp4';
-	$f_png = $fixture_dir . '/cover.png';
-	$f_nb  = $fixture_dir . '/track03.ipynb';
-	$f_bad = $fixture_dir . '/fake.wav';
+	$f_wav   = $fixture_dir . '/track03.wav';
+	$f_mp3   = $fixture_dir . '/audio_only.mp3';
+	$f_mp4   = $fixture_dir . '/track03.mp4';
+	$f_short = $fixture_dir . '/track03_short.mp4';
+	$f_png   = $fixture_dir . '/cover.png';
+	$f_nb    = $fixture_dir . '/track03.ipynb';
+	$f_bad   = $fixture_dir . '/fake.wav';
 	file_put_contents( $f_wav, $wav_bytes );
 	file_put_contents( $f_mp3, $mp3_bytes );
 	file_put_contents( $f_mp4, $mp4_bytes );
+	file_put_contents( $f_short, $short_bytes );
 	file_put_contents( $f_png, $png_bytes );
 	file_put_contents( $f_nb, $nb_bytes );
 	file_put_contents( $f_bad, 'not a real wav file at all' );
@@ -451,6 +464,11 @@ namespace {
 	$check( null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'instagram', $media ), 'track with video_bytes is allowed on instagram' );
 	$check( null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'soundcloud', $media ), 'track with audio_bytes is allowed on soundcloud' );
 
+	// Landscape-only track (no short_video) skips YouTube Shorts cleanly (#450).
+	$shorts_no_vert = \AQ\AutoPublishQueue::resolve_media( $outbox, 'shorts' );
+	$check( ! empty( $shorts_no_vert['short_video_missing'] ), 'resolve_media flags short_video_missing on landscape-only track for shorts' );
+	$check( is_string( \AQ\AutoPublishQueue::media_skip_reason( 'track', 'shorts', $shorts_no_vert ) ), 'media_skip_reason skips shorts when vertical short_video is absent' );
+
 	// 3. Subsequent AutoPublishOutbox::record() without media paths preserves existing media/release metadata.
 	\AQ\AutoPublishOutbox::record( 'track', $tid, 42, [
 		'ai_generated' => true,
@@ -491,7 +509,7 @@ namespace {
 		)
 	);
 	$check( is_array( $ing_audio ) && ! empty( $ing_audio['ok'] ) && ( $ing_audio['state'] ?? '' ) === 'published', 'publish_now=1 returns state=published' );
-	$tid_a = (int) ( $ing_audio['track_id'] ?? 0 );
+	$tid_a  = (int) ( $ing_audio['track_id'] ?? 0 );
 	$dist_a = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_a ] ) );
 	$check( is_array( $dist_a ) && ( $dist_a['queued_platforms'] ?? [] ) === [ 'soundcloud' ], 'audio-only track queues soundcloud only' );
 
@@ -520,10 +538,195 @@ namespace {
 	$check( $dist_h instanceof \WP_REST_Response && $dist_h->get_status() === 400, 'non-AI track is rejected on distribute with 400' );
 	$check( null === \AQ\AutoPublishOutbox::get( 'track', $tid_h ), 'non-AI track creates no outbox row' );
 
-	// 7. aquest.php wiring check.
-	$aq_php = (string) file_get_contents( dirname( __DIR__ ) . '/aquest.php' );
+	// 7. Scheduled auto-publish (`publish_at` >= 24h lead enforcement & tick release, #450).
+	$too_soon_iso = gmdate( 'Y-m-d\TH:i:s\Z', $base_now + 3600 ); // 1 hour from now (< 24h)
+	$r_soon       = \AQ\ReleaseIngest::rest_ingest(
+		new T_Ingest_Request(
+			[
+				'title'      => 'Too Soon Release',
+				'publish_at' => $too_soon_iso,
+			],
+			[
+				'audio' => [ 'name' => 'audio_only.mp3', 'tmp_name' => $f_mp3, 'error' => 0 ],
+			]
+		)
+	);
+	$check( $r_soon instanceof \WP_REST_Response && $r_soon->get_status() === 400 && ( $r_soon->get_data()['error'] ?? '' ) === 'publish_at_too_soon', 'ingest rejects publish_at < 24h with 400 publish_at_too_soon' );
+
+	$r_bad_dt = \AQ\ReleaseIngest::rest_ingest(
+		new T_Ingest_Request(
+			[
+				'title'      => 'Bad Date Release',
+				'publish_at' => 'tomorrow afternoon',
+			],
+			[
+				'audio' => [ 'name' => 'audio_only.mp3', 'tmp_name' => $f_mp3, 'error' => 0 ],
+			]
+		)
+	);
+	$check( $r_bad_dt instanceof \WP_REST_Response && $r_bad_dt->get_status() === 400 && ( $r_bad_dt->get_data()['error'] ?? '' ) === 'invalid_publish_at', 'ingest rejects non-ISO publish_at with 400 invalid_publish_at' );
+
+	$sched_ts  = $base_now + 90000; // 25 hours from now (>= 24h)
+	$sched_iso = gmdate( 'Y-m-d\TH:i:s\Z', $sched_ts );
+	$ing_sched = \AQ\ReleaseIngest::rest_ingest(
+		new T_Ingest_Request(
+			[
+				'title'       => 'Scheduled Midnight Drop',
+				'artist_name' => 'Arta Collective',
+				'publish_at'  => $sched_iso,
+				'publish_now' => '1', // must stay scheduled/draft until publish_at
+			],
+			[
+				'audio'       => [ 'name' => 'track03.wav', 'tmp_name' => $f_wav, 'error' => 0 ],
+				'video'       => [ 'name' => 'track03.mp4', 'tmp_name' => $f_mp4, 'error' => 0 ],
+				'short_video' => [ 'name' => 'track03_short.mp4', 'tmp_name' => $f_short, 'error' => 0 ],
+			]
+		)
+	);
+	$check( is_array( $ing_sched ) && ! empty( $ing_sched['ok'] ), 'scheduled ingest (>=24h) succeeds' );
+	$check( ( $ing_sched['state'] ?? '' ) === 'scheduled', 'scheduled ingest returns state=scheduled' );
+	$check( ( $ing_sched['publish_at'] ?? '' ) === $sched_iso, 'scheduled ingest returns canonical UTC publish_at' );
+	$check( is_file( (string) ( $ing_sched['media']['short_video_path'] ?? '' ) ), 'short_video stored on disk under aq-releases/{id}/' );
+	$tid_s = (int) ( $ing_sched['track_id'] ?? 0 );
+
+	$sched_track = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid_s ] );
+	$check( $sched_track['status'] === 'draft' && $sched_track['track_state'] === 'scheduled', 'scheduled track stays draft/scheduled before publish_at' );
+
+	// Distribute with <24h explicit override fails.
+	$r_dist_soon = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_s, 'publish_at' => $too_soon_iso ] ) );
+	$check( $r_dist_soon instanceof \WP_REST_Response && $r_dist_soon->get_status() === 400, 'distribute rejects explicit publish_at < 24h with 400' );
+
+	// Distribute honoring stored publish_at keeps track draft/scheduled and sets next_attempt_at = sched_ts.
+	$dist_s = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_s ] ) );
+	$check( is_array( $dist_s ) && ! empty( $dist_s['ok'] ) && ! empty( $dist_s['scheduled'] ), 'distribute honors stored future publish_at' );
+	$sched_track2 = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid_s ] );
+	$check( $sched_track2['status'] === 'draft' && $sched_track2['track_state'] === 'scheduled', 'distribute keeps scheduled track non-public before publish_at' );
+	$yt_job = \AQ\AutoPublishQueue::get_job_by_key( 'track', $tid_s, 'youtube' );
+	$check( is_array( $yt_job ) && (int) $yt_job['next_attempt_at'] === $sched_ts, 'scheduled job next_attempt_at equals publish_at timestamp' );
+
+	// Verify short_video routing: shorts/tiktok/instagram get short_video, youtube gets master video.
+	$outbox_s  = \AQ\AutoPublishOutbox::get( 'track', $tid_s );
+	$m_shorts  = \AQ\AutoPublishQueue::resolve_media( $outbox_s, 'shorts' );
+	$m_tiktok  = \AQ\AutoPublishQueue::resolve_media( $outbox_s, 'tiktok' );
+	$m_ig      = \AQ\AutoPublishQueue::resolve_media( $outbox_s, 'instagram' );
+	$m_yt      = \AQ\AutoPublishQueue::resolve_media( $outbox_s, 'youtube' );
+	$check( ( $m_shorts['video_bytes'] ?? '' ) === $short_bytes && null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'shorts', $m_shorts ), 'shorts uses dedicated short_video_path when present' );
+	$check( ( $m_tiktok['video_bytes'] ?? '' ) === $short_bytes, 'tiktok prefers short_video_path when present' );
+	$check( ( $m_ig['video_bytes'] ?? '' ) === $short_bytes, 'instagram prefers short_video_path when present' );
+	$check( ( $m_yt['video_bytes'] ?? '' ) === $mp4_bytes, 'youtube uses master landscape video_path' );
+
+	// Before publish_at: tick() does NOT publish scheduled track or claim its jobs.
+	// Clear earlier immediate outbox & job rows so tick() only sees our scheduled track.
+	$pdo->exec( 'DELETE FROM wp_aq_autopublish_jobs WHERE item_id != ' . $tid_s );
+	$pdo->exec( 'DELETE FROM wp_aq_autopublish_outbox WHERE item_id != ' . $tid_s );
+	\AQ\AutoPublishQueue::set_enabled( true );
+	$dispatched = [];
+	\AQ\AutoPublishQueue::$secret_resolver = static fn( $n ) => 'test_secret_' . $n;
+	\AQ\AutoPublishQueue::$dispatcher      = static function ( $pf, $m, $gs ) use ( &$dispatched ) {
+		$dispatched[] = $pf;
+		return [ 'status' => 'published', 'id' => 'post_' . $pf, 'url' => 'https://example.com/' . $pf ];
+	};
+
+	$tick_early = \AQ\AutoPublishQueue::tick( 20 );
+	$check( (int) ( $tick_early['scheduled_published'] ?? -1 ) === 0 && (int) ( $tick_early['claimed'] ?? -1 ) === 0, 'tick before publish_at publishes 0 tracks and claims 0 jobs' );
+	$sched_track3 = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid_s ] );
+	$check( $sched_track3['status'] === 'draft' && $sched_track3['track_state'] === 'scheduled', 'track remains draft/scheduled before publish_at' );
+
+	// Advance clock to publish_at: tick() publishes track and dispatches all 9 platforms!
+	$cur_now  = $sched_ts;
+	$tick_due = \AQ\AutoPublishQueue::tick( 20 );
+	$check( (int) ( $tick_due['scheduled_published'] ?? 0 ) === 1, 'tick at publish_at transitions scheduled track to live' );
+	$check( (int) ( $tick_due['claimed'] ?? 0 ) === 9 && count( $dispatched ) === 9, 'tick at publish_at claims and dispatches all 9 scheduled platform jobs' );
+	$sched_track4 = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid_s ] );
+	$check( $sched_track4['status'] === 'published' && $sched_track4['track_state'] === 'live', 'track transitions to published/live at publish_at' );
+
+	// 8. Large master video (>16 MiB inline cap, up to 512 MiB) streams via video_path without OOM (#450).
+	$check( \AQ\ReleaseIngest::MAX_MEDIA_BYTES === 536870912, 'ReleaseIngest::MAX_MEDIA_BYTES raised to 512 MiB' );
+	$check( \AQ\AutoPublishQueue::MAX_MEDIA_BYTES === 536870912, 'AutoPublishQueue::MAX_MEDIA_BYTES raised to 512 MiB' );
+	$large_dir  = $uploads_dir . '/aq-releases/999';
+	mkdir( $large_dir, 0755, true );
+	$large_file = $large_dir . '/video.mp4';
+	$large_size = 17 * 1024 * 1024; // 17 MiB (> 16 MiB INLINE_MEDIA_BYTES)
+	$fh         = fopen( $large_file, 'wb' );
+	fwrite( $fh, "\x00\x00\x00\x18ftypisom" );
+	ftruncate( $fh, $large_size );
+	fclose( $fh );
+
+	$large_outbox = [
+		'kind'       => 'track',
+		'item_id'    => 999,
+		'creator_id' => 42,
+		'public_url' => 'https://artaquest.com/listen/999/',
+		'meta_json'  => json_encode( [
+			'title'      => 'Large Master Video',
+			'video_path' => $large_file,
+			'video_mime' => 'video/mp4',
+		] ),
+	];
+	$large_media = \AQ\AutoPublishQueue::resolve_media( $large_outbox, 'tiktok' );
+	$check( ! isset( $large_media['video_bytes'] ), 'resolve_media does not load >16 MiB video into video_bytes RAM' );
+	$check( ( $large_media['video_path'] ?? '' ) === realpath( $large_file ) && (int) ( $large_media['video_size'] ?? 0 ) === $large_size, 'resolve_media exposes validated video_path and video_size for >16 MiB video' );
+	$check( null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'tiktok', $large_media ), 'media_skip_reason accepts path-backed >16 MiB video' );
+
+	// Exercise LyricVideoPublisher::publish('tiktok', ...) chunked reads from video_path across 2 chunks (10 MiB + 7 MiB).
+	$tiktok_chunks = [];
+	\AQ\LyricVideoPublisher::$sleep_fn = static function ( $s ) {};
+	\AQ\LyricVideoPublisher::$http     = static function ( $method, $url, $args ) use ( &$tiktok_chunks ) {
+		if ( strpos( $url, 'video/init/' ) !== false ) {
+			return [ 200, json_encode( [ 'error' => [ 'code' => 'ok' ], 'data' => [ 'publish_id' => 'pub_999', 'upload_url' => 'https://upload.tiktok.example/put' ] ] ) ];
+		}
+		if ( $method === 'PUT' && strpos( $url, 'upload.tiktok.example' ) !== false ) {
+			$tiktok_chunks[] = strlen( (string) ( $args['body'] ?? '' ) );
+			return [ 201, '' ];
+		}
+		if ( strpos( $url, 'status/fetch/' ) !== false ) {
+			return [ 200, json_encode( [ 'error' => [ 'code' => 'ok' ], 'data' => [ 'status' => 'PUBLISH_COMPLETE', 'publicly_available_post_id' => [ '777888' ] ] ] ) ];
+		}
+		return [ 404, '{}' ];
+	};
+	$tt_res = \AQ\LyricVideoPublisher::publish( 'tiktok', $large_media, static fn( $n ) => 'tok_12345' );
+	\AQ\LyricVideoPublisher::$http     = null;
+	\AQ\LyricVideoPublisher::$sleep_fn = null;
+	$check( ( $tt_res['status'] ?? '' ) === 'published', 'LyricVideoPublisher streams >16 MiB video_path to TikTok successfully' );
+	$check( $tiktok_chunks === [ 10485760, $large_size - 10485760 ], 'TikTok chunked upload read exact 10 MiB + 7 MiB slices from video_path' );
+
+	// 9. aquest.php, Health.php, and CastRelay.php wiring checks.
+	$aq_php    = (string) file_get_contents( dirname( __DIR__ ) . '/aquest.php' );
+	$health    = (string) file_get_contents( $src_dir . 'Health.php' );
+	$castrelay = (string) file_get_contents( $src_dir . 'CastRelay.php' );
 	$check( strpos( $aq_php, "'ReleaseIngest'" ) !== false, 'aquest.php eager-loads ReleaseIngest' );
 	$check( strpos( $aq_php, "AQ\\\\ReleaseIngest', 'register_rest'" ) !== false, 'aquest.php wires ReleaseIngest::register_rest on rest_api_init' );
+	$check( strpos( $health, "'aq_autopublish_tick'" ) !== false, 'Health::CRONS monitors aq_autopublish_tick' );
+	$check( strpos( $castrelay, 'AutoPublishQueue::tick( 3 )' ) !== false, 'CastRelay::rest_tick invokes AutoPublishQueue::tick with bounded batch size 3' );
+	$check( strpos( $castrelay, "Cron::guard( 'aq_autopublish_tick'" ) !== false, 'CastRelay::rest_tick wraps AutoPublishQueue::tick in Cron::guard(aq_autopublish_tick)' );
+	$pos_self_tick = strpos( $castrelay, '$act = self::tick( false );' );
+	$pos_ap_tick   = strpos( $castrelay, 'AutoPublishQueue::tick( 3 )' );
+	$check( $pos_self_tick !== false && $pos_ap_tick !== false && $pos_self_tick < $pos_ap_tick, 'CastRelay::rest_tick runs self::tick(false) before AutoPublishQueue::tick' );
+	$check( \AQ\AutoPublishQueue::LEASE_SECONDS === 600, 'AutoPublishQueue::LEASE_SECONDS raised to 600s to match Cron::guard TTL' );
+
+	// 10. Regression test (MUST 1): >200 already-published scheduled tracks in outbox must NOT block track #206+.
+	$past_iso   = gmdate( 'Y-m-d\TH:i:s\Z', $cur_now - 3600 );
+	$past_meta  = json_encode( [ 'title' => 'Old Published Track', 'publish_at' => $past_iso ] );
+	$ins_track  = $pdo->prepare( 'INSERT INTO wp_aq_tracks (author_id, slug, title, status, track_state, created, updated) VALUES (42, ?, ?, ?, ?, ?, ?)' );
+	$ins_outbox = $pdo->prepare( 'INSERT INTO wp_aq_autopublish_outbox (kind, item_id, creator_id, ai_generated, studio, public_url, meta_json, status, created, updated) VALUES (\'track\', ?, 42, 1, \'artasound\', ?, ?, \'pending\', ?, ?)' );
+	for ( $i = 1; $i <= 205; $i++ ) {
+		$ins_track->execute( [ 'pub-sched-' . $i, 'Published ' . $i, 'published', 'live', $cur_now - 7200, $cur_now - 3600 ] );
+		$oid = (int) $pdo->lastInsertId();
+		$ins_outbox->execute( [ $oid, 'https://artaquest.com/listen/' . $oid . '/', $past_meta, $cur_now - 7200, $cur_now - 3600 ] );
+	}
+	$ins_track->execute( [ 'due-sched-206', 'Due Track 206', 'draft', 'scheduled', $cur_now - 7200, $cur_now - 7200 ] );
+	$tid_206 = (int) $pdo->lastInsertId();
+	$ins_outbox->execute( [ $tid_206, 'https://artaquest.com/listen/' . $tid_206 . '/', json_encode( [ 'title' => 'Due Track 206', 'publish_at' => $past_iso ] ), $cur_now - 7200, $cur_now - 7200 ] );
+
+	$pub_after_205 = \AQ\AutoPublishQueue::publish_due_scheduled_tracks();
+	$row_206       = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid_206 ] );
+	$check( $pub_after_205 === 1, 'publish_due_scheduled_tracks publishes due track #206 even after 205 already-published outbox rows' );
+	$check( ( $row_206['status'] ?? '' ) === 'published' && ( $row_206['track_state'] ?? '' ) === 'live', 'track #206 transitioned to published/live after >200 published rows' );
+
+	// Exercise Cron::guard('aq_autopublish_tick', ...) to confirm stats are recorded for Health::CRONS.
+	\AQ\Cron::guard( 'aq_autopublish_tick', static function () { \AQ\AutoPublishQueue::tick( 3 ); }, 600 );
+	$ap_stats = \AQ\Cron::stats()['aq_autopublish_tick'] ?? [];
+	$check( (int) ( $ap_stats['ok'] ?? 0 ) >= 1 && ( $ap_stats['err'] ?? 'x' ) === '', 'Cron::guard(aq_autopublish_tick) records ok stats with empty err' );
 
 	// Cleanup temp files.
 	\AQ\ReleaseIngest::reset_seams();
