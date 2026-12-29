@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import functools
 import hashlib
 import importlib
 import json
@@ -28,7 +29,7 @@ import urllib.parse
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -110,6 +111,11 @@ class ImageRecord:
     global_index: int = -1
 
 
+def default_work_dir() -> Path:
+    """Return a scratch work directory outside output_dir (e.g. /tmp/cp2_work)."""
+    return Path(tempfile.gettempdir()) / "cp2_work"
+
+
 def sanitize_backbone_name(name: str) -> str:
     """Convert a backbone identifier into a safe directory slug."""
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", name.strip()).strip("-._")
@@ -118,9 +124,13 @@ def sanitize_backbone_name(name: str) -> str:
     return cleaned
 
 
+@functools.lru_cache(maxsize=1)
 def _try_cp1_map_photo_path() -> Optional[Callable[[str], str]]:
     """Use CP-1 (#465)'s path mapper if available in the repository."""
-    data_dir = Path(__file__).resolve().parents[2] / "data"
+    parents = Path(__file__).resolve().parents
+    if len(parents) <= 2:
+        return None
+    data_dir = parents[2] / "data"
     if not (data_dir / "chrono_data.py").is_file():
         return None
     if str(data_dir) not in sys.path:
@@ -167,12 +177,15 @@ def map_photo_path(raw_path: str) -> str:
 
 
 def extract_person_id(profile_url: str, rel_path: Optional[str] = None) -> str:
-    """Extract person slug from `profile_url`, falling back to `photos/<slug>/...`."""
+    """Extract person slug from `profile_url`, falling back to `photos/<slug>/...`.
+
+    Strips trailing `.html`/`.htm` extensions so IDs match CP-1 and photo folders.
+    """
     if isinstance(profile_url, str) and profile_url.strip():
         parsed = urllib.parse.urlparse(profile_url.strip())
         segments = [seg for seg in parsed.path.split("/") if seg]
         if segments:
-            slug = segments[-1].strip()
+            slug = re.sub(r"\.html?$", "", segments[-1].strip(), flags=re.IGNORECASE)
             if slug:
                 return slug
     if rel_path:
@@ -256,7 +269,6 @@ def load_image_records(
                 img_path, source_kind = _resolve_crop_or_full(
                     input_root, rel_path, crops_root, explicit_crop
                 )
-                # Deterministic tie-breaking if duplicate rel_path appears
                 rec = ImageRecord(
                     person_id=person_id,
                     rel_path=rel_path,
@@ -440,6 +452,10 @@ def resolve_dataset_root(
             zips = sorted(child.glob("*.zip"))
             if zips:
                 return safe_extract_zip(zips[0], extract_dir)
+            try:
+                return _locate_dataset_dir(child)
+            except FileNotFoundError:
+                continue
 
     token = get_hf_token()
     if not token:
@@ -521,6 +537,13 @@ def resolve_backbone_spec(
     )
 
 
+def expected_weights_id(spec: Dict[str, Any]) -> str:
+    """Return canonical weights identifier matching adapter metadata."""
+    if spec.get("backend") == "open_clip":
+        return f"{spec['model_id']}::{spec.get('pretrained', 'openai')}"
+    return str(spec["model_id"])
+
+
 class BackboneAdapter:
     """Uniform interface over vision embedding backbones."""
 
@@ -581,6 +604,11 @@ def _select_torch_device(device_arg: str) -> Tuple[Any, str, int]:
         use_cuda = False
 
     if use_cuda and torch.cuda.is_available():
+        if device_arg.startswith("cuda:"):
+            dev = torch.device(device_arg)
+            idx = dev.index if dev.index is not None else 0
+            gpu_name = torch.cuda.get_device_name(idx)
+            return dev, f"cuda:{idx} ({gpu_name})", 1
         n_gpu = torch.cuda.device_count()
         gpu_name = torch.cuda.get_device_name(0)
         dev = torch.device("cuda:0")
@@ -735,11 +763,16 @@ class TransformersBackboneAdapter(BackboneAdapter):
 
             def forward(self, pixel_values: Any) -> Any:
                 if hasattr(self.m, "get_image_features"):
-                    return self.m.get_image_features(pixel_values=pixel_values)
-                out = self.m(pixel_values=pixel_values)
+                    out = self.m.get_image_features(pixel_values=pixel_values)
+                else:
+                    out = self.m(pixel_values=pixel_values)
+                if isinstance(out, torch.Tensor):
+                    return out
                 if hasattr(out, "pooler_output") and out.pooler_output is not None:
                     return out.pooler_output
-                return out.last_hidden_state.mean(dim=1)
+                if hasattr(out, "last_hidden_state") and out.last_hidden_state is not None:
+                    return out.last_hidden_state.mean(dim=1)
+                raise TypeError(f"Unsupported vision output type: {type(out).__name__}")
 
         wrapper: Any = _VisionWrapper(base_model).eval().to(self.device)
         if data_parallel and self.n_gpu > 1:
@@ -851,8 +884,10 @@ def is_shard_complete(
     shard_count: int,
     expected_rows: int,
     dtype_name: str,
+    expected_weights: Optional[str] = None,
+    expected_l2_normalized: Optional[bool] = None,
 ) -> bool:
-    """Return True if all shard artifacts exist and pass consistency checks."""
+    """Return True if all shard artifacts exist and match the requested config."""
     if not (
         paths["npy"].is_file()
         and paths["manifest"].is_file()
@@ -873,9 +908,18 @@ def is_shard_complete(
         return False
     if meta.get("dtype") != dtype_name:
         return False
+    if expected_weights is not None and meta.get("weights_id") != expected_weights:
+        return False
+    if (
+        expected_l2_normalized is not None
+        and meta.get("l2_normalized") is not bool(expected_l2_normalized)
+    ):
+        return False
     try:
         arr = np.load(paths["npy"], mmap_mode="r")
         if arr.ndim != 2 or arr.shape[0] != expected_rows:
+            return False
+        if str(arr.dtype) != dtype_name:
             return False
     except Exception:
         return False
@@ -998,7 +1042,7 @@ def run_shard(
     spec = resolve_backbone_spec(backbone, registry)
     backbone_slug = spec["slug"]
 
-    effective_work = Path(work_dir) if work_dir is not None else Path(output_dir) / "_work"
+    effective_work = Path(work_dir) if work_dir is not None else default_work_dir()
     dataset_root = resolve_dataset_root(
         input_root=input_root,
         work_dir=effective_work,
@@ -1014,7 +1058,14 @@ def run_shard(
     )
 
     if not force and is_shard_complete(
-        paths, backbone_slug, shard_index, shard_count, len(shard_records), dtype
+        paths,
+        backbone_slug,
+        shard_index,
+        shard_count,
+        len(shard_records),
+        dtype,
+        expected_weights=expected_weights_id(spec),
+        expected_l2_normalized=bool(l2_normalize),
     ):
         existing_meta = json.loads(paths["run_json"].read_text(encoding="utf-8"))
         return {
@@ -1247,7 +1298,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--device",
         default=os.environ.get("CP_DEVICE", "auto"),
-        help="Compute device: auto, cuda, or cpu.",
+        help="Compute device: auto, cuda, cuda:<idx>, or cpu.",
     )
     parser.add_argument(
         "--precision",
@@ -1282,7 +1333,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--work-dir",
         type=Path,
         default=_env_path("CP_WORK_DIR"),
-        help="Scratch directory for zip extraction and HF cache.",
+        help="Scratch directory for zip extraction and HF cache (default: <tempdir>/cp2_work, outside output_dir).",
     )
     parser.add_argument(
         "--hf-repo",

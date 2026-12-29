@@ -9,6 +9,7 @@ import csv
 import hashlib
 import json
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -115,6 +116,14 @@ def test_path_mapping_and_person_id() -> None:
         == "ada-yilmaz"
     )
     assert (
+        embed.extract_person_id("https://www.famousbirthdays.com/people/ada-yilmaz.html")
+        == "ada-yilmaz"
+    )
+    assert (
+        embed.extract_person_id("https://www.famousbirthdays.com/people/ada-yilmaz.HTM")
+        == "ada-yilmaz"
+    )
+    assert (
         embed.extract_person_id("", "photos/fallback-slug/fallback-slug_1.jpg")
         == "fallback-slug"
     )
@@ -125,6 +134,7 @@ def test_shards_disjoint_complete_and_manifest_consistent(
     tmp_path: Path, shard_count: int
 ) -> None:
     ds_root, expected_pairs = _make_synthetic_dataset(tmp_path / "dataset", n_persons=17)
+    expected_person_by_rel = {rel: slug for slug, rel in expected_pairs}
     out_dir = tmp_path / f"out_{shard_count}"
 
     # Ground truth embeddings from fake adapter directly for row-alignment verification
@@ -181,6 +191,9 @@ def test_shards_disjoint_complete_and_manifest_consistent(
             assert row["source_kind"] == "full"
 
             rel = row["rel_path"]
+            assert row["person_id"] == expected_person_by_rel[rel]
+            assert not row["person_id"].endswith(".html")
+
             g_idx = int(row["global_index"])
             assert rel not in seen_rel_paths, f"Duplicate rel_path across shards: {rel}"
             assert g_idx not in seen_global_indices, f"Duplicate global_index: {g_idx}"
@@ -203,7 +216,9 @@ def test_shards_disjoint_complete_and_manifest_consistent(
     assert seen_global_indices == set(range(len(expected_rel_set)))
 
 
-def test_resume_skips_finished_shard_and_rebuilds_incomplete(tmp_path: Path) -> None:
+def test_resume_skips_finished_shard_and_invalidates_on_config_change(
+    tmp_path: Path,
+) -> None:
     ds_root, _ = _make_synthetic_dataset(tmp_path / "dataset", n_persons=9)
     out_dir = tmp_path / "out"
 
@@ -220,12 +235,13 @@ def test_resume_skips_finished_shard_and_rebuilds_incomplete(tmp_path: Path) -> 
         input_root=ds_root,
         output_dir=out_dir,
         batch_size=4,
+        l2_normalize=True,
         backbone_factory=counting_factory,
     )
     assert first["skipped"] is False
     assert factory_calls["count"] == 1
 
-    # Second run must skip without instantiating the backbone
+    # Identical config must skip without instantiating the backbone
     second = embed.run_shard(
         backbone="fake",
         shard_index=0,
@@ -233,10 +249,54 @@ def test_resume_skips_finished_shard_and_rebuilds_incomplete(tmp_path: Path) -> 
         input_root=ds_root,
         output_dir=out_dir,
         batch_size=4,
+        l2_normalize=True,
         backbone_factory=counting_factory,
     )
     assert second["skipped"] is True
     assert factory_calls["count"] == 1
+
+    # Changing l2_normalize must invalidate cached shard and recompute
+    unnorm = embed.run_shard(
+        backbone="fake",
+        shard_index=0,
+        shard_count=3,
+        input_root=ds_root,
+        output_dir=out_dir,
+        batch_size=4,
+        l2_normalize=False,
+        backbone_factory=counting_factory,
+    )
+    assert unnorm["skipped"] is False
+    assert factory_calls["count"] == 2
+
+    # Overriding weights_id for the same backbone slug must invalidate cached shard
+    override_cfg = tmp_path / "override.json"
+    override_cfg.write_text(
+        json.dumps(
+            {
+                "fake": {
+                    "backend": "fake",
+                    "model_id": "fake-deterministic-v2",
+                    "input_size": 16,
+                    "expected_dim": 16,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    reweighted = embed.run_shard(
+        backbone="fake",
+        shard_index=0,
+        shard_count=3,
+        input_root=ds_root,
+        output_dir=out_dir,
+        batch_size=4,
+        l2_normalize=False,
+        backbones_config=override_cfg,
+        backbone_factory=counting_factory,
+    )
+    assert reweighted["skipped"] is False
+    assert factory_calls["count"] == 3
 
     # Force recompute must run again
     forced = embed.run_shard(
@@ -246,11 +306,13 @@ def test_resume_skips_finished_shard_and_rebuilds_incomplete(tmp_path: Path) -> 
         input_root=ds_root,
         output_dir=out_dir,
         batch_size=4,
+        l2_normalize=False,
+        backbones_config=override_cfg,
         force=True,
         backbone_factory=counting_factory,
     )
     assert forced["skipped"] is False
-    assert factory_calls["count"] == 2
+    assert factory_calls["count"] == 4
 
     # Incomplete shard (missing run.json) must not be skipped
     Path(forced["paths"]["run_json"]).unlink()
@@ -261,10 +323,12 @@ def test_resume_skips_finished_shard_and_rebuilds_incomplete(tmp_path: Path) -> 
         input_root=ds_root,
         output_dir=out_dir,
         batch_size=4,
+        l2_normalize=False,
+        backbones_config=override_cfg,
         backbone_factory=counting_factory,
     )
     assert rebuilt["skipped"] is False
-    assert factory_calls["count"] == 3
+    assert factory_calls["count"] == 5
 
 
 def test_cp1_images_csv_and_face_crops_fallback(tmp_path: Path) -> None:
@@ -335,7 +399,9 @@ def test_corrupt_image_recorded_without_crashing_shard(tmp_path: Path) -> None:
             assert np.isfinite(arr[idx]).all()
 
 
-def test_zip_input_and_zip_slip_guard(tmp_path: Path) -> None:
+def test_zip_input_keeps_output_dir_clean_and_blocks_zip_slip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ds_root, pairs = _make_synthetic_dataset(tmp_path / "raw_ds", n_persons=3)
     zip_dir = tmp_path / "mirror"
     zip_dir.mkdir()
@@ -345,16 +411,26 @@ def test_zip_input_and_zip_slip_guard(tmp_path: Path) -> None:
             if file_path.is_file():
                 zf.write(file_path, arcname=file_path.relative_to(ds_root))
 
-    out_dir = tmp_path / "out"
+    # Point system tempdir inside tmp_path and omit work_dir to verify default scratch isolation
+    scratch_root = tmp_path / "sys_tmp"
+    scratch_root.mkdir()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(scratch_root))
+
+    out_dir = tmp_path / "kaggle_working"
     res = embed.run_shard(
         backbone="fake",
         shard_index=0,
         shard_count=1,
         input_root=zip_dir,
         output_dir=out_dir,
-        work_dir=tmp_path / "work",
     )
     assert res["run_manifest"]["ok_images"] == len(pairs)
+
+    # output_dir must contain ONLY embeddings/ (no _work, photos, or people.csv)
+    top_entries = sorted(p.name for p in out_dir.iterdir())
+    assert top_entries == ["embeddings"]
+    assert not (out_dir / "_work").exists()
+    assert (scratch_root / "cp2_work" / "dataset_extracted").is_dir()
 
     # Zip Slip must be rejected
     evil_zip = tmp_path / "evil.zip"
@@ -362,6 +438,19 @@ def test_zip_input_and_zip_slip_guard(tmp_path: Path) -> None:
         zf.writestr("../escape.txt", "blocked")
     with pytest.raises(ValueError, match="Zip Slip"):
         embed.safe_extract_zip(evil_zip, tmp_path / "evil_out")
+
+
+def test_kaggle_input_nested_subdirectory_autodetect(tmp_path: Path) -> None:
+    kaggle_input = tmp_path / "kaggle_input"
+    nested_ds = kaggle_input / "famousbirthdays-mirror" / "turkish_female_famousbirthdays"
+    _make_synthetic_dataset(nested_ds, n_persons=2)
+
+    found = embed.resolve_dataset_root(
+        input_root=None,
+        work_dir=tmp_path / "work",
+        kaggle_input_root=kaggle_input,
+    )
+    assert found == nested_ds
 
 
 def test_backbone_registry_and_kernel_metadata(tmp_path: Path) -> None:

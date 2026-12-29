@@ -37,7 +37,7 @@ All four backbones combined occupy **~1.09 GB** in `float16` (~362 MB per shard 
 
 ---
 
-## Output Layout
+## Output Layout & Scratch Isolation
 
 Every shard writes atomically under `<output_dir>/embeddings/<backbone>/`:
 
@@ -46,7 +46,9 @@ Every shard writes atomically under `<output_dir>/embeddings/<backbone>/`:
   `row_index, global_index, person_id, rel_path, shard_index, shard_count, source_kind, status, error`.
 - `shard-<i>-of-<n>.run.json` — written last as the atomic completion marker (backbone, weights id, image size, preprocessing config, library versions, device, precision, timing, `sha256_npy`, `completed: true`).
 
-Re-running a completed shard automatically skips it unless `--force` is passed.
+**Scratch isolation:** `--work-dir` defaults to `<tempdir>/cp2_work` (e.g. `/tmp/cp2_work`), strictly **outside** `--output-dir` (`/kaggle/working`), so downloaded Hugging Face archives and extracted private dataset photos never count against Kaggle's output quota or leak into kernel outputs.
+
+Re-running a completed shard automatically skips it unless `--force` is passed (or if `weights_id`, `dtype`, or `l2_normalized` changed).
 
 ---
 
@@ -54,7 +56,7 @@ Re-running a completed shard automatically skips it unless `--force` is passed.
 
 `embed.py` supports both input modes:
 
-1. **Private Kaggle dataset mirror** attached under `/kaggle/input/<slug>` (auto-detected if `--input-root` is omitted). Supports both an extracted tree (`people.csv` + `photos/`) and a directory containing `turkish_female_famousbirthdays.zip`.
+1. **Private Kaggle dataset mirror** attached under `/kaggle/input/<slug>` (auto-detected if `--input-root` is omitted). Supports an extracted tree (`people.csv` + `photos/`), a nested subdirectory created when Kaggle auto-unzips, or a directory containing `turkish_female_famousbirthdays.zip`.
 2. **Private Hugging Face dataset** (`artaquest/turkish-female-names-famousbirthdays`, `turkish_female_famousbirthdays.zip`), authenticated via the Kaggle secret `HF_TOKEN` (or `HF_TOKEN` env var). Never committed or logged.
 
 If CP-1's `images.csv` and/or `crops/` directory are present (or passed via `--images-csv` / `--crops-root`), `embed.py` uses CP-1's canonical image list and prefers face crops where available, falling back cleanly to the full image and recording `source_kind` (`crop` vs `full`).
@@ -65,13 +67,15 @@ If CP-1's `images.csv` and/or `crops/` directory are present (or passed via `--i
 
 The three accounts run disjoint shards in parallel with `shard_count=3`:
 
-| Account | `CP_SHARD_INDEX` | `CP_SHARD_COUNT` |
+| Account | `--shard-index` | `--shard-count` |
 |---|---|---|
 | `arash0ash` | `0` | `3` |
 | `ashranet` | `1` | `3` |
 | `artafather` | `2` | `3` |
 
-### 1. Stage a temporary kernel folder per account (never edit credentials into git)
+### 1. Stage a single self-contained `embed.py` per account
+
+Because `kaggle kernels push` uploads only `code_file`, stage a single self-contained `embed.py` with the per-shard CLI arguments injected into its final `main()` call (never edit credentials into git):
 
 ```bash
 BACKBONE=siglip2-so400m
@@ -83,24 +87,34 @@ for PAIR in "arash0ash:0" "ashranet:1" "artafather:2"; do
   STAGE="$(mktemp -d)"
   cp research/chrono-phasor/kaggle/embed/embed.py "$STAGE/embed.py"
 
-  # Set per-shard defaults at the top of a thin runner script, or pass env vars
-  cat > "$STAGE/run_shard.py" <<EOF
-import os, sys
-os.environ["CP_BACKBONE"] = "${BACKBONE}"
-os.environ["CP_SHARD_INDEX"] = "${IDX}"
-os.environ["CP_SHARD_COUNT"] = "${SHARD_COUNT}"
-os.environ["CP_BATCH_SIZE"] = "64"
-os.environ["CP_OUTPUT_DIR"] = "/kaggle/working"
-import embed
-raise SystemExit(embed.main([]))
-EOF
+  # Inject shard arguments into the staged single-file embed.py entry point
+  python3 - "$STAGE/embed.py" "$BACKBONE" "$IDX" "$SHARD_COUNT" <<'PY'
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1])
+backbone, idx, count = sys.argv[2], sys.argv[3], sys.argv[4]
+src = script.read_text(encoding="utf-8")
+target = "raise SystemExit(main())"
+assert target in src, "expected entry point line not found in embed.py"
+injected = (
+    f"raise SystemExit(main(["
+    f'"--backbone", {backbone!r}, '
+    f'"--shard-index", {idx!r}, '
+    f'"--shard-count", {count!r}, '
+    f'"--batch-size", "64", '
+    f'"--output-dir", "/kaggle/working"'
+    f"]))"
+)
+script.write_text(src.replace(target, injected, 1), encoding="utf-8")
+PY
 
   SLUG="cp2-embed-${BACKBONE}-s${IDX}of${SHARD_COUNT}"
   cat > "$STAGE/kernel-metadata.json" <<EOF
 {
   "id": "${ACCT}/${SLUG}",
   "title": "CP-2 Embed ${BACKBONE} shard ${IDX}/${SHARD_COUNT}",
-  "code_file": "run_shard.py",
+  "code_file": "embed.py",
   "language": "python",
   "kernel_type": "script",
   "is_private": true,
