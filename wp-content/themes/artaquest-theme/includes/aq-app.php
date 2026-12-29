@@ -1948,15 +1948,13 @@ add_filter( 'pre_option_blogname', function () {
 } );
 
 /**
- * The site TAGLINE, forced in code for exactly the reason blogname is above: the stored option is
- * still the MOOC-era line ("The best free knowledge, in one focused, safe place") from before the
- * 2026-07-13 notebook reset, and WordPress appends it to the front page's <title> — so the single
- * most-read string ArtaQuest has in search results advertised a platform that no longer exists,
- * while every other surface described the notebook feed. Owning it here means it deploys with the
- * theme and is right in every environment, whatever the database says.
+ * The site TAGLINE, forced in code for exactly the reason blogname is above: WordPress appends it
+ * to the front page's <title> and meta/feed metadata, so owning the canonical tagline ("The Social
+ * Network for Arts and Sciences") here ensures it deploys with the theme and is consistent in every
+ * environment, regardless of the stored database option.
  */
 add_filter( 'pre_option_blogdescription', function () {
-	return 'Reproducible notebooks, published in a feed';
+	return 'The Social Network for Arts and Sciences';
 } );
 
 /**
@@ -2044,7 +2042,6 @@ add_action( 'parse_request', function () {
 		'competition'      => '/datasets/',
 		'game'             => '/2d-games/',
 		// Retired audio surfaces → the music hub (every kind funnels to its own hub).
-		'listen'           => '/music/',
 		'artasound'        => '/music/',
 		// Retired studio / discovery surfaces → the feed front door.
 		'artatranslate'    => '/works/',

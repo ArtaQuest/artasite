@@ -75,9 +75,9 @@ function aq_unprefixed_url( $url ) {
  * weakens the entity rather than describing it. Verify a URL resolves before adding it.
  *
  * ⚠️ STILL MIRRORED in artaquest-web/src/lib/brand-links.ts (SOCIALS) — the visible SPA footer.
- * That one is React and cannot share this constant, so it remains a hand-kept fallback copy:
- * change a handle here and you MUST change it there too. Live, this function prefers the first
- * four of /u/artafather's ordered socials so a member reorder stays in sync.
+ * That one is React and cannot share this constant, so it remains a hand-kept copy: change a
+ * handle here and you MUST change it there too. Cleanly separated from the founder's personal
+ * accounts (`aq_founder_same_as()`).
  *
  * @return array<string,string> platform key => profile URL (empty entries filtered out).
  */
@@ -87,27 +87,65 @@ function aq_is_founder( $u ) {
 }
 
 /**
- * The founder's own profiles elsewhere (GitHub, Scholar, LinkedIn, X…), exactly as his /u/artafather/
- * profile lists them — host-locked at save time by AQ\Auth::LINKS, so nothing arbitrary reaches the
- * schema. Empty when the plugin or the account is absent.
+ * The Organization's `sameAs` URLs: GitHub org plus the official ArtaQuest content pages from
+ * aq_social_profiles(). Cleanly separated from the founder's personal accounts (aq_founder_same_as).
+ *
+ * @return string[]
+ */
+function aq_org_same_as() {
+	return array_values( array_unique( array_merge(
+		array( 'https://github.com/ArtaQuest' ),
+		array_values( aq_social_profiles() )
+	) ) );
+}
+
+/**
+ * The founder's own profiles elsewhere (ArtaCEO social accounts plus verified GitHub/Scholar/Kaggle
+ * from his /u/artafather/ profile when present). Cleanly separated from Organization.sameAs so the
+ * knowledge graph never conflates the Foundation with its founder.
  *
  * @return string[]
  */
 function aq_founder_same_as() {
-	if ( ! class_exists( '\\AQ\\Auth' ) || ! method_exists( '\\AQ\\Auth', 'links' ) ) { return array(); }
-	$u = get_user_by( 'slug', 'artafather' );
-	if ( ! $u ) { return array(); }
-	// ONLY the accounts verified to be him (checked 2026-10-09: GitHub artafather is named
-	// "Arash Ashrafnejad", the Scholar id, LinkedIn, X and Kaggle). This node is on EVERY page, and
-	// his profile also lists handles that 404 (Snapchat, Spotify, Tumblr, Hugging Face, Mastodon,
-	// Rumble…). A dead sameAs weakens the entity rather than describing it — see aq_social_profiles().
-	$verified = array( 'github', 'scholar', 'linkedin', 'x', 'kaggle' );
-	$links    = (array) \AQ\Auth::links( (int) $u->ID );
-	$out      = array();
-	foreach ( $verified as $k ) {
-		if ( ! empty( $links[ $k ] ) ) { $out[] = (string) $links[ $k ]; }
+	$canonical = array(
+		'instagram'  => 'https://www.instagram.com/artaceo/',
+		'x'          => 'https://x.com/ArtaCEO',
+		'bluesky'    => 'https://bsky.app/profile/arta-ceo.bsky.social',
+		'tiktok'     => 'https://www.tiktok.com/@artaceo',
+		'soundcloud' => 'https://soundcloud.com/artaceo',
+		'linkedin'   => 'https://www.linkedin.com/in/artafather/',
+	);
+	$out = array_values( $canonical );
+	if ( class_exists( '\\AQ\\Auth' ) && method_exists( '\\AQ\\Auth', 'links' ) && function_exists( 'get_user_by' ) ) {
+		$u = get_user_by( 'slug', 'artafather' );
+		if ( $u ) {
+			// Append verified research/code accounts (GitHub, Scholar, Kaggle) without re-introducing
+			// old personal social handles or any official ArtaQuest Organization URL.
+			$verified = array( 'github', 'scholar', 'kaggle' );
+			$links    = (array) \AQ\Auth::links( (int) $u->ID );
+			foreach ( $verified as $k ) {
+				if ( ! empty( $links[ $k ] ) ) {
+					$out[] = (string) $links[ $k ];
+				}
+			}
+		}
 	}
-	return $out;
+	$org_lower = array_map( 'strtolower', aq_org_same_as() );
+	$seen      = array();
+	$clean     = array();
+	foreach ( $out as $url ) {
+		$url = trim( (string) $url );
+		if ( '' === $url ) {
+			continue;
+		}
+		$low = strtolower( $url );
+		if ( in_array( $low, $org_lower, true ) || isset( $seen[ $low ] ) ) {
+			continue;
+		}
+		$seen[ $low ] = true;
+		$clean[]      = $url;
+	}
+	return $clean;
 }
 
 /**
@@ -148,26 +186,13 @@ function aq_founder_facts() {
 }
 
 function aq_social_profiles() {
-	// Prefer the first four of /u/artafather's ordered socials (operator 2026-10-08: "also show
-	// the same four for the artasite footer (for artafather)"). Falls back to the hard-coded
-	// Instagram / Facebook / LinkedIn / X URLs that match the SPA footer (brand-links.ts).
-	if ( class_exists( '\\AQ\\Auth' ) && method_exists( '\\AQ\\Auth', 'socials' ) ) {
-		$u = get_user_by( 'slug', 'artafather' );
-		if ( $u ) {
-			$out = array();
-			foreach ( \AQ\Auth::socials( (int) $u->ID ) as $s ) {
-				if ( empty( $s['key'] ) || 'website' === $s['key'] || empty( $s['url'] ) ) { continue; }
-				$out[ $s['key'] ] = $s['url'];
-				if ( count( $out ) >= 4 ) { break; }
-			}
-			if ( count( $out ) >= 4 ) { return $out; }
-		}
-	}
+	// Official ArtaQuest content pages (#360) — matches artaquest-web/src/lib/brand-links.ts (SOCIALS),
+	// served by both the WordPress fallback footer (templates/footer/index.php) and Organization.sameAs.
 	return array_filter( array(
-		'instagram' => get_option( 'aq_social_instagram', 'https://www.instagram.com/artafather/' ),
-		'facebook'  => get_option( 'aq_social_facebook', 'https://www.facebook.com/artafather' ),
-		'linkedin'  => get_option( 'aq_social_linkedin', 'https://www.linkedin.com/in/artafather/' ),
-		'x'         => get_option( 'aq_social_x', 'https://x.com/artafather' ),
+		'bluesky'   => get_option( 'aq_social_bluesky', 'https://bsky.app/profile/artaquest.com' ),
+		'youtube'   => get_option( 'aq_social_youtube', 'https://www.youtube.com/@ArtaQuestOfficial' ),
+		'facebook'  => get_option( 'aq_social_facebook', 'https://www.facebook.com/profile.php?id=61594732287692' ),
+		'audiomack' => get_option( 'aq_social_audiomack', 'https://audiomack.com/artaquest' ),
 	) );
 }
 
@@ -453,23 +478,10 @@ add_action(
 				'email'       => 'support@artaquest.org',
 				'contactType' => 'customer support',
 			),
-			// sameAs — the official profiles that are THIS entity elsewhere. This is how Google
-			// resolves "ArtaQuest" the organisation from the many other things that string could
-			// mean, and it is what a knowledge panel is assembled from; without it the org node
-			// floats unanchored.
-			//
-			// The roster + the reasoning live on aq_social_profiles() above — the ONE PHP copy that
-			// templates/footer/index.php now reads from too, so the schema and the rendered footer
-			// can no longer disagree about which accounts exist.
-			//
-			// 2026-10-23: the schema NO LONGER reads aq_social_profiles(). Those four are Arash's
-			// PERSONAL accounts (instagram.com/artafather, linkedin.com/in/artafather…), and the same
-			// LinkedIn and X URLs are also the #founder Person's sameAs — so two different entities
-			// claimed the same accounts, which is how a knowledge graph merges an organisation into a
-			// person (or splits him off his own profile). The footer still shows those icons (an
-			// operator choice about the visible UI); the Organization's sameAs is limited to what is
-			// actually the Foundation's: its GitHub organisation.
-			'sameAs'           => array( 'https://github.com/ArtaQuest' ),
+			// sameAs — the official ArtaQuest profiles (GitHub org + official ArtaQuest content pages
+			// from aq_social_profiles()). Cleanly separated from the founder's personal accounts in
+			// aq_founder_same_as() so the knowledge graph never merges the Foundation with a person.
+			'sameAs'           => aq_org_same_as(),
 		);
 		// Organization logo — the version-controlled brand mark (theme asset). NOT get_theme_mod(
 		// 'custom_logo'): that still points at a deleted `artayab-*` attachment (404) from before the

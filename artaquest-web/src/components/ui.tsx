@@ -15,6 +15,8 @@ import { watchMath } from "../lib/math";
 import { countryName, flagEmoji } from "../lib/flags";
 import { nameClass } from "../lib/fmt";
 import { chipArtaHtml } from "../lib/mentions";
+import { HappyRing } from "./HappyRing";
+import { happyProps, isHappyScored } from "./happy-ring";
 
 /** Classname joiner with Tailwind conflict resolution (last wins) — so a primitive's
  *  default utilities can be safely overridden by a caller's className. */
@@ -144,7 +146,7 @@ export function FlagBadge({ country, className }: { country?: string; className?
       // 36% of the avatar, not 44: on the 128px profile picture 44% was a 56px disc that competed
       // with the portrait (operator 2026-08-18, "flag a bit smaller"); 36% (46px there, 35px on the
       // 96px phone avatar) reads as a badge on the picture. min-w-3.5 still floors it on tiny avatars.
-      className={cx("absolute -bottom-[10%] -right-[10%] grid aspect-square w-[36%] min-w-3.5 place-items-center overflow-hidden rounded-full border border-line bg-space-2", className)}>
+      className={cx("absolute -bottom-[10%] -right-[10%] z-20 grid aspect-square w-[36%] min-w-3.5 place-items-center overflow-hidden rounded-full border border-line bg-space-2", className)}>
       <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden focusable="false">
         <text x="12" y="13" textAnchor="middle" dominantBaseline="central" fontSize="15">{flag}</text>
       </svg>
@@ -225,8 +227,10 @@ function useTopicIconMarkup(url: string | undefined): string | undefined {
  *  (the member's stated nationality, ISO alpha-2 — see FlagBadge) to overlay their flag. Pass `alt`
  *  to give the image descriptive alt text — used where the picture is content the image search
  *  should index (e.g. a topic/group profile picture: alt = the topic or group name). Omit it
- *  (default "") where the image is decorative because an adjacent text label already names it. */
-export function Avatar({ src, name, country, alt, className, palm, priority }: { src?: string; name?: string; country?: string; alt?: string; className?: string; palm?: string; priority?: boolean }) {
+ *  (default "") where the image is decorative because an adjacent text label already names it.
+ *  Optional `happyScore` / `happyStatus` wrap the avatar with a <HappyRing> only when scored;
+ *  call sites without them keep identical legacy markup. */
+export function Avatar({ src, name, country, alt, className, palm, priority, happyScore, happyStatus, showHappyPct }: { src?: string; name?: string; country?: string; alt?: string; className?: string; palm?: string; priority?: boolean; happyScore?: number | null; happyStatus?: string | null; showHappyPct?: boolean }) {
   const initial = (name?.trim()?.[0] || "?").toUpperCase();
   // Fall back to the initial if the image fails to load (broken/expired URL, or a cross-origin
   // avatar the browser ORB-blocks) — never show a broken-image icon.
@@ -256,18 +260,22 @@ export function Avatar({ src, name, country, alt, className, palm, priority }: {
   } else {
     core = <img src={src} alt={alt || ""} {...imgHints} onError={() => setFailed(true)} className={cx("shrink-0 rounded-full object-cover", className)} />;
   }
+  const scored = isHappyScored(happyScore, happyStatus);
   // Palm "back photo" (ticket #94): when the member has set one, the picture becomes a tap-to-flip
   // card that reveals their palm. Only ever rendered when a palm URL is present, so EVERY other call
   // site keeps its exact legacy markup and can't regress.
-  if (palm) return <FlipAvatar src={src} name={name} country={country} alt={alt} className={className} palm={palm} priority={priority} />;
+  if (palm) {
+    const flipped = <FlipAvatar src={src} name={name} country={country} alt={alt} className={className} palm={palm} priority={priority} />;
+    return scored ? <HappyRing score={happyScore} showPercent={showHappyPct}>{flipped}</HappyRing> : flipped;
+  }
   // No flag → exactly the legacy markup (no wrapper), so untouched call sites can't regress.
-  if (!flagEmoji(country)) return core;
-  return (
+  const inner = flagEmoji(country) ? (
     <span className="relative inline-grid shrink-0">
       {core}
       <FlagBadge country={country} />
     </span>
-  );
+  ) : core;
+  return scored ? <HappyRing score={happyScore} showPercent={showHappyPct}>{inner}</HappyRing> : inner;
 }
 
 /** Avatar that flips on tap/click (and keyboard) to reveal the member's palm "back photo" — an
@@ -579,7 +587,7 @@ function VoterColumn({ dir, voters }: { dir: 1 | -1; voters: Voter[] }) {
       <ul className="flex list-none flex-col gap-1">
         {voters.map((v, i) => (
           <li key={`${v.slug || "x"}-${i}`} className="flex items-center gap-1.5">
-            <Avatar src={v.avatar} name={v.name} country={v.country} className="h-5 w-5 text-[9px]" />
+            <Avatar src={v.avatar} name={v.name} country={v.country} {...happyProps(v)} className="h-5 w-5 text-[9px]" />
             <span data-ay-skip="1" className={cx("min-w-0 text-ink-2", nameClass(v.name, 12))}>{v.name}</span>
           </li>
         ))}

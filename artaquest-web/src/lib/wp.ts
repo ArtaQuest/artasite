@@ -254,10 +254,10 @@ export function isLoggedIn(): boolean {
  * user_login on this platform is the local part of the member's email address, so the handle path
  * can publish a fragment of someone's address on a document that gets printed and shared.
  */
-export function currentUser(): { name: string; full_name?: string; name_ltr?: string; name_rtl?: string; avatar: string; slug?: string; country?: string; birthday?: string; nationality?: string; birth_min?: string; has_identity?: boolean; season?: number; verified?: boolean } | null {
+export function currentUser(): { name: string; full_name?: string; name_ltr?: string; name_rtl?: string; avatar: string; slug?: string; country?: string; birthday?: string; nationality?: string; birth_min?: string; has_identity?: boolean; season?: number; verified?: boolean; happy_score?: number | null; happy_status?: string | null } | null {
   if (typeof window === "undefined") return null;
   // `verified` is the blue check (Verify::has_badge), injected by the theme shell.
-  return (window as unknown as { AQ_USER?: { name: string; full_name?: string; name_ltr?: string; name_rtl?: string; avatar: string; slug?: string; country?: string; birthday?: string; nationality?: string; birth_min?: string; has_identity?: boolean; season?: number; verified?: boolean } }).AQ_USER ?? null;
+  return (window as unknown as { AQ_USER?: { name: string; full_name?: string; name_ltr?: string; name_rtl?: string; avatar: string; slug?: string; country?: string; birthday?: string; nationality?: string; birth_min?: string; has_identity?: boolean; season?: number; verified?: boolean; happy_score?: number | null; happy_status?: string | null } }).AQ_USER ?? null;
 }
 export function googleClientId(): string {
   if (typeof window === "undefined") return "";
@@ -351,7 +351,7 @@ export type TrackPoints = {
 const ZERO_TRACKS: TrackPoints = { learn: 0, donate: 0, volunteer: 0, outreach: 0 };
 export type EnrolledCourse = { id?: number; value: string; url: string; resume?: string; image?: string; lessons?: number; pct?: number; cert?: boolean };
 export type Dashboard = {
-  user: { name: string; fullName?: string; nameLtr?: string; nameRtl?: string; avatar: string; slug?: string; bio?: string; country?: string; palm?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; location?: string; category?: string; languages?: string[]; adLabel?: string; adUrl?: string };
+  user: { name: string; fullName?: string; nameLtr?: string; nameRtl?: string; avatar: string; slug?: string; bio?: string; country?: string; palm?: string; happyScore?: number | null; happyStatus?: string | null; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; linksOrder?: string[]; location?: string; category?: string; languages?: string[]; adLabel?: string; adUrl?: string };
   coins: number; points: number;
   tier: { label?: string; next: string | null; pct: number; remaining: number };
   stats: Stat[]; courses: EnrolledCourse[];
@@ -362,12 +362,12 @@ export async function getDashboard(): Promise<Dashboard | null> {
   try {
     const [d, me] = await Promise.all([
       get<{ courses: EnrolledCourse[]; points: number; coins: number }>(`${AQ}/dashboard`),
-      get<{ user: ({ name: string; full_name?: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country?: string; palm?: string; tier: string; bio?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; location?: string; category?: string; languages?: string[]; ad_label?: string; ad_url?: string; completed?: number; works?: number; progress?: { label: string; next: string | null; pct: number; remaining: number } }) | null }>(`${AQ}/me`),
+      get<{ user: ({ name: string; full_name?: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country?: string; palm?: string; happy_score?: number | null; happy_status?: string | null; tier: string; bio?: string; links?: Partial<Record<ProfileLinkKey, string>>; socials?: Social[]; links_order?: string[]; location?: string; category?: string; languages?: string[]; ad_label?: string; ad_url?: string; completed?: number; works?: number; progress?: { label: string; next: string | null; pct: number; remaining: number } }) | null }>(`${AQ}/me`),
     ]);
     const u = me.user;
     const courses = d.courses || [];
     return {
-      user: { name: u?.name || "Quester", fullName: u?.full_name || "", nameLtr: u?.name_ltr || "", nameRtl: u?.name_rtl || "", avatar: u?.avatar || "", slug: u?.slug, bio: u?.bio || "", country: u?.country || "", palm: u?.palm || "", links: u?.links, socials: Array.isArray(u?.socials) ? u.socials : [], linksOrder: Array.isArray(u?.links_order) ? u.links_order : [], location: u?.location || "", category: u?.category || "", languages: u?.languages ?? [], adLabel: u?.ad_label || "", adUrl: u?.ad_url || "" },
+      user: { name: u?.name || "Quester", fullName: u?.full_name || "", nameLtr: u?.name_ltr || "", nameRtl: u?.name_rtl || "", avatar: u?.avatar || "", slug: u?.slug, bio: u?.bio || "", country: u?.country || "", palm: u?.palm || "", happyScore: u?.happy_score ?? null, happyStatus: u?.happy_status ?? "unscored", links: u?.links, socials: Array.isArray(u?.socials) ? u.socials : [], linksOrder: Array.isArray(u?.links_order) ? u.links_order : [], location: u?.location || "", category: u?.category || "", languages: u?.languages ?? [], adLabel: u?.ad_label || "", adUrl: u?.ad_url || "" },
       coins: d.coins, points: d.points,
       // Real rank-ring progress, computed server-side (Economy::tier_progress) — was hardcoded next:null/pct:0.
       tier: u?.progress ?? { label: u?.tier || "Quester", next: null, pct: 0, remaining: 0 },
@@ -480,6 +480,7 @@ export type ThreadComment = {
   id: string; author: string; author_ltr?: string; author_rtl?: string; votes: number; my_vote?: number; parent: string;
   body_html: string; body_md?: string; time: string; mine?: boolean; edited?: boolean; deleted?: boolean; lang?: string;
   slug?: string; avatar?: string; country?: string; verified?: boolean;
+  happy_score?: number | null; happy_status?: string | null;
   replies?: number; // TOTAL direct replies (server reply_count) — drives "show N more replies"
 };
 export type ThreadData = {
@@ -492,13 +493,13 @@ export type ThreadData = {
 };
 type CommentR = {
   id: number; parent?: number; body: string; lang: string; author: string; author_ltr?: string; author_rtl?: string; score: number; at: number;
-  my_vote?: number; mine?: boolean; slug?: string; avatar?: string; country?: string; verified?: boolean; replies?: number; edited?: boolean; deleted?: boolean;
+  my_vote?: number; mine?: boolean; slug?: string; avatar?: string; country?: string; verified?: boolean; happy_score?: number | null; happy_status?: string | null; replies?: number; edited?: boolean; deleted?: boolean;
 };
 const mapComment = (c: CommentR): ThreadComment => ({
   id: String(c.id), author: c.author, author_ltr: c.author_ltr, author_rtl: c.author_rtl, votes: c.score, my_vote: c.my_vote ?? 0, mine: !!c.mine,
   parent: c.parent ? String(c.parent) : "", // threaded reply nesting (0 = root); persists across reloads
   body_html: renderRich(c.body), body_md: c.body, time: relAgo(c.at), lang: c.lang,
-  slug: c.slug, avatar: c.avatar, country: c.country, verified: !!c.verified, replies: c.replies ?? 0, edited: !!c.edited, deleted: !!c.deleted,
+  slug: c.slug, avatar: c.avatar, country: c.country, verified: !!c.verified, happy_score: c.happy_score ?? null, happy_status: c.happy_status, replies: c.replies ?? 0, edited: !!c.edited, deleted: !!c.deleted,
 });
 /** Thread + one page of its comment tree. Reddit-style read model: top-level comments are
  *  keyset-paginated by `sort`, each inlining its first replies; `next` pages more roots and
@@ -562,7 +563,7 @@ export async function postDiscVote(target: string, val: -1 | 0 | 1, kind: "threa
 }
 
 // ── Vote transparency roster (who up/down-voted) ───────────────────────────────
-export type Voter = { name: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country: string; verified: boolean; at: number };
+export type Voter = { name: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country: string; verified: boolean; happy_score?: number | null; happy_status?: string | null; at: number };
 export type VoterRoster = { up: Voter[]; down: Voter[]; more: boolean };
 /** Everyone who up- or down-voted a target, EARLIEST FIRST (the hover roster on a vote control).
  *  `kind`/`id` mirror postDiscVote — a thread head or a comment (section or public board). */
@@ -885,7 +886,7 @@ export async function postWatchProgress(lesson: number, at: number): Promise<{ o
 export type VoteDir = 1 | 0 | -1;
 export type SectionComment = {
   id: number; parent: number; body: string; votes: number; my_vote: VoteDir; replies: number;
-  mine: boolean; author: string; author_ltr?: string; author_rtl?: string; slug: string; avatar: string; country?: string; verified?: boolean; at: number;
+  mine: boolean; author: string; author_ltr?: string; author_rtl?: string; slug: string; avatar: string; country?: string; verified?: boolean; happy_score?: number | null; happy_status?: string | null; at: number;
   children?: SectionComment[]; more_replies?: number;
   flagged?: boolean; bot?: boolean; // ArtaMod: set aside from the competition / Arta's consoling reply
   appealed?: boolean; // the one ArtaMod appeal was used
@@ -1030,6 +1031,8 @@ export type Profile = {
   bot?: boolean; // Arta, the public assistant — the profile renders its own assistant variant
   season?: number; // the ONE season this member follows (1…12 cycle position; 0 = none on record)
   palm?: string; // opt-in palm "back photo" (ticket #94) → the avatar flips to it; '' if unset
+  happyScore?: number | null; // on-device profile-pic happy score 0-100 or null (issue #365)
+  happyStatus?: string | null; // "scored" | "no_face" | "unscored" | "opted_out" (issue #365)
   banner?: string; // the picture behind the profile header (member-set, 2026-08-18); '' → the gold→blue band
   adLabel?: string; // optional profile ad button label (issue #336)
   adUrl?: string; // optional profile ad button http(s) URL (issue #336)
@@ -1085,7 +1088,7 @@ export type ProfileCourse = { id: number; slug: string; title: string; image: st
 // status, and raw image ('' → the card falls back to the on-brand emblem, same as the Topics page).
 export type ProfileTopic = { key: string; name: string; category: string; status: string; image: string };
 type ProfileR = {
-  id: number; name: string; slug: string; avatar: string; palm?: string; banner?: string; ad_label?: string; ad_url?: string; country?: string; nationality?: string; email?: string; points: number; tier: string;
+  id: number; name: string; slug: string; avatar: string; palm?: string; happy_score?: number | null; happy_status?: string | null; banner?: string; ad_label?: string; ad_url?: string; country?: string; nationality?: string; email?: string; points: number; tier: string;
   /** Whole years, computed server-side (Verify::age) — an API convenience emitted BESIDE the exact
    *  `birthday` below, never instead of it. 0 = no valid date on record. */
   age?: number;
@@ -1115,7 +1118,7 @@ export async function followUser(targetId: number, on: boolean): Promise<{ ok: b
   return post(`${AQ}/follow`, { target_id: targetId, on: on ? 1 : 0 });
 }
 /** One row of a followers / following list — the standard public member card + when the follow happened. */
-export type FollowRow = { name: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country?: string; verified?: boolean; at: number };
+export type FollowRow = { name: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; country?: string; verified?: boolean; happy_score?: number | null; happy_status?: string | null; at: number };
 /** A page of who follows a member (dir=followers) or who they follow (dir=following) — GET
  *  /profile/follows, keyset cursor on the follow time. null = the request failed (distinct from
  *  an empty list, so the profile's list dialog can say "couldn't load" instead of "no followers"). */
@@ -1145,7 +1148,7 @@ export async function getProfile(slug: string): Promise<Profile | null> {
   try {
     const pr = await get<ProfileR>(`${AQ}/profile?slug=${encodeURIComponent(slug)}`);
     return {
-      id: pr.id, name: pr.name, slug: pr.slug, avatar: pr.avatar, palm: pr.palm || "", banner: pr.banner || "", adLabel: pr.ad_label || "", adUrl: pr.ad_url || "", email: pr.email || "", bio: pr.bio || "", links: pr.links || undefined, socials: Array.isArray(pr.socials) ? pr.socials : [], lastSeen: pr.last_seen || 0,
+      id: pr.id, name: pr.name, slug: pr.slug, avatar: pr.avatar, palm: pr.palm || "", happyScore: pr.happy_score ?? null, happyStatus: pr.happy_status ?? "unscored", banner: pr.banner || "", adLabel: pr.ad_label || "", adUrl: pr.ad_url || "", email: pr.email || "", bio: pr.bio || "", links: pr.links || undefined, socials: Array.isArray(pr.socials) ? pr.socials : [], lastSeen: pr.last_seen || 0,
       // Public identity facts the endpoint has always emitted but the SPA used to drop on the floor.
       age: pr.age ?? 0, birthday: pr.birthday || "", fullName: pr.full_name || "", nameLtr: pr.name_ltr || "", nameRtl: pr.name_rtl || "", season: pr.season ?? 0, verified: !!pr.verified, verifiedVia: pr.verified_via || "", bot: !!pr.bot,
       // No nationality since 2026-10-08 (operator: "I want the nationality removed") — the server no

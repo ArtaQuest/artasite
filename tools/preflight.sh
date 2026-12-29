@@ -537,12 +537,14 @@ run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
 run_web_unit_test "happy score"    src/lib/happy-score.test.ts
+run_web_unit_test "face embed"     src/lib/face-embed.test.ts
 run_web_unit_test "distrokid status" src/lib/distrokid-status.test.ts
 run_web_unit_test "autopublish"    src/lib/autopublish.test.ts
 run_web_unit_test "release"        src/lib/release.test.ts
 run_web_unit_test "face autocrop"  src/lib/face-autocrop.test.ts
 run_web_unit_test "brand links"    src/lib/brand-links.test.ts
 run_web_unit_test "profile claim"  src/pages/profile-claim.test.ts
+run_web_unit_test "happy ring"     src/components/happy-ring.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"

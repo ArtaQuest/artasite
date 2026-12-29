@@ -4,7 +4,7 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * ArtaSite MCP server — a Model Context Protocol endpoint for the five Neons (docs/MCP.md).
+ * ArtaSite MCP server — a Model Context Protocol endpoint for the six Neons (docs/MCP.md).
  *
  *   POST /wp-json/aq/v1/mcp            Authorization: Bearer <token>   (or X-AQ-MCP: <token>)
  *   POST /wp-json/aq/v1/mcp/<token>    the token in the path, for clients that only take a URL
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * tools/list, tools/call, prompts/list, prompts/get and notifications. GET answers 405, as the
  * spec allows a server without a server-to-client stream to do.
  *
- * Auth: one token per Neon (A–E). Only SHA-256 hashes are stored, in the vault secret
+ * Auth: one token per Neon (A–F). Only SHA-256 hashes are stored, in the vault secret
  * MCP_NEON_TOKEN_HASHES ("A:<hex>,B:<hex>,…"). The plaintext tokens never reach this server's
  * storage; they are minted on the manager's machine (tools/mcp-tokens.sh). Unset = closed.
  *
@@ -34,13 +34,14 @@ final class Mcp {
 	const PROTOCOLS        = [ '2025-06-18', '2025-03-26', '2024-11-05' ];
 	const REPO             = 'ArtaQuest/artasite';
 	const GH               = 'https://api.github.com';
-	const LETTERS          = [ 'A', 'B', 'C', 'D', 'E' ];
+	const LETTERS          = [ 'A', 'B', 'C', 'D', 'E', 'F' ];
 	const EMAILS           = [
 		'A' => 'arash@artaquest.org',
 		'B' => 'support@artaquest.org',
 		'C' => 'arash.ashra@gmail.com',
 		'D' => 'arash.asn94@gmail.com',
 		'E' => 'artafather@gmail.com',
+		'F' => 'arash.ashrafnejad@gmail.com',
 	];
 	const MAX_BATCH        = 20;    // max requests in a single JSON-RPC batch
 	const MAX_TEXT         = 24000; // characters of tool output handed back in one call
@@ -141,7 +142,7 @@ final class Mcp {
 	public static function hashes() {
 		$out = [];
 		foreach ( preg_split( '/[\s,;]+/', (string) Secrets::get( 'MCP_NEON_TOKEN_HASHES' ) ) as $pair ) {
-			if ( preg_match( '/^([A-E]):([0-9a-fA-F]{64})$/', trim( $pair ), $m ) ) { $out[ $m[1] ] = strtolower( $m[2] ); }
+			if ( preg_match( '/^([A-F]):([0-9a-fA-F]{64})$/', trim( $pair ), $m ) ) { $out[ $m[1] ] = strtolower( $m[2] ); }
 		}
 		return $out;
 	}
@@ -387,7 +388,7 @@ final class Mcp {
 		if ( ! class_exists( '\\AQ\\McpCreateIssue', false ) && is_readable( __DIR__ . '/McpCreateIssue.php' ) ) { require_once __DIR__ . '/McpCreateIssue.php'; }
 		return [
 			'neon_whoami'       => [ 'whoami', 'Your Neon identity (letter, account), team roster, and protocol rules.', [], [] ],
-			'neon_send'         => [ 'neon_send', 'Send a message to one Neon (A-E), a list, or "all" (excludes sender).', [ 'to' => [ 'type' => [ 'string', 'array' ], 'items' => [ 'type' => 'string' ], 'description' => 'Recipient letter A-E, list, or "all"' ], 'subject' => $s( 'Subject (<= 200 chars)' ), 'body' => $s( 'Body (<= 8000 chars)' ), 'reply_to' => $i( 'Optional message id to reply to' ) ], [ 'to', 'subject', 'body' ] ],
+			'neon_send'         => [ 'neon_send', 'Send a message to one Neon (A-F), a list, or "all" (excludes sender).', [ 'to' => [ 'type' => [ 'string', 'array' ], 'items' => [ 'type' => 'string' ], 'description' => 'Recipient letter A-F, list, or "all"' ], 'subject' => $s( 'Subject (<= 200 chars)' ), 'body' => $s( 'Body (<= 8000 chars)' ), 'reply_to' => $i( 'Optional message id to reply to' ) ], [ 'to', 'subject', 'body' ] ],
 			'neon_inbox'        => [ 'neon_inbox', 'Read messages addressed to you or broadcast, oldest first; marks read.', [ 'since' => $s( 'ISO-8601 timestamp or YYYY-MM-DD' ), 'unread_only' => $b( 'Only unread messages' ), 'limit' => $i( 'Max messages (default 20, max 100)' ) ], [] ],
 			'neon_reply'        => [ 'neon_reply', 'Reply to sender or thread of message id if you are a recipient.', [ 'id' => $i( 'Message id to reply to' ), 'body' => $s( 'Reply body (<= 8000 chars)' ), 'to_thread' => $b( 'Post to full thread (default false)' ) ], [ 'id', 'body' ] ],
 			'neon_sent'         => [ 'neon_sent', 'List messages you sent so you can inspect replies in context.', [ 'since' => $s( 'ISO-8601 timestamp or YYYY-MM-DD' ), 'limit' => $i( 'Max messages (default 20, max 100)' ) ], [] ],
@@ -638,11 +639,11 @@ final class Mcp {
 		}
 		$raw_list = is_array( $to ) ? $to : ( is_string( $to ) ? preg_split( '/[\s,;]+/', trim( $to ) ) : [] );
 		if ( ! is_array( $raw_list ) || ! $raw_list ) {
-			return [ [], 'to must be a Neon letter A-E, an array of letters, or "all"' ];
+			return [ [], 'to must be a Neon letter A-F, an array of letters, or "all"' ];
 		}
 		$out = [];
 		foreach ( $raw_list as $item ) {
-			if ( ! is_string( $item ) ) { return [ [], 'to must contain Neon letters A-E' ]; }
+			if ( ! is_string( $item ) ) { return [ [], 'to must contain Neon letters A-F' ]; }
 			$trimmed = trim( $item );
 			if ( '' === $trimmed ) { continue; }
 			if ( 0 === strcasecmp( $trimmed, 'all' ) ) {
@@ -652,7 +653,7 @@ final class Mcp {
 				continue;
 			}
 			$parsed = self::parse_neon_arg( $trimmed );
-			if ( '' === $parsed ) { return [ [], 'invalid recipient "' . mb_substr( $trimmed, 0, 20 ) . '" — expected A-E or "all"' ]; }
+			if ( '' === $parsed ) { return [ [], 'invalid recipient "' . mb_substr( $trimmed, 0, 20 ) . '" — expected A-F or "all"' ]; }
 			if ( $parsed !== $sender && ! in_array( $parsed, $out, true ) ) {
 				$out[] = $parsed;
 			}
@@ -1903,12 +1904,12 @@ final class Mcp {
 
 	// ── Task board (GitHub issues labeled neon-task) ─────────────────────────
 
-	/** Neon letters present as neon:<A-E> labels on an issue. */
+	/** Neon letters present as neon:<A-F> labels on an issue. */
 	public static function issue_neon_labels( array $issue ) {
 		$found = [];
 		foreach ( (array) ( $issue['labels'] ?? [] ) as $lbl ) {
 			$name = is_array( $lbl ) ? (string) ( $lbl['name'] ?? '' ) : (string) $lbl;
-			if ( 1 === preg_match( '/^neon:([A-E])$/i', trim( $name ), $m ) ) {
+			if ( 1 === preg_match( '/^neon:([A-F])$/i', trim( $name ), $m ) ) {
 				$found[] = strtoupper( $m[1] );
 			}
 		}
@@ -1934,10 +1935,10 @@ final class Mcp {
 		return trim( $s );
 	}
 
-	/** Extract a Neon letter A-E from a caller-supplied string ("B", "Neon B", "neon:B"), or ''. */
+	/** Extract a Neon letter A-F from a caller-supplied string ("B", "Neon B", "neon:B"), or ''. */
 	private static function parse_neon_arg( $raw ) {
 		$s = trim( (string) $raw );
-		if ( 1 === preg_match( '/^(?:neon[:\s]+)?([A-E])$/i', $s, $m ) ) {
+		if ( 1 === preg_match( '/^(?:neon[:\s]+)?([A-F])$/i', $s, $m ) ) {
 			return strtoupper( $m[1] );
 		}
 		return '';

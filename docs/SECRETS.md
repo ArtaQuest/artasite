@@ -71,23 +71,41 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `YOUTUBE_LIVE_CLIENT_SECRET` | Google | standard | annual | optional | — |
 | `YOUTUBE_LIVE_REFRESH_TOKEN` | Google | standard | annual | optional | — |
 | `YOUTUBE_API_KEY` | Google | low | annual | or `YOUTUBE_SERVICE_ACCOUNT_JSON` | — |
+| `DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON` | Google | standard | annual | optional | — |
+| `DRIVE_ARCHIVE_FOLDER_ID` | Google | none | — | optional | — |
+| `DRIVE_ARCHIVE_FAIL_MODE` | Google | none | — | optional | — |
 | `KAGGLE_TOKEN` | Integrations | low | annual | optional | — |
 | `KAGGLE_API_KEY` | Integrations | standard | annual | optional | `KAGGLE_KEY` |
 | `KAGGLE_USERNAME` | Integrations | none | — | optional | — |
 | `GITHUB_GIST_TOKEN` | Integrations | low | annual | optional | — |
 | `ZENODO_TOKEN` | Integrations | low | annual | optional | — |
+| `INSTAGRAM_APP_ID` | Integrations | none | — | optional | — |
+| `INSTAGRAM_APP_SECRET` | Integrations | standard | annual | optional | — |
 | `X_BEARER_TOKEN` | Feeds | low | annual | optional | — |
 | `REDDIT_CLIENT_ID` | Feeds | none | — | optional | — |
 | `REDDIT_CLIENT_SECRET` | Feeds | low | annual | optional | — |
 | `IG_ACCESS_TOKEN` | Feeds | low | annual | optional | — |
 | `IG_USER_ID` | Feeds | none | — | optional | — |
 | `LINKEDIN_ACCESS_TOKEN` | Feeds | low | annual | optional | — |
+| `YOUTUBE_ARTAQUEST_CLIENT_ID` | Social publishing | none | — | optional | — |
+| `YOUTUBE_ARTAQUEST_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
+| `YOUTUBE_ARTAQUEST_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
 | `IG_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `FB_PAGE_ID` | Social publishing | none | — | optional | — |
 | `FB_PAGE_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `X_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `X_PUBLISH_CLIENT_ID` | Social publishing | none | — | optional | — |
+| `X_PUBLISH_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
+| `X_PUBLISH_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
 | `BLUESKY_HANDLE` | Social publishing | none | — | optional | — |
 | `BLUESKY_APP_PASSWORD` | Social publishing | standard | annual | optional | — |
+| `TIKTOK_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `TIKTOK_CLIENT_KEY` | Social publishing | none | — | optional | — |
+| `TIKTOK_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
+| `TIKTOK_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
+| `SOUNDCLOUD_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `LINKEDIN_ORG_URN` | Social publishing | none | — | optional | — |
+| `LINKEDIN_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `BOT_ARTA_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTA_REPLY_TOKEN` |
 | `BOT_ARTAMAIL_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTAMAIL_TOKEN` |
 | `MCP_NEON_TOKEN_HASHES` | Bot tokens | standard | annual | optional | — |
@@ -115,6 +133,8 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `NEON_GOOGLE_U3_PASSWORD` | Neon logins | standard | annual | optional | — |
 | `NEON_GOOGLE_U4_EMAIL` | Neon logins | none | — | optional | — |
 | `NEON_GOOGLE_U4_PASSWORD` | Neon logins | standard | annual | optional | — |
+| `NEON_GOOGLE_U5_EMAIL` | Neon logins | none | — | optional | — |
+| `NEON_GOOGLE_U5_PASSWORD` | Neon logins | standard | annual | optional | — |
 | `NEON_GITHUB_LOGINS` | Neon logins | none | — | optional | — |
 | `TASK_SYNC_KEY` | Encryption | none | — | optional | `AQ_TASK_SYNC_KEY` |
 | `FLAG_CASHOUT_FROZEN` | Flags | none | — | optional | `AQ_CASHOUT_FROZEN` |
@@ -497,11 +517,11 @@ Google sign-in and YouTube.
 ### `YOUTUBE_LIVE_REFRESH_TOKEN`
 
 - **Purpose:** Refresh token for the ArtaFather channel (scope youtube) — written by "Connect YouTube", never typed by hand.
-- **Used by:** CastLive.php, LyricVideoPublisher.php · booking, Go live / End live, Lyric Video Studio YouTube publish
+- **Used by:** CastLive.php · booking, Go live / End live
 - **Get / rotate:** wp-admin → AQ Security → ArtaCast Live → Connect YouTube, signed in as the channel owner. Revoke at myaccount.google.com → Security → Third-party access.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
-- **If missing:** New ArtaCast bookings get no broadcast; Lyric Video Studio YouTube publishing returns not_connected.
+- **If missing:** New ArtaCast bookings get no broadcast.
 
 ### `YOUTUBE_API_KEY`
 
@@ -511,6 +531,33 @@ Google sign-in and YouTube.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (low)
 - **Need:** this or `YOUTUBE_SERVICE_ACCOUNT_JSON`
 - **If missing:** Marketplace videos are hidden; YouTube features need the service account.
+
+### `DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON`
+
+- **Purpose:** Google Drive service-account JSON key used to archive a user's account data before permanent deletion.
+- **Used by:** DriveArchive.php, Account.php, SeedProfiles.php · account deletion and unclaimed-profile takedown
+- **Get / rotate:** console.cloud.google.com → IAM & Admin → Service accounts → create/select the archive service account → Keys → Add key (JSON). Share the target Drive folder with the service account email (Editor).
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** Account deletion skips Drive archival when DRIVE_ARCHIVE_FAIL_MODE is open (default), or aborts with 503 when fail_closed.
+
+### `DRIVE_ARCHIVE_FOLDER_ID`
+
+- **Purpose:** Google Drive folder ID where account-deletion archive bundles are uploaded.
+- **Used by:** DriveArchive.php · account deletion and unclaimed-profile takedown
+- **Get / rotate:** drive.google.com → open the archive folder → copy the folder ID from the URL.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** As DRIVE_ARCHIVE_SERVICE_ACCOUNT_JSON.
+
+### `DRIVE_ARCHIVE_FAIL_MODE`
+
+- **Purpose:** Failure mode when Drive archival is unavailable during account deletion: "fail_open" (default) or "fail_closed" (abort deletion with 503).
+- **Used by:** DriveArchive.php
+- **Get / rotate:** Set to fail_closed in AQ Security to require archival before purge; leave unset for fail_open.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** Defaults to fail_open.
 
 ## Integrations
 
@@ -561,6 +608,24 @@ Publishing our work to Kaggle, GitHub gists and Zenodo.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (low)
 - **Need:** optional
 - **If missing:** Published work gets no DOI.
+
+### `INSTAGRAM_APP_ID`
+
+- **Purpose:** Instagram OAuth app ID for "Continue with Instagram" and unclaimed-profile claiming.
+- **Used by:** InstagramAuth.php · GET /aq/v1/auth/instagram/start, GET /aq/v1/auth/instagram/callback
+- **Get / rotate:** developers.facebook.com → the Meta app → Instagram → API setup with Instagram login → App ID.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** Instagram OAuth redirects back with claim_error=unavailable; bio-code claiming remains available.
+
+### `INSTAGRAM_APP_SECRET`
+
+- **Purpose:** Instagram OAuth app secret (pairs with INSTAGRAM_APP_ID).
+- **Used by:** InstagramAuth.php · GET /aq/v1/auth/instagram/callback
+- **Get / rotate:** developers.facebook.com → the Meta app → Instagram → API setup with Instagram login → App secret.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** As INSTAGRAM_APP_ID.
 
 ## Feeds
 
@@ -622,7 +687,34 @@ Optional social feeds for the marketplace page. Dormant until set.
 
 ## Social publishing
 
-Admin-only credentials for one-click video publishing to official ArtaQuest social accounts (YouTube reuses YOUTUBE_LIVE_* in Google; IG_USER_ID is shared from Feeds).
+Admin-only and auto-publish credentials for official ArtaQuest pages/channels only (never @artafather YOUTUBE_LIVE_* or personal accounts; IG_USER_ID is shared from Feeds).
+
+### `YOUTUBE_ARTAQUEST_CLIENT_ID`
+
+- **Purpose:** OAuth client ID (Web) for the official ArtaQuest YouTube channel (separate from ArtaCast Live YOUTUBE_LIVE_CLIENT_ID on @artafather).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** console.cloud.google.com → APIs & Services → Credentials → OAuth 2.0 Client IDs (Web), with YouTube Data API v3 enabled.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** YouTube and YouTube Shorts auto-publishing returns not_connected (never falls back to YOUTUBE_LIVE_*).
+
+### `YOUTUBE_ARTAQUEST_CLIENT_SECRET`
+
+- **Purpose:** OAuth client secret for YOUTUBE_ARTAQUEST_CLIENT_ID (official ArtaQuest YouTube channel).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Same OAuth client (see YOUTUBE_ARTAQUEST_CLIENT_ID) → Client secrets → Add secret; then delete the old one.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** As YOUTUBE_ARTAQUEST_CLIENT_ID.
+
+### `YOUTUBE_ARTAQUEST_REFRESH_TOKEN`
+
+- **Purpose:** OAuth refresh token (scope youtube.upload) for the official ArtaQuest YouTube channel only (never @artafather).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Authorize YOUTUBE_ARTAQUEST_CLIENT_ID signed in as the official ArtaQuest channel owner with offline access; revoke at myaccount.google.com → Security → Third-party access.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** YouTube and YouTube Shorts auto-publishing returns not_connected (never falls back to YOUTUBE_LIVE_*).
 
 ### `IG_PUBLISH_ACCESS_TOKEN`
 
@@ -658,7 +750,34 @@ Admin-only credentials for one-click video publishing to official ArtaQuest soci
 - **Get / rotate:** developer.x.com → Projects & Apps → User authentication settings (OAuth 2.0 with Read and Write + media.write) → authorize the official account.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
-- **If missing:** One-click X video publishing returns not_connected.
+- **If missing:** Falls back to X_PUBLISH_REFRESH_TOKEN + X_PUBLISH_CLIENT_ID; with neither set, X publishing returns not_connected.
+
+### `X_PUBLISH_CLIENT_ID`
+
+- **Purpose:** X (Twitter) OAuth 2.0 client ID for refreshing the official ArtaQuest X publishing token (pairs with X_PUBLISH_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developer.x.com → Projects & Apps → the app → Keys and tokens → OAuth 2.0 Client ID.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** X OAuth refresh is off; falls back to short-lived X_PUBLISH_ACCESS_TOKEN if set.
+
+### `X_PUBLISH_CLIENT_SECRET`
+
+- **Purpose:** Optional X (Twitter) OAuth 2.0 client secret for confidential apps (sent via HTTP Basic auth during refresh; leave unset for public PKCE apps).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developer.x.com → Projects & Apps → the app → Keys and tokens → OAuth 2.0 Client Secret.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** X token refresh sends client_id without Basic auth (public client mode).
+
+### `X_PUBLISH_REFRESH_TOKEN`
+
+- **Purpose:** X (Twitter) OAuth 2.0 refresh token with offline.access, tweet.write, tweet.read, users.read, and media.write scopes. Rotated tokens are persisted back to AQ Security automatically.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Authorize X_PUBLISH_CLIENT_ID as the official ArtaQuest X account with offline.access scope.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** X publishing cannot refresh expired access tokens; falls back to X_PUBLISH_ACCESS_TOKEN if set, else returns not_connected.
 
 ### `BLUESKY_HANDLE`
 
@@ -677,6 +796,69 @@ Admin-only credentials for one-click video publishing to official ArtaQuest soci
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
 - **If missing:** One-click Bluesky video publishing returns not_connected.
+
+### `TIKTOK_ACCESS_TOKEN`
+
+- **Purpose:** TikTok Content Posting API v2 OAuth 2.0 access token (video.publish scope, 24h TTL) for the official ArtaQuest TikTok account. Refreshed automatically when TIKTOK_REFRESH_TOKEN + TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET are set.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developers.tiktok.com → the app → Content Posting API → authorize the official ArtaQuest account with video.publish scope.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** Falls back to refreshing via TIKTOK_REFRESH_TOKEN + TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET; with neither set, TikTok publishing returns not_connected.
+
+### `TIKTOK_CLIENT_KEY`
+
+- **Purpose:** TikTok OAuth v2 client key for refreshing the official ArtaQuest TikTok publishing token (pairs with TIKTOK_CLIENT_SECRET and TIKTOK_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developers.tiktok.com → Manage apps → the official ArtaQuest app → Client key.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** TikTok OAuth refresh is off; falls back to short-lived TIKTOK_ACCESS_TOKEN if set.
+
+### `TIKTOK_CLIENT_SECRET`
+
+- **Purpose:** TikTok OAuth v2 client secret for refreshing the official ArtaQuest TikTok publishing token (pairs with TIKTOK_CLIENT_KEY and TIKTOK_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** developers.tiktok.com → Manage apps → the official ArtaQuest app → Client secret.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** TikTok OAuth refresh is off; falls back to short-lived TIKTOK_ACCESS_TOKEN if set.
+
+### `TIKTOK_REFRESH_TOKEN`
+
+- **Purpose:** TikTok OAuth v2 refresh token (365-day TTL, video.publish scope) for refreshing expired 24h access tokens automatically. Updated access and rotated refresh tokens are persisted back to AQ Security.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Authorize TIKTOK_CLIENT_KEY as the official ArtaQuest TikTok account with video.publish scope.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** TikTok publishing cannot refresh expired access tokens; falls back to TIKTOK_ACCESS_TOKEN if set, else returns not_connected.
+
+### `SOUNDCLOUD_ACCESS_TOKEN`
+
+- **Purpose:** SoundCloud OAuth 2.1 bearer token for uploading audio tracks to the official ArtaQuest SoundCloud account.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** soundcloud.com/you/apps → authorize the official ArtaQuest SoundCloud account and store the OAuth token here.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** SoundCloud audio publishing returns not_connected.
+
+### `LINKEDIN_ORG_URN`
+
+- **Purpose:** Official ArtaQuest LinkedIn organization URN (must match urn:li:organization:<id>; personal urn:li:person:* profiles are rejected).
+- **Used by:** LyricVideoPublisher.php · auto-publish
+- **Get / rotate:** linkedin.com → ArtaQuest Company Page Admin URL (numeric organization ID) formatted as urn:li:organization:<id>.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** LinkedIn organization publishing returns not_connected.
+
+### `LINKEDIN_PUBLISH_ACCESS_TOKEN`
+
+- **Purpose:** LinkedIn OAuth 2.0 access token with w_organization_social scope (pairs with LINKEDIN_ORG_URN). Separate from read-only LINKEDIN_ACCESS_TOKEN.
+- **Used by:** LyricVideoPublisher.php · auto-publish
+- **Get / rotate:** linkedin.com/developers → the app → Auth → OAuth 2.0 token with w_organization_social for an ArtaQuest Company Page admin.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** LinkedIn organization publishing returns not_connected.
 
 ## Bot tokens
 
@@ -704,9 +886,9 @@ Tokens WE mint (openssl rand -hex 32). Each unlocks one set of routes for one ou
 
 ### `MCP_NEON_TOKEN_HASHES`
 
-- **Purpose:** SHA-256 hashes of the five Neon tokens for the ArtaSite MCP server, as "A:<hex>,B:<hex>,C:<hex>,D:<hex>,E:<hex>". Hashes only: the plaintext tokens stay on the manager's machine. Unset = the MCP server refuses everyone.
+- **Purpose:** SHA-256 hashes of the six Neon tokens for the ArtaSite MCP server, as "A:<hex>,B:<hex>,C:<hex>,D:<hex>,E:<hex>,F:<hex>". Hashes only: the plaintext tokens stay on the manager's machine. Unset = the MCP server refuses everyone.
 - **Used by:** Mcp.php · POST /aq/v1/mcp · the Neons' Gemini MCP connections
-- **Get / rotate:** Mint on the bot box: tools/mcp-tokens.sh (writes the tokens to /home/box/.secrets/artasite-mcp.env, mode 600, and prints only this hashes line). Paste the line here. Re-run to rotate; every Neon then reconnects with its new URL.
+- **Get / rotate:** Mint on the bot box: tools/mcp-tokens.sh (or --only <LETTER> to add one Neon without touching existing tokens; writes to /home/box/.secrets/artasite-mcp.env, mode 600, and prints only this hashes line). Paste the line here. Re-run with --rotate to rotate all six; every Neon then reconnects with its new URL.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
 - **If missing:** Every MCP call answers 401.
@@ -850,13 +1032,13 @@ Where Arta turns and ArtaShell sessions are sent (endpoints, not credentials) an
 
 ## Neon logins
 
-The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-ARTACAST.md §7.1. Stored here as the master copy; a GitHub-authenticated bot machine reads them through ONE route, tools/neon-creds.sh.
+The six Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-ARTACAST.md §7.1. Stored here as the master copy; a GitHub-authenticated bot machine reads them through ONE route, tools/neon-creds.sh.
 
 ### `NEON_GOOGLE_U0_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U0 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U0 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -872,9 +1054,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U1_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U1 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U1 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -890,9 +1072,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U2_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U2 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U2 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -908,9 +1090,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U3_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U3 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U3 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -926,9 +1108,9 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 
 ### `NEON_GOOGLE_U4_EMAIL`
 
-- **Purpose:** Google account email in Neon slot U4 (matched to its Neon letter by the address, not the number; the five addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Purpose:** Google account email in Neon slot U4 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U4 may hold the accounts in any order.
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** That Neon login is missing from the route reply.
@@ -936,6 +1118,24 @@ The five Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-A
 ### `NEON_GOOGLE_U4_PASSWORD`
 
 - **Purpose:** Google password for the account in NEON_GOOGLE_U4_EMAIL. Never printed, logged or committed.
+- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
+- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
+
+### `NEON_GOOGLE_U5_EMAIL`
+
+- **Purpose:** Google account email in Neon slot U5 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
+- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
+- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** That Neon login is missing from the route reply.
+
+### `NEON_GOOGLE_U5_PASSWORD`
+
+- **Purpose:** Google password for the account in NEON_GOOGLE_U5_EMAIL. Never printed, logged or committed.
 - **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
 - **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)

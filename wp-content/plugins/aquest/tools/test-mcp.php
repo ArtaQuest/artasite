@@ -95,7 +95,7 @@ namespace {
 
 	$tok = [];
 	$pairs = [];
-	foreach ( [ 'A', 'B', 'C', 'D', 'E' ] as $l ) { $tok[ $l ] = 'tok-' . $l . '-' . str_repeat( strtolower( $l ), 40 ); $pairs[] = $l . ':' . hash( 'sha256', $tok[ $l ] ); }
+	foreach ( [ 'A', 'B', 'C', 'D', 'E', 'F' ] as $l ) { $tok[ $l ] = 'tok-' . $l . '-' . str_repeat( strtolower( $l ), 40 ); $pairs[] = $l . ':' . hash( 'sha256', $tok[ $l ] ); }
 	$GLOBALS['aq_secrets'] = [ 'MCP_NEON_TOKEN_HASHES' => implode( ',', $pairs ), 'GITHUB_MCP_TOKEN' => 'ghsecret-value-123456789', 'MAIL_TITAN_PASSWORD' => 'titan-pass-987654' ];
 	$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
 	$rpc = function ( $method, $params = [], $id = 1 ) { $m = [ 'jsonrpc' => '2.0', 'method' => $method, 'params' => $params ]; if ( null !== $id ) { $m['id'] = $id; } return json_encode( $m ); };
@@ -107,7 +107,10 @@ namespace {
 	$r = Mcp::serve( str_repeat( 'x', 40 ), $rpc( 'ping' ) );
 	check( 401 === $r->status, 'wrong token → 401' );
 	check( '' === Mcp::letter_for( 'short' ), 'short token never matches' );
-	check( 'C' === Mcp::letter_for( $tok['C'] ) && 'E' === Mcp::letter_for( $tok['E'] ), 'each token maps to its own Neon' );
+	check( 'A' === Mcp::letter_for( $tok['A'] ) && 'B' === Mcp::letter_for( $tok['B'] ) && 'C' === Mcp::letter_for( $tok['C'] ) && 'D' === Mcp::letter_for( $tok['D'] ) && 'E' === Mcp::letter_for( $tok['E'] ) && 'F' === Mcp::letter_for( $tok['F'] ), 'each token A–F maps to its own Neon' );
+	$rf = Mcp::serve( $tok['F'], $rpc( 'tools/call', [ 'name' => 'neon_whoami', 'arguments' => [] ] ) );
+	$wf = json_decode( $rf->data['result']['content'][0]['text'] ?? '', true );
+	check( 200 === $rf->status && 'Neon F' === ( $wf['you'] ?? '' ) && 'arash.ashrafnejad@gmail.com' === ( $wf['account'] ?? '' ) && 6 === count( $wf['team'] ?? [] ), 'Neon F authenticates and neon_whoami lists all 6 accounts' );
 	$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $tok['B'];
 	$r = Mcp::rest_post( new class( $rpc( 'tools/call', [ 'name' => 'neon_whoami', 'arguments' => [] ] ) ) { private $b; function __construct( $b ) { $this->b = $b; } function get_param( $k ) { return null; } function get_url_params() { return []; } function get_body() { return $this->b; } } );
 	check( 200 === $r->status && false !== strpos( $r->data['result']['content'][0]['text'], 'Neon B' ), 'Bearer header → Neon B' );
@@ -982,14 +985,18 @@ namespace {
 		&& 1 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'D' )['content'][0]['text'], true )['count']
 		&& 0 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'E' )['content'][0]['text'], true )['count'],
 		'recipient list reaches C and D, not E' );
-	// Broadcast to: "all" reaches B-E and not A
+	// Broadcast to: "all" reaches B-F and not A
 	Mcp::$now = 1765800120;
 	$r = $call( 'neon_send', [ 'to' => 'all', 'subject' => 'Broadcast', 'body' => 'Hello all' ], 'A' );
 	$j = json_decode( $r['content'][0]['text'], true );
-	check( false === $r['isError'] && [ 'B', 'C', 'D', 'E' ] === $j['message']['to'], 'neon_send to:"all" broadcasts to B-E and excludes sender A' );
+	check( false === $r['isError'] && [ 'B', 'C', 'D', 'E', 'F' ] === $j['message']['to'], 'neon_send to:"all" broadcasts to B-F and excludes sender A' );
 	check( 0 === json_decode( $call( 'neon_inbox', [], 'A' )['content'][0]['text'], true )['count']
-		&& 1 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'E' )['content'][0]['text'], true )['count'],
-		'broadcast reaches E and never appears in sender A inbox' );
+		&& 1 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'E' )['content'][0]['text'], true )['count']
+		&& 1 === json_decode( $call( 'neon_inbox', [ 'unread_only' => true ], 'F' )['content'][0]['text'], true )['count'],
+		'broadcast reaches E and F and never appears in sender A inbox' );
+	// Direct send to Neon F
+	$rf_send = $call( 'neon_send', [ 'to' => 'F', 'subject' => 'Welcome F', 'body' => 'Hello Neon F' ], 'B' );
+	check( false === $rf_send['isError'] && [ 'F' ] === ( json_decode( $rf_send['content'][0]['text'], true )['message']['to'] ?? [] ), 'neon_send can address Neon F directly' );
 	// since filter
 	$since_b = json_decode( $call( 'neon_inbox', [ 'since' => gmdate( 'Y-m-d\TH:i:s\Z', 1765800100 ) ], 'B' )['content'][0]['text'], true );
 	check( 1 === $since_b['count'] && 'Broadcast' === $since_b['messages'][0]['subject'], 'neon_inbox honours since timestamp filter' );
@@ -1055,7 +1062,7 @@ namespace {
 	$mlog = implode( "\n", $GLOBALS['aq_wd_log'] );
 	check(
 		false !== strpos( $mlog, 'mcp neon=A neon_send ok to=B' )
-		&& false !== strpos( $mlog, 'mcp neon=A neon_send ok to=B,C,D,E' )
+		&& false !== strpos( $mlog, 'mcp neon=A neon_send ok to=B,C,D,E,F' )
 		&& false === strpos( $mlog, 'Secret-free handoff body alpha' ),
 		'neon_send audits as "mcp neon=<X> neon_send ok to=<letters>" and never logs body'
 	);
@@ -1082,6 +1089,11 @@ namespace {
 		check( $r['isError'] && false !== strpos( $r['content'][0]['text'], 'derived from the token' ), "task_next refuses spoofed neon=$spoof for Neon B" );
 	}
 	check( ! $GLOBALS['gh_calls'], 'spoofed task_next calls never reach GitHub' );
+	// neon:F label parsing
+	check(
+		[ 'F' ] === Mcp::issue_neon_labels( [ 'labels' => [ [ 'name' => 'neon-task' ], [ 'name' => 'neon:F' ] ] ] ),
+		'issue_neon_labels recognizes neon:F'
+	);
 
 	$GLOBALS['task_labels_posted'] = null;
 	$GLOBALS['task_label_deleted'] = null;
@@ -1158,6 +1170,12 @@ namespace {
 	$r = $call( 'task_next', [ 'neon' => 'Neon C' ], 'C' );
 	$j = json_decode( $r['content'][0]['text'], true );
 	check( false === $r['isError'] && 'Neon C' === $j['neon'] && 204 === $j['task']['number'] && false === $j['task']['assigned'], 'task_next returns oldest unassigned neon-task for Neon C' );
+	// task_next accepts Neon F
+	$r = $call( 'task_next', [ 'neon' => 'neon:F' ], 'F' );
+	$j = json_decode( $r['content'][0]['text'], true );
+	check( false === $r['isError'] && 'Neon F' === $j['neon'] && 204 === $j['task']['number'], 'task_next accepts neon:F for Neon F' );
+	check( false === $call( 'task_claim', [ 'issue' => 204 ], 'F' )['isError'] && [ 'neon:F' ] === $GLOBALS['task_labels_posted'], 'task_claim works for Neon F with neon:F label' );
+	$GLOBALS['task_labels_posted'] = null; $GLOBALS['task_comment_posted'] = null;
 
 	// task_claim refusals
 	$r = $call( 'task_claim', [ 'issue' => 201 ], 'B' );
