@@ -57,7 +57,7 @@ const Fearometer = lazy(() => import("./pages/Fearometer"));
 const Data = lazy(() => import("./pages/Data"));
 const Pricing = lazy(() => import("./pages/Pricing"));
 const OfflinePage = lazy(() => import("./pages/Offline"));
-const ConsolePage = lazy(() => import("./pages/Studio")); // legacy operator console (ArtaAI/Members/Console tabs) at /console
+const ConsolePage = lazy(() => import("./pages/Studio")); // legacy operator console (Members/Console tabs) at /console
 const StudioDev = lazy(() => import("./pages/StudioDev")); // admin-only Neon Dev Dashboard at /studio/dev
 // ── The Notebook Feed (2026-07-13) — the whole platform is these three surfaces now.
 //    Every legacy content surface (courses, library, challenges, competitions, research, games,
