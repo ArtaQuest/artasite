@@ -568,11 +568,27 @@ final class AutoPublishStatus {
 				}
 			}
 
-			$now   = time();
-			$srows = Data::all(
-				"SELECT kind, item_id, public_url, meta_json FROM {$ot} WHERE status = %s AND meta_json LIKE %s ORDER BY id DESC LIMIT 100",
-				[ AutoPublishOutbox::STATUS_PENDING, '%publish_at%' ]
-			);
+			$now        = time();
+			$has_tracks = self::table_exists( 'aq_tracks' );
+			if ( $has_tracks ) {
+				$tt    = Data::t( 'aq_tracks' );
+				$srows = Data::all(
+					"SELECT o.kind, o.item_id, o.public_url, o.meta_json
+					 FROM {$ot} o
+					 LEFT JOIN {$tt} t ON o.kind = 'track' AND t.id = o.item_id
+					 WHERE o.status = %s
+					   AND o.meta_json LIKE %s
+					   AND ( o.kind != 'track' OR ( t.id IS NOT NULL AND t.status = %s AND t.track_state = %s ) )
+					 ORDER BY o.id DESC
+					 LIMIT 100",
+					[ AutoPublishOutbox::STATUS_PENDING, '%publish_at%', 'draft', 'scheduled' ]
+				);
+			} else {
+				$srows = Data::all(
+					"SELECT kind, item_id, public_url, meta_json FROM {$ot} WHERE status = %s AND meta_json LIKE %s ORDER BY id DESC LIMIT 100",
+					[ AutoPublishOutbox::STATUS_PENDING, '%publish_at%' ]
+				);
+			}
 			foreach ( $srows as $sr ) {
 				$meta = json_decode( (string) ( $sr['meta_json'] ?? '{}' ), true );
 				if ( ! is_array( $meta ) || empty( $meta['publish_at'] ) ) {

@@ -37,6 +37,10 @@ namespace {
 		$GLOBALS['aq_test_options'][ $k ] = $v;
 		return true;
 	}
+	function delete_option( $k ) {
+		unset( $GLOBALS['aq_test_options'][ $k ] );
+		return true;
+	}
 	function home_url( $path = '' ) {
 		return 'https://artaquest.com/' . ltrim( (string) $path, '/' );
 	}
@@ -241,6 +245,7 @@ namespace AQ {
 namespace {
 	$src_dir = dirname( __DIR__ ) . '/src/';
 	require_once $src_dir . 'Data.php';
+	require_once $src_dir . 'Cron.php';
 	require_once $src_dir . 'LyricVideoPublisher.php';
 	require_once $src_dir . 'DistroKid.php';
 	require_once $src_dir . 'AutoPublishOutbox.php';
@@ -692,7 +697,36 @@ namespace {
 	$check( strpos( $aq_php, "'ReleaseIngest'" ) !== false, 'aquest.php eager-loads ReleaseIngest' );
 	$check( strpos( $aq_php, "AQ\\\\ReleaseIngest', 'register_rest'" ) !== false, 'aquest.php wires ReleaseIngest::register_rest on rest_api_init' );
 	$check( strpos( $health, "'aq_autopublish_tick'" ) !== false, 'Health::CRONS monitors aq_autopublish_tick' );
-	$check( strpos( $castrelay, 'AutoPublishQueue::tick' ) !== false, 'CastRelay::rest_tick invokes AutoPublishQueue::tick' );
+	$check( strpos( $castrelay, 'AutoPublishQueue::tick( 3 )' ) !== false, 'CastRelay::rest_tick invokes AutoPublishQueue::tick with bounded batch size 3' );
+	$check( strpos( $castrelay, "Cron::guard( 'aq_autopublish_tick'" ) !== false, 'CastRelay::rest_tick wraps AutoPublishQueue::tick in Cron::guard(aq_autopublish_tick)' );
+	$pos_self_tick = strpos( $castrelay, '$act = self::tick( false );' );
+	$pos_ap_tick   = strpos( $castrelay, 'AutoPublishQueue::tick( 3 )' );
+	$check( $pos_self_tick !== false && $pos_ap_tick !== false && $pos_self_tick < $pos_ap_tick, 'CastRelay::rest_tick runs self::tick(false) before AutoPublishQueue::tick' );
+	$check( \AQ\AutoPublishQueue::LEASE_SECONDS === 600, 'AutoPublishQueue::LEASE_SECONDS raised to 600s to match Cron::guard TTL' );
+
+	// 10. Regression test (MUST 1): >200 already-published scheduled tracks in outbox must NOT block track #206+.
+	$past_iso   = gmdate( 'Y-m-d\TH:i:s\Z', $cur_now - 3600 );
+	$past_meta  = json_encode( [ 'title' => 'Old Published Track', 'publish_at' => $past_iso ] );
+	$ins_track  = $pdo->prepare( 'INSERT INTO wp_aq_tracks (author_id, slug, title, status, track_state, created, updated) VALUES (42, ?, ?, ?, ?, ?, ?)' );
+	$ins_outbox = $pdo->prepare( 'INSERT INTO wp_aq_autopublish_outbox (kind, item_id, creator_id, ai_generated, studio, public_url, meta_json, status, created, updated) VALUES (\'track\', ?, 42, 1, \'artasound\', ?, ?, \'pending\', ?, ?)' );
+	for ( $i = 1; $i <= 205; $i++ ) {
+		$ins_track->execute( [ 'pub-sched-' . $i, 'Published ' . $i, 'published', 'live', $cur_now - 7200, $cur_now - 3600 ] );
+		$oid = (int) $pdo->lastInsertId();
+		$ins_outbox->execute( [ $oid, 'https://artaquest.com/listen/' . $oid . '/', $past_meta, $cur_now - 7200, $cur_now - 3600 ] );
+	}
+	$ins_track->execute( [ 'due-sched-206', 'Due Track 206', 'draft', 'scheduled', $cur_now - 7200, $cur_now - 7200 ] );
+	$tid_206 = (int) $pdo->lastInsertId();
+	$ins_outbox->execute( [ $tid_206, 'https://artaquest.com/listen/' . $tid_206 . '/', json_encode( [ 'title' => 'Due Track 206', 'publish_at' => $past_iso ] ), $cur_now - 7200, $cur_now - 7200 ] );
+
+	$pub_after_205 = \AQ\AutoPublishQueue::publish_due_scheduled_tracks();
+	$row_206       = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid_206 ] );
+	$check( $pub_after_205 === 1, 'publish_due_scheduled_tracks publishes due track #206 even after 205 already-published outbox rows' );
+	$check( ( $row_206['status'] ?? '' ) === 'published' && ( $row_206['track_state'] ?? '' ) === 'live', 'track #206 transitioned to published/live after >200 published rows' );
+
+	// Exercise Cron::guard('aq_autopublish_tick', ...) to confirm stats are recorded for Health::CRONS.
+	\AQ\Cron::guard( 'aq_autopublish_tick', static function () { \AQ\AutoPublishQueue::tick( 3 ); }, 600 );
+	$ap_stats = \AQ\Cron::stats()['aq_autopublish_tick'] ?? [];
+	$check( (int) ( $ap_stats['ok'] ?? 0 ) >= 1 && ( $ap_stats['err'] ?? 'x' ) === '', 'Cron::guard(aq_autopublish_tick) records ok stats with empty err' );
 
 	// Cleanup temp files.
 	\AQ\ReleaseIngest::reset_seams();

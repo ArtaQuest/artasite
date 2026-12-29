@@ -33,7 +33,7 @@ final class AutoPublishQueue {
 	const CRON_HOOK           = 'aq_autopublish_tick';
 
 	const MAX_ATTEMPTS        = 5;
-	const LEASE_SECONDS       = 300;
+	const LEASE_SECONDS       = 600;
 	const BASE_BACKOFF_S      = 60;
 	const MAX_BACKOFF_S       = 3600;
 	const DEFAULT_BATCH_SIZE  = 10;
@@ -311,9 +311,13 @@ final class AutoPublishQueue {
 		$prev = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT item_id, meta_json FROM {$outbox_t}
-				 WHERE kind = %s AND status = %s AND meta_json LIKE %s
-				 ORDER BY id ASC LIMIT 200",
+				"SELECT o.item_id, o.meta_json FROM {$outbox_t} o
+				 INNER JOIN {$tracks_t} t
+				    ON t.id = o.item_id AND t.status = %s AND t.track_state = %s
+				 WHERE o.kind = %s AND o.status = %s AND o.meta_json LIKE %s
+				 ORDER BY o.id ASC LIMIT 200",
+				'draft',
+				'scheduled',
 				'track',
 				AutoPublishOutbox::STATUS_PENDING,
 				'%publish_at%'

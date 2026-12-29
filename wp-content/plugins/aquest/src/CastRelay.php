@@ -722,6 +722,7 @@ final class CastRelay {
 	 *  (Kaggle finishing + automatic YouTube final upload), and AutoPublishQueue::tick (scheduled releases
 	 *  & due distribution jobs) so none of them depend on visitor WP-Cron. */
 	public static function rest_tick( $req ) {
+		$act = self::tick( false );
 		if ( class_exists( '\\AQ\\CastLive' ) && method_exists( '\\AQ\\CastLive', 'tick' ) ) {
 			try { CastLive::tick(); } catch ( \Throwable $e ) {}
 		}
@@ -729,9 +730,15 @@ final class CastRelay {
 			try { Cast::pipeline_tick(); } catch ( \Throwable $e ) {}
 		}
 		if ( class_exists( '\\AQ\\AutoPublishQueue' ) && method_exists( '\\AQ\\AutoPublishQueue', 'is_enabled' ) && AutoPublishQueue::is_enabled() ) {
-			try { AutoPublishQueue::tick(); } catch ( \Throwable $e ) {}
+			$run_ap = static function () {
+				AutoPublishQueue::tick( 3 );
+			};
+			if ( class_exists( '\\AQ\\Cron' ) && method_exists( '\\AQ\\Cron', 'guard' ) ) {
+				Cron::guard( 'aq_autopublish_tick', $run_ap, 600 );
+			} else {
+				try { $run_ap(); } catch ( \Throwable $e ) {}
+			}
 		}
-		$act = self::tick( false );
 		return [ 'ok' => true, 'did' => $act ];
 	}
 
