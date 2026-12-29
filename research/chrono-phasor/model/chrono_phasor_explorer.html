@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #0a0e18;
+      --foreground: #e2e8f0;
+      --muted-foreground: #94a3b8;
+      --card: #111624;
+      --card-border: rgba(148, 163, 184, 0.22);
+      --border: rgba(148, 163, 184, 0.30);
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-3 m-0 select-none">
+  <div class="py-2 space-y-2 min-w-0">
+    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div class="flex items-center gap-1.5">
+        <button id="playBtn" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer">Play 1d/s</button>
+        <button id="speedBtn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">1×</button>
+        <button id="day15Btn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Jan 15 (Day 15→6)</button>
+        <button id="feb1Btn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Feb 1 (Day 1→1)</button>
+      </div>
+      <label class="flex items-center gap-2 flex-1 min-w-[140px]">
+        <span class="text-[var(--muted-foreground)] whitespace-nowrap">Solar Day t</span>
+        <input id="timeSlider" type="range" min="0.50" max="365.49" step="0.01" value="15.00" class="accent-[var(--primary)] w-full" />
+      </label>
+      <span id="timeReadout" class="font-mono tabular-nums text-[var(--foreground)] whitespace-nowrap">Jan 15 · 12:00</span>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+      <div class="sm:col-span-6 flex justify-center">
+        <canvas id="phasorCanvas" width="320" height="320" class="max-w-full h-auto"></canvas>
+      </div>
+      <div class="sm:col-span-6 space-y-1.5 text-xs min-w-0">
+        <div class="flex items-baseline justify-between gap-2 pb-1.5 border-b border-[var(--card-border)]">
+          <div>
+            <div id="archTitle" class="text-sm font-bold">6 · Harmonic Fulcrum</div>
+            <div id="digitChain" class="font-mono text-[var(--muted-foreground)]">Day 15 → 1+5=6 · 2027-01-15 12:00</div>
+          </div>
+          <div id="coordBadge" class="font-mono text-right whitespace-nowrap">
+            <div>x=+0.000 y=+0.000</div>
+            <div id="rBadge" class="text-[var(--muted-foreground)]">r=0.061 ≤ R₆=R_out/3 (0.372)</div>
+          </div>
+        </div>
+        <div class="text-[var(--muted-foreground)] font-medium">10 Bodies · Weight ∝ (M/d)¹ᐟ⁵ (Solar Norm Σ₀=1.7325)</div>
+        <div id="bodyGrid" class="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-xs"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const AU_M = 149597870700.0;
+    const R_OUT = 1.115467318852437;
+    const R6 = 0.371822439617479;
+    const A_ASTRO = 0.1111111111;
+    const GAMMA = 0.2;
+    const PHI_SUN_0 = 1.3292100955e+19;
+    const SIGMA_0 = 1.7324627295;
+    const JD_EPOCH = 2461406.0;
+
+    const CMS = {"1": {"re": 0.31208511425243785, "im": -0.16349348113793416, "amp": 0.3523169551874522}, "-1": {"re": -0.30073621981065657, "im": -0.059555243384336876, "amp": 0.30657641938115715}, "-4": {"re": 0.11198570799358007, "im": -0.24499544234955212, "amp": 0.2693762527894322}, "-2": {"re": -0.22906847920491388, "im": -0.11057680150330937, "amp": 0.25436115504525125}, "5": {"re": 0.08958856639486427, "im": -0.19599635387964132, "amp": 0.21550100223154553}, "3": {"re": -0.05977831138453113, "im": -0.20620467196184078, "amp": 0.21469469777075617}, "-3": {"re": -0.09735652887914557, "im": 0.14111729000329581, "amp": 0.1714420696715663}, "4": {"re": 0.14744229889794455, "im": 0.04391112296800801, "amp": 0.1538421861019348}, "-5": {"re": 0.11795383911835568, "im": 0.03512889837440599, "amp": 0.12307374888154776}, "2": {"re": 0.03926296722784373, "im": -0.11458001623168346, "amp": 0.1211204388829052}, "-6": {"re": -0.02988915569226635, "im": -0.10310233598092043, "amp": 0.10734734888537834}, "6": {"re": -0.04867826443957282, "im": 0.07055864500164788, "amp": 0.08572103483578315}, "7": {"re": -0.06544813691568963, "im": -0.03159337185808863, "amp": 0.0726746157272147}, "-8": {"re": 0.03901063928155469, "im": -0.020436685142241885, "amp": 0.04403961939843155}, "8": {"re": -0.03759202747633203, "im": -0.0074444054230421485, "amp": 0.03832205242264461}, "-7": {"re": 0.01121799063652681, "im": -0.03273714749476664, "amp": 0.03460583968083001}};
+    const SORTED_M = [1, -1, -4, -2, 5, 3, -3, 4, -5, 2, -6, 6, 7, -8, 8, -7];
+    const COLORS = {"1": "#ffd2a0", "2": "#a0d2ff", "3": "#d2a0ff", "4": "#42a6ff", "5": "#a642ff", "6": "#ffa642", "7": "#307abc", "8": "#7a30bc", "9": "#bc7a30"};
+
+    const JPL = {
+      Earth:   [1.00000261,  0.00000562, 0.01671123, -0.00004392, -0.00001531, -0.01294668, 100.46457166,  35999.37244981, 102.93768193,  0.32327364,   0.0,          0.0],
+      Mercury: [0.38709927,  0.00000037, 0.20563593,  0.00001906,  7.00497902, -0.00594749, 252.25032350, 149472.67411175,  77.45779628,  0.16047689,  48.33076593, -0.12534081],
+      Venus:   [0.72333566,  0.00000390, 0.00677672, -0.00004107,  3.39467605, -0.00078890, 181.97909950,  58517.81538729, 131.60246718,  0.00268329,  76.67984255, -0.27769418],
+      Mars:    [1.52371034,  0.00001847, 0.09339410,  0.00007882,  1.84969142, -0.00813131,  -4.55343205,  19140.30268499, -23.94362959,  0.44441088,  49.55953891, -0.29257343],
+      Jupiter: [5.20288700, -0.00011607, 0.04838624, -0.00013253,  1.30439695, -0.00183714,  34.39644051,   3034.74612775,  14.72847983,  0.21252668, 100.47390909,  0.20469106],
+      Saturn:  [9.53667594, -0.00125060, 0.05386179, -0.00050991,  2.48599187,  0.00193609,  49.95424423,   1222.49362201,  92.59887831, -0.41897216, 113.66242448, -0.28867794],
+      Uranus:  [19.18916464,-0.00196176, 0.04725744, -0.00004397,  0.77263783, -0.00242939, 313.23810451,    428.48202785, 170.95427630,  0.40805281,  74.01692503,  0.04240589],
+      Neptune: [30.06992276, 0.00026291, 0.00859048,  0.00005105,  1.77004347,  0.00035372, -55.12002969,    218.45945325,  44.96476227, -0.32241464, 131.78422574, -0.00508664],
+      Pluto:   [39.48211675,-0.00031596, 0.24882730,  0.00005170, 17.14001206,  0.00004818, 238.92903833,    145.20780515, 224.06891629, -0.04062942, 110.30393684, -0.01183482]
+    };
+
+    const BODY_ORDER = ["Sun", "Jupiter", "Saturn", "Moon", "Venus", "Uranus", "Neptune", "Mars", "Mercury", "Pluto"];
+    const MASS_KG = {
+      Sun: 1.98847e30, Jupiter: 1.8982e27, Saturn: 5.6834e26, Moon: 7.342e22, Venus: 4.8675e24,
+      Uranus: 8.681e25, Neptune: 1.02413e26, Mars: 6.4171e23, Mercury: 3.3011e23, Pluto: 1.303e22
+    };
+    const BODY_COL = {
+      Sun: "#eab308", Jupiter: "#fb923c", Saturn: "#d6bc7e", Moon: "#cbd5e1", Venus: "#34d399",
+      Uranus: "#38bdf8", Neptune: "#6366f1", Mars: "#f87171", Mercury: "#c084fc", Pluto: "#a1a1aa"
+    };
+    const ZOD = ["Ari","Tau","Gem","Can","Leo","Vir","Lib","Sco","Sag","Cap","Aqu","Pis"];
+    const TARGET_DEG = { 1: 90, 2: 45, 3: 135, 4: 0, 5: 180, 7: -45, 8: -135, 9: -90 };
+    const SECTOR_TO_P = { "0": 4, "1": 2, "2": 1, "3": 3, "4": 5, "-4": 5, "-3": 8, "-2": 9, "-1": 7 };
+    const ARCH_NAMES = {
+      1: "1 · Sovereign Mogul", 2: "2 · Prudential Steward", 3: "3 · Venture Speculator",
+      4: "4 · Institutional Architect", 5: "5 · Iconoclast Maverick", 6: "6 · Harmonic Fulcrum",
+      7: "7 · Natural-Law Empiricist", 8: "8 · Oracular Tempest", 9: "9 · Cosmic Hierophant"
+    };
+
+    function helioXYZ(name, T) {
+      const [a0, da, e0, de, I0, dI, L0, dL, wb0, dwb, Om0, dOm] = JPL[name];
+      const a = a0 + da * T, e = e0 + de * T;
+      const I = (I0 + dI * T) * Math.PI / 180;
+      const L = L0 + dL * T, wb = wb0 + dwb * T, OmDeg = Om0 + dOm * T;
+      const Om = OmDeg * Math.PI / 180, w = (wb - OmDeg) * Math.PI / 180;
+      let M = (((L - wb + 180) % 360 + 360) % 360 - 180) * Math.PI / 180, E = M;
+      for (let k = 0; k < 6; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+      const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+      const cw = Math.cos(w), sw = Math.sin(w), cO = Math.cos(Om), sO = Math.sin(Om), cI = Math.cos(I), sI = Math.sin(I);
+      return [
+        (cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp,
+        (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp,
+        (sw * sI) * xp + (cw * sI) * yp
+      ];
+    }
+
+    function moonGeo(T) {
+      const rad = d => (((d % 360) + 360) % 360) * Math.PI / 180;
+      const Lp = ((218.3164477 + 481267.88123421 * T) % 360 + 360) % 360;
+      const D = rad(297.8501921 + 445267.1114034 * T), M = rad(357.5291092 + 35999.0502909 * T);
+      const Mp = rad(134.9633964 + 477198.8675055 * T), F = rad(93.2720950 + 483202.0175233 * T);
+      const lonDeg = ((Lp + 6.288774 * Math.sin(Mp) + 1.274027 * Math.sin(2*D - Mp) + 0.658314 * Math.sin(2*D)
+        + 0.213618 * Math.sin(2*Mp) - 0.185116 * Math.sin(M) - 0.114332 * Math.sin(2*F)) % 360 + 360) % 360;
+      const distKm = 385000.56 - 20905.355 * Math.cos(Mp) - 3699.111 * Math.cos(2*D - Mp) - 2955.968 * Math.cos(2*D) - 569.925 * Math.cos(2*Mp);
+      return [lonDeg * Math.PI / 180, (distKm * 1000) / AU_M];
+    }
+
+    function evalUniverse(t) {
+      const T = (JD_EPOCH + t - 2451545.0) / 36525.0;
+      const prec = (1.39697 * T) * Math.PI / 180;
+      const [xe, ye, ze] = helioXYZ("Earth", T);
+      const bodies = [];
+      for (const b of BODY_ORDER) {
+        let lon, dAU;
+        if (b === "Sun") {
+          lon = (Math.atan2(-ye, -xe) + prec) % (2 * Math.PI);
+          if (lon < 0) lon += 2 * Math.PI;
+          dAU = Math.hypot(xe, ye, ze);
+        } else if (b === "Moon") {
+          [lon, dAU] = moonGeo(T);
+        } else {
+          const [xb, yb, zb] = helioXYZ(b, T);
+          lon = (Math.atan2(yb - ye, xb - xe) + prec) % (2 * Math.PI);
+          if (lon < 0) lon += 2 * Math.PI;
+          dAU = Math.hypot(xb - xe, yb - ye, zb - ze);
+        }
+        const md = MASS_KG[b] / (dAU * AU_M);
+        const wt = (A_ASTRO / SIGMA_0) * Math.pow(md / PHI_SUN_0, GAMMA);
+        bodies.push({ name: b, lon, dAU, md, amp: wt, re: wt * Math.cos(lon), im: wt * Math.sin(lon), col: BODY_COL[b] });
+      }
+      const jd0Offset = Math.floor(t);
+      const u = t - jd0Offset;
+      const dt0 = new Date(Date.UTC(2026, 11, 31) + jd0Offset * 86400000);
+      const dt1 = new Date(Date.UTC(2026, 11, 31) + (jd0Offset + 1) * 86400000);
+      const d0 = dt0.getUTCDate();
+      const isBoundary = dt1.getUTCDate() === 1;
+      const sig = 3 * u * u - 2 * u * u * u;
+      const nums = [];
+      for (const m of SORTED_M) {
+        const c = CMS[String(m)];
+        if (!isBoundary) {
+          const a = (2 * Math.PI * m * (d0 + u)) / 9;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          nums.push({ re: c.re * ca - c.im * sa, im: c.re * sa + c.im * ca, amp: c.amp });
+        } else {
+          const a0 = (2 * Math.PI * m * d0) / 9;
+          const a1 = (2 * Math.PI * m * 1) / 9;
+          const re0 = c.re * Math.cos(a0) - c.im * Math.sin(a0);
+          const im0 = c.re * Math.sin(a0) + c.im * Math.cos(a0);
+          const re1 = c.re * Math.cos(a1) - c.im * Math.sin(a1);
+          const im1 = c.re * Math.sin(a1) + c.im * Math.cos(a1);
+          const re = (1 - sig) * re0 + sig * re1;
+          const im = (1 - sig) * im0 + sig * im1;
+          nums.push({ re, im, amp: Math.hypot(re, im) });
+        }
+      }
+      return { bodies, nums };
+    }
+
+    function classify(re, im) {
+      if (Math.hypot(re, im) <= R6) return 6;
+      return SECTOR_TO_P[String(Math.round(Math.atan2(im, re) / (Math.PI / 4)))];
+    }
+
+    const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    function digitChainStr(n) {
+      if (n < 10) return `Day ${n} → ${n}`;
+      let s = `Day ${n}`, curr = n;
+      while (curr >= 10) {
+        const digs = String(curr).split("");
+        curr = digs.reduce((a, d) => a + Number(d), 0);
+        s += ` → ${digs.join("+")}=${curr}`;
+      }
+      return s;
+    }
+
+    const canvas = document.getElementById("phasorCanvas");
+    const ctx = canvas.getContext("2d");
+    const slider = document.getElementById("timeSlider");
+    const playBtn = document.getElementById("playBtn");
+    const speedBtn = document.getElementById("speedBtn");
+    const day15Btn = document.getElementById("day15Btn");
+    const feb1Btn = document.getElementById("feb1Btn");
+    const bodyGrid = document.getElementById("bodyGrid");
+    let tCurr = 15.0, playing = false, speed = 1, lastTs = null;
+
+    function draw() {
+      const dpr = window.devicePixelRatio || 1, sz = 306;
+      if (canvas.width !== sz * dpr) {
+        canvas.width = sz * dpr; canvas.height = sz * dpr;
+        canvas.style.width = sz + "px"; canvas.style.height = sz + "px";
+      }
+      ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, sz, sz);
+
+      const style = getComputedStyle(document.documentElement);
+      const fg = style.getPropertyValue("--foreground").trim() || "#e2e8f0";
+      const muted = style.getPropertyValue("--muted-foreground").trim() || "#94a3b8";
+      const borderCol = style.getPropertyValue("--border").trim() || "rgba(148,163,184,0.3)";
+      const cx = sz / 2, cy = sz / 2, sc = 114, maxR = R_OUT * sc;
+
+      for (const [pStr, deg] of Object.entries(TARGET_DEG)) {
+        const p = Number(pStr);
+        ctx.beginPath(); ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, maxR, (-deg - 22.5) * Math.PI / 180, (-deg + 22.5) * Math.PI / 180);
+        ctx.closePath();
+        ctx.fillStyle = COLORS[p] + "1f"; ctx.fill();
+        ctx.strokeStyle = COLORS[p] + "44"; ctx.lineWidth = 1; ctx.stroke();
+
+        const rad = deg * Math.PI / 180;
+        const labelR = maxR + 12;
+        ctx.fillStyle = COLORS[p]; ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(p), cx + labelR * Math.cos(rad), cy - labelR * Math.sin(rad));
+      }
+
+      ctx.beginPath(); ctx.arc(cx, cy, sc, 0, 2 * Math.PI);
+      ctx.strokeStyle = borderCol; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+
+      ctx.beginPath(); ctx.arc(cx, cy, maxR, 0, 2 * Math.PI);
+      ctx.strokeStyle = borderCol; ctx.lineWidth = 1.2; ctx.stroke();
+
+      const { bodies, nums } = evalUniverse(tCurr);
+      let sumRe = 0, sumIm = 0;
+      for (const b of bodies) { sumRe += b.re; sumIm += b.im; }
+      for (const n of nums) { sumRe += n.re; sumIm += n.im; }
+      const pActive = classify(sumRe, sumIm);
+
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R6 * sc, 0, 2 * Math.PI);
+      ctx.clip(); ctx.clearRect(0, 0, sz, sz); ctx.restore();
+
+      ctx.beginPath();
+      ctx.moveTo(cx - maxR, cy); ctx.lineTo(cx + maxR, cy);
+      ctx.moveTo(cx, cy - maxR); ctx.lineTo(cx, cy + maxR);
+      ctx.strokeStyle = borderCol; ctx.stroke();
+
+      ctx.beginPath(); ctx.arc(cx, cy, R6 * sc, 0, 2 * Math.PI);
+      ctx.fillStyle = pActive === 6 ? COLORS[6] + "3c" : COLORS[6] + "1c"; ctx.fill();
+      ctx.strokeStyle = COLORS[6]; ctx.lineWidth = pActive === 6 ? 2.5 : 1.8; ctx.stroke();
+      ctx.fillStyle = COLORS[6]; ctx.font = "bold 12px sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("6", cx, cy - R6 * sc + 10);
+
+      let px = cx, py = cy;
+      for (const b of bodies) {
+        const nx = px + b.re * sc, ny = py - b.im * sc;
+        if (b.amp * sc >= 1.5) {
+          ctx.beginPath(); ctx.arc(px, py, b.amp * sc, 0, 2 * Math.PI);
+          ctx.strokeStyle = b.col + "66"; ctx.lineWidth = 1; ctx.stroke();
+        }
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
+        ctx.strokeStyle = b.col; ctx.lineWidth = 1.8; ctx.stroke();
+        px = nx; py = ny;
+      }
+      for (const n of nums) {
+        const nx = px + n.re * sc, ny = py - n.im * sc;
+        if (n.amp * sc >= 1.5) {
+          ctx.beginPath(); ctx.arc(px, py, n.amp * sc, 0, 2 * Math.PI);
+          ctx.strokeStyle = muted + "35"; ctx.lineWidth = 1; ctx.stroke();
+        }
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
+        ctx.strokeStyle = fg; ctx.lineWidth = 1.3; ctx.stroke();
+        px = nx; py = ny;
+      }
+
+      ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI);
+      ctx.fillStyle = COLORS[pActive]; ctx.fill();
+      ctx.strokeStyle = fg; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.restore();
+
+      const totalMins = Math.min(365 * 1440 - 1, Math.max(0, Math.round((tCurr - 0.5) * 1440)));
+      const doy = Math.floor(totalMins / 1440) + 1;
+      const mins = totalMins % 1440;
+      const hh = String(Math.floor(mins / 60)).padStart(2, "0"), mm = String(mins % 60).padStart(2, "0");
+      const calDate = new Date(Date.UTC(2026, 11, 31) + doy * 86400000);
+      const iso = calDate.toISOString().slice(0, 10);
+      const dom = calDate.getUTCDate();
+      const monName = MONTHS[calDate.getUTCMonth()];
+
+      document.getElementById("timeReadout").textContent = `${monName} ${dom} · ${hh}:${mm}`;
+      document.getElementById("digitChain").textContent = `${digitChainStr(dom)} · ${iso} ${hh}:${mm}`;
+      const titleEl = document.getElementById("archTitle");
+      titleEl.textContent = ARCH_NAMES[pActive]; titleEl.style.color = COLORS[pActive];
+
+      const r = Math.hypot(sumRe, sumIm);
+      document.getElementById("coordBadge").firstElementChild.textContent =
+        `x=${sumRe >= 0 ? "+" : ""}${sumRe.toFixed(3)} y=${sumIm >= 0 ? "+" : ""}${sumIm.toFixed(3)}`;
+      document.getElementById("rBadge").textContent = `r=${r.toFixed(3)} ${r <= R6 ? "≤" : ">"} R₆=R_out/3 (${R6.toFixed(3)})`;
+
+      bodyGrid.innerHTML = bodies.map(b => {
+        const deg = (b.lon * 180 / Math.PI) % 360;
+        const z = ZOD[Math.floor(deg / 30) % 12], zd = Math.floor(deg % 30).toString().padStart(2, " ");
+        return `<div class="flex justify-between gap-1 truncate"><span style="color:${b.col}" class="font-semibold">${b.name.slice(0,3)}</span><span class="text-[var(--muted-foreground)]">${b.dAU < 0.01 ? b.dAU.toFixed(4) : b.dAU.toFixed(2)}AU</span><span>w=${b.amp.toFixed(3)} ${zd}°${z}</span></div>`;
+      }).join("");
+    }
+
+    function tick(ts) {
+      if (!playing) return;
+      if (lastTs !== null) {
+        tCurr += ((ts - lastTs) / 1000) * speed;
+        if (tCurr >= 365.5) tCurr = 0.50 + ((tCurr - 0.50) % 365.0);
+        slider.value = tCurr.toFixed(2); draw();
+      }
+      lastTs = ts; requestAnimationFrame(tick);
+    }
+
+    playBtn.addEventListener("click", () => {
+      playing = !playing; lastTs = null;
+      playBtn.textContent = playing ? "Pause" : `Play ${speed}d/s`;
+      if (playing) requestAnimationFrame(tick);
+    });
+    speedBtn.addEventListener("click", () => {
+      speed = speed === 1 ? 5 : speed === 5 ? 20 : 1;
+      speedBtn.textContent = speed + "×";
+      if (!playing) playBtn.textContent = `Play ${speed}d/s`;
+    });
+    day15Btn.addEventListener("click", () => {
+      playing = false; playBtn.textContent = `Play ${speed}d/s`;
+      tCurr = 15.0; slider.value = "15.00"; draw();
+    });
+    feb1Btn.addEventListener("click", () => {
+      playing = false; playBtn.textContent = `Play ${speed}d/s`;
+      tCurr = 32.0; slider.value = "32.00"; draw();
+    });
+    slider.addEventListener("input", () => { tCurr = parseFloat(slider.value); draw(); });
+    window.addEventListener("themechange", draw);
+    draw();
+  </script>
+</body>
+</html>
