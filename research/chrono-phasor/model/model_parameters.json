@@ -1,0 +1,313 @@
+{
+  "model_name": "Chrono-Phasor Ennead (26-Phasor Day-of-Month Fejer-Hermite + 10-Body Mass/Distance)",
+  "epoch_calendar_year": 2027,
+  "jd_day0_noon_utc": 2461406.0,
+  "numerology_calendar_rule": "day_of_month (1..31 -> digit root 1..9; Fejer-Hermite within months, C1 cubic Hermite bridge across month boundaries)",
+  "r_out": 1.11546732,
+  "r_out_formula": "1 + sum_b w_b(d_min,b) (analytic Keplerian/Meeus upper bound on |Z_num| + |Z_astro|)",
+  "r_out_empirical_2027_max_z_tot": 1.09136232,
+  "r_out_empirical_2027_max_sum_w": 0.11241992,
+  "r6_threshold": 0.37182244,
+  "r6_formula": "R_out/3 (equal-area disc partition of radius R_out: pi*R6^2 = pi*(R_out^2 - R6^2)/8 = pi*R_out^2/9)",
+  "shannon_entropy_bits": 3.125988,
+  "max_uniform_entropy_bits": 3.169925,
+  "uniform_efficiency_pct": 98.6139,
+  "noon_accuracy_365": "365/365",
+  "overall_24h_day_match_pct": 85.21,
+  "day6_24h_dwell_pct": 97.57,
+  "class_probabilities_pct": {
+    "1": 16.036,
+    "2": 12.748,
+    "3": 9.814,
+    "4": 8.793,
+    "5": 8.602,
+    "6": 15.514,
+    "7": 8.838,
+    "8": 8.636,
+    "9": 11.019
+  },
+  "diagnostic_max_entropy": {
+    "r6_star": 0.23545,
+    "shannon_entropy_bits": 3.137627,
+    "uniform_efficiency_pct": 98.9811,
+    "noon_accuracy_365": "365/365",
+    "overall_24h_day_match_pct": 85.64,
+    "day6_24h_dwell_pct": 82.18,
+    "class_probabilities_pct": {
+      "1": 16.938,
+      "2": 13.308,
+      "3": 9.832,
+      "4": 9.224,
+      "5": 9.94,
+      "6": 10.91,
+      "7": 9.632,
+      "8": 8.65,
+      "9": 11.567
+    }
+  },
+  "astro_coupling_A_astro": 0.1111111111111111,
+  "pogson_exponent_gamma": 0.2,
+  "solar_reference_Phi_sun_0_kg_per_m": 1.3292100955017136e+19,
+  "timeless_normalization_Sigma_0": 1.73246273,
+  "rgb_palette": {
+    "1": [
+      255,
+      210,
+      160
+    ],
+    "2": [
+      160,
+      210,
+      255
+    ],
+    "3": [
+      210,
+      160,
+      255
+    ],
+    "4": [
+      66,
+      166,
+      255
+    ],
+    "5": [
+      166,
+      66,
+      255
+    ],
+    "6": [
+      255,
+      166,
+      66
+    ],
+    "7": [
+      48,
+      122,
+      188
+    ],
+    "8": [
+      122,
+      48,
+      188
+    ],
+    "9": [
+      188,
+      122,
+      48
+    ]
+  },
+  "fejer_hermite_phasors_cm": {
+    "1": {
+      "re": 0.31208511,
+      "im": -0.16349348,
+      "amp": 0.35231696
+    },
+    "-1": {
+      "re": -0.30073622,
+      "im": -0.05955524,
+      "amp": 0.30657642
+    },
+    "-4": {
+      "re": 0.11198571,
+      "im": -0.24499544,
+      "amp": 0.26937625
+    },
+    "-2": {
+      "re": -0.22906848,
+      "im": -0.1105768,
+      "amp": 0.25436116
+    },
+    "5": {
+      "re": 0.08958857,
+      "im": -0.19599635,
+      "amp": 0.215501
+    },
+    "3": {
+      "re": -0.05977831,
+      "im": -0.20620467,
+      "amp": 0.2146947
+    },
+    "-3": {
+      "re": -0.09735653,
+      "im": 0.14111729,
+      "amp": 0.17144207
+    },
+    "4": {
+      "re": 0.1474423,
+      "im": 0.04391112,
+      "amp": 0.15384219
+    },
+    "-5": {
+      "re": 0.11795384,
+      "im": 0.0351289,
+      "amp": 0.12307375
+    },
+    "2": {
+      "re": 0.03926297,
+      "im": -0.11458002,
+      "amp": 0.12112044
+    },
+    "-6": {
+      "re": -0.02988916,
+      "im": -0.10310234,
+      "amp": 0.10734735
+    },
+    "6": {
+      "re": -0.04867826,
+      "im": 0.07055865,
+      "amp": 0.08572103
+    },
+    "7": {
+      "re": -0.06544814,
+      "im": -0.03159337,
+      "amp": 0.07267462
+    },
+    "-8": {
+      "re": 0.03901064,
+      "im": -0.02043669,
+      "amp": 0.04403962
+    },
+    "8": {
+      "re": -0.03759203,
+      "im": -0.00744441,
+      "amp": 0.03832205
+    },
+    "-7": {
+      "re": 0.01121799,
+      "im": -0.03273715,
+      "amp": 0.03460584
+    }
+  },
+  "astrological_bodies": [
+    {
+      "name": "Sun",
+      "mass_kg": 1.98847e+30,
+      "mean_dist_au": 1.0,
+      "2027_dist_range_au": [
+        0.9833,
+        1.0167
+      ],
+      "2027_weight_range": [
+        0.06392,
+        0.06435
+      ]
+    },
+    {
+      "name": "Jupiter",
+      "mass_kg": 1.8982e+27,
+      "mean_dist_au": 5.202887,
+      "2027_dist_range_au": [
+        4.35918,
+        6.40735
+      ],
+      "2027_weight_range": [
+        0.01101,
+        0.01189
+      ]
+    },
+    {
+      "name": "Saturn",
+      "mass_kg": 5.6834e+26,
+      "mean_dist_au": 9.53667594,
+      "2027_dist_range_au": [
+        8.32886,
+        10.37949
+      ],
+      "2027_weight_range": [
+        0.00785,
+        0.00821
+      ]
+    },
+    {
+      "name": "Moon",
+      "mass_kg": 7.342e+22,
+      "mean_dist_au": 0.00257357,
+      "2027_dist_range_au": [
+        0.00239,
+        0.00271
+      ],
+      "2027_weight_range": [
+        0.00682,
+        0.007
+      ]
+    },
+    {
+      "name": "Venus",
+      "mass_kg": 4.8675e+24,
+      "mean_dist_au": 1.0,
+      "2027_dist_range_au": [
+        0.65344,
+        1.73163
+      ],
+      "2027_weight_range": [
+        0.00434,
+        0.00527
+      ]
+    },
+    {
+      "name": "Uranus",
+      "mass_kg": 8.681e+25,
+      "mean_dist_au": 19.18916464,
+      "2027_dist_range_au": [
+        18.37358,
+        20.40664
+      ],
+      "2027_weight_range": [
+        0.00471,
+        0.00481
+      ]
+    },
+    {
+      "name": "Neptune",
+      "mass_kg": 1.02413e+26,
+      "mean_dist_au": 30.06992276,
+      "2027_dist_range_au": [
+        28.86904,
+        30.87112
+      ],
+      "2027_weight_range": [
+        0.00448,
+        0.00454
+      ]
+    },
+    {
+      "name": "Mars",
+      "mass_kg": 6.4171e+23,
+      "mean_dist_au": 1.52371034,
+      "2027_dist_range_au": [
+        0.67784,
+        2.29623
+      ],
+      "2027_weight_range": [
+        0.00273,
+        0.00349
+      ]
+    },
+    {
+      "name": "Mercury",
+      "mass_kg": 3.3011e+23,
+      "mean_dist_au": 1.0,
+      "2027_dist_range_au": [
+        0.55481,
+        1.45083
+      ],
+      "2027_weight_range": [
+        0.00262,
+        0.00318
+      ]
+    },
+    {
+      "name": "Pluto",
+      "mass_kg": 1.303e+22,
+      "mean_dist_au": 39.48211675,
+      "2027_dist_range_au": [
+        34.81094,
+        36.81138
+      ],
+      "2027_weight_range": [
+        0.00072,
+        0.00073
+      ]
+    }
+  ]
+}
