@@ -8,7 +8,6 @@ import {
   type TopicOption, type TopicDimension, type TopicCitation,
   type StudioGrant, type StudioGrantCard, type StudioGrantSave,
   type ConsoleSnapshot, type ConsoleLastRun, type CourseInsights,
-  ArtaaiApi, type ArtaaiSnapshot, type ArtaaiSurface,
 } from "../lib/api";
 import { myBooks, type BookCard, myTracks, type TrackCard, myAnimations, type AnimationCard, myIllustrations, type IllustrationCard } from "../lib/api";
 import { Shop as ShopFrontApi, type ShopProduct, type ShopOrder } from "../lib/api";
@@ -30,7 +29,7 @@ import { AdminAutoPublishPanel, CreatorAutoPublishPanel } from "../components/Au
    A second mode edits TOPICS — the DB-backed typology systems (the author or an operator can change
    anything about a topic, to enable diverse formats). The two modes share the same gate + style. */
 
-type Mode = "courses" | "books" | "music" | "animations" | "illustrations" | "autopublish" | "topics" | "grants" | "artaai" | "autopublish_ops" | "console" | "members" | "disciplines" | "videos" | "houses" | "shop" | "health";
+type Mode = "courses" | "books" | "music" | "animations" | "illustrations" | "autopublish" | "topics" | "grants" | "autopublish_ops" | "console" | "members" | "disciplines" | "videos" | "houses" | "shop" | "health";
 
 // Offline/initial FALLBACK for the course editor's House picker: the 12 fields (Psychology … Spirituality)
 // from the bundled registry. At runtime the picker PREFERS the LIVE backend houses (Disciplines.list() →
@@ -61,7 +60,6 @@ const TAB_TIPS: Record<Mode, string> = {
   autopublish: "Track external distribution status and ArtaCoin earnings for your published AI works",
   topics: "Edit the typology topics — the DB-backed personality/identity systems",
   grants: "Edit sponsors and grant opportunities",
-  artaai: "Operator: monitor and control every AI system on the platform",
   autopublish_ops: "Operator: auto-publish kill switch, distribution queue, platform connections, and revenue imports",
   console: "Operator: monitor and control the video-discovery pipeline",
   members: "Operator: the member directory — grant course-creation access",
@@ -116,7 +114,7 @@ export default function Studio() {
       <PageHero title="Console" lede="The operator console — books, music, topics, sponsors and the surfaces the platform is run from. To publish a Kaggle notebook, use the Studio." />
 
       <Tabs label="Studio sections" active={mode} onChange={(k) => switchMode(k as Mode)}
-        tabs={(([["courses", "Courses"], ["books", "Books"], ["music", "Music"], ["animations", "Animations"], ["illustrations", "Illustrations"], ["autopublish", "Auto-publish"], ["topics", "Topics"], ["grants", "Sponsors"], ...(status?.operator ? [["health", "Health"], ["artaai", "ArtaAI"], ["autopublish_ops", "Auto-publish Ops"], ["shop", "Shop"], ["houses", "Houses"], ["disciplines", "Disciplines"], ["videos", "Videos"], ["console", "Console"], ["members", "Members"]] : [])]) as [Mode, string][]).map(([m, label]) => ({ key: m, label, title: TAB_TIPS[m] }))} />
+        tabs={(([["courses", "Courses"], ["books", "Books"], ["music", "Music"], ["animations", "Animations"], ["illustrations", "Illustrations"], ["autopublish", "Auto-publish"], ["topics", "Topics"], ["grants", "Sponsors"], ...(status?.operator ? [["health", "Health"], ["autopublish_ops", "Auto-publish Ops"], ["shop", "Shop"], ["houses", "Houses"], ["disciplines", "Disciplines"], ["videos", "Videos"], ["console", "Console"], ["members", "Members"]] : [])]) as [Mode, string][]).map(([m, label]) => ({ key: m, label, title: TAB_TIPS[m] }))} />
 
       {err && <StatusNote error>{err}</StatusNote>}
 
@@ -132,8 +130,6 @@ export default function Studio() {
         <CreatorAutoPublishPanel />
       ) : mode === "health" ? (
         <HealthPanel />
-      ) : mode === "artaai" ? (
-        <ArtaaiMode />
       ) : mode === "autopublish_ops" ? (
         <AdminAutoPublishPanel />
       ) : mode === "houses" ? (
@@ -455,212 +451,6 @@ function DistBalance({ metric, reg }: { metric: HouseMetric; reg?: DisciplineReg
         })}
       </div>
     </Card>
-  );
-}
-
-// ── Operator ARTAAI monitor (manage_options only): every AI system on the platform, monitored + controlled ──
-function SurfaceRow({ s, busyKey, act }: { s: ArtaaiSurface; busyKey: string; act: (key: string, body: Parameters<typeof ArtaaiApi.config>[0], label: string) => void }) {
-  const dot = s.paused ? "bg-rose-400" : s.online === null ? "bg-ink-3" : s.online ? "bg-yang" : "bg-rose-400";
-  const state = s.paused ? "paused" : s.online === null ? "queue-driven" : s.online ? "online" : "offline";
-  const stateColor = s.paused ? "text-rose-400" : s.online ? "text-yang" : "text-ink-3";
-  const pauseKey = `pause:${s.key}`, requeueKey = `requeue:${s.key}`;
-  return (
-    <li className="flex flex-col gap-2 rounded-card border border-line bg-veil/[0.02] p-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className={cx("h-2.5 w-2.5 shrink-0 rounded-full", dot)} title={state} />
-        <span className="font-semibold text-ink">{s.label}</span>
-        <span className={cx("text-[12px] font-semibold", stateColor)}>{state}</span>
-        {s.has_beat && s.online && s.beat_age !== null && <span className="text-[11px] text-ink-2" title="Time since the daemon's last poll">beat {rel(s.beat_age)} ago</span>}
-        <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
-          <span title="Waiting in the queue"><b className="text-ink">{s.pending}</b> queued</span>
-          <span title="Currently being generated"><b className="text-ink">{s.busy}</b> in flight</span>
-          {s.failed > 0 && <span className="font-semibold text-rose-400" title="Failed — the author can regenerate; a requeue does not retry these">{s.failed} failed</span>}
-          {s.done_24h !== null && <span title={`Reached ${s.done_label} in the last 24 hours (${s.done.toLocaleString("en")} all-time)`}><b className="text-ink">{s.done_24h}</b> {s.done_label}/24h</span>}
-          {s.rounds_24h !== null && <span title="Adversarial improvement rounds recorded in the last 24 hours"><b className="text-ink">{s.rounds_24h}</b> rounds/24h</span>}
-          {s.oldest_s !== null && s.oldest_s > 600 && <span className="text-yang" title="How long the oldest queued item has been waiting">oldest waits {rel(s.oldest_s)}</span>}
-          {s.can_requeue && s.busy > 0 && (
-            <Button variant="outline" onClick={() => act(requeueKey, { action: "requeue", surface: s.key }, `${s.label}: stale work requeued.`)} disabled={busyKey === requeueKey}
-              tip={{ title: "Requeue stale work", body: "Rescue in-flight rows a crashed daemon left behind: anything untouched for over an hour goes back to the queue. A live long job heartbeats and is never yanked." }}
-              className="h-7 px-2.5 text-[12px]">{busyKey === requeueKey ? "…" : "Requeue stale"}</Button>
-          )}
-          {s.pausable && (
-            <Button variant="outline" onClick={() => act(pauseKey, { action: "pause", surface: s.key, on: !s.paused }, `${s.label} ${s.paused ? "resumed" : "paused"}.`)} disabled={busyKey === pauseKey}
-              tip={s.paused ? { title: "Resume", body: "Hand this surface new jobs again — its backed-up queue drains from where it left off." } : { title: "Pause", body: "Stop handing this surface new jobs. Its queue simply backs up (nothing is lost) and drains once resumed. In-flight work is never interrupted." }}
-              className={cx("h-7 px-2.5 text-[12px]", s.paused && "text-yang")}>{busyKey === pauseKey ? "…" : s.paused ? "Resume" : "Pause"}</Button>
-          )}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 ps-5 text-[12px] text-ink-3">
-        <span>{s.blurb}</span>
-        <span className="text-ink-3/70">·</span>
-        {s.model && <span className="rounded bg-veil/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-ink-2" title="Relay model · reasoning effort">{s.model}{s.effort ? ` · ${s.effort}` : ""}</span>}
-        {s.engine && <span className="rounded bg-veil/[0.06] px-1.5 py-0.5 text-[11px]" title="Generation engine (free HuggingFace ZeroGPU)">{s.engine}</span>}
-      </div>
-      {s.head.length > 0 && (
-        <ul className="flex list-none flex-col gap-1 ps-5">
-          {s.head.map((h, i) => (
-            <li key={`${h.id}-${i}`} className="flex items-center gap-2 rounded border border-line/50 px-2 py-1 text-[12px]">
-              <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", h.state === "processing" ? "bg-yang" : "bg-ink-3")} />
-              <span className="truncate text-ink-2" title={h.title}>{h.title || `#${h.id}`}</span>
-              <span className="ml-auto shrink-0 text-ink-3">{h.state === "processing" ? "generating" : "next"}{h.age !== null ? ` · ${rel(h.age)}` : ""}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-function ArtaaiMode() {
-  const [snap, setSnap] = useState<ArtaaiSnapshot | null>(null);
-  const [err, setErr] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState("");
-  const [thr, setThr] = useState<string | null>(null); // null = untouched → tracks the server value
-  const load = () => ArtaaiApi.get().then(setSnap).catch(() => setErr("Couldn't load the ArtaAI monitor."));
-  useEffect(() => {
-    load();
-    const t = setInterval(() => { if (!document.hidden) load(); }, 20000);
-    return () => clearInterval(t);
-  }, []);
-
-  const act = async (key: string, body: Parameters<typeof ArtaaiApi.config>[0], label: string) => {
-    setBusy(key); setNote(""); setErr("");
-    try {
-      const r = await ArtaaiApi.config(body);
-      await load();
-      setNote(body.action === "requeue" ? `${label.replace(" requeued.", "")}: ${Number(r.requeued ?? 0)} row(s) requeued.`
-        : body.action === "moderate" ? `Moderation drained — ${Number(r.resolved ?? 0)} comment(s) scored.` : label);
-      if (body.action === "threshold") setThr(null); // re-track the server value
-    } catch (e) { setErr(e instanceof Error ? e.message : "Action failed."); }
-    setBusy("");
-  };
-
-  if (!snap) return err ? <StatusNote error>{err}</StatusNote> : <SkeletonGrid count={3} />;
-  const chat = snap.surfaces.filter((s) => s.group === "chat");
-  const studio = snap.surfaces.filter((s) => s.group === "studio");
-  const thrShown = thr ?? String(snap.moderation.threshold);
-  const thrNum = Math.max(1, Math.min(100, parseInt(thrShown, 10) || snap.moderation.default));
-  const parkAt = snap.park.reset_at ? new Date(snap.park.reset_at * 1000).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" }) : "";
-
-  return (
-    <div className="flex flex-col gap-4">
-      {note && <StatusNote>{note}</StatusNote>}
-      {err && <StatusNote error>{err}</StatusNote>}
-
-      <StatusNote>Every AI system on the platform runs on your flat-rate model subscription (via the laptop relays) plus free HuggingFace model backends — nothing here bills the API. Pausing a surface only stops it being handed <em>new</em> jobs: the queue backs up and drains when you resume.</StatusNote>
-
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <Stat label="Laptop relay" value={snap.laptop_online ? "Online ✓" : "Offline"} hint={`${snap.relays_alive}/${snap.relays_total} relays beating`} />
-        <Stat label="Queued" value={snap.total_pending.toLocaleString("en")} hint={`${snap.total_busy} in flight${snap.total_failed ? ` · ${snap.total_failed} failed` : ""}`} />
-        <Stat label="AI rounds" value={snap.rounds_24h.toLocaleString("en")} hint="improvement rounds, 24h" />
-        <Stat label="Arta" value={snap.usage.turns_24h.toLocaleString("en")} hint={`chat turns, 24h · ${snap.usage.tokens_24h.toLocaleString("en")} tokens`} />
-        <Stat label="ArtaMod queue" value={snap.moderation.queue.toLocaleString("en")} hint={`${snap.moderation.flagged_24h} flagged in 24h`} />
-        <Stat label="Subscription" value={snap.park.active ? `Parked ${rel(snap.park.reset_in ?? 0)}` : "Clear ✓"} hint={snap.park.active ? `resumes ~${parkAt}` : "relay work flowing"} />
-      </div>
-
-      <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[14px] font-bold">{snap.global_pause ? "AI is globally paused" : snap.park.active ? "Relay work is parked" : "All AI systems live"}</span>
-          <span className="text-[12px] text-ink-3">
-            {snap.global_pause ? "No studio surface is being handed new jobs."
-              : snap.park.active ? `The subscription is held until ~${parkAt} — clear the park to resume relay work now.`
-              : "Pause everything, park the subscription for a while, or control individual surfaces below."}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {snap.park.active ? (
-            <Button variant="outline" tip={{ title: "Clear the park", body: "Relay work is held — either a reported subscription usage limit or a manual park. Clear it to hand out work again now (for a usage limit, only if you know the window has reset)." }} onClick={() => act("unpark", { action: "unpark" }, "Park cleared — relay work is flowing again.")} disabled={!!busy} className="h-9 text-[13px] text-yang">{busy === "unpark" ? "…" : "Clear park"}</Button>
-          ) : (
-            <>
-              <Button variant="outline" tip={{ title: "Park for 30 minutes", body: "Hold ALL relay work for 30 minutes — the same mechanism as a usage-limit park, so every consumer backs off gracefully. Handy to keep the subscription free while you work interactively." }} onClick={() => act("park30", { action: "park", minutes: 30 }, "Parked for 30 minutes.")} disabled={!!busy} className="h-9 text-[13px]">{busy === "park30" ? "…" : "Park 30m"}</Button>
-              <Button variant="outline" tip={{ title: "Park for 2 hours", body: "Hold ALL relay work for 2 hours. Queues back up and drain once the park lifts (or you clear it)." }} onClick={() => act("park120", { action: "park", minutes: 120 }, "Parked for 2 hours.")} disabled={!!busy} className="h-9 text-[13px]">{busy === "park120" ? "…" : "Park 2h"}</Button>
-            </>
-          )}
-          <Button variant={snap.global_pause ? "primary" : "outline"} tip={snap.global_pause ? { title: "Resume all", body: "Let every studio surface be handed jobs again (individually-paused surfaces stay paused until resumed below)." } : { title: "Pause all", body: "Stop handing every studio surface new jobs. Queues back up and drain on resume; chat + in-flight work are untouched." }}
-            onClick={() => act("all", { action: "pause_all", on: !snap.global_pause }, snap.global_pause ? "All AI resumed." : "All AI paused.")} disabled={!!busy}
-            className={cx("h-9 text-[13px]", snap.global_pause && "text-yang")}>{busy === "all" ? "…" : snap.global_pause ? "Resume all" : "Pause all"}</Button>
-        </div>
-      </Card>
-
-      <Card className="flex flex-col gap-2 p-5">
-        <h3 className="text-[15px] font-bold">Chat &amp; moderation <span className="font-normal text-ink-3">— the always-on subscription relay</span></h3>
-        <ul className="flex list-none flex-col gap-2">
-          {chat.map((s) => <SurfaceRow key={s.key} s={s} busyKey={busy} act={act} />)}
-        </ul>
-        <div className="mt-1 flex flex-wrap items-end gap-x-4 gap-y-2 border-t border-line/60 pt-3">
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-ink-3">ArtaMod flag threshold <span className="text-ink-3/70">(calibrated default {snap.moderation.default})</span></span>
-            <span className="flex items-center gap-1">
-              <Input type="number" aria-label="ArtaMod flag threshold" min={1} max={100} value={thrShown} onChange={(e) => setThr(e.target.value)} className="h-9 w-20 text-[14px]" />
-              <Button variant="outline" tip={{ title: "Set the hate/fear flag line", body: "A comment scoring at or above this (0-100) has its upvotes excluded from the competition and gets a consoling Arta reply. Lower = stricter. Applies to new verdicts and appeals immediately; already-scored comments keep their verdict." }} onClick={() => act("threshold", { action: "threshold", value: thrNum }, `Threshold set to ${thrNum}.`)} disabled={busy === "threshold" || thrNum === snap.moderation.threshold} className="h-9 px-2.5 text-[13px]">{busy === "threshold" ? "…" : "Set"}</Button>
-            </span>
-          </div>
-          <Button variant="outline" tip={{ title: "Drain the moderation queue now", body: "Score every comment waiting in the ArtaMod queue right now, instead of waiting for the 5-minute cron. Needs the laptop relay online; fails open (comments stay queued) otherwise." }} onClick={() => act("moderate", { action: "moderate" }, "Moderation drained.")} disabled={!!busy || !snap.laptop_online} className="h-9 text-[13px]">{busy === "moderate" ? "draining…" : "Run moderation now"}</Button>
-          <span className="text-[12px] text-ink-3">{snap.moderation.processed.toLocaleString("en")} processed · {snap.moderation.flagged.toLocaleString("en")} flagged all-time</span>
-        </div>
-      </Card>
-
-      <Card className="flex flex-col gap-2 p-5">
-        <h3 className="text-[15px] font-bold">Studios <span className="font-normal text-ink-3">— brief → AI original → review → publish</span></h3>
-        <ul className="flex list-none flex-col gap-2">
-          {studio.map((s) => <SurfaceRow key={s.key} s={s} busyKey={busy} act={act} />)}
-        </ul>
-      </Card>
-
-      <Card className="flex flex-col gap-2 p-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 className="text-[15px] font-bold">HuggingFace accounts <span className="font-normal text-ink-3">— the free ZeroGPU pool behind the studios</span></h3>
-          {snap.hf && (
-            <span className="text-[12px] text-ink-3">
-              {snap.hf.accounts} account{snap.hf.accounts === 1 ? "" : "s"} · <b className="text-ink" title="How closely each account's share matches its quota-weighted target (measured on use ÷ weight, which is even at the optimum)">{balancePct(snap.hf.pool.filter((a) => a.valid !== false).map((a) => a.use / (a.weight || 1)))}%</b> on target · reported {rel(snap.now - snap.hf.at)} ago
-            </span>
-          )}
-        </div>
-        {!snap.hf ? (
-          <p className="text-[13px] text-ink-3">No usage report yet — the pool rotates least-used-first and reports its ledger on every studio relay tick (music, film, illustration, translate). It appears here after the first tick.</p>
-        ) : (() => {
-          const total = snap.hf.pool.reduce((s, a) => s + a.use, 0);
-          const liveW = snap.hf.pool.filter((a) => a.valid !== false).reduce((s, a) => s + (a.weight || 1), 0) || 1;
-          const anyPro = snap.hf.pool.some((a) => a.pro);
-          return (
-            <>
-              <p className="text-[12.5px] text-ink-3">Every generation attempt picks the <em>least-used</em> account first, weighted by quota (recent quota hits go to the back). {anyPro ? <>A <strong>PRO</strong> account has ~5× the ZeroGPU quota + priority, so it carries a proportionally larger target share (shown per row).</> : <>All accounts weigh equally, so shares converge on ~{(100 / liveW).toFixed(0)}% each.</>} Names only — a token value never leaves the laptop.</p>
-              <ul className="flex list-none flex-col gap-1.5">
-                {snap.hf.pool.map((a) => {
-                  const share = total > 0 ? (a.use / total) * 100 : 0;
-                  const target = a.valid === false ? 0 : ((a.weight || 1) / liveW) * 100;
-                  return (
-                    <li key={a.name} className="flex flex-col gap-1 rounded-card border border-line/60 px-3 py-2">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]">
-                        <span className="w-28 font-mono font-semibold text-ink">{a.name}</span>
-                        {a.pro && <span className="rounded-pill bg-yang/20 px-2 py-0.5 text-[11px] font-bold uppercase text-yang" title="HuggingFace PRO account — ~5× ZeroGPU quota and priority queue, so the pool routes a larger share here.">⭐ PRO</span>}
-                        {a.valid === false && <span className="rounded-pill bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold uppercase text-rose-300" title="The token failed HuggingFace's whoami check (revoked or expired). It is excluded from the pool — the studios fall back to the tiny anonymous quota. Rotate it in wp-admin › AQ Security.">invalid — rotate</span>}
-                        <span className="text-ink-2 tabular-nums" title={`Share of all generation attempts (target ~${target.toFixed(0)}% by quota weight)`}>{total > 0 ? `${share.toFixed(1)}%` : "—"}{target > 0 ? <span className="text-ink-3"> / {target.toFixed(0)}%</span> : null}</span>
-                        <span className="ml-auto flex items-center gap-3 text-[12px] text-ink-3">
-                          <span title="Generation attempts with this account"><b className="text-ink">{a.use.toLocaleString("en")}</b> used</span>
-                          <span title="Successful renders"><b className="text-ink">{a.ok.toLocaleString("en")}</b> ok</span>
-                          {a.quota > 0 && <span className="text-yang" title="ZeroGPU quota rejections — the account parks until HuggingFace's reported reset window elapses">{a.quota.toLocaleString("en")} quota</span>}
-                          {a.parked && a.parked > 0 ? <span className="rounded-pill bg-yang/15 px-2 py-0.5 font-semibold text-yang" title="Cooling down until this account's ZeroGPU quota is expected back (parsed from HuggingFace's own retry window); excluded from rotation until then">parked {rel(a.parked)}</span> : null}
-                          <span title="Last time this account was tried">{a.last > 0 ? `${rel(snap.now - a.last)} ago` : "never"}</span>
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-veil/[0.08]" role="img" aria-label={`${a.name} carries ${share.toFixed(1)}% of attempts`}>
-                        <div className="h-full rounded-full bg-yang" style={{ width: `${Math.min(100, Math.max(share > 0 ? 2 : 0, share))}%` }} />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          );
-        })()}
-      </Card>
-
-      <div className="flex items-center justify-between text-[12px] text-ink-3">
-        <span>schema {snap.system.schema} · {snap.system.aq_version} · auto-refreshes every 20s</span>
-        <Button variant="outline" tip="Reload the monitor now" onClick={load} className="h-8 px-3 text-[12px]">↻ Refresh</Button>
-      </div>
-    </div>
   );
 }
 

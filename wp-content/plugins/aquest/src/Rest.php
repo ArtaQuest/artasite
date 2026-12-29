@@ -56,8 +56,6 @@ final class Rest {
 		[ 'POST', 'studio/console/run',             'Console::run',       'user' ], // operator: run a pipeline job now
 		[ 'POST', 'studio/console/config',          'Console::config',    'user' ], // operator: set the discovery levers (cap/per_run/cursor)
 		[ 'POST', 'studio/console/candidate',       'Console::candidate', 'user' ], // operator: discard / force-settle one candidate
-		[ 'GET',  'studio/artaai',                  'Artaai::dashboard',  'user' ], // operator: the platform-wide AI monitor (every relay/studio surface, liveness, queues, usage park)
-		[ 'POST', 'studio/artaai/config',           'Artaai::config',     'user' ], // operator: pause/resume a surface, set the ArtaMod threshold, unpark, drain moderation now
 		[ 'GET',  'studio/videos',                  'Console::videos',    'user' ], // operator: every tracked video + its state/metadata
 		[ 'GET',  'studio/members',                 'Console::members',    'user' ], // operator: member directory (points/tier/courses/can-create)
 		[ 'POST', 'studio/members/grant',           'Console::member_set', 'user' ], // operator: grant/revoke a member course-creation access
