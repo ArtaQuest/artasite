@@ -218,9 +218,15 @@ namespace {
 	$now = 1770000000;
 	\AQ\AutoPublishQueue::$now_fn = function () use ( &$now ) { return $now; };
 
-	// Install both tables.
+	// Install outbox, queue, and tracks tables.
 	\AQ\AutoPublishOutbox::ensure_table();
 	\AQ\AutoPublishQueue::ensure_table();
+	$pdo->exec( "CREATE TABLE wp_aq_tracks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		status TEXT NOT NULL DEFAULT 'draft',
+		track_state TEXT NOT NULL DEFAULT '',
+		updated INTEGER NOT NULL DEFAULT 0
+	)" );
 
 	// 1. Admin kill switch defaults OFF.
 	$ok( \AQ\AutoPublishQueue::is_enabled() === false, 'kill switch aq_autopublish_enabled defaults OFF' );

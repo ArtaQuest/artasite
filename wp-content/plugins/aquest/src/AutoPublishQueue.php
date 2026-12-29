@@ -308,53 +308,59 @@ final class AutoPublishQueue {
 		$tracks_t = Data::t( 'aq_tracks' );
 		$now      = self::now();
 
-		$prev = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
-		$rows = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT o.item_id, o.meta_json FROM {$outbox_t} o
-				 INNER JOIN {$tracks_t} t
-				    ON t.id = o.item_id AND t.status = %s AND t.track_state = %s
-				 WHERE o.kind = %s AND o.status = %s AND o.meta_json LIKE %s
-				 ORDER BY o.id ASC LIMIT 200",
-				'draft',
-				'scheduled',
-				'track',
-				AutoPublishOutbox::STATUS_PENDING,
-				'%publish_at%'
-			),
-			ARRAY_A
-		);
+		$prev  = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : false;
 		$count = 0;
-		if ( is_array( $rows ) ) {
-			foreach ( $rows as $row ) {
-				$item_id = (int) ( $row['item_id'] ?? 0 );
-				if ( $item_id <= 0 ) {
-					continue;
-				}
-				$pub_ts = self::parse_outbox_publish_at( $row );
-				if ( $pub_ts <= 0 || $pub_ts > $now ) {
-					continue;
-				}
-				$rc = $wpdb->query(
-					$wpdb->prepare(
-						"UPDATE {$tracks_t}
-						 SET status = %s, track_state = %s, updated = %d
-						 WHERE id = %d AND status = %s AND track_state = %s",
-						'published',
-						'live',
-						$now,
-						$item_id,
-						'draft',
-						'scheduled'
-					)
-				);
-				if ( is_int( $rc ) && $rc > 0 ) {
-					$count += $rc;
+		try {
+			$rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT o.item_id, o.meta_json FROM {$outbox_t} o
+					 INNER JOIN {$tracks_t} t
+					    ON t.id = o.item_id AND t.status = %s AND t.track_state = %s
+					 WHERE o.kind = %s AND o.status = %s AND o.meta_json LIKE %s
+					 ORDER BY o.id ASC LIMIT 200",
+					'draft',
+					'scheduled',
+					'track',
+					AutoPublishOutbox::STATUS_PENDING,
+					'%publish_at%'
+				),
+				ARRAY_A
+			);
+			if ( is_array( $rows ) ) {
+				foreach ( $rows as $row ) {
+					$item_id = (int) ( $row['item_id'] ?? 0 );
+					if ( $item_id <= 0 ) {
+						continue;
+					}
+					$pub_ts = self::parse_outbox_publish_at( $row );
+					if ( $pub_ts <= 0 || $pub_ts > $now ) {
+						continue;
+					}
+					$rc = $wpdb->query(
+						$wpdb->prepare(
+							"UPDATE {$tracks_t}
+							 SET status = %s, track_state = %s, updated = %d
+							 WHERE id = %d AND status = %s AND track_state = %s",
+							'published',
+							'live',
+							$now,
+							$item_id,
+							'draft',
+							'scheduled'
+						)
+					);
+					if ( is_int( $rc ) && $rc > 0 ) {
+						$count += $rc;
+					}
 				}
 			}
-		}
-		if ( method_exists( $wpdb, 'suppress_errors' ) ) {
-			$wpdb->suppress_errors( $prev );
+		} catch ( \Throwable $e ) {
+			// aq_tracks may be absent in isolated queue-only fixtures or pre-schema installs.
+			$count = 0;
+		} finally {
+			if ( method_exists( $wpdb, 'suppress_errors' ) ) {
+				$wpdb->suppress_errors( $prev );
+			}
 		}
 		return $count;
 	}
