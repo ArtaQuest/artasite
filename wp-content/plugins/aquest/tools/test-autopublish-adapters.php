@@ -1,7 +1,8 @@
 <?php
 /**
  * Standalone unit-test harness for Issue #355 auto-publish adapters, ArtaQuest page isolation,
- * author handle tagging, and Instagram collaborator invites.
+ * author handle tagging, Instagram collaborator invites, and Issue #437 TikTok URL verification
+ * + OAuth v2 token refresh.
  *
  * Verifies:
  *  - YouTube / Shorts strictly use YOUTUBE_ARTAQUEST_* and NEVER fall back to YOUTUBE_LIVE_* (@artafather)
@@ -10,12 +11,14 @@
  *  - TikTok Content Posting API v2 (init -> PUT -> status/fetch polling -> PUBLISH_COMPLETE,
  *    chunk_size === video_size for 10-15 MiB single-slice merge and exact 15 MiB two-slice split,
  *    missing token -> not_connected, failed/timed-out never reports published, https upload_url guard, secret scrub)
+ *  - TikTok Developer URL prefix verification file (/tiktokszd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ.txt) and
+ *    automatic OAuth v2 token refresh (missing access token, 401/access_token_invalid retry, persistence, scrubbing)
  *  - SoundCloud track upload API (audio_bytes + optional artwork, missing token -> not_connected,
  *    missing audio_bytes -> failed without HTTP, platform error + secret scrub)
  *  - LinkedIn organization-only Posts/Videos API (rejects urn:li:person:* with zero HTTP calls,
  *    never accepts read-only LINKEDIN_ACCESS_TOKEN, video init/upload/finalize/post + text/article post,
  *    current non-sunset LinkedIn-Version header, missing x-restli-id -> failed, secret scrub)
- *  - SecretRegistry registers all 10 new Social publishing slots cleanly
+ *  - SecretRegistry registers all Social publishing slots cleanly (including TikTok OAuth v2 refresh slots)
  *  - Author handle resolution (per-platform override, $author_resolver seam, ArtaQuest @handle fallback,
  *    YouTube UC... channel ID fallback), caption tagging across all 9 platforms without duplication and
  *    preserving tags under X 280 / Bluesky 300 char caps
@@ -77,7 +80,7 @@ $make_resolver = static function ( array $map ) {
 	};
 };
 
-// ── 1. SecretRegistry registers all #355 Social publishing slots ─────────────
+// ── 1. SecretRegistry registers all #355 & #437 Social publishing slots ──────
 $expected_slots = [
 	'YOUTUBE_ARTAQUEST_CLIENT_ID',
 	'YOUTUBE_ARTAQUEST_CLIENT_SECRET',
@@ -86,6 +89,9 @@ $expected_slots = [
 	'X_PUBLISH_CLIENT_SECRET',
 	'X_PUBLISH_REFRESH_TOKEN',
 	'TIKTOK_ACCESS_TOKEN',
+	'TIKTOK_CLIENT_KEY',
+	'TIKTOK_CLIENT_SECRET',
+	'TIKTOK_REFRESH_TOKEN',
 	'SOUNDCLOUD_ACCESS_TOKEN',
 	'LINKEDIN_ORG_URN',
 	'LINKEDIN_PUBLISH_ACCESS_TOKEN',
@@ -96,7 +102,7 @@ foreach ( $expected_slots as $slot ) {
 		$all_registered = false;
 	}
 }
-$check( $all_registered, 'SecretRegistry registers all 10 new Social publishing slots' );
+$check( $all_registered, 'SecretRegistry registers all Social publishing slots including TikTok OAuth refresh keys' );
 $check( isset( SecretRegistry::KEYS['YOUTUBE_LIVE_REFRESH_TOKEN'] ) && SecretRegistry::KEYS['YOUTUBE_LIVE_REFRESH_TOKEN'][0] === 'Google', 'YOUTUBE_LIVE_REFRESH_TOKEN remains intact in Google group for @artafather' );
 
 // ── 2. YouTube: ArtaQuest-only, NEVER falls back to YOUTUBE_LIVE_* ───────────
@@ -387,6 +393,154 @@ LyricVideoPublisher::$http = function ( $method, $url ) {
 };
 $tt_bad_url = LyricVideoPublisher::publish( 'tiktok', [ 'video_bytes' => 'TTVID', 'title' => 'Bad URL' ], $tt_res );
 $check( ( $tt_bad_url['status'] ?? '' ) === 'failed', 'TikTok rejects non-https upload_url' );
+
+// ── 4b. TikTok URL prefix verification & automatic OAuth v2 token refresh (#437) ─
+$tt_ver_get = LyricVideoPublisher::tiktok_verification_response( '/tiktokszd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ.txt', 'GET' );
+$check(
+	is_array( $tt_ver_get )
+	&& ( $tt_ver_get['status'] ?? 0 ) === 200
+	&& ( $tt_ver_get['headers']['Content-Type'] ?? '' ) === 'text/plain; charset=utf-8'
+	&& ( $tt_ver_get['body'] ?? '' ) === 'tiktok-developers-site-verification=szd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ',
+	'TikTok verification endpoint serves exact token with HTTP 200 and text/plain; charset=utf-8 on GET'
+);
+$tt_ver_qs = LyricVideoPublisher::tiktok_verification_response( '/tiktokszd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ.txt?v=1', 'HEAD' );
+$check(
+	is_array( $tt_ver_qs )
+	&& ( $tt_ver_qs['status'] ?? 0 ) === 200
+	&& ( $tt_ver_qs['body'] ?? 'x' ) === '',
+	'TikTok verification endpoint supports HEAD with empty body and ignores query string'
+);
+$check(
+	LyricVideoPublisher::tiktok_verification_response( '/tiktokszd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ.txt', 'POST' ) === null
+	&& LyricVideoPublisher::tiktok_verification_response( '/other.txt', 'GET' ) === null,
+	'TikTok verification endpoint ignores non-GET/HEAD methods and unrelated paths'
+);
+
+// TikTok refresh when TIKTOK_ACCESS_TOKEN is absent (refresh credentials only).
+$tt_persisted = [];
+LyricVideoPublisher::$persist_secret = function ( $name, $val ) use ( &$tt_persisted ) {
+	$tt_persisted[ $name ] = $val;
+	return true;
+};
+$tt_refresh_only = $make_resolver( [
+	'TIKTOK_CLIENT_KEY'    => 'tt_ckey_437',
+	'TIKTOK_CLIENT_SECRET' => 'tt_csec_secret_437',
+	'TIKTOK_REFRESH_TOKEN' => 'tt_rtok_old_437',
+] );
+$check( LyricVideoPublisher::is_configured( 'tiktok', $tt_refresh_only ) === true, 'TikTok is_configured=true when only refresh triad is set' );
+
+$tt_refresh_body = '';
+$tt_init_auth    = '';
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$tt_refresh_body, &$tt_init_auth ) {
+	if ( strpos( $url, 'open.tiktokapis.com/v2/oauth/token/' ) !== false ) {
+		$tt_refresh_body = (string) ( $args['body'] ?? '' );
+		return [
+			200,
+			json_encode( [
+				'access_token'  => 'tt_fresh_access_437',
+				'refresh_token' => 'tt_rtok_rotated_437',
+				'token_type'    => 'Bearer',
+				'expires_in'    => 86400,
+			] ),
+			[],
+		];
+	}
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/video/init/' ) !== false ) {
+		$tt_init_auth = (string) ( $args['headers']['Authorization'] ?? '' );
+		return [ 200, json_encode( [ 'data' => [ 'publish_id' => 'tt_rf_1', 'upload_url' => 'https://open-upload.tiktokapis.com/upload/rf1' ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'open-upload.tiktokapis.com/upload/rf1' ) !== false ) {
+		return [ 201, '', [] ];
+	}
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/status/fetch/' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'status' => 'PUBLISH_COMPLETE', 'publicaly_available_post_id' => [ '7450000000000000437' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$tt_rf_pub  = LyricVideoPublisher::publish( 'tiktok', [ 'video_bytes' => 'TTVID', 'title' => 'Refresh Only' ], $tt_refresh_only );
+$tt_rf_json = json_encode( $tt_rf_pub );
+$check(
+	( $tt_rf_pub['status'] ?? '' ) === 'published'
+	&& ! empty( $tt_rf_pub['token_refreshed'] )
+	&& $tt_init_auth === 'Bearer tt_fresh_access_437'
+	&& strpos( $tt_refresh_body, 'grant_type=refresh_token' ) !== false
+	&& strpos( $tt_refresh_body, 'client_key=tt_ckey_437' ) !== false
+	&& strpos( $tt_refresh_body, 'client_secret=tt_csec_secret_437' ) !== false
+	&& strpos( $tt_refresh_body, 'refresh_token=tt_rtok_old_437' ) !== false
+	&& ( $tt_persisted['TIKTOK_ACCESS_TOKEN'] ?? '' ) === 'tt_fresh_access_437'
+	&& ( $tt_persisted['TIKTOK_REFRESH_TOKEN'] ?? '' ) === 'tt_rtok_rotated_437'
+	&& strpos( $tt_rf_json, 'tt_fresh_access_437' ) === false
+	&& strpos( $tt_rf_json, 'tt_rtok_rotated_437' ) === false,
+	'TikTok refreshes missing access token via OAuth v2, persists access + rotated refresh token, and never leaks tokens'
+);
+
+// TikTok automatic retry once on 401 / access_token_invalid with expired TIKTOK_ACCESS_TOKEN.
+$tt_persisted    = [];
+$tt_init_calls   = 0;
+$tt_refresh_hits = 0;
+$tt_seen_auths   = [];
+LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$tt_init_calls, &$tt_refresh_hits, &$tt_seen_auths ) {
+	if ( strpos( $url, 'open.tiktokapis.com/v2/oauth/token/' ) !== false ) {
+		$tt_refresh_hits++;
+		return [
+			200,
+			json_encode( [
+				'access_token'  => 'tt_retry_access_437',
+				'refresh_token' => 'tt_rtok_old_437',
+			] ),
+			[],
+		];
+	}
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/video/init/' ) !== false ) {
+		$tt_init_calls++;
+		$tt_seen_auths[] = (string) ( $args['headers']['Authorization'] ?? '' );
+		if ( $tt_init_calls === 1 ) {
+			return [ 401, json_encode( [ 'error' => [ 'code' => 'access_token_invalid', 'message' => 'Access token expired' ] ] ), [] ];
+		}
+		return [ 200, json_encode( [ 'data' => [ 'publish_id' => 'tt_retry_ok', 'upload_url' => 'https://open-upload.tiktokapis.com/upload/retry' ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'open-upload.tiktokapis.com/upload/retry' ) !== false ) {
+		return [ 201, '', [] ];
+	}
+	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/status/fetch/' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'status' => 'PUBLISH_COMPLETE', 'publicaly_available_post_id' => [ '7450000000000000438' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$tt_expired_res = $make_resolver( [
+	'TIKTOK_ACCESS_TOKEN'  => 'tt_expired_tok_437',
+	'TIKTOK_CLIENT_KEY'    => 'tt_ckey_437',
+	'TIKTOK_CLIENT_SECRET' => 'tt_csec_secret_437',
+	'TIKTOK_REFRESH_TOKEN' => 'tt_rtok_old_437',
+] );
+$tt_retry_pub = LyricVideoPublisher::publish( 'tiktok', [ 'video_bytes' => 'TTVID', 'title' => 'Retry' ], $tt_expired_res );
+$check(
+	( $tt_retry_pub['status'] ?? '' ) === 'published'
+	&& ! empty( $tt_retry_pub['token_refreshed'] )
+	&& $tt_refresh_hits === 1
+	&& $tt_init_calls === 2
+	&& $tt_seen_auths === [ 'Bearer tt_expired_tok_437', 'Bearer tt_retry_access_437' ]
+	&& ( $tt_persisted['TIKTOK_ACCESS_TOKEN'] ?? '' ) === 'tt_retry_access_437'
+	&& ! isset( $tt_persisted['TIKTOK_REFRESH_TOKEN'] ),
+	'TikTok refreshes once on 401/access_token_invalid, retries init with fresh token, and skips unchanged refresh token write'
+);
+
+// TikTok refresh error scrubs client_secret and refresh_token.
+LyricVideoPublisher::$http = function ( $method, $url ) {
+	if ( strpos( $url, 'open.tiktokapis.com/v2/oauth/token/' ) !== false ) {
+		return [ 400, json_encode( [ 'error' => 'invalid_grant', 'error_description' => 'Bad refresh tt_rtok_old_437 secret tt_csec_secret_437' ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$tt_rf_err  = LyricVideoPublisher::publish( 'tiktok', [ 'video_bytes' => 'TTVID', 'title' => 'Refresh Fail' ], $tt_refresh_only );
+$tt_rf_ejson = json_encode( $tt_rf_err );
+$check(
+	( $tt_rf_err['status'] ?? '' ) === 'failed'
+	&& strpos( (string) ( $tt_rf_err['error'] ?? '' ), 'TikTok OAuth token refresh failed' ) !== false
+	&& strpos( $tt_rf_ejson, 'tt_rtok_old_437' ) === false
+	&& strpos( $tt_rf_ejson, 'tt_csec_secret_437' ) === false,
+	'TikTok refresh failure returns clear error and scrubs client_secret and refresh_token'
+);
 
 // ── 5. SoundCloud track upload API adapter ───────────────────────────────────
 $sc_nc = LyricVideoPublisher::publish( 'soundcloud', [ 'audio_bytes' => 'MP3DATA', 'title' => 'Song' ], $empty_res );

@@ -413,6 +413,7 @@ run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cro
 run_aq_php_test "DistroKid — music auto-publish queue, worker API, 2FA pause" test-distrokid-worker.php
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "ExternalRevenue — tier splits, FX, idempotency, REST auth" test-external-revenue.php
+run_aq_php_test "FacePrint — storage, similar search, opt-out, stale, dupes" test-face-print.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
 run_aq_php_test "HappyScore — storage, profile API, leaderboard, stale, purge" test-happy-score.php
@@ -537,6 +538,7 @@ run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
 run_web_unit_test "happy score"    src/lib/happy-score.test.ts
+run_web_unit_test "face embed"     src/lib/face-embed.test.ts
 run_web_unit_test "distrokid status" src/lib/distrokid-status.test.ts
 run_web_unit_test "autopublish"    src/lib/autopublish.test.ts
 run_web_unit_test "release"        src/lib/release.test.ts
