@@ -600,87 +600,79 @@ final class Vault {
 	public static function handle_actions() {
 		if ( empty( $_POST['aq_vault_action'] ) || ! current_user_can( 'manage_options' ) ) { return; }
 		check_admin_referer( 'aq_vault' );
-		$action     = sanitize_key( (string) $_POST['aq_vault_action'] );
-		$raw_name   = (string) wp_unslash( $_POST['name'] ?? '' );
-		$is_custom  = ! empty( $_POST['aq_custom_add'] );
-		$ret_filter = sanitize_key( (string) wp_unslash( $_POST['aq_return_filter'] ?? '' ) );
-		$ret_q      = substr( trim( sanitize_text_field( (string) wp_unslash( $_POST['aq_return_q'] ?? '' ) ) ), 0, 80 );
-		$msg        = '';
-		$bad_name   = '';
-		$anchor     = '';
-
-		$no_name_actions = [ 'rebaseline', 'replant', 'runcheck', 'testalert', 'forget_unused' ];
-		if ( $action === 'set' ) {
-			$meta = self::meta();
-			$val  = VaultUx::validate_key_name( $raw_name, $meta );
-			if ( ! $val['ok'] ) {
-				$msg      = $val['error'] === 'duplicate_name' && $val['suggestion'] !== ''
-					? 'duplicate_name:' . $val['suggestion']
-					: $val['error'];
-				$bad_name = substr( trim( $raw_name ), 0, 160 );
-				$anchor   = 'aq-add-secret';
-			} else {
-				$name   = $val['canonical'];
-				$anchor = 'aq-row-' . $name;
-				if ( $is_custom && $val['in_vault'] && empty( $_POST['aq_confirm_overwrite'] ) ) {
-					$msg      = 'exists:' . $name;
-					$bad_name = $val['name'];
-					$anchor   = 'aq-add-secret';
-				} else {
-					// set / rotate — value is read raw (secrets may contain anything) and never logged
-					$value = (string) wp_unslash( $_POST['value'] ?? '' );
-					$msg   = $value === '' ? 'empty:' . $name
-						: ( self::set( $name, $value ) ? 'rotated:' . $name : 'fail:' . $name );
-					if ( strpos( $msg, 'rotated:' ) === 0 ) {
-						Watchdog::note( "Secret {$name} rotated via wp-admin by " . wp_get_current_user()->user_login );
+		$action = sanitize_key( (string) $_POST['aq_vault_action'] );
+		$raw    = (string) wp_unslash( $_POST['name'] ?? '' );
+		$name   = strtoupper( preg_replace( '/[^A-Za-z0-9_]/', '', $raw ) );
+		$ret_f  = isset( $_POST['aq_return_filter'] ) ? sanitize_key( (string) wp_unslash( $_POST['aq_return_filter'] ) ) : '';
+		$ret_q  = isset( $_POST['aq_return_q'] ) ? substr( trim( sanitize_text_field( (string) wp_unslash( $_POST['aq_return_q'] ) ) ), 0, 80 ) : '';
+		$msg    = '';
+		$extra  = [];
+		$anchor = '';
+		if ( $name === '' && ! in_array( $action, [ 'set', 'rebaseline', 'replant', 'runcheck', 'testalert', 'forget_unused' ], true ) ) { return; }
+		$who = wp_get_current_user()->user_login;
+		switch ( $action ) {
+			case 'set': // set / rotate — value is read raw (secrets may contain anything) and never logged
+				$is_custom = ! empty( $_POST['aq_custom_add'] );
+				$v         = VaultUx::validate_key_name( $raw, self::meta() );
+				if ( ! $v['ok'] ) {
+					$msg = $v['error'] === 'duplicate_name' ? 'duplicate_name:' . $v['suggestion'] : $v['error'];
+					if ( $v['name'] !== '' ) {
+						$extra['aq_bad_name'] = substr( $v['name'], 0, 160 );
+					} elseif ( trim( $raw ) !== '' ) {
+						$extra['aq_bad_name'] = substr( trim( $raw ), 0, 160 );
 					}
+					$anchor = $is_custom ? '#aq-add-secret' : '';
+					break;
 				}
-			}
-		} else {
-			$name = strtoupper( preg_replace( '/[^A-Za-z0-9_]/', '', $raw_name ) );
-			if ( $name === '' && ! in_array( $action, $no_name_actions, true ) ) { return; }
-			$who = wp_get_current_user()->user_login;
-			switch ( $action ) {
-				case 'import': // copy the live env/constant value into the vault so rotation tracking starts
-					$cur    = Secrets::get( $name );
-					$msg    = $cur === '' ? 'empty:' . $name
-						: ( self::set( $name, $cur ) ? 'imported:' . $name : 'fail:' . $name );
-					$anchor = 'aq-row-' . $name;
+				$name = $v['canonical'];
+				if ( $is_custom && $v['in_vault'] && empty( $_POST['aq_confirm_overwrite'] ) ) {
+					$msg                  = 'exists:' . $name;
+					$extra['aq_bad_name'] = $name;
+					$anchor               = '#aq-add-secret';
 					break;
-				case 'forget':
-					self::forget( $name );
-					Watchdog::accept_vault_change( "Secret {$name} forgotten via wp-admin by {$who}" );
-					$msg = 'forgot:' . $name;
-					break;
-				case 'forget_unused': // one click: every row NO code reads (RETIRED, or an old name shadowed by its new one)
-					$gone = self::forget_unused();
-					if ( $gone ) { Watchdog::accept_vault_change( 'Vault: forgot ' . count( $gone ) . " unused secret(s) via wp-admin by {$who} — " . implode( ', ', $gone ) ); }
-					$msg = 'forgot ' . count( $gone ) . ' unused';
-					break;
-				case 'compromised':
-					self::mark_compromised( $name, true );
-					$msg    = 'flagged:' . $name;
-					$anchor = 'aq-row-' . $name;
-					break;
-				case 'clearflag':
-					self::mark_compromised( $name, false );
-					$msg    = 'unflagged:' . $name;
-					$anchor = 'aq-row-' . $name;
-					break;
-				case 'rebaseline': Watchdog::rebaseline(); $msg = 'rebaselined'; $anchor = 'aq-watchdog'; break;
-				case 'replant':    Watchdog::plant_traps( true ); $msg = 'replanted'; $anchor = 'aq-watchdog'; break;
-				case 'runcheck':   Watchdog::run(); $msg = 'checked'; $anchor = 'aq-watchdog'; break;
-				case 'testalert':  $msg = 'test alert sent to ' . Watchdog::send_test(); $anchor = 'aq-watchdog'; break;
-			}
+				}
+				$value = (string) wp_unslash( $_POST['value'] ?? '' );
+				$msg = $value === '' ? 'empty:' . $name
+					: ( self::set( $name, $value ) ? 'rotated:' . $name : 'fail:' . $name );
+				if ( strpos( $msg, 'rotated' ) === 0 ) { Watchdog::note( "Secret {$name} rotated via wp-admin by " . wp_get_current_user()->user_login ); }
+				$anchor = '#aq-row-' . $name;
+				break;
+			case 'import': // copy the live env/constant value into the vault so rotation tracking starts
+				$cur = Secrets::get( $name );
+				$msg = $cur === '' ? 'empty:' . $name
+					: ( self::set( $name, $cur ) ? 'imported:' . $name : 'fail:' . $name );
+				$anchor = '#aq-row-' . $name;
+				break;
+			case 'forget':
+				self::forget( $name );
+				Watchdog::accept_vault_change( "Secret {$name} forgotten via wp-admin by {$who}" );
+				$msg = 'forgot:' . $name;
+				break;
+			case 'forget_unused': // one click: every row NO code reads (RETIRED, or an old name shadowed by its new one)
+				$gone = self::forget_unused();
+				if ( $gone ) { Watchdog::accept_vault_change( 'Vault: forgot ' . count( $gone ) . " unused secret(s) via wp-admin by {$who} — " . implode( ', ', $gone ) ); }
+				$msg = 'forgot ' . count( $gone ) . ' unused';
+				break;
+			case 'compromised':
+				self::mark_compromised( $name, true );
+				$msg    = 'flagged:' . $name;
+				$anchor = '#aq-row-' . $name;
+				break;
+			case 'clearflag':
+				self::mark_compromised( $name, false );
+				$msg    = 'unflagged:' . $name;
+				$anchor = '#aq-row-' . $name;
+				break;
+			case 'rebaseline': Watchdog::rebaseline(); $msg = 'rebaselined'; $anchor = '#aq-watchdog'; break;
+			case 'replant':    Watchdog::plant_traps( true ); $msg = 'replanted'; $anchor = '#aq-watchdog'; break;
+			case 'runcheck':   Watchdog::run(); $msg = 'checked'; $anchor = '#aq-watchdog'; break;
+			case 'testalert':  $msg = 'test alert sent to ' . Watchdog::send_test(); $anchor = '#aq-watchdog'; break;
 		}
-
-		$args = [ 'page' => 'aq-security', 'aq_msg' => rawurlencode( $msg ) ];
-		if ( $bad_name !== '' ) { $args['aq_bad_name'] = rawurlencode( $bad_name ); }
-		if ( $ret_filter !== '' && $ret_filter !== 'all' ) { $args['aq_filter'] = $ret_filter; }
-		if ( $ret_q !== '' ) { $args['aq_q'] = rawurlencode( $ret_q ); }
-		$url = add_query_arg( $args, admin_url( 'admin.php' ) );
-		if ( $anchor !== '' ) { $url .= '#' . $anchor; }
-		wp_safe_redirect( $url );
+		$qargs = [ 'page' => 'aq-security', 'aq_msg' => rawurlencode( $msg ) ];
+		if ( $ret_f !== '' && $ret_f !== 'all' ) { $qargs['aq_filter'] = $ret_f; }
+		if ( $ret_q !== '' ) { $qargs['aq_q'] = rawurlencode( $ret_q ); }
+		foreach ( $extra as $ek => $ev ) { $qargs[ $ek ] = rawurlencode( $ev ); }
+		wp_safe_redirect( add_query_arg( $qargs, admin_url( 'admin.php' ) ) . $anchor );
 		exit;
 	}
 
