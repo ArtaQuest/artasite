@@ -14,6 +14,7 @@
  */
 
 import { kaggleFile } from "./model-host.ts";
+import { detectFacesInDrawable } from "./face-detect.ts";
 
 export const HAPPY_MODEL_ID = "yunet-2023mar+hsemotion-enet-b0-8";
 
@@ -739,25 +740,7 @@ function makeCanvas(width: number, height: number): HTMLCanvasElement {
 async function runBrowserInference(input: HappyImageInput): Promise<HappyScoreResult> {
   const decoded = await decodeImage(input);
   try {
-    const plan = computeLetterbox(decoded.width, decoded.height, YUNET_INPUT_SIZE);
-    const detCanvas = makeCanvas(plan.target, plan.target);
-    const detCtx = detCanvas.getContext("2d", { willReadFrequently: true });
-    if (!detCtx) throw new Error("2D canvas context unavailable");
-    detCtx.fillStyle = "#000";
-    detCtx.fillRect(0, 0, plan.target, plan.target);
-    detCtx.drawImage(decoded.source, 0, 0, plan.scaledW, plan.scaledH);
-    const detRgba = detCtx.getImageData(0, 0, plan.target, plan.target).data;
-    const detTensorData = rgbaToYunetBgrTensor(detRgba, plan.target, plan.target);
-
-    const [ort, detSession] = await Promise.all([loadOrt(), getSession("detector")]);
-    const detInputName = detSession.inputNames[0] || "input";
-    const detTensor = new ort.Tensor("float32", detTensorData, [1, 3, plan.target, plan.target]);
-    const detOutputs = await detSession.run({ [detInputName]: detTensor });
-
-    const letterboxFaces = decodeYunetOutputs(detOutputs, plan.target, YUNET_SCORE_THRESHOLD, YUNET_NMS_THRESHOLD);
-    const scaleX = plan.scaledW / decoded.width;
-    const scaleY = plan.scaledH / decoded.height;
-    const sourceFaces = letterboxFaces.map((f) => mapFaceToSource(f, scaleX, decoded.width, decoded.height, scaleY));
+    const sourceFaces = await detectFacesInDrawable(decoded, { refine: true });
     const { validCount, largest } = filterAndSelectLargestFace(sourceFaces, MIN_FACE_PX);
 
     if (!largest || validCount === 0) {
@@ -783,7 +766,7 @@ async function runBrowserInference(input: HappyImageInput): Promise<HappyScoreRe
     const clsRgba = clsCtx.getImageData(0, 0, EMOTION_INPUT_SIZE, EMOTION_INPUT_SIZE).data;
     const clsTensorData = rgbaToEmotionRgbTensor(clsRgba, EMOTION_INPUT_SIZE);
 
-    const clsSession = await getSession("classifier");
+    const [ort, clsSession] = await Promise.all([loadOrt(), getSession("classifier")]);
     const clsInputName = clsSession.inputNames[0] || "input";
     const clsTensor = new ort.Tensor("float32", clsTensorData, [1, 3, EMOTION_INPUT_SIZE, EMOTION_INPUT_SIZE]);
     const clsOutputs = await clsSession.run({ [clsInputName]: clsTensor });

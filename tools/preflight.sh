@@ -537,6 +537,7 @@ run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
 run_web_unit_test "happy score"    src/lib/happy-score.test.ts
+run_web_unit_test "face embed"     src/lib/face-embed.test.ts
 run_web_unit_test "distrokid status" src/lib/distrokid-status.test.ts
 run_web_unit_test "autopublish"    src/lib/autopublish.test.ts
 run_web_unit_test "release"        src/lib/release.test.ts
