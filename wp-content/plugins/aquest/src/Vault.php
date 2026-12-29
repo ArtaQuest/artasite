@@ -600,47 +600,87 @@ final class Vault {
 	public static function handle_actions() {
 		if ( empty( $_POST['aq_vault_action'] ) || ! current_user_can( 'manage_options' ) ) { return; }
 		check_admin_referer( 'aq_vault' );
-		$action = sanitize_key( (string) $_POST['aq_vault_action'] );
-		$name   = strtoupper( preg_replace( '/[^A-Za-z0-9_]/', '', (string) ( $_POST['name'] ?? '' ) ) );
-		$msg    = '';
-		if ( $name === '' && ! in_array( $action, [ 'rebaseline', 'replant', 'runcheck', 'testalert', 'forget_unused' ], true ) ) { return; }
-		$who = wp_get_current_user()->user_login;
-		switch ( $action ) {
-			case 'set': // set / rotate — value is read raw (secrets may contain anything) and never logged
-				$value = (string) wp_unslash( $_POST['value'] ?? '' );
-				$msg = $value === '' ? 'empty:' . $name
-					: ( self::set( $name, $value ) ? 'rotated:' . $name : 'fail:' . $name );
-				if ( strpos( $msg, 'rotated' ) === 0 ) { Watchdog::note( "Secret {$name} rotated via wp-admin by " . wp_get_current_user()->user_login ); }
-				break;
-			case 'import': // copy the live env/constant value into the vault so rotation tracking starts
-				$cur = Secrets::get( $name );
-				$msg = $cur === '' ? 'empty:' . $name
-					: ( self::set( $name, $cur ) ? 'imported:' . $name : 'fail:' . $name );
-				break;
-			case 'forget':
-				self::forget( $name );
-				Watchdog::accept_vault_change( "Secret {$name} forgotten via wp-admin by {$who}" );
-				$msg = 'forgot:' . $name;
-				break;
-			case 'forget_unused': // one click: every row NO code reads (RETIRED, or an old name shadowed by its new one)
-				$gone = self::forget_unused();
-				if ( $gone ) { Watchdog::accept_vault_change( 'Vault: forgot ' . count( $gone ) . " unused secret(s) via wp-admin by {$who} — " . implode( ', ', $gone ) ); }
-				$msg = 'forgot ' . count( $gone ) . ' unused';
-				break;
-			case 'compromised':
-				self::mark_compromised( $name, true );
-				$msg = 'flagged:' . $name;
-				break;
-			case 'clearflag':
-				self::mark_compromised( $name, false );
-				$msg = 'unflagged:' . $name;
-				break;
-			case 'rebaseline': Watchdog::rebaseline(); $msg = 'rebaselined'; break;
-			case 'replant':    Watchdog::plant_traps( true ); $msg = 'replanted'; break;
-			case 'runcheck':   Watchdog::run(); $msg = 'checked'; break;
-			case 'testalert':  $msg = 'test alert sent to ' . Watchdog::send_test(); break;
+		$action     = sanitize_key( (string) $_POST['aq_vault_action'] );
+		$raw_name   = (string) wp_unslash( $_POST['name'] ?? '' );
+		$is_custom  = ! empty( $_POST['aq_custom_add'] );
+		$ret_filter = sanitize_key( (string) wp_unslash( $_POST['aq_return_filter'] ?? '' ) );
+		$ret_q      = substr( trim( sanitize_text_field( (string) wp_unslash( $_POST['aq_return_q'] ?? '' ) ) ), 0, 80 );
+		$msg        = '';
+		$bad_name   = '';
+		$anchor     = '';
+
+		$no_name_actions = [ 'rebaseline', 'replant', 'runcheck', 'testalert', 'forget_unused' ];
+		if ( $action === 'set' ) {
+			$meta = self::meta();
+			$val  = VaultUx::validate_key_name( $raw_name, $meta );
+			if ( ! $val['ok'] ) {
+				$msg      = $val['error'] === 'duplicate_name' && $val['suggestion'] !== ''
+					? 'duplicate_name:' . $val['suggestion']
+					: $val['error'];
+				$bad_name = substr( trim( $raw_name ), 0, 160 );
+				$anchor   = 'aq-add-secret';
+			} else {
+				$name   = $val['canonical'];
+				$anchor = 'aq-row-' . $name;
+				if ( $is_custom && $val['in_vault'] && empty( $_POST['aq_confirm_overwrite'] ) ) {
+					$msg      = 'exists:' . $name;
+					$bad_name = $val['name'];
+					$anchor   = 'aq-add-secret';
+				} else {
+					// set / rotate — value is read raw (secrets may contain anything) and never logged
+					$value = (string) wp_unslash( $_POST['value'] ?? '' );
+					$msg   = $value === '' ? 'empty:' . $name
+						: ( self::set( $name, $value ) ? 'rotated:' . $name : 'fail:' . $name );
+					if ( strpos( $msg, 'rotated:' ) === 0 ) {
+						Watchdog::note( "Secret {$name} rotated via wp-admin by " . wp_get_current_user()->user_login );
+					}
+				}
+			}
+		} else {
+			$name = strtoupper( preg_replace( '/[^A-Za-z0-9_]/', '', $raw_name ) );
+			if ( $name === '' && ! in_array( $action, $no_name_actions, true ) ) { return; }
+			$who = wp_get_current_user()->user_login;
+			switch ( $action ) {
+				case 'import': // copy the live env/constant value into the vault so rotation tracking starts
+					$cur    = Secrets::get( $name );
+					$msg    = $cur === '' ? 'empty:' . $name
+						: ( self::set( $name, $cur ) ? 'imported:' . $name : 'fail:' . $name );
+					$anchor = 'aq-row-' . $name;
+					break;
+				case 'forget':
+					self::forget( $name );
+					Watchdog::accept_vault_change( "Secret {$name} forgotten via wp-admin by {$who}" );
+					$msg = 'forgot:' . $name;
+					break;
+				case 'forget_unused': // one click: every row NO code reads (RETIRED, or an old name shadowed by its new one)
+					$gone = self::forget_unused();
+					if ( $gone ) { Watchdog::accept_vault_change( 'Vault: forgot ' . count( $gone ) . " unused secret(s) via wp-admin by {$who} — " . implode( ', ', $gone ) ); }
+					$msg = 'forgot ' . count( $gone ) . ' unused';
+					break;
+				case 'compromised':
+					self::mark_compromised( $name, true );
+					$msg    = 'flagged:' . $name;
+					$anchor = 'aq-row-' . $name;
+					break;
+				case 'clearflag':
+					self::mark_compromised( $name, false );
+					$msg    = 'unflagged:' . $name;
+					$anchor = 'aq-row-' . $name;
+					break;
+				case 'rebaseline': Watchdog::rebaseline(); $msg = 'rebaselined'; $anchor = 'aq-watchdog'; break;
+				case 'replant':    Watchdog::plant_traps( true ); $msg = 'replanted'; $anchor = 'aq-watchdog'; break;
+				case 'runcheck':   Watchdog::run(); $msg = 'checked'; $anchor = 'aq-watchdog'; break;
+				case 'testalert':  $msg = 'test alert sent to ' . Watchdog::send_test(); $anchor = 'aq-watchdog'; break;
+			}
 		}
-		wp_safe_redirect( add_query_arg( [ 'page' => 'aq-security', 'aq_msg' => rawurlencode( $msg ) ], admin_url( 'admin.php' ) ) );
+
+		$args = [ 'page' => 'aq-security', 'aq_msg' => rawurlencode( $msg ) ];
+		if ( $bad_name !== '' ) { $args['aq_bad_name'] = rawurlencode( $bad_name ); }
+		if ( $ret_filter !== '' && $ret_filter !== 'all' ) { $args['aq_filter'] = $ret_filter; }
+		if ( $ret_q !== '' ) { $args['aq_q'] = rawurlencode( $ret_q ); }
+		$url = add_query_arg( $args, admin_url( 'admin.php' ) );
+		if ( $anchor !== '' ) { $url .= '#' . $anchor; }
+		wp_safe_redirect( $url );
 		exit;
 	}
 
@@ -648,190 +688,8 @@ final class Vault {
 		if ( ! current_user_can( 'manage_options' ) ) { return; }
 		$meta = self::meta();
 		$now  = time();
-
-		// ── Roll up the headline numbers for the status cards ────────────
-		$t = self::tally( $meta, $now );
-		[ $in_vault, $set_total, $missing, $overdue, $compromised ] = [ $t['in_vault'], $t['set'], $t['missing'], $t['overdue'], $t['compromised'] ];
-		$wd = Watchdog::summary();
-		$attention = $missing + $overdue + $compromised + $wd['crit_7d'] + ( Secrets::has( 'FLAG_ALLOW_PASSWORD_LOGIN' ) ? 1 : 0 );
-
-		echo '<div class="wrap aq-sec">';
-		echo self::styles();
-		// Hero header
-		echo '<div class="aq-hero"><div class="aq-mark">A</div><div><div class="aq-title">ArtaQuest Security</div>'
-			. '<div class="aq-tag">The single place secrets are stored, rotated, and watched — never the public database</div></div>'
-			. '<div class="aq-health ' . ( $attention ? 'warn' : 'ok' ) . '">' . ( $attention ? '⚠ ' . (int) $attention . ' need' . ( $attention === 1 ? 's' : '' ) . ' attention' : '✓ All clear' ) . '</div></div>';
-
-		if ( ! empty( $_GET['aq_msg'] ) ) {
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( (string) wp_unslash( $_GET['aq_msg'] ) ) . '</p></div>';
-		}
-		if ( ! self::available() ) {
-			echo '<div class="notice notice-error"><p><strong>Vault unavailable:</strong> this site has no AUTH_KEY / AUTH_SALT constants in wp-config.php (or libsodium is missing). Add real salts to wp-config.php first — the vault refuses to derive its encryption key from database-stored salts, because the database is public.</p></div>';
-		}
-
-		// Status cards
-		echo '<div class="aq-cards">';
-		echo self::card( 'In vault', $in_vault . '<span class="aq-of">/' . $set_total . '</span>', 'of the configured values', $in_vault >= $set_total ? 'ok' : 'info' );
-		echo self::card( 'Missing', (string) $missing, 'unconfigured', $missing ? 'bad' : 'ok' );
-		echo self::card( 'Compromised', (string) $compromised, $compromised ? 'flagged leaked — rotate now' : 'no age alarms; annual T2 reminder is outside this page', $compromised ? 'bad' : 'ok' );
-		echo self::card( 'Traps armed', $wd['traps_armed'] . '<span class="aq-of">/' . $wd['traps_total'] . '</span>', 'DB honeypots', $wd['traps_armed'] >= $wd['traps_total'] ? 'ok' : 'bad' );
-		echo self::card( 'Alarms (7d)', (string) $wd['crit_7d'], 'critical events', $wd['crit_7d'] ? 'bad' : 'ok' );
-		echo self::card( 'Last sweep', $wd['last_run'] ? esc_html( human_time_diff( $wd['last_run'] ) ) : '—', $wd['last_run'] ? 'ago' : 'never run', $wd['last_run'] && $now - $wd['last_run'] < 2 * HOUR_IN_SECONDS ? 'ok' : 'info' );
-		echo '</div>';
-
-		echo '<p class="aq-lead">Values are <strong>write-only</strong> here, encrypted on disk with the wp-config salts, and <strong>never touch the database</strong> (the whole DB is public at <code>/data/</code>). Saving takes effect immediately and overrides any environment variable or wp-config constant.</p>';
-
-		// ── Secrets table ────────────────────────────────────────────────
-		echo '<h2 class="aq-h">Secrets</h2>';
-		echo '<table class="aq-table"><thead><tr><th>Secret</th><th>Status</th><th>Source</th><th>Rotation</th><th class="aq-act-col">Manage</th></tr></thead><tbody>';
-		// Grouped by purpose, in registry order; anything unregistered last; unused in its own section.
-		$order = [];
-		foreach ( array_keys( SecretRegistry::GROUPS ) as $g ) { $order[ $g ] = count( $order ); }
-		$order['Other'] = count( $order );
-		$unused = array_filter( $meta, fn( $m ) => $m['unused'] !== '' );
-		$listed = array_filter( $meta, fn( $m ) => $m['unused'] === '' );
-		$pos    = array_flip( array_keys( SecretRegistry::KEYS ) );
-		uksort( $listed, function ( $a, $b ) use ( $listed, $order, $pos ) {
-			$ga = $order[ $listed[ $a ]['group'] ] ?? 99; $gb = $order[ $listed[ $b ]['group'] ] ?? 99;
-			if ( $ga !== $gb ) { return $ga <=> $gb; }
-			return ( $pos[ $a ] ?? 999 ) <=> ( $pos[ $b ] ?? 999 ) ?: strcmp( $a, $b );
-		} );
-		$group = null;
-		foreach ( $listed as $name => $m ) {
-			if ( $m['group'] !== $group ) {
-				$group = $m['group'];
-				$gdesc = SecretRegistry::GROUPS[ $group ] ?? '';
-				echo '<tr class="aq-group"><td colspan="5">' . esc_html( $group ) . ( $gdesc !== '' ? ' <span class="aq-gdesc">— ' . esc_html( $gdesc ) . '</span>' : '' ) . '</td></tr>';
-			}
-			$is_flag = ( $m['tier'] ?? '' ) === 'none';
-			// status pill — optional/alternative credentials never read as an alarming "missing"
-			if ( $m['compromised'] ) { $status = self::pill( 'compromised', 'bad' ); }
-			elseif ( ! $m['set'] ) {
-				$status = ( $is_flag || $m['optional'] ) ? self::pill( $m['optional'] ? 'optional' : 'unset', 'mute' ) : self::pill( 'missing', 'bad' );
-			}
-			else { $status = self::pill( 'set', 'ok' ) . ( $m['tail'] !== '' ? ' <code class="aq-tail">…' . esc_html( $m['tail'] ) . '</code>' : '' ); }
-			// rotation cell
-			if ( $is_flag ) {
-				$rot = '<span class="aq-muted">' . ( $m['group'] === 'Flags' ? 'flag' : 'not a credential' ) . ' — no rotation</span>';
-			} elseif ( ! $m['set'] && $m['optional'] ) {
-				$rot = '<span class="aq-muted">not required' . ( $m['covered'] ? ' — covered by ' . esc_html( $m['alt'] ) : '' ) . '</span>';
-			} elseif ( $m['in_vault'] && $m['rotated'] ) {
-				$age = (int) floor( ( $now - $m['rotated'] ) / DAY_IN_SECONDS );
-				$rot = '<span class="aq-muted">' . esc_html( gmdate( 'Y-m-d', $m['rotated'] ) ) . ' · ' . $age . 'd'
-					. ' · ' . esc_html( $m['tier'] ) . ', annual (T2 filing date)</span>';
-			} elseif ( $m['set'] ) {
-				$rot = '<span class="aq-warn">untracked — import to record when it was set</span>';
-			} else {
-				$rot = '<span class="aq-muted">—</span>';
-			}
-			$src = $m['source'] ? self::pill( $m['source'], $m['source'] === 'vault' ? 'brand' : 'mute' ) : '<span class="aq-muted">—</span>';
-
-			echo '<tr><td><code class="aq-name">' . esc_html( $name ) . '</code><div class="aq-desc">' . esc_html( $m['desc'] ) . '</div>'
-				. ( $m['used_by'] !== '' ? '<div class="aq-desc aq-used">Used by: ' . esc_html( $m['used_by'] ) . '</div>' : '' ) . '</td>'
-				. '<td>' . $status . '</td><td>' . $src . '</td><td>' . $rot . '</td><td class="aq-act">';
-			echo '<form method="post" class="aq-rotate">' . wp_nonce_field( 'aq_vault', '_wpnonce', true, false )
-				. '<input type="hidden" name="aq_vault_action" value="set"><input type="hidden" name="name" value="' . esc_attr( $name ) . '">'
-				. '<input type="password" name="value" placeholder="new value" autocomplete="new-password">'
-				. ' <button class="button button-primary">' . ( $m['in_vault'] ? 'Rotate' : 'Set' ) . '</button></form>';
-			$more = '';
-			if ( $m['set'] && ! $m['in_vault'] ) { $more .= self::inline_action( $name, 'import', 'Import' ); }
-			if ( $m['in_vault'] ) { $more .= self::inline_action( $name, 'forget', 'Forget', true ); }
-			$more .= $m['compromised'] ? self::inline_action( $name, 'clearflag', 'Clear flag' ) : self::inline_action( $name, 'compromised', 'Flag leaked' );
-			echo '<div class="aq-more">' . $more . '</div></td></tr>';
-		}
-		echo '</tbody></table>';
-
-		// Unused — stored values no code reads any more. Nothing alarms on them; Forget removes the row.
-		if ( $unused ) {
-			echo '<h2 class="aq-h">Unused — safe to forget <span class="aq-sub">stored values that no production code reads</span></h2>';
-			echo '<form method="post" onsubmit="return confirm(\'Forget all ' . count( $unused ) . ' unused secrets? Each name is written to the audit log.\')">' . wp_nonce_field( 'aq_vault', '_wpnonce', true, false )
-				. '<input type="hidden" name="aq_vault_action" value="forget_unused"><button class="button">Forget all unused (' . count( $unused ) . ')</button></form>';
-			echo '<table class="aq-table"><tbody>';
-			foreach ( $unused as $name => $m ) {
-				echo '<tr><td><code class="aq-name">' . esc_html( $name ) . '</code><div class="aq-desc">' . esc_html( $m['unused'] ) . '</div></td>'
-					. '<td>' . ( $m['rotated'] ? '<span class="aq-muted">stored ' . esc_html( gmdate( 'Y-m-d', $m['rotated'] ) ) . '</span>' : '' ) . '</td>'
-					. '<td class="aq-act">' . self::inline_action( $name, 'forget', 'Forget' , true ) . '</td></tr>';
-			}
-			echo '</tbody></table>';
-		}
-
-		// add-custom
-		echo '<form method="post" class="aq-add">' . wp_nonce_field( 'aq_vault', '_wpnonce', true, false )
-			. '<input type="hidden" name="aq_vault_action" value="set">'
-			. '<input type="text" name="name" placeholder="NEW_SECRET_NAME" class="aq-newname"> '
-			. '<input type="password" name="value" placeholder="value" autocomplete="new-password" class="aq-newval"> '
-			. '<button class="button">Add secret</button></form>';
-
-		Watchdog::render_status();
-		echo '</div>';
-	}
-
-	private static function card( $label, $value, $sub, $tone = 'info' ) {
-		return '<div class="aq-card ' . esc_attr( $tone ) . '"><div class="aq-card-l">' . esc_html( $label ) . '</div>'
-			. '<div class="aq-card-v">' . $value . '</div><div class="aq-card-s">' . esc_html( $sub ) . '</div></div>';
-	}
-
-	private static function pill( $text, $tone = 'mute' ) {
-		return '<span class="aq-pill ' . esc_attr( $tone ) . '">' . esc_html( $text ) . '</span>';
-	}
-
-	private static function inline_action( $name, $action, $label, $confirm = false ) {
-		$js = $confirm ? ' onsubmit="return confirm(\'Remove ' . esc_js( $name ) . ' from the vault?\')"' : '';
-		return '<form method="post"' . $js . '>' . wp_nonce_field( 'aq_vault', '_wpnonce', true, false )
-			. '<input type="hidden" name="aq_vault_action" value="' . esc_attr( $action ) . '"><input type="hidden" name="name" value="' . esc_attr( $name ) . '">'
-			. '<button class="button button-small button-link aq-link">' . esc_html( $label ) . '</button></form>';
-	}
-
-	/** Scoped styling — brand gold/blue on the dark hero; the rest stays native-admin clean. */
-	private static function styles() {
-		return '<style>
-		.aq-sec{max-width:1180px}
-		.aq-hero{display:flex;align-items:center;gap:16px;background:linear-gradient(120deg,#010C17,#0C1E32);border:1px solid #16324f;border-radius:12px;padding:18px 22px;margin:14px 0 20px;color:#eaf1f9}
-		.aq-mark{width:44px;height:44px;border-radius:50%;border:3px solid #42A6FF;color:#FFA642;font:700 24px/38px Georgia,serif;text-align:center;flex:none}
-		.aq-title{font-size:20px;font-weight:700;letter-spacing:.2px}
-		.aq-tag{font-size:13px;color:#9db4cc;margin-top:2px}
-		.aq-health{margin-left:auto;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px}
-		.aq-health.ok{background:rgba(66,166,255,.18);color:#6EB9FF;border:1px solid #42A6FF}
-		.aq-health.warn{background:rgba(255,166,66,.16);color:#FFA642;border:1px solid #FFA642}
-		.aq-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 18px}
-		.aq-card{background:#fff;border:1px solid #dcdfe4;border-left-width:4px;border-radius:8px;padding:12px 14px}
-		.aq-card-l{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#6a7280;font-weight:600}
-		.aq-card-v{font-size:26px;font-weight:700;line-height:1.1;margin:2px 0;color:#0C1E32}
-		.aq-card-v .aq-of{font-size:15px;color:#9aa3ad;font-weight:600}
-		.aq-card-s{font-size:12px;color:#6a7280}
-		.aq-card.ok{border-left-color:#42A6FF}.aq-card.bad{border-left-color:#b32d2e}.aq-card.info{border-left-color:#FFA642}
-		.aq-lead{max-width:880px;color:#3c434a;font-size:13.5px}
-		.aq-h{font-size:16px;margin:24px 0 8px}.aq-h .aq-sub{font-weight:400;font-size:13px;color:#6a7280}
-		.aq-h3{font-size:14px;margin:20px 0 8px}
-		.aq-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #dcdfe4;border-radius:8px;overflow:hidden}
-		.aq-table th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#6a7280;background:#f6f7f8;padding:9px 12px;border-bottom:1px solid #dcdfe4}
-		.aq-table td{padding:11px 12px;border-bottom:1px solid #eef0f2;vertical-align:top}
-		.aq-table tr:last-child td{border-bottom:0}
-		.aq-table tr.aq-group .aq-gdesc{font-weight:400;text-transform:none;letter-spacing:0;color:#50575e}
-		.aq-table tr.aq-group td{background:#f6f7f8;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#0C1E32;padding:7px 12px}
-		.aq-name{font-size:13px;font-weight:600;background:none;padding:0;color:#0C1E32}
-		.aq-desc{font-size:12px;color:#6a7280;margin-top:3px;max-width:320px}
-		.aq-used{font-size:11px;color:#8a919a}
-		.aq-tail{background:#f0f2f4;border-radius:4px;padding:1px 5px;font-size:12px}
-		.aq-pill{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;padding:2px 9px;border-radius:999px}
-		.aq-pill.ok{background:rgba(66,166,255,.12);color:#42A6FF}
-		.aq-pill.brand{background:rgba(255,166,66,.18);color:#7A4400}
-		.aq-pill.bad{background:rgba(179,45,46,.12);color:#b32d2e}
-		.aq-pill.mute{background:#eef0f2;color:#6a7280}
-		.aq-muted{color:#9aa3ad;font-size:12.5px}.aq-bad{color:#b32d2e;font-weight:600;font-size:12.5px}.aq-warn{color:#7A4400;font-size:12.5px}
-		.aq-act-col{min-width:300px}
-		.aq-act form{display:inline-block}
-		.aq-rotate input[type=password]{width:140px;height:30px}
-		.aq-more{margin-top:6px;display:flex;gap:2px;flex-wrap:wrap}
-		.aq-link{color:#42A6FF!important;text-decoration:none;padding:0 6px!important}
-		.aq-add{margin:14px 0 4px;display:flex;gap:8px;align-items:center}
-		.aq-newname{width:230px;text-transform:uppercase}.aq-newval{width:300px}
-		.aq-actions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px}.aq-actions form{display:inline-block}
-		.aq-log{width:100%;border-collapse:collapse;background:#fff;border:1px solid #dcdfe4;border-radius:8px;overflow:hidden;font-size:13px}
-		.aq-log td{padding:8px 12px;border-bottom:1px solid #eef0f2}.aq-log tr:last-child td{border-bottom:0}
-		.aq-when{white-space:nowrap;color:#9aa3ad;font-size:12px;width:160px}
-		.aq-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:middle}
-		.aq-dot.crit{background:#b32d2e}.aq-dot.ok{background:#42A6FF}.aq-dot.info{background:#FFA642}
-		</style>';
+		$t    = self::tally( $meta, $now );
+		$wd   = Watchdog::summary();
+		VaultUx::render_page( $meta, $t, $wd, $now, self::available(), Secrets::has( 'FLAG_ALLOW_PASSWORD_LOGIN' ) );
 	}
 }
