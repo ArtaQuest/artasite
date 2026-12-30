@@ -246,8 +246,6 @@ Readouts:
 - **Coordinates** — $x$, $y$, and $r$ compared with $R_6 = R_{\text{out}}/3$.
 - **10-body table** — geocentric distance (AU), weight $w \propto (M/d)^{1/5}$, and zodiac sign/degree.
 
-## Caveats and Limitations
-
 ## CP-6: Astro-Modulated Variable Daily Peaks
 
 `variable_peaks.py` (exposed via `chrono_phasor_ennead.compute_cp6_targets`, exported to `model_parameters.json`, and mirrored in `chrono_phasor_explorer.html` with **0 JS–Python mismatches**) replaces the fixed anchor $T_k$ with a smooth, area-preserving astrological peak $P_d = \Phi_k(I_d)$ inside class $k$'s safe region:
@@ -262,3 +260,10 @@ Readouts:
    which is $C^\infty$ on $(0, 1)$ and $C^4$ (hence $C^1$ and $C^2$) across every noon with stationary dwell, preserves $|Z_{\text{num,var}}| \le 1$ and $|Z_{\text{tot}}| \le R_{\text{out}}$, and recomputes Venus's smooth inward pull directly against $Z_{\text{num,var}}$.
 4. **Tighter Analytic Guaranteed Window & 1900–2030 Proof:** Using the exact worst-case neighbouring-peak distance $D_{\max} = 2.000$ across all 13 Gregorian calendar transitions, the analytic guaranteed half-window is **$h^* = 6.842\text{ h}$** (capped at **$[06{:}00, 18{:}00]$ LST**, analytic $\pm 6\text{ h}$ net margin `+0.0118`). Verified **100.0% numerology fidelity** and $|Z_{\text{tot}}| \le R_{\text{out}}$ on all **47,847 days (1900–2030)** across 13 LST hours `06:00..18:00` and 7 longitudes `-180°..+180°`.
 5. **Real-Dataset Within-Class Spread (32,049 persons):** Within-class 2D variance rises from `0.000618` (fixed peaks) and `0.001508` (initial prototype, 0.3%) to **`0.02171`** (**3.40% of total variance**, **14.4×** the initial prototype and **35.1×** fixed peaks), lowering the class-only $R^2$ ceiling to **`0.96599`** (vs `1.00000` with peaks).
+
+## Caveats and Limitations
+
+- **Longitude** uses Local Solar Time ($\text{UTC} + \text{lon}/15\text{ h}$), not civil time zones. The HTML explorer and video are for longitude 0; use `--birth` with `--lon` for other birthplaces.
+- **Other years**: the audit, JSON, explorer, and video are for 2027. `--birth` works for any Gregorian year (including leap years such as 2024 with Feb 29 $\to$ Mar 1).
+- **Ephemerides** are approximate analytical series (Standish 1992 elements, truncated Meeus lunar series), accurate to $< 0.08^\circ$ against NASA JPL DE441 in 2027.
+- The model is a designed mathematical mapping, not an empirically validated personality predictor.

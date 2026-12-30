@@ -1234,6 +1234,24 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(html)
     print(f"Saved interactive explorer -> {html_path}")
+    return html_path
+
+
+# ==============================================================================
+# 7. PARALLEL HD (1280x720, 24 FPS, 365s = 8,760 FRAMES) VIDEO & POSTER RENDERER
+# ==============================================================================
+W, H = 1280, 720
+FPS = 24
+DAYS = 365
+TOTAL_FRAMES = DAYS * FPS  # 8,760 frames (1 frame = 1 birth hour; 24 frames = 1 sec = 1 day)
+
+CX, CY = 382, 372
+SCALE = 250.0  # Exact outer boundary R_OUT * SCALE = 278.9px (fits cleanly inside axis boxes at ~287px); at SS=2, max_r=558px = 3 * 186px
+
+Z_CX, Z_CY = 1172, 540
+Z_RAD_PX = 70
+Z_SCOPE_R = 1.0 / 7.0
+Z_SCALE = Z_RAD_PX / Z_SCOPE_R
 
 
 def to_px(x: float, y: float):
