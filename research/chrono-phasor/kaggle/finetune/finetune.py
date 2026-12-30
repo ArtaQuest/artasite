@@ -17,6 +17,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import random
 import sys
 import tempfile
@@ -492,20 +493,37 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             if self.backend == "transformers":
                 from transformers import AutoModel
 
-                full = AutoModel.from_pretrained(sp["model_id"])
+                full = AutoModel.from_pretrained(sp["model_id"], dtype=torch.float32)
                 self.backbone = full.vision_model
+                del full
                 fdim = int(self.backbone.config.hidden_size)
             else:
                 import timm
 
                 self.backbone = timm.create_model(sp["model_id"], pretrained=True, num_classes=0)
                 fdim = int(self.backbone.num_features)
+            self.frozen_prefix = 0
             if not args.full_finetune and args.lora_rank > 0:
-                inject_lora(self.backbone, args.lora_rank, args.lora_alpha, args.lora_blocks)
+                n_rep = inject_lora(self.backbone, args.lora_rank, args.lora_alpha, args.lora_blocks)
+                if n_rep == 0:
+                    raise RuntimeError("No attention layers found for LoRA")
+                if self.backend == "transformers" and args.lora_blocks > 0:
+                    self.frozen_prefix = max(0, len(self.backbone.encoder.layers) - args.lora_blocks)
             self.head = nn.Sequential(nn.LayerNorm(fdim), nn.Dropout(0.1), nn.Linear(fdim, 2))
 
         def forward(self, x):
             if self.backend == "transformers":
+                if self.frozen_prefix > 0:
+                    bb = self.backbone
+                    with torch.no_grad():
+                        h = bb.embeddings(x)
+                        for layer in bb.encoder.layers[: self.frozen_prefix]:
+                            h = layer(h, attention_mask=None)
+                    for layer in bb.encoder.layers[self.frozen_prefix :]:
+                        h = layer(h, attention_mask=None)
+                    h = bb.post_layernorm(h)
+                    feats = bb.head(h) if bb.use_head else h.mean(dim=1)
+                    return self.head(feats)
                 out = self.backbone(pixel_values=x)
                 feats = out.pooler_output if getattr(out, "pooler_output", None) is not None else out.last_hidden_state.mean(dim=1)
             else:
@@ -516,8 +534,19 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             tn = {n for n, p in self.named_parameters() if p.requires_grad}
             return {k: v.detach().cpu() for k, v in self.state_dict().items() if k in tn}
 
+    import gc
+    gc.collect()
     spec = BACKBONE_SPECS[args.backbone]
     model = Regressor(args.backbone).to(device)
+    # Start from the training-set mean, which is the constant baseline.
+    with torch.no_grad():
+        model.head[-1].weight.mul_(0.01)
+        model.head[-1].bias.copy_(torch.tensor(
+            np.mean([[r.target_x, r.target_y] for r in train_recs], axis=0),
+            dtype=torch.float32, device=device))
+    net = model
+    if device.type == "cuda" and torch.cuda.device_count() > 1 and not args.single_gpu:
+        net = nn.DataParallel(model)
     trainable = [p for p in model.parameters() if p.requires_grad]
     n_trainable = sum(p.numel() for p in trainable)
     n_total = sum(p.numel() for p in model.parameters())
@@ -527,6 +556,8 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         f"train_imgs={len(train_recs)} val_imgs={len(val_recs)}",
         flush=True,
     )
+
+    last_image_preds: Dict[str, Any] = {}
 
     @torch.no_grad()
     def predict(recs: Sequence[SampleRecord]):
@@ -545,7 +576,7 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             for x, y, pids, lbls in ld:
                 x = x.to(device, non_blocking=True)
                 with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
-                    p = model(x)
+                    p = net(x)
                 pl.append(p.float().cpu().numpy())
                 if pi == 0:
                     pids_o.extend(list(pids))
@@ -555,6 +586,8 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         img_p = np.mean(np.stack(p_passes, axis=0), axis=0)
         p_ids, p_true, p_pred, p_lbl = aggregate_person_predictions(pids_o, np.concatenate(yt_o, axis=0), img_p, lb_o)
         assert p_lbl is not None
+        last_image_preds.clear()
+        last_image_preds.update(pids=list(pids_o), yt=np.concatenate(yt_o, axis=0), yp=img_p, labels=list(lb_o))
         return p_ids, p_true, p_pred, p_lbl
 
     opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=args.weight_decay)
@@ -566,14 +599,25 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
     ckpt_path = out_dir / ("perm_best_checkpoint.pt" if args.permute_labels else "best_checkpoint.pt")
     rng = np.random.default_rng(args.seed)
 
+    prefix = "perm_" if args.permute_labels else ""
+    budget_sec = float(args.max_hours) * 3600.0 if args.max_hours and args.max_hours > 0 else float("inf")
+    deadline = float(os.environ.get("CP4_DEADLINE", "inf"))
+    deadline = min(deadline, t0 + budget_sec)
     best_r2 = -float("inf")
     best_metrics = None
     best_preds = None
+    best_image_metrics = None
     no_imp = 0
     history = []
+    prev_epoch_sec = 0.0
+    prev_val_sec = 0.0
 
     for epoch in range(1, args.epochs + 1):
+        if best_preds is not None and time.time() + prev_epoch_sec > deadline:
+            print(f"Time budget: stopping before epoch {epoch}", flush=True)
+            break
         ep_t0 = time.time()
+        time_limited = False
         ep_recs = sample_class_balanced_epoch(train_recs, rng, max_persons=args.max_train_persons_per_epoch)
         tr_ld = DataLoader(
             FaceDS(ep_recs, spec["input_size"], spec["mean"], spec["std"], augment=True),
@@ -589,7 +633,7 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         for st, (x, y, _, _) in enumerate(tr_ld, 1):
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
-                loss = crit(model(x), y) / max(1, args.grad_accum)
+                loss = crit(net(x), y) / max(1, args.grad_accum)
             scaler.scale(loss).backward()
             if st % max(1, args.grad_accum) == 0 or st == len(tr_ld):
                 scaler.unscale_(opt)
@@ -601,8 +645,32 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             rloss += float(loss.item()) * max(1, args.grad_accum) * len(x)
             nseen += len(x)
 
+            if st == 1 or st % 50 == 0:
+                rate = nseen / max(1e-6, time.time() - ep_t0)
+                print(f"[Epoch {epoch}/{args.epochs}] step {st}/{len(tr_ld)} "
+                      f"loss={rloss/max(1,nseen):.5f} rate={rate:.2f} img/s "
+                      f"elapsed={time.time()-t0:.0f}s", flush=True)
+
+            # Reserve time for validation so a completed checkpoint is still saved.
+            train_rate = nseen / max(1e-6, time.time() - ep_t0)
+            passes = 2 if args.tta else 1
+            reserve = max(300.0, prev_val_sec * 1.3,
+                          len(val_recs) * passes / max(train_rate, 0.1) * 1.1)
+            if time.time() + reserve >= deadline:
+                if st % max(1, args.grad_accum) != 0:
+                    scaler.unscale_(opt)
+                    torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                    scaler.step(opt)
+                    scaler.update()
+                    opt.zero_grad(set_to_none=True)
+                print(f"Time budget: ending epoch {epoch} training at step {st}", flush=True)
+                time_limited = True
+                break
+
         tr_loss = rloss / max(1, nseen)
+        val_t0 = time.time()
         p_ids, p_true, p_pred, p_lbl = predict(val_recs)
+        prev_val_sec = time.time() - val_t0
         val_m = compute_2d_regression_and_class_metrics(
             p_true, p_pred, r6=args.r6, true_labels=p_lbl, n_bootstrap=args.n_bootstrap, n_permutations=args.n_permutations, seed=args.seed
         )
@@ -630,6 +698,21 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             best_metrics = val_m
             best_preds = (p_ids, p_true, p_pred, p_lbl)
             no_imp = 0
+            save_predictions_csv(
+                out_dir / f"{prefix}val_image_predictions.csv",
+                last_image_preds["pids"], last_image_preds["yt"],
+                last_image_preds["yp"], last_image_preds["labels"],
+            )
+            save_predictions_csv(out_dir / f"{prefix}val_predictions.csv", *best_preds)
+            iy, ip = last_image_preds["yt"], last_image_preds["yp"]
+            best_image_metrics = compute_2d_regression_and_class_metrics(
+                iy, ip, r6=args.r6, true_labels=np.asarray(last_image_preds["labels"]),
+                n_bootstrap=1, n_permutations=1, seed=args.seed,
+            )
+            best_image_metrics = {k: best_image_metrics[k] for k in (
+                "r2_2d", "norm_euclid_error", "derived_class_acc",
+                "derived_balanced_acc", "derived_macro_f1")}
+            best_image_metrics["n_images"] = len(iy)
             torch.save(
                 {
                     "backbone": args.backbone,
@@ -652,6 +735,9 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             if args.patience > 0 and no_imp >= args.patience:
                 print(f"Early stopping at epoch {epoch}", flush=True)
                 break
+        prev_epoch_sec = time.time() - ep_t0
+        if time_limited:
+            break
 
     assert best_metrics is not None and best_preds is not None
     prefix = "perm_" if args.permute_labels else ""
@@ -667,6 +753,8 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         "full_finetune": bool(args.full_finetune),
         "n_trainable_params": n_trainable,
         "n_total_params": n_total,
+        "best_val_image_metrics": best_image_metrics,
+        "n_gpus": torch.cuda.device_count() if isinstance(net, nn.DataParallel) else (1 if device.type == "cuda" else 0),
         "elapsed_sec": round(time.time() - t0, 1),
         "history": history,
         "best_val_metrics": best_metrics,
@@ -680,6 +768,21 @@ def train_and_validate(args: argparse.Namespace) -> Dict[str, Any]:
     data_root = find_dataset_root(Path(args.data_root))
     targets = load_person_targets(Path(args.targets_csv), allowed_splits=("train", "val"), allow_test=False)
     all_recs = build_sample_records(data_root, targets)
+    # Respect exactly the images retained by the CP-1 manifest when provided.
+    with open(args.targets_csv, newline="", encoding="utf-8") as mf:
+        reader = csv.DictReader(mf)
+        if reader.fieldnames and "rel_path" in reader.fieldnames:
+            allowed = set()
+            for row in reader:
+                sp = (row.get("split") or "").strip().lower()
+                if sp in ("train", "val") and row.get("rel_path"):
+                    allowed.add((row["rel_path"], sp))
+            all_recs = [
+                r for r in all_recs
+                if (r.image_path.relative_to(data_root).as_posix(), r.split) in allowed
+            ]
+            if len(all_recs) != len(allowed):
+                raise RuntimeError(f"CP-1 image manifest mismatch: found {len(all_recs)} of {len(allowed)} images")
     train_recs = [r for r in all_recs if r.split == "train"]
     val_recs = [r for r in all_recs if r.split == "val"]
     if not train_recs or not val_recs:
@@ -848,6 +951,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-permutations", type=int, default=200)
     p.add_argument("--num-workers", type=int, default=2)
     p.add_argument("--cpu", action="store_true")
+    p.add_argument("--single-gpu", action="store_true", help="Disable multi-GPU DataParallel.")
+    p.add_argument("--max-hours", type=float, default=0.0, help="Soft time budget; 0 disables it.")
     p.add_argument("--permute-labels", action="store_true", help="Train shuffled-target null baseline.")
     p.add_argument("--eval-test-only", action="store_true", help="Final ONCE-only frozen test evaluation.")
     p.add_argument("--checkpoint", type=str, default="", help="Checkpoint path for --eval-test-only.")
