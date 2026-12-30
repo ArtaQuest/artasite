@@ -19,6 +19,7 @@ import { Avatar, Button, IconButton, Logo } from "./ui";
 import { HAPPY_UPDATED_EVENT, happyProps, type HappyUpdatedDetail } from "./happy-ring";
 import { ArtaAvatar } from "./arta";
 import { BlueCheck } from "./BlueCheck";
+import { computeTopbarFieldStyle } from "./topbar-layout";
 
 const w = (typeof window !== "undefined" ? (window as unknown as Record<string, string>) : {}) || {};
 
@@ -642,17 +643,14 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
     // is the lockup; the first VISIBLE child of the right zone is its innermost control.
     const kids = (el: HTMLElement | null) => el ? ([...el.children] as HTMLElement[]).filter((k) => k.offsetParent !== null && k.getBoundingClientRect().width > 0) : [];
     const lk = kids(leftRef.current); const rk = kids(rightRef.current);
-    // GAP 8, not 16. The clamp exists to stop the field running UNDER the lockup or the controls;
-    // it is not a layout margin. At 1440 the controls begin 14.9px after the content column ends, so
-    // a 16px demand shaved 1.08px off a field that would otherwise match the column exactly — the
-    // clamp biting when there was nothing to prevent. At 8 it only engages where the column really
-    // would collide (a collapsed rail at 1024, where it starts under the wordmark).
-    const GAP = 8;
-    const minLeft = (lk.length ? lk[lk.length - 1].getBoundingClientRect().right : 0) + GAP;
-    const maxRight = (rk.length ? rk[0].getBoundingClientRect().left : window.innerWidth) - GAP;
-    const left = Math.max(frame.left, minLeft);
-    const right = Math.min(frame.left + frame.width, maxRight);
-    return { left, width: Math.max(160, right - left) };
+    const rtl = document.documentElement.dir === "rtl";
+    return computeTopbarFieldStyle({
+      frame,
+      startRects: lk.map((el) => el.getBoundingClientRect()),
+      endRects: rk.map((el) => el.getBoundingClientRect()),
+      viewportWidth: window.innerWidth,
+      rtl,
+    });
   })();
   // The row's END padding puts the last control's edge on the right column's edge — the same gap
   // from the window's side as the column keeps. Physical, so it is right in RTL too.
