@@ -63,6 +63,13 @@ BACKBONE_SPECS: Dict[str, Dict[str, Any]] = {
         "mean": (0.48145466, 0.4578275, 0.40821073),
         "std": (0.26862954, 0.26130258, 0.27577711),
     },
+    "convnextv2-base": {
+        "backend": "timm",
+        "model_id": "convnextv2_base.fcmae_ft_in22k_in1k_384",
+        "input_size": 384,
+        "mean": (0.485, 0.456, 0.406),
+        "std": (0.229, 0.224, 0.225),
+    },
     "convnextv2-large": {
         "backend": "timm",
         "model_id": "convnextv2_large.fcmae_ft_in22k_in1k_384",
@@ -88,6 +95,7 @@ class SampleRecord:
     target_x: float
     target_y: float
     label: int
+    bbox: Optional[Tuple[float, float, float, float]] = None
 
 
 def find_dataset_root(search_root: Path, work_dir: Optional[Path] = None) -> Path:
@@ -406,13 +414,27 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
 
     class FaceDS(Dataset):
-        def __init__(self, recs: Sequence[SampleRecord], size: int, mean, std, augment: bool = False, hflip: bool = False):
+        def __init__(
+            self,
+            recs: Sequence[SampleRecord],
+            size: int,
+            mean,
+            std,
+            augment: bool = False,
+            hflip: bool = False,
+            strong_aug: bool = False,
+            face_crop: bool = False,
+            face_crop_margin: float = 0.25,
+        ):
             self.recs = list(recs)
             self.size = int(size)
             self.mean = np.asarray(mean, dtype=np.float32).reshape(3, 1, 1)
             self.std = np.asarray(std, dtype=np.float32).reshape(3, 1, 1)
             self.augment = augment
             self.hflip = hflip
+            self.strong_aug = strong_aug
+            self.face_crop = face_crop
+            self.face_crop_margin = float(face_crop_margin)
 
         def __len__(self):
             return len(self.recs)
@@ -421,22 +443,42 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             r = self.recs[idx]
             with Image.open(r.image_path) as im:
                 im = ImageOps.exif_transpose(im).convert("RGB")
+                if self.face_crop and r.bbox is not None:
+                    w_i, h_i = im.size
+                    x1, y1, x2, y2 = r.bbox
+                    bw, bh = max(1.0, x2 - x1), max(1.0, y2 - y1)
+                    if bw > 4.0 and bh > 4.0:
+                        mx, my = bw * self.face_crop_margin, bh * self.face_crop_margin
+                        cx1 = max(0, int(math.floor(x1 - mx)))
+                        cy1 = max(0, int(math.floor(y1 - my)))
+                        cx2 = min(w_i, int(math.ceil(x2 + mx)))
+                        cy2 = min(h_i, int(math.ceil(y2 + my)))
+                        if cx2 - cx1 >= 16 and cy2 - cy1 >= 16:
+                            im = im.crop((cx1, cy1, cx2, cy2))
                 if self.augment:
                     w_i, h_i = im.size
-                    sc = random.uniform(0.82, 1.0)
+                    sc_min = 0.74 if self.strong_aug else 0.82
+                    sc = random.uniform(sc_min, 1.0)
                     nw, nh = max(8, int(w_i * sc)), max(8, int(h_i * sc))
                     x0 = random.randint(0, max(0, w_i - nw))
                     y0 = random.randint(0, max(0, h_i - nh))
                     im = im.crop((x0, y0, x0 + nw, y0 + nh))
                     if random.random() < 0.5:
                         im = ImageOps.mirror(im)
-                    if random.random() < 0.3:
-                        im = im.rotate(random.uniform(-10.0, 10.0), resample=Image.BILINEAR)
+                    rot_p = 0.4 if self.strong_aug else 0.3
+                    rot_deg = 15.0 if self.strong_aug else 10.0
+                    if random.random() < rot_p:
+                        im = im.rotate(random.uniform(-rot_deg, rot_deg), resample=Image.BILINEAR)
                     im = im.resize((self.size, self.size), Image.BICUBIC)
                     arr = np.asarray(im, dtype=np.float32) / 255.0
-                    bf = random.uniform(0.88, 1.12)
-                    cf = random.uniform(0.88, 1.12)
+                    j = 0.18 if self.strong_aug else 0.12
+                    bf = random.uniform(1.0 - j, 1.0 + j)
+                    cf = random.uniform(1.0 - j, 1.0 + j)
                     arr = np.clip((arr - 0.5) * cf + 0.5 * bf, 0.0, 1.0)
+                    if self.strong_aug:
+                        sf = random.uniform(0.85, 1.15)
+                        gray = arr.mean(axis=2, keepdims=True)
+                        arr = np.clip(gray + (arr - gray) * sf, 0.0, 1.0)
                 else:
                     if self.hflip:
                         im = ImageOps.mirror(im)
@@ -480,7 +522,7 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         for blk in targets:
             for _, parent in list(blk.named_modules()):
                 for cname, child in list(parent.named_children()):
-                    if isinstance(child, nn.Linear) and any(k in cname.lower() for k in ("q_proj", "v_proj", "qkv")):
+                    if isinstance(child, nn.Linear) and any(k in cname.lower() for k in ("q_proj", "k_proj", "v_proj", "qkv")):
                         setattr(parent, cname, LoRALinear(child, rank=rank, alpha=alpha))
                         n_rep += 1
         return n_rep
@@ -503,13 +545,29 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                 self.backbone = timm.create_model(sp["model_id"], pretrained=True, num_classes=0)
                 fdim = int(self.backbone.num_features)
             self.frozen_prefix = 0
-            if not args.full_finetune and args.lora_rank > 0:
+            if not args.full_finetune and args.unfreeze_stages > 0:
+                for p in self.backbone.parameters():
+                    p.requires_grad = False
+                stages = getattr(self.backbone, "stages", None)
+                if stages is None and hasattr(self.backbone, "blocks"):
+                    stages = self.backbone.blocks
+                if stages is None:
+                    raise RuntimeError(f"Backbone {bb_name} has no stages/blocks for --unfreeze-stages")
+                for stg in list(stages)[-args.unfreeze_stages :]:
+                    for p in stg.parameters():
+                        p.requires_grad = True
+                for attr in ("norm", "norm_pre", "head"):
+                    sub = getattr(self.backbone, attr, None)
+                    if sub is not None and isinstance(sub, nn.Module):
+                        for p in sub.parameters():
+                            p.requires_grad = True
+            elif not args.full_finetune and args.lora_rank > 0:
                 n_rep = inject_lora(self.backbone, args.lora_rank, args.lora_alpha, args.lora_blocks)
                 if n_rep == 0:
                     raise RuntimeError("No attention layers found for LoRA")
                 if self.backend == "transformers" and args.lora_blocks > 0:
                     self.frozen_prefix = max(0, len(self.backbone.encoder.layers) - args.lora_blocks)
-            self.head = nn.Sequential(nn.LayerNorm(fdim), nn.Dropout(0.1), nn.Linear(fdim, 2))
+            self.head = nn.Sequential(nn.LayerNorm(fdim), nn.Dropout(0.15), nn.Linear(fdim, 2))
 
         def forward(self, x):
             if self.backend == "transformers":
@@ -566,7 +624,7 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         p_passes, pids_o, yt_o, lb_o = [], [], [], []
         for pi, fl in enumerate(passes):
             ld = DataLoader(
-                FaceDS(recs, spec["input_size"], spec["mean"], spec["std"], augment=False, hflip=fl),
+                FaceDS(recs, spec["input_size"], spec["mean"], spec["std"], augment=False, hflip=fl, face_crop=args.face_crop, face_crop_margin=args.face_crop_margin),
                 batch_size=args.batch_size,
                 shuffle=False,
                 num_workers=args.num_workers,
@@ -591,8 +649,27 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         return p_ids, p_true, p_pred, p_lbl
 
     opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=args.weight_decay)
-    crit = nn.SmoothL1Loss(beta=0.25) if args.loss == "huber" else nn.MSELoss()
+    def compute_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        if args.loss == "huber":
+            return nn.functional.smooth_l1_loss(pred, target, beta=0.25)
+        if args.loss == "mse_cosine":
+            mse = nn.functional.mse_loss(pred, target)
+            cos = nn.functional.cosine_similarity(pred + 1e-6, target + 1e-6, dim=-1).mean()
+            return mse + 0.15 * (1.0 - cos)
+        return nn.functional.mse_loss(pred, target)
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
+    # Compute single warmup + cosine decay schedule across the entire run (optimizer steps only)
+    est_ep_len = len(sample_class_balanced_epoch(train_recs, np.random.default_rng(args.seed), max_persons=args.max_train_persons_per_epoch))
+    est_batches = max(1, math.ceil(est_ep_len / max(1, args.batch_size)))
+    est_opt_steps_per_ep = max(1, math.ceil(est_batches / max(1, args.grad_accum)))
+    total_opt_steps = max(1, est_opt_steps_per_ep * max(1, args.epochs))
+    warmup_steps = max(1, min(total_opt_steps // 4, int(round(total_opt_steps * float(args.warmup_frac)))))
+    def _lr_lambda(step: int) -> float:
+        if step < warmup_steps:
+            return float(step + 1) / float(warmup_steps)
+        prog = min(1.0, float(step - warmup_steps) / float(max(1, total_opt_steps - warmup_steps)))
+        return 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * prog))
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda=_lr_lambda)
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -620,28 +697,33 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         time_limited = False
         ep_recs = sample_class_balanced_epoch(train_recs, rng, max_persons=args.max_train_persons_per_epoch)
         tr_ld = DataLoader(
-            FaceDS(ep_recs, spec["input_size"], spec["mean"], spec["std"], augment=True),
+            FaceDS(
+                ep_recs, spec["input_size"], spec["mean"], spec["std"],
+                augment=True, strong_aug=args.strong_aug,
+                face_crop=args.face_crop, face_crop_margin=args.face_crop_margin,
+            ),
             batch_size=args.batch_size,
             shuffle=True,
             num_workers=args.num_workers,
             pin_memory=(device.type == "cuda"),
         )
-        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, len(tr_ld)))
         model.train()
         rloss, nseen = 0.0, 0
         opt.zero_grad(set_to_none=True)
         for st, (x, y, _, _) in enumerate(tr_ld, 1):
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
-                loss = crit(net(x), y) / max(1, args.grad_accum)
+                loss = compute_loss(net(x), y) / max(1, args.grad_accum)
             scaler.scale(loss).backward()
             if st % max(1, args.grad_accum) == 0 or st == len(tr_ld):
                 scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                prev_scale = scaler.get_scale()
                 scaler.step(opt)
                 scaler.update()
                 opt.zero_grad(set_to_none=True)
-            sched.step()
+                if scaler.get_scale() >= prev_scale:
+                    sched.step()
             rloss += float(loss.item()) * max(1, args.grad_accum) * len(x)
             nseen += len(x)
 
@@ -719,6 +801,9 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                     "lora_rank": args.lora_rank,
                     "lora_alpha": args.lora_alpha,
                     "lora_blocks": args.lora_blocks,
+                    "unfreeze_stages": args.unfreeze_stages,
+                    "face_crop": args.face_crop,
+                    "face_crop_margin": args.face_crop_margin,
                     "full_finetune": args.full_finetune,
                     "seed": args.seed,
                     "job_index": args.job_index,
@@ -773,16 +858,38 @@ def train_and_validate(args: argparse.Namespace) -> Dict[str, Any]:
         reader = csv.DictReader(mf)
         if reader.fieldnames and "rel_path" in reader.fieldnames:
             allowed = set()
+            bboxes: Dict[str, Tuple[float, float, float, float]] = {}
+            has_bbox = all(c in reader.fieldnames for c in ("bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2"))
             for row in reader:
                 sp = (row.get("split") or "").strip().lower()
                 if sp in ("train", "val") and row.get("rel_path"):
-                    allowed.add((row["rel_path"], sp))
-            all_recs = [
-                r for r in all_recs
-                if (r.image_path.relative_to(data_root).as_posix(), r.split) in allowed
-            ]
+                    rp = row["rel_path"]
+                    allowed.add((rp, sp))
+                    if has_bbox and row.get("bbox_x1"):
+                        try:
+                            bboxes[rp] = (
+                                float(row["bbox_x1"]),
+                                float(row["bbox_y1"]),
+                                float(row["bbox_x2"]),
+                                float(row["bbox_y2"]),
+                            )
+                        except ValueError:
+                            pass
+            filtered_recs = []
+            for r in all_recs:
+                rp = r.image_path.relative_to(data_root).as_posix()
+                if (rp, r.split) in allowed:
+                    bb = bboxes.get(rp)
+                    filtered_recs.append(
+                        SampleRecord(r.person_id, r.image_path, r.split, r.target_x, r.target_y, r.label, bbox=bb)
+                        if bb is not None else r
+                    )
+            all_recs = filtered_recs
             if len(all_recs) != len(allowed):
                 raise RuntimeError(f"CP-1 image manifest mismatch: found {len(all_recs)} of {len(allowed)} images")
+    # Hard firewall: test split must NEVER appear during training/validation
+    assert all(r.split in ("train", "val") for r in all_recs), "Forbidden split encountered in train_and_validate"
+    assert sum(r.split == "test" for r in all_recs) == 0, "Zero test records allowed in train_and_validate"
     train_recs = [r for r in all_recs if r.split == "train"]
     val_recs = [r for r in all_recs if r.split == "val"]
     if not train_recs or not val_recs:
@@ -937,10 +1044,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--grad-accum", type=int, default=2)
     p.add_argument("--lr", type=float, default=2e-4)
     p.add_argument("--weight-decay", type=float, default=1e-2)
-    p.add_argument("--loss", choices=("huber", "mse"), default="huber")
+    p.add_argument("--loss", choices=("huber", "mse", "mse_cosine"), default="huber")
+    p.add_argument("--warmup-frac", type=float, default=0.05)
     p.add_argument("--lora-rank", type=int, default=8)
     p.add_argument("--lora-alpha", type=float, default=16.0)
-    p.add_argument("--lora-blocks", type=int, default=8)
+    p.add_argument("--lora-blocks", type=int, default=8, help="Number of last blocks for LoRA; 0 = all blocks.")
+    p.add_argument("--unfreeze-stages", type=int, default=0, help="Unfreeze last N stages (for CNNs like ConvNeXt-V2).")
+    p.add_argument("--strong-aug", action="store_true", help="Stronger crop/rotation/color augmentations.")
+    p.add_argument("--face-crop", action="store_true", help="Crop to face bbox when bbox columns are present.")
+    p.add_argument("--face-crop-margin", type=float, default=0.25)
     p.add_argument("--full-finetune", action="store_true")
     p.add_argument("--patience", type=int, default=2)
     p.add_argument("--max-train-persons-per-epoch", type=int, default=None)
@@ -952,7 +1064,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--num-workers", type=int, default=2)
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--single-gpu", action="store_true", help="Disable multi-GPU DataParallel.")
-    p.add_argument("--max-hours", type=float, default=0.0, help="Soft time budget; 0 disables it.")
+    p.add_argument("--max-hours", type=float, default=5.4, help="Soft time budget in hours; 0 disables it.")
     p.add_argument("--permute-labels", action="store_true", help="Train shuffled-target null baseline.")
     p.add_argument("--eval-test-only", action="store_true", help="Final ONCE-only frozen test evaluation.")
     p.add_argument("--checkpoint", type=str, default="", help="Checkpoint path for --eval-test-only.")
