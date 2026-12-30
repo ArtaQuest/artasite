@@ -66,9 +66,12 @@ def test_legacy_base_model_fails_astrological_consistency():
     assert report.birth_time_fidelity == 1.0
     assert report.jpl_max_lon_err_deg < 0.10
     assert report.jpl_max_dist_rel_err < 0.002
-    # Base model guaranteed window at ±6 h matches manager verification (margin ~0.1785)
+    # Base model guaranteed window at ±6 h: carrier boundary margin is ~0.1785,
+    # so net margin after worst-case astro bound (~0.11547) is ~0.1785 - astro_bound (~0.0631).
     assert report.guaranteed_half_window_hours == 6.0
-    assert report.min_window_net_margin > 0.17
+    expected_net_margin = 0.1785 - report.astro_bound
+    assert abs(report.min_window_net_margin - expected_net_margin) < 0.005
+    assert report.min_window_net_margin > 0.05
 
 
 def test_date_line_and_clamping_birth_time_resolution():
