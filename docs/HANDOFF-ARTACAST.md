@@ -254,7 +254,10 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
 - **AQ Security in the browser (Copy / Reveal):** after logging in to wp-admin, a manager can read the
   Neon passwords on **AQ Security → Neon logins**. Each `NEON_GOOGLE_U*_PASSWORD` row has a **Copy**
   button, which puts the password on the clipboard without showing it, and a **Reveal** button, which
-  shows it until you hide it or 30 seconds pass. Only these Neon password rows can be read this way;
+  shows it until you hide it or 30 seconds pass. The U0–U5 numbering is arbitrary, so match each password
+  to its Google account by the full email shown on that row ("Password for …", with the Neon letter),
+  not by the U-number. The `NEON_GOOGLE_U*_EMAIL` rows also show their full addresses. If a password row
+  says the account is unknown, fix its email row before copying. Only the Neon password rows can be read this way;
   every other secret stays write-only. Each read needs an administrator login and is audit-logged
   (user, row, time, IP; never the value), with at most 30 reads per hour per user. Paste a copied
   password only into Google's password field, and never print, log or paste it in chat. Use this or
