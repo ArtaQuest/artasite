@@ -107,16 +107,12 @@ final class ReleaseIngest {
 			$res->header( 'Cache-Control', 'private, no-store' );
 			return $res;
 		};
-		$is_logged_in = static function () {
-			return function_exists( 'is_user_logged_in' ) && is_user_logged_in();
-		};
-
 		register_rest_route(
 			'aq/v1',
 			'/releases/ingest',
 			[
 				'methods'             => 'POST',
-				'permission_callback' => $is_logged_in,
+				'permission_callback' => [ self::class, 'session_user_ok' ],
 				'callback'            => static function ( $req ) use ( $no_store ) {
 					return $no_store( self::rest_ingest( $req ) );
 				},
@@ -128,7 +124,7 @@ final class ReleaseIngest {
 			'/releases/(?P<id>[0-9]+)/distribute',
 			[
 				'methods'             => 'POST',
-				'permission_callback' => $is_logged_in,
+				'permission_callback' => [ self::class, 'session_user_ok' ],
 				'callback'            => static function ( $req ) use ( $no_store ) {
 					return $no_store( self::rest_distribute( $req ) );
 				},
@@ -137,9 +133,23 @@ final class ReleaseIngest {
 	}
 
 	/**
+	 * Session-only member gate: release uploads and distribution are never reachable
+	 * via personal access tokens (consistent with Api::TOKEN_ROUTES and AutoPublishStatus).
+	 */
+	public static function session_user_ok() {
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return false;
+		}
+		return function_exists( 'is_user_logged_in' ) && is_user_logged_in();
+	}
+
+	/**
 	 * POST /wp-json/aq/v1/releases/ingest (logged-in creator; multipart/form-data).
 	 */
 	public static function rest_ingest( $req ) {
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return Rest::err( 'session_only', 'Release ingest requires a signed-in browser session, never an API token.', 403 );
+		}
 		$uid = self::current_uid();
 		if ( $uid <= 0 ) {
 			return Rest::err( 'unauthorized', 'Sign in to ingest a release.', 401 );
@@ -424,6 +434,9 @@ final class ReleaseIngest {
 	 * POST /wp-json/aq/v1/releases/{id}/distribute (logged-in track owner or admin).
 	 */
 	public static function rest_distribute( $req ) {
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return Rest::err( 'session_only', 'Release distribution requires a signed-in browser session, never an API token.', 403 );
+		}
 		$uid = self::current_uid();
 		if ( $uid <= 0 ) {
 			return Rest::err( 'unauthorized', 'Sign in to distribute a release.', 401 );
