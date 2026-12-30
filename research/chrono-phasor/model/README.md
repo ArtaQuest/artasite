@@ -252,3 +252,13 @@ Readouts:
 - **Other years**: the audit, JSON, explorer, and video are for 2027. `--birth` works for any Gregorian year (including leap years such as 2024 with Feb 29 $\to$ Mar 1).
 - **Ephemerides** are approximate analytical series (Standish 1992 elements, truncated Meeus lunar series), accurate to $< 0.08^\circ$ against NASA JPL DE441 in 2027.
 - The model is a designed mathematical mapping, not an empirically validated personality predictor.
+
+## CP-6: Astro-modulated variable daily peaks (`variable_peaks.py`)
+
+Extends the base model so each day's noon dwell point $P_d = \Phi_k(I_d)$ varies smoothly inside its digit-root class $k$'s region based on that day's CP-0 Chaldean-aligned planetary interference $I_d = Z_{\text{astro}}(\text{noon}_d)$ (normalized by the rigorous analytic bound $A_{\max}$: $u_d = I_d / A_{\max}$, $|u_d| \le 1$):
+
+- **Class 6 (center disc $|Z| \le R_6$):** $P_d = \beta (R_6 - A_{\max}) u_d$.
+- **Outer classes $k \in \{1,2,3,4,5,7,8,9\}$:** decompose $u_d$ along and transverse to sector axis $\theta_k$ ($u_\parallel = \operatorname{Re}(u_d e^{-i\theta_k})$, $u_\perp = \operatorname{Im}(u_d e^{-i\theta_k})$), map $u_\parallel$ smoothly into the safe radial span $[r_{\min}, r_{\max}] \subset (R_6 + A_{\max}, 1]$ and $u_\perp$ into $\pm \beta(\pi/8 - \arcsin(A_{\max}/r_d))$.
+- **Carrier interpolation:** C² quintic Hermite smoothstep $h_5(s) = 10 s^3 - 15 s^4 + 6 s^5$ between consecutive noons, preserving stationary dwell ($h_5'(0) = h_5'(1) = 0$) and $|Z_{\text{tot}}| \le R_{\text{out}}$ everywhere.
+- **Analytic guaranteed window (default $\beta = 0.60$):** $h^* = 3.189\text{ h}$ around noon ($[08{:}49, 15{:}11]$ LST), containing 09:00 LST analytically; verified 100.0% numerology fidelity across all **47,847 days (1900–2030)** at 09:00, 12:00, and 15:00 LST.
+- **Real-dataset within-class spread (32,049 persons):** within-class 2D variance increases **2.44×** from `0.000618` ($\beta = 0$) to `0.001508` ($\beta = 0.60$); class-only $R^2$ ceiling is `0.996833` vs `1.000000` with variable peaks.
