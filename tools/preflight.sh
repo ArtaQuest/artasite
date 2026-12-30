@@ -457,6 +457,7 @@ run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usa
 run_aq_php_test "VaultUx — AQ Security vault UX helpers and views"    test-vault-ux.php
 run_aq_php_test "Verify — identity, birthday fallback, and blue check" test-verify.php
 run_aq_php_test "Verify edge — advisory telemetry, server authority"  test-verify-edge.php
+run_aq_php_test "Wishlist & legacy links — single-hop /articles/ and live /works/ CTAs" test-wishlist-and-legacy-links.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the

@@ -2192,9 +2192,9 @@ add_action(
 			exit;
 		}
 		// /wishlist/ is an empty, unused placeholder (no wishlist feature/plugin; nothing links to it).
-		// Send any direct or bookmarked visitor to the playlists hub instead of a blank page.
+		// Send any direct or bookmarked visitor directly to /articles/ (avoiding a 2-hop chain via retired /playlists/).
 		if ( is_page( 'wishlist' ) ) {
-			wp_safe_redirect( home_url( '/playlists/' ), 301 );
+			wp_safe_redirect( home_url( '/articles/' ), 301 );
 			exit;
 		}
 		// Renamed surface: /outreach → /grants (2026-06-07) → /sponsors (2026-06-18). The legacy pages
