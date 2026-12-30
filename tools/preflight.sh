@@ -432,6 +432,7 @@ run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-pro
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
 run_aq_php_test "ReleaseCopy — per-platform copy, UTF-8/X/bsky threads, metadata" test-release-copy.php
 run_aq_php_test "ReleaseIngest — release ingest, outbox media paths, distribute" test-release-ingest.php
+run_aq_php_test "RestCacheControl — private, no-store on non-public GET routes" test-rest-cache-control.php
 run_aq_php_test "RoomWpm — constants, golden vectors, auth, dedup"    test-room-wpm.php
 run_aq_php_test "RoomsAdmin — admin read-only view and member-only writes" test-rooms-admin.php
 run_aq_php_test "RoomsMobileCall — TURN 443, stale cleanup, compact poll" test-rooms-mobile-call.php
