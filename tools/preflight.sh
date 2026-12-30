@@ -419,6 +419,7 @@ run_aq_php_test "Founder — live /about/ byline payload and cache"     test-fou
 run_aq_php_test "HappyScore — storage, profile API, leaderboard, stale, purge" test-happy-score.php
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
+run_aq_php_test "InstagramAuth — private, no-store on OAuth 302 redirects" test-instagram-auth-cache-control.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
 run_aq_php_test "Listen & Search — /listen/{id}/ soft route and aq_brand_svg" test-listen-search.php
 run_aq_php_test "LyricVideo — public generation API, STT pool, admin publish" test-lyric-video.php
