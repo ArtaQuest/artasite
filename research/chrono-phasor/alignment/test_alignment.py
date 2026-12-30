@@ -71,12 +71,42 @@ def test_legacy_base_model_fails_astrological_consistency():
     assert report.min_window_net_margin > 0.17
 
 
+def test_date_line_and_clamping_birth_time_resolution():
+    """Verify Date Line zones resolve to exact civil UTC & LST, and genuine low/high clamps work."""
+    # Pacific/Kiritimati (UTC+14 in 2000) at lon -157.3:
+    # solar_offset = ((-157.3/15 - 14 + 12) % 24) - 12 = -0.48667 h -> raw_lst ~ 08:31 (civil_0900)
+    # 2000-01-01 09:00 UTC+14 == 1999-12-31 19:00 UTC == noon_jd(2000-01-01) - 17/24
+    dob = datetime.date(2000, 1, 1)
+    rec_kiri = resolve_birth_time(dob, lon_deg=-157.3, tz_name="Pacific/Kiritimati")
+    assert rec_kiri.status == "civil_0900"
+    assert abs(rec_kiri.raw_lst_hours - (9.0 - 0.4866666666666667)) < 1e-3
+    assert abs(rec_kiri.lst_hours - rec_kiri.raw_lst_hours) < 1e-12
+    expected_ut_kiri = noon_jd(dob) + (9.0 - 14.0 - 12.0) / 24.0
+    assert abs(rec_kiri.ut_jd - expected_ut_kiri) < 1e-12
+
+    # Genuine low-clamp: Western Xinjiang (lon 73.5, Asia/Shanghai UTC+8) -> raw_lst = 5.90 h -> clamped to 6.0 h
+    rec_low = resolve_birth_time(dob, lon_deg=73.5, tz_name="Asia/Shanghai")
+    assert rec_low.status == "clamped"
+    assert abs(rec_low.raw_lst_hours - 5.90) < 1e-9
+    assert abs(rec_low.lst_hours - 6.0) < 1e-12
+    expected_ut_low = noon_jd(dob) + (9.0 - 8.0 - 12.0) / 24.0 + (6.0 - 5.90) / 24.0
+    assert abs(rec_low.ut_jd - expected_ut_low) < 1e-12
+
+    # Genuine high-clamp: synthetic lon 15.0 in Pacific/Honolulu (UTC-10) -> raw_lst = 20.0 h -> clamped to 18.0 h
+    rec_high = resolve_birth_time(dob, lon_deg=15.0, tz_name="Pacific/Honolulu")
+    assert rec_high.status == "clamped"
+    assert abs(rec_high.raw_lst_hours - 20.0) < 1e-9
+    assert abs(rec_high.lst_hours - 18.0) < 1e-12
+    expected_ut_high = noon_jd(dob) + (9.0 - (-10.0) - 12.0) / 24.0 + (18.0 - 20.0) / 24.0
+    assert abs(rec_high.ut_jd - expected_ut_high) < 1e-12
+
+
 def test_100_percent_numerology_fidelity_under_birth_time_rule_across_decades():
     """Proves 100% numerology fidelity under the 09:00 civil / clamped-LST rule.
 
-    Tests normal civil 09:00, extreme timezone/longitude offsets that force
-    both lower (06:00) and upper (18:00) LST clamping, and ungeocodable fallback
-    across leap and non-leap years, including all month-end transitions.
+    Tests normal civil 09:00, Date Line zones, extreme timezone/longitude offsets
+    that force both lower (06:00) and upper (18:00) LST clamping, and ungeocodable
+    fallback across leap and non-leap years, including all month-end transitions.
     """
     params = CandidateParams()
     a_max, _, r6 = compute_r_out_and_r6(params)
@@ -84,18 +114,17 @@ def test_100_percent_numerology_fidelity_under_birth_time_rule_across_decades():
     assert active_h == 6.0
     assert min_net > 0.0
 
-    # Construct extreme cases:
+    # Construct diverse & extreme cases:
     # - Europe/Istanbul (+3h) at lon 29E -> raw LST ~ 07:56 (civil_0900)
-    # - Asia/Shanghai (+8h) at lon 75E (Kashgar) -> raw LST ~ 06:00 / <06:00 (clamped low)
-    # - Pacific/Kiritimati (+14h) at lon -157.3 -> raw LST far below 06:00 (clamped low)
-    # - America/Los_Angeles (-8h) at lon 0.0 (synthetic extreme east offset) -> raw LST 17:00
-    # - Pacific/Honolulu (-10h) at lon 30.0 (synthetic extreme) -> raw LST 21:00 (clamped high)
+    # - Asia/Shanghai (+8h) at lon 73.5E (Western Xinjiang) -> raw LST 05:54 (clamped low to 06:00)
+    # - Pacific/Kiritimati (+14h / -10h) at lon -157.3 -> Date Line wrap -> raw LST ~ 08:31 (civil_0900)
+    # - Pacific/Honolulu (-10h) at lon 15.0 (synthetic extreme) -> raw LST 20:00 (clamped high to 18:00)
     # - None / None -> fallback (09:00 LST at lon 0)
     cases = [
         (28.9784, "Europe/Istanbul"),
-        (75.99, "Asia/Shanghai"),
+        (73.5, "Asia/Shanghai"),
         (-157.3, "Pacific/Kiritimati"),
-        (30.0, "Pacific/Honolulu"),
+        (15.0, "Pacific/Honolulu"),
         (None, None),
     ]
     rows = []
@@ -162,7 +191,11 @@ def test_guardrails_reject_tampered_rules_and_ephemeris():
     assert not r_lon.passed
     assert any("longitude" in v for v in r_lon.violations)
 
-    # Excessive phase swing outside 45-deg sector (>= 22.5 deg)
+    # Excessive phase swing (> 22.0 deg per SPEC.md)
+    r_swing_222 = check_alignment(CandidateParams(phase_swing_deg=22.2))
+    assert not r_swing_222.passed
+    assert any("phase_swing_deg" in v for v in r_swing_222.violations)
+
     r_swing = check_alignment(CandidateParams(phase_swing_deg=30.0))
     assert not r_swing.passed
     assert any("phase_swing_deg" in v for v in r_swing.violations)
@@ -171,6 +204,28 @@ def test_guardrails_reject_tampered_rules_and_ephemeris():
     r_pluto = check_alignment(CandidateParams(pluto_mode="free_rotation"))
     assert not r_pluto.passed
     assert any("pluto_mode" in v for v in r_pluto.violations)
+
+
+def test_guardrails_reject_invalid_numeric_params_without_raising():
+    """Invalid A_astro, r6_override, r6_mode, or venus_radial_eps return passed=False, never raise."""
+    for bad_a in (0.0, -0.1, float("nan")):
+        rep = check_alignment(CandidateParams(A_astro=bad_a))
+        assert not rep.passed
+        assert any("A_astro" in v for v in rep.violations)
+
+    for bad_r6 in (-0.1, 0.0, None, 5.0, float("nan")):
+        rep = check_alignment(CandidateParams(r6_mode="custom", r6_override=bad_r6))
+        assert not rep.passed
+        assert any("r6" in v for v in rep.violations)
+
+    rep_mode = check_alignment(CandidateParams(r6_mode="invalid_mode"))
+    assert not rep_mode.passed
+    assert any("r6_mode" in v for v in rep_mode.violations)
+
+    for bad_eps in (0.0, -0.05, 0.30, float("nan")):
+        rep = check_alignment(CandidateParams(venus_radial_eps=bad_eps))
+        assert not rep.passed
+        assert any("venus_radial_eps" in v for v in rep.violations)
 
 
 def test_pluto_mars_co_ruler_mode_passes():

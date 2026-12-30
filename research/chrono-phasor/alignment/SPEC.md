@@ -30,15 +30,15 @@ $$Z_{\text{tot}}(t) = x(t) + i\,y(t) = Z_{\text{num}}(t_{\text{LST}}) + Z_{\text
 The dataset (`people.csv`) contains birth dates (`dob`) and free-text `place_of_birth`, with **no birth time**. The birth time is **fixed** and must never be a tunable parameter:
 
 1. **Geocode & historical timezone:** Geocode `place_of_birth` to `(lat, lon_deg)` and its IANA timezone `tz_name`. Apply the historical UTC offset for `dob` at `09:00:00` local civil time via Python's `zoneinfo.ZoneInfo(tz_name)` to obtain:
-   - Universal Time $t_{\text{UT}}$ (used for the 10-body ephemeris), and
-   - Local Solar Time on `dob`:
-     $$t_{\text{LST}} = 9.0 + \left(\frac{\text{lon\_deg}}{15^\circ} - \text{utc\_offset\_hours}(\text{dob}, \text{tz})\right) \text{ hours}.$$
+   - Exact civil Universal Time $t_{\text{UT,civil}} = \text{JD}_{\text{noon}}(\text{dob}) + (9.0 - \text{utc\_offset\_hours}(\text{dob}, \text{tz}) - 12.0)/24$ (used for the 10-body ephemeris), and
+   - Local Solar Time on `dob`, wrapping the solar-minus-civil offset modulo $24\text{ h}$ into $[-12, +12)\text{ h}$ so International Date Line zones (e.g., `Pacific/Kiritimati` UTC+14 at $\text{lon} = -157.3^\circ$) stay on the true local solar day:
+     $$\Delta_{\text{solar}} = \left(\left(\frac{\text{lon\_deg}}{15^\circ} - \text{utc\_offset\_hours}(\text{dob}, \text{tz}) + 12\right) \bmod 24\right) - 12, \qquad t_{\text{LST,raw}} = 9.0 + \Delta_{\text{solar}} \text{ hours}.$$
 2. **Guaranteed LST window:** For any candidate parameter set with rigorous analytic astrological bound $A_{\max} = \sup_t |Z_{\text{astro}}(t)|$ and center radius $R_6$, let $h_{\max}(A_{\max}, R_6)$ be the largest half-window around local solar noon (12:00 LST) such that, across all 13 canonical Gregorian day transitions (9 within-month + 4 month-end Hermite bridges `28/29/30/31 -> 1`), the Euclidean distance from $Z_{\text{num}}(t_{\text{LST}})$ to the boundary of the birth day's digit-root region strictly exceeds $A_{\max}$:
    $$\inf_{d, \, |\Delta t| \le h_{\max}} \operatorname{margin}\!\big(Z_{\text{num}}(t_{\text{noon}}(d) + \Delta t),\, \operatorname{dr}(d),\, R_6\big) > A_{\max}.$$
-   The active guaranteed half-window is $h^* = \min(6.0\text{ h},\, h_{\max}(A_{\max}, R_6))$, defining the interval $[12 - h^*,\, 12 + h^*]$ LST.
-   - On the base bound ($A_{\max} = 0.115467$, $R_6 = 0.371822$), $h_{\max} \approx 6.85\text{ h} > 6.0\text{ h}$, so the guaranteed window is exactly **$[06{:}00,\, 18{:}00]$ LST** (minimum net margin $0.1785$ at $\pm 6\text{ h}$ and $0.3265$ at $09{:}00$ LST).
+   The active guaranteed half-window is $h^* = \min(6.0\text{ h},\, h_{\max}(A_{\max}, R_6))$, defining the interval $[12 - h^*,\, 12 + h^*]$ LST (with conservative one-step backoff and half-step Lipschitz buffer so the guarantee holds continuously between grid nodes).
+   - On the base bound ($A_{\max} = 0.115467$, $R_6 = 0.371822$), $h_{\max} \approx 6.80\text{ h} > 6.0\text{ h}$, so the guaranteed window is exactly **$[06{:}00,\, 18{:}00]$ LST** (minimum net margin $0.1785$ at $\pm 6\text{ h}$ and $0.3265$ at $09{:}00$ LST).
    - If a candidate parameter set increases $A_{\max}$ so that $h_{\max} < 6.0\text{ h}$, the window is automatically re-derived and narrowed to $[12 - h_{\max},\, 12 + h_{\max}]$.
-3. **Clamping:** If $t_{\text{LST}} \in [12 - h^*,\, 12 + h^*]$, keep the civil 09:00 instant. Otherwise clamp $t_{\text{LST}}$ to the nearest guaranteed endpoint ($12 - h^*$ or $12 + h^*$) and recompute $t_{\text{UT}} = t_{\text{LST}} - \text{lon\_deg}/15\text{ h}$ consistently.
+3. **Clamping:** If $t_{\text{LST,raw}} \in [12 - h^*,\, 12 + h^*]$, keep the civil 09:00 instant ($t_{\text{LST}} = t_{\text{LST,raw}}$, $t_{\text{UT}} = t_{\text{UT,civil}}$). Otherwise clamp $t_{\text{LST}}$ to the nearest guaranteed endpoint ($12 - h^*$ or $12 + h^*$) and shift Universal Time consistently: $t_{\text{UT}} = t_{\text{UT,civil}} + (t_{\text{LST}} - t_{\text{LST,raw}})/24$.
 4. **Fallback:** If `place_of_birth` cannot be geocoded or has no valid IANA timezone, use `09:00` LST at longitude `0.0` (09:00 UTC), clamped only if $h^* < 3.0\text{ h}$.
 5. **Reporting:** Every data-prep and evaluation run must report `clamp_rate` and `fallback_rate`.
 
@@ -135,7 +135,7 @@ Every candidate checked by `alignment/checker.py` reports:
 | `noon_anchor_accuracy` | Share of local solar noons where class == `dr(day)` | $1/9 \approx 11.1\%$ | $\ge 95\%$ |
 | `birth_time_fidelity` | Share of clamped-09:00 births where class == `dr(day)` | $1/9 \approx 11.1\%$ | $= 100\%$ |
 | `planet_own_region_share[b]` | Share of pulls of outer body $b$ inside sector $n_b$ | $1/8 = 12.5\%$ | $= 100\%$ |
-| `venus_inward_share` | Share of non-center samples where Venus pulls strictly inward | $50.0\%$ | $= 100\%$ |
+| `venus_inward_share` | Share of non-center samples where Venus pulls strictly inward within $22.5^\circ$ | $12.5\%$ | $= 100\%$ |
 | `planet_mean_cos_alignment[b]` | Mean $\cos(\arg\vec{v}_b - \Theta_{n_b})$ (or inward cosine for Venus) | $0.0$ | $> \cos 22.5^\circ$ |
 | `rel_dominant_planet_agreement` | Class == Chaldean number of relative-dominant body $\arg\max_b (w^{\text{eff}}_b / \bar{w}^{\text{eff}}_b)$ | Marginal product $\sum_k p_c(k) p_d(k)$ (uniform $11.1\%$) | Reported |
 | `sun_sign_ruler_traditional` | Class == Chaldean number of traditional Sun-sign ruler | Marginal product (uniform $11.1\%$) | Reported |

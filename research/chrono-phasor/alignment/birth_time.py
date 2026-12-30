@@ -2,13 +2,16 @@
 
 Implements the CP-0 birth-time rule:
   1. Convert 09:00 local civil time on `dob` in the birthplace IANA timezone
-     (`zoneinfo`) to UT and Local Solar Time (LST = UT + lon_deg / 15 h).
+     (`zoneinfo`) to exact civil UT and Local Solar Time on `dob`, wrapping
+     `(lon_deg / 15 - utc_offset_hours)` modulo 24 h into `[-12, +12)` so
+     International Date Line zones (e.g. Pacific/Kiritimati UTC+14) stay on
+     the true solar day.
   2. Keep the civil 09:00 instant iff its LST lies within the model's
      guaranteed window [12 - h*, 12 + h*] around local solar noon, where
      h* = min(cap_half_window_hours, h_max(A_max, R6)) guarantees 100%
-     day-of-month numerology fidelity.
-  3. Otherwise clamp LST to the nearest guaranteed endpoint and recompute UT
-     consistently (UT = LST - lon_deg / 15 h).
+     day-of-month numerology fidelity continuously on [12 - h*, 12 + h*].
+  3. Otherwise clamp LST to the nearest guaranteed endpoint and shift UT
+     consistently: `ut_jd = ut_jd_civil + (lst_h - raw_lst) / 24.0`.
   4. If the birthplace cannot be geocoded (missing lon_deg or valid tz_name),
      fall back to 09:00 LST at longitude 0.0 (clamped only if h* < 3.0 h).
 """
@@ -20,7 +23,7 @@ import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
@@ -112,6 +115,10 @@ def compute_guaranteed_half_window(
 ) -> Tuple[float, float, float]:
     """Derive the guaranteed LST half-window around local solar noon.
 
+    Uses a conservative one-step backoff and half-step Lipschitz margin buffer
+    when the boundary is reached before 12 h so the guarantee holds continuously
+    on `[12 - active_h, 12 + active_h]`, not only on discrete grid nodes.
+
     Returns:
       (active_half_window_hours, raw_max_half_window_hours, min_net_margin_at_active)
     where `min_net_margin_at_active = min_num_margin - astro_bound > 0` across
@@ -125,13 +132,18 @@ def compute_guaranteed_half_window(
     rep_dates = _canonical_representative_dates()
     rep_jds = np.array([noon_jd(d) for d in rep_dates], dtype=np.float64)
     rep_drs = [digit_root(d.day) for d in rep_dates]
+    n_rep = len(rep_jds)
 
     n_steps = int(round(12.0 / step_hours))
     offsets_h = np.linspace(0.0, 12.0, n_steps + 1)
 
-    raw_max_h = 0.0
+    last_ok_idx = -1
     min_margins: List[float] = []
-    for h in offsets_h:
+    max_step_dz = 0.0
+    z_m_prev: Optional[np.ndarray] = None
+    z_p_prev: Optional[np.ndarray] = None
+
+    for idx, h in enumerate(offsets_h):
         if h == 0.0:
             jds = rep_jds
             drs = rep_drs
@@ -140,23 +152,51 @@ def compute_guaranteed_half_window(
             jds = np.concatenate([rep_jds - delta_d, rep_jds + delta_d])
             drs = rep_drs + rep_drs
         z_num = np.sum(cpe.evaluate_numerology_phasors(jds), axis=0)
+        if h == 0.0:
+            z_m_prev = z_num
+            z_p_prev = z_num
+        else:
+            z_m = z_num[:n_rep]
+            z_p = z_num[n_rep:]
+            if z_m_prev is not None and z_p_prev is not None:
+                step_dz = max(
+                    float(np.max(np.abs(z_m - z_m_prev))),
+                    float(np.max(np.abs(z_p - z_p_prev))),
+                )
+                if step_dz > max_step_dz:
+                    max_step_dz = step_dz
+            z_m_prev = z_m
+            z_p_prev = z_p
+
         worst_margin = min(
             class_boundary_margin(complex(z), dr, r6) for z, dr in zip(z_num, drs)
         )
         net_margin = worst_margin - astro_bound
         min_margins.append(net_margin)
         if net_margin > safety_eps:
-            raw_max_h = float(h)
+            last_ok_idx = idx
         else:
             break
 
     # If noon itself failed, return 0 window and negative margin
-    if not min_margins or min_margins[0] <= safety_eps:
+    if not min_margins or last_ok_idx < 0:
         return 0.0, 0.0, float(min_margins[0] if min_margins else -astro_bound)
 
+    # Conservative continuous guarantee: back off by one grid step when the
+    # boundary is reached before 12 h, and require a half-step Lipschitz buffer
+    # (class_boundary_margin is 1-Lipschitz in z_num).
+    cont_eps = max(safety_eps, 0.5 * max_step_dz)
+    if last_ok_idx < len(offsets_h) - 1:
+        last_ok_idx = max(0, last_ok_idx - 1)
+    while last_ok_idx > 0 and min_margins[last_ok_idx] <= cont_eps:
+        last_ok_idx -= 1
+    if min_margins[0] <= cont_eps:
+        return 0.0, 0.0, float(min_margins[0])
+
+    raw_max_h = float(offsets_h[last_ok_idx])
     active_h = raw_max_h if cap_hours is None else min(raw_max_h, float(cap_hours))
     # Compute worst net margin over [0, active_h]
-    active_idx = min(int(round(active_h / step_hours)), len(min_margins) - 1)
+    active_idx = min(int(round(active_h / step_hours)), last_ok_idx)
     min_net_active = float(min(min_margins[: active_idx + 1]))
     return float(active_h), float(raw_max_h), min_net_active
 
@@ -251,8 +291,11 @@ def resolve_birth_time(
     offset = dt_civil.utcoffset()
     offset_hours = 0.0 if offset is None else offset.total_seconds() / 3600.0
 
-    # Local Solar Time = civil_time - utc_offset + lon_deg / 15.0
-    raw_lst = float(civil_hour) + (lon_val / 15.0 - offset_hours)
+    # Wrap (lon_deg / 15 - utc_offset_hours) modulo 24h into [-12, +12) so
+    # International Date Line zones (e.g. Pacific/Kiritimati UTC+14 at lon -157.3)
+    # resolve to their true local solar time (~08:31) and exact civil UTC instant.
+    solar_offset_h = ((lon_val / 15.0 - offset_hours + 12.0) % 24.0) - 12.0
+    raw_lst = float(civil_hour) + solar_offset_h
     if lo_lst - 1e-12 <= raw_lst <= hi_lst + 1e-12:
         lst_h = min(max(raw_lst, lo_lst), hi_lst)
         status = "civil_0900"
@@ -261,7 +304,8 @@ def resolve_birth_time(
         status = "clamped"
 
     lst_jd_val = j_noon + (lst_h - 12.0) / 24.0
-    ut_jd_val = lst_jd_val - lon_val / 360.0
+    ut_jd_civil = j_noon + (float(civil_hour) - offset_hours - 12.0) / 24.0
+    ut_jd_val = ut_jd_civil + (lst_h - raw_lst) / 24.0
     return BirthTimeRecord(
         dob=date_obj,
         lon_deg=lon_val,

@@ -202,34 +202,48 @@ def check_alignment(
         violations.append("numerology: TARGET_ANGLES_DEG is fixed and cannot be modified")
     if params.sector_to_p is not None and params.sector_to_p != cpe.SECTOR_TO_P:
         violations.append("numerology: SECTOR_TO_P is fixed and cannot be modified")
-    if params.A_astro <= 0.0 or not math.isfinite(params.A_astro):
+    if not math.isfinite(params.A_astro) or params.A_astro <= 0.0:
         violations.append(f"params: A_astro must be finite and > 0, got {params.A_astro}")
-    if params.gamma < 0.0 or not math.isfinite(params.gamma):
+    if not math.isfinite(params.gamma) or params.gamma < 0.0:
         violations.append(f"params: gamma must be finite and >= 0, got {params.gamma}")
+    if not math.isfinite(params.venus_radial_eps) or not (0.0 < params.venus_radial_eps <= 0.25):
+        violations.append(
+            f"astro: venus_radial_eps must be finite and in (0.0, 0.25], got {params.venus_radial_eps}"
+        )
+    if params.r6_mode not in ("equal_area", "custom"):
+        violations.append(
+            f"geometry: r6_mode must be 'equal_area' or 'custom', got {params.r6_mode!r}"
+        )
+    elif params.r6_mode == "custom":
+        if params.r6_override is None or not math.isfinite(float(params.r6_override)):
+            violations.append(
+                f"geometry: r6_mode='custom' requires a finite r6_override, got {params.r6_override!r}"
+            )
     if params.astro_mode not in ("aligned_chaldean", "legacy_base"):
         violations.append(f"astro: unsupported astro_mode {params.astro_mode!r}")
     if params.astro_mode == "aligned_chaldean":
-        if not (0.0 <= params.phase_swing_deg < 22.5):
+        if not math.isfinite(params.phase_swing_deg) or not (0.0 <= params.phase_swing_deg <= 22.0):
             violations.append(
-                f"astro: phase_swing_deg must be in [0, 22.5), got {params.phase_swing_deg}"
+                f"astro: phase_swing_deg must be finite and in [0.0, 22.0], got {params.phase_swing_deg}"
             )
-        if not (0.0 <= params.dignity_strength <= 0.5):
+        if not math.isfinite(params.dignity_strength) or not (0.0 <= params.dignity_strength <= 0.5):
             violations.append(
-                f"astro: dignity_strength must be in [0, 0.5], got {params.dignity_strength}"
+                f"astro: dignity_strength must be finite and in [0.0, 0.5], got {params.dignity_strength}"
             )
         if params.pluto_mode not in ("zero", "mars_co_ruler"):
             violations.append(
                 f"astro: pluto_mode must be 'zero' or 'mars_co_ruler', got {params.pluto_mode!r}"
             )
         for b in CHALDEAN_BODIES:
-            if effective_body_multiplier(params, b) <= 0.0:
-                violations.append(f"astro: Chaldean body {b} multiplier must be > 0")
+            m_b = effective_body_multiplier(params, b)
+            if not math.isfinite(m_b) or m_b <= 0.0:
+                violations.append(f"astro: Chaldean body {b} multiplier must be finite and > 0")
         if params.pluto_mode == "mars_co_ruler":
             m_pluto = effective_body_multiplier(params, "Pluto")
             m_mars = effective_body_multiplier(params, "Mars")
-            if m_pluto < 0.0 or m_pluto > m_mars:
+            if not math.isfinite(m_pluto) or m_pluto < 0.0 or m_pluto > m_mars:
                 violations.append(
-                    f"astro: Pluto multiplier ({m_pluto}) must be in [0, Mars multiplier ({m_mars})]"
+                    f"astro: Pluto multiplier ({m_pluto}) must be finite and in [0, Mars multiplier ({m_mars})]"
                 )
     else:
         violations.append("astro: legacy_base astro_mode is not Chaldean-aligned")
@@ -239,9 +253,55 @@ def check_alignment(
     violations.extend(jpl_violations)
 
     # --- Analytic bounds & guaranteed LST window ---
-    a_max, r_out, r6 = compute_r_out_and_r6(params)
-    if r6 <= 0.0 or r6 >= r_out:
-        violations.append(f"geometry: r6 ({r6}) must be strictly inside (0, r_out={r_out})")
+    finite_scalars = (
+        math.isfinite(params.A_astro)
+        and math.isfinite(params.gamma)
+        and params.gamma >= 0.0
+        and math.isfinite(params.phase_swing_deg)
+        and math.isfinite(params.dignity_strength)
+        and math.isfinite(params.venus_radial_eps)
+    )
+    if finite_scalars:
+        a_max, r_out, r6 = compute_r_out_and_r6(params)
+    else:
+        a_max, r_out, r6 = float("nan"), float("nan"), float("nan")
+
+    if not (math.isfinite(a_max) and a_max >= 0.0):
+        violations.append(f"geometry: astro_bound ({a_max}) must be finite and >= 0")
+    if not (math.isfinite(r6) and math.isfinite(r_out) and 0.0 < r6 < r_out):
+        violations.append(f"geometry: r6 ({r6}) must be finite and strictly inside (0, r_out={r_out})")
+
+    valid_bounds = (
+        finite_scalars
+        and math.isfinite(a_max)
+        and a_max >= 0.0
+        and math.isfinite(r_out)
+        and math.isfinite(r6)
+        and 0.0 < r6 < r_out
+    )
+    if not valid_bounds:
+        return AlignmentReport(
+            passed=False,
+            violations=violations,
+            astro_bound=a_max,
+            r_out=r_out,
+            r6=r6,
+            guaranteed_half_window_hours=0.0,
+            raw_max_half_window_hours=0.0,
+            min_window_net_margin=float("nan"),
+            noon_anchor_accuracy=0.0,
+            birth_time_fidelity=0.0,
+            birth_time_summary={},
+            target_rms_radius=float("nan"),
+            max_z_tot=float("nan"),
+            jpl_max_lon_err_deg=jpl_lon_err,
+            jpl_max_dist_rel_err=jpl_dist_err,
+            planet_own_region_share={},
+            planet_mean_cos_alignment={},
+            venus_inward_share=0.0,
+            alignment_metrics={},
+        )
+
     active_h, raw_max_h, min_net_margin = compute_guaranteed_half_window(
         a_max, r6, cap_hours=cap_half_window_hours
     )
@@ -321,15 +381,18 @@ def check_alignment(
                 f"astro: {b} mean cosine alignment {cos_mean:.4f} <= {SECTOR_COS_THRESHOLD:.4f}"
             )
 
-    # Venus (6 = center disc): strictly inward pull when |Z_num| > 0, zero when Z_num == 0
+    # Venus (6 = center disc): strictly inward pull within 22.5 deg cone when |Z_num| > 0, zero when Z_num == 0
     v_venus = astro_vecs[body_idx["Venus"]]
     r_num = np.abs(z_num)
     non_center = r_num > 1e-9
     if np.any(non_center):
         radial_dot = np.real(v_venus[non_center] * np.conj(z_num[non_center]))
         inward_cos = -radial_dot / np.maximum(np.abs(v_venus[non_center]) * r_num[non_center], 1e-15)
-        inward_ok = (np.abs(v_venus[non_center]) > 0.0) & (radial_dot < 0.0) & (
-            np.abs(z_num[non_center] + v_venus[non_center]) <= r_num[non_center] + 1e-12
+        inward_ok = (
+            (np.abs(v_venus[non_center]) > 0.0)
+            & (radial_dot < 0.0)
+            & (inward_cos > SECTOR_COS_THRESHOLD)
+            & (np.abs(z_num[non_center] + v_venus[non_center]) <= r_num[non_center] + 1e-12)
         )
         venus_inward_share = float(np.mean(inward_ok))
         venus_cos = float(np.mean(inward_cos))
