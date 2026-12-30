@@ -545,6 +545,10 @@ function aq_app_post_text( $body ) {
  *  (shares the generic page title). Use the real names (matching what React sets client-side). */
 add_filter( 'document_title_parts', function ( $parts ) {
 	$aq_hub = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	if ( aq_app_is_arta_path() ) {
+		$parts['title'] = 'Arta';
+		return $parts;
+	}
 	$aq_hub_titles = array( 'works' => 'The Feed', 'console' => 'Console' );
 	$aq_fp = aq_app_current_feed_post();
 	if ( $aq_fp ) {
@@ -1070,6 +1074,9 @@ function aq_app_seo_html() {
 	// Emit a clean, brand-correct per-route summary instead; the i18n output-buffer
 	// translator localizes it at render. (2026-06-03: replaces the stale-post_content path.)
 	$slug = is_front_page() ? 'front-page' : ( $post instanceof WP_Post ? $post->post_name : '' );
+	if ( '' === $slug && aq_app_is_arta_path() ) {
+		$slug = 'arta';
+	}
 	$seo  = aq_app_route_seo( $slug );
 	if ( $seo ) {
 		// Localise the route summary from the mesh cache (no-op in English / when uncached), so non-JS
@@ -1406,6 +1413,8 @@ function aq_app_head_meta() {
 			$aq_hub = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 			if ( 'works' === $aq_hub || array_key_exists( $aq_hub, aq_feed_hubs() ) ) {
 				$slug = $aq_hub;
+			} elseif ( aq_app_is_arta_path() ) {
+				$slug = 'arta';
 			}
 		}
 		$seo  = aq_app_route_seo( $slug );
@@ -1450,6 +1459,8 @@ function aq_app_head_meta() {
 		$url = home_url( '/' );
 	} elseif ( is_singular() && $post instanceof WP_Post ) {
 		$url = get_permalink( $post );
+	} elseif ( aq_app_is_arta_path() ) {
+		$url = home_url( '/arta/' );
 	} else {
 		global $wp;
 		$url = home_url( user_trailingslashit( $wp->request ) );
@@ -2003,6 +2014,13 @@ function aq_app_route_seo( $slug ) {
 				'Your own music, videos and documents, held on this device and playable with no connection — including anything you saved out of the ' . $b . ' Library.',
 			),
 		),
+		'arta'        => array(
+			'Arta',
+			array(
+				'Meet Arta, the mascot in residence at ' . $b . ': curious, truth-seeking, and adventurous — a faceless Sagittarius who speaks through posture and timing.',
+				'Inspect Arta\'s full gesture vocabulary (Wave, Aim, Leap, Think, Read, Shrug, Travel) and the three laws that keep it a companion rather than an interruption: it never blocks, it reacts without interrupting, and it goes still when you work.',
+			),
+		),
 		'user-account' => array(
 			'Your account',
 			array(
@@ -2308,6 +2326,9 @@ function aq_app_is_genuine_404() {
 	if ( 'works' === $aq_404_path || array_key_exists( $aq_404_path, aq_feed_hubs() ) ) {
 		return false; // the Feed front door + the eleven kind hubs are real, indexable pages
 	}
+	if ( aq_app_is_arta_path() ) {
+		return false; // /arta/ (ArtaProfile) is a real, indexable page
+	}
 	if ( aq_app_is_private_soft_path() ) {
 		return false; // /console/ + /studio/nb/<id>/ are real (member-only, noindex) surfaces, not 404s
 	}
@@ -2428,6 +2449,7 @@ function aq_app_current_detection() {
 add_action( 'template_redirect', function () {
 	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 	$soft_public = ( 'works' === $path || array_key_exists( $path, aq_feed_hubs() )
+		|| aq_app_is_arta_path()
 		|| aq_app_current_notebook() || aq_app_current_track() || aq_app_current_detection() );
 	if ( $soft_public || aq_app_is_private_soft_path() ) {
 		status_header( 200 );
@@ -2589,8 +2611,39 @@ add_action(
 		// The Foundation's books — the double-entry general ledger, the invoice register with every
 		// supporting PDF, and the year-end CRA package (React: pages/Finances.tsx, 2026-08-11).
 		aq_ensure_app_page( 'finances', 'The Foundation\'s books' );
+		// Arta's character bible — /arta/ (React: pages/ArtaProfile.tsx). Needs a real published
+		// page so /arta/ resolves 200 instead of falling into is_404() and redirect_guess_404_permalink.
+		aq_ensure_app_page( 'arta', 'Arta' );
 	},
 	20
+);
+
+/**
+ * True when the current request path is /arta or /arta/ (optionally prefixed with a valid
+ * locale segment such as /fa/arta/ or /zh-tw/arta/). Keeps /arta/ out of 404/noindex and
+ * blocks WordPress prefix-guess redirects even before the self-healed WP page resolves.
+ */
+function aq_app_is_arta_path() {
+	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	if ( 'arta' === $path ) {
+		return true;
+	}
+	if ( preg_match( '#^([a-z]{2,3}(?:-[a-z]{2,4})?)/arta$#i', $path, $m ) ) {
+		if ( ! class_exists( '\\AQ\\I18n' ) || \AQ\I18n::is_locale( $m[1] ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+add_filter(
+	'do_redirect_guess_404_permalink',
+	function ( $do_redirect ) {
+		if ( aq_app_is_arta_path() ) {
+			return false;
+		}
+		return $do_redirect;
+	}
 );
 
 /**
