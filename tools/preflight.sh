@@ -444,6 +444,7 @@ run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-sea
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "Secrets — resolution order, aliases, empty, source"  test-secrets.php
 run_aq_php_test "SeedProfiles — unclaimed, IG claim, DOB, KVKK purge" test-seed-profiles.php
+run_aq_php_test "SessionRevokeDevgen — revoke rotates _aq_device_gen, admin cap" test-session-revoke-devgen.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Social links — ArtaQuest org vs ArtaCEO founder schema & footer" test-social-links.php
 run_aq_php_test "SoundCloud OAuth — token refresh, rotation lock, scrubbing" test-soundcloud-oauth.php
