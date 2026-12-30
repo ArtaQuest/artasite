@@ -290,9 +290,15 @@ final class FacePrint {
 		return $sim;
 	}
 
-	/** Read happy_score and happy_status from user meta (matches #364 contract without cross-PR class coupling). */
+	/** Read happy_score and happy_status (delegates to HappyScore::for_user when loaded; standalone fallback matches #364). */
 	private static function happy_for_user( $uid ) {
-		$uid    = (int) $uid;
+		$uid = (int) $uid;
+		if ( $uid <= 0 ) {
+			return [ 'happy_score' => null, 'happy_status' => 'unscored' ];
+		}
+		if ( class_exists( '\\AQ\\HappyScore' ) && method_exists( '\\AQ\\HappyScore', 'for_user' ) ) {
+			return HappyScore::for_user( $uid );
+		}
 		$status = (string) get_user_meta( $uid, 'aq_happy_status', true );
 		if ( 'opted_out' === $status ) {
 			return [ 'happy_score' => null, 'happy_status' => 'opted_out' ];
@@ -308,9 +314,12 @@ final class FacePrint {
 			}
 			$raw = get_user_meta( $uid, 'aq_happy_score', true );
 			if ( '' !== $raw && null !== $raw && false !== $raw && is_numeric( $raw ) ) {
-				$score = (int) $raw;
-				if ( $score >= 0 && $score <= 100 ) {
-					return [ 'happy_score' => $score, 'happy_status' => 'scored' ];
+				$val = (float) $raw;
+				if ( is_finite( $val ) && $val > 0.0 && $val < 100.0 ) {
+					$score = round( $val, 4 );
+					if ( is_finite( $score ) && $score > 0.0 && $score < 100.0 ) {
+						return [ 'happy_score' => $score, 'happy_status' => 'scored' ];
+					}
 				}
 			}
 		}
