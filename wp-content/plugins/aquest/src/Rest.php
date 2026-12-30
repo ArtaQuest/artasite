@@ -860,8 +860,8 @@ final class Rest {
 		foreach ( self::ROUTES as [ $method, $path, $handler, $auth ] ) {
 			$by_path[ $path ][] = [
 				'methods'             => $method,
-				'callback'            => function ( $req ) use ( $handler, $method ) {
-					return self::dispatch( $handler, $method, $req );
+				'callback'            => function ( $req ) use ( $handler, $method, $auth ) {
+					return self::dispatch( $handler, $method, $req, $auth );
 				},
 				'permission_callback' => function () use ( $auth, $path, $method ) {
 					return self::can( $auth, $path, $method );
@@ -975,7 +975,7 @@ final class Rest {
 		);
 	}
 
-	private static function dispatch( $handler, $method, $req ) {
+	private static function dispatch( $handler, $method, $req, $auth = 'public' ) {
 		// ArtaAI operator pause: if this is a relay POLL for a paused studio surface, hand the daemon the
 		// normal "no work" answer so it sleeps — no job leaves the queue. Additive + fail-open: default is
 		// never-paused, and this must never break a live relay, so it's fully guarded.
@@ -1006,15 +1006,21 @@ final class Rest {
 			return self::err( $out->get_error_code(), $out->get_error_message(), is_int( $data ) ? $data : 400 );
 		}
 		if ( $out instanceof \WP_REST_Response ) {
+			if ( $method === 'GET' && ( get_current_user_id() || $auth !== 'public' ) ) {
+				$headers = array_change_key_case( (array) $out->get_headers(), CASE_LOWER );
+				if ( ! isset( $headers['cache-control'] ) ) {
+					$out->header( 'Cache-Control', 'private, no-store' );
+				}
+			}
 			return $out; // handler already built a full response (e.g. Rest::err with its own 4xx status) — don't re-wrap it as 200
 		}
 		$res = new \WP_REST_Response( $out, 200 );
 		if ( $method === 'GET' ) {
-			// Anonymous GETs are pure public reads → CDN/edge-cacheable. But a LOGGED-IN response may
-			// carry per-user data (/me, /dashboard, /wallet are GETs that read the session), so it must
-			// NEVER hit a SHARED cache — otherwise one user's data could be served to another. Vary by
-			// auth state: private/no-store when logged in, public otherwise.
-			$res->header( 'Cache-Control', get_current_user_id()
+			// Anonymous public GETs are pure public reads → CDN/edge-cacheable. But any LOGGED-IN
+			// response or non-'public' route (worker, arta, cast_relay, admin, outreach, user) may
+			// carry privileged or per-user data even when get_current_user_id() === 0, so it must
+			// NEVER hit a shared cache (#482).
+			$res->header( 'Cache-Control', ( get_current_user_id() || $auth !== 'public' )
 				? 'private, no-store'
 				: 'public, max-age=30, s-maxage=300, stale-while-revalidate=600' );
 		}
