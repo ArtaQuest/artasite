@@ -75,4 +75,13 @@ describe("api.ts get() source guard (#526)", () => {
     assert.match(getBody, /throw apiError\(path,\s*r\.status,\s*j\)/);
     assert.equal(getBody.includes("new ApiError(path, r.status)"), false);
   });
+
+  it("dispatches BIRTHDAY_REQUIRED_EVENT in apiError() on birthday_required", () => {
+    const src = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
+    const match = src.match(/function apiError\([\s\S]*?\n\}/);
+    assert.ok(match, "expected function apiError in api.ts");
+    const body = match[0];
+    assert.match(body, /code === "birthday_required"/);
+    assert.match(body, /window\.dispatchEvent\(new CustomEvent\(BIRTHDAY_REQUIRED_EVENT\)\)/);
+  });
 });
