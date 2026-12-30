@@ -177,12 +177,12 @@ namespace {
 	$arta_page = $arta_id ? get_post( $arta_id ) : null;
 	$ok( $arta_page instanceof WP_Post && 'arta' === $arta_page->post_name && 'Arta' === $arta_page->post_title && 'publish' === $arta_page->post_status, 'init self-heals published WP page for /arta/ with title Arta' );
 
-	// 2. aq_app_is_arta_path() matches /arta, /arta/, and valid locale prefixes, rejects invalid ones.
-	foreach ( array( '/arta', '/arta/', '/fa/arta/', '/zh-tw/arta/' ) as $good_uri ) {
+	// 2. aq_app_is_arta_path() matches /arta, /arta/, and valid non-en locale prefixes (case-insensitively), rejects invalid ones.
+	foreach ( array( '/arta', '/arta/', '/ARTA/', '/fa/arta/', '/FA/ARTA/', '/zh-tw/arta/' ) as $good_uri ) {
 		$_SERVER['REQUEST_URI'] = $good_uri;
 		$ok( aq_app_is_arta_path() === true, "aq_app_is_arta_path() matches $good_uri" );
 	}
-	foreach ( array( '/zz/arta/', '/foo/arta/', '/arta/sub/', '/artacast/', '/artaillustration/' ) as $bad_uri ) {
+	foreach ( array( '/en/arta/', '/EN/arta/', '/zz/arta/', '/foo/arta/', '/arta/sub/', '/artacast/', '/artaillustration/' ) as $bad_uri ) {
 		$_SERVER['REQUEST_URI'] = $bad_uri;
 		$ok( aq_app_is_arta_path() === false, "aq_app_is_arta_path() rejects $bad_uri" );
 	}

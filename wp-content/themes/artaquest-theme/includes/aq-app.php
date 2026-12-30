@@ -2020,6 +2020,13 @@ function aq_app_route_seo( $slug ) {
 				'Members ranked by the happy score computed on-device from their profile picture.',
 			),
 		),
+		'arta'        => array(
+			'Arta',
+			array(
+				'Meet Arta, the mascot in residence at ' . $b . ': curious, truth-seeking, and adventurous — a faceless Sagittarius who speaks through posture and timing.',
+				'Inspect Arta\'s full gesture vocabulary (Wave, Aim, Leap, Think, Read, Shrug, Travel) and the three laws that keep it a companion rather than an interruption: it never blocks, it reacts without interrupting, and it goes still when you work.',
+			),
+		),
 		'user-account' => array(
 			'Your account',
 			array(
@@ -2614,6 +2621,9 @@ add_action(
 		// score (React: pages/Happy.tsx). Needs a real published page so /happy/ and /<lang>/happy/
 		// resolve HTTP 200 with canonical, hreflang, title, and crawler body (#516).
 		aq_ensure_app_page( 'happy', 'Happy leaderboard' );
+		// Arta's character bible — /arta/ (React: pages/ArtaProfile.tsx). Needs a real published
+		// page so /arta/ resolves 200 instead of falling into is_404() and redirect_guess_404_permalink.
+		aq_ensure_app_page( 'arta', 'Arta' );
 	},
 	20
 );
@@ -2624,12 +2634,12 @@ add_action(
  * blocks WordPress prefix-guess redirects even before the self-healed WP page resolves.
  */
 function aq_app_is_arta_path() {
-	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	$path = strtolower( trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' ) );
 	if ( 'arta' === $path ) {
 		return true;
 	}
-	if ( preg_match( '#^([a-z]{2,3}(?:-[a-z]{2,4})?)/arta$#i', $path, $m ) ) {
-		if ( ! class_exists( '\\AQ\\I18n' ) || \AQ\I18n::is_locale( $m[1] ) ) {
+	if ( preg_match( '#^([a-z]{2,3}(?:-[a-z]{2,4})?)/arta$#', $path, $m ) ) {
+		if ( 'en' !== $m[1] && class_exists( '\\AQ\\I18n' ) && \AQ\I18n::is_locale( $m[1] ) ) {
 			return true;
 		}
 	}
