@@ -1,0 +1,16 @@
+{
+  "id": "<ACCOUNT>/chrono-phasor-finetune-job-<JOB_INDEX>",
+  "title": "chrono phasor finetune job <JOB_INDEX>",
+  "code_file": "finetune.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": ["<ACCOUNT>/chrono-phasor-faces-z"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

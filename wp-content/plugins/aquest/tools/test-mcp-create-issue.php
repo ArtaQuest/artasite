@@ -315,6 +315,25 @@ namespace {
 		'error response scrubs GITHUB_MCP_TOKEN before returning'
 	);
 
+
+	// MCP follow-up: full https:// links are passed through unchanged; defanged links are restored.
+	$seen_payload = null;
+	$mk_gh = function ( $method, $path, $body = null ) use ( &$seen_payload ) {
+		$seen_payload = $body;
+		return [ 201, [ 'number' => 77, 'html_url' => 'https://github.com/ArtaQuest/artasite/issues/77', 'title' => $body['title'], 'labels' => [], 'state' => 'open' ], '' ];
+	};
+	$noop_err = function ( $c, $j, $r, $p = '' ) { return [ 'error' => 'gh ' . $c ]; };
+	$link_body = "Broken: https://artaquest.com/u/arta/ returns 404, see https://github.com/ArtaQuest/artasite/issues/523 and https://example.org/page.";
+	$r_links = McpCreateIssue::handle( [ 'title' => 'Links https://artaquest.com/wishlist/', 'body' => $link_body ], $mk_gh, $noop_err );
+	check( 77 === ( $r_links['number'] ?? 0 ), 'gh_create_issue accepts a body with full https:// links (artaquest.com, github.com, ordinary https)' );
+	check( $link_body === ( $seen_payload['body'] ?? '' ), 'gh_create_issue forwards full https:// links unchanged' );
+	check( 'Links https://artaquest.com/wishlist/' === ( $seen_payload['title'] ?? '' ), 'gh_create_issue forwards https:// links in the title unchanged' );
+	$r_def = McpCreateIssue::handle( [ 'title' => 'T', 'body' => 'Broken hxxps://artaquest.com/u/arta/ and https[:]//github.com/ArtaQuest/artasite and http[://]example.org/x' ], $mk_gh, $noop_err );
+	check( 'Broken https://artaquest.com/u/arta/ and https://github.com/ArtaQuest/artasite and http://example.org/x' === ( $seen_payload['body'] ?? '' ), 'gh_create_issue restores defanged hxxps://, https[:]// and http[://] links' );
+	check( 'myhxxps://keep' === McpCreateIssue::restore_defanged_links( 'myhxxps://keep' ), 'defang restore only matches at a word boundary' );
+	$r_sec = McpCreateIssue::handle( [ 'title' => 'T', 'body' => 'token ghp_' . str_repeat( 'a', 36 ) . ' https://artaquest.com/' ], $mk_gh, $noop_err );
+	check( isset( $r_sec['error'] ) && false !== strpos( $r_sec['error'], 'GitHub token' ), 'gh_create_issue still refuses secrets even when links are present' );
+
 	// 403 permission hint end-to-end
 	$http_mode = 'err_403';
 	$e403_resp = Mcp::serve(

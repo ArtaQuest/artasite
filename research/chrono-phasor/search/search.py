@@ -20,8 +20,13 @@ if _CP_ROOT not in sys.path:
 
 from alignment import CandidateParams, evaluate_candidate  # noqa: E402
 
+_MODEL_DIR = str(Path(__file__).resolve().parent.parent / "model")
+if _MODEL_DIR not in sys.path:
+    sys.path.insert(0, _MODEL_DIR)
+import chrono_phasor_ennead as _cpe  # noqa: E402
+
 try:
-    from .param_space import candidate_to_dict, is_admissible, sample_candidates
+    from .param_space import CP6Candidate, candidate_to_dict, cp6_candidate_from_dict, cp6_candidate_to_dict, is_admissible, is_cp6_admissible, sample_candidates, sample_cp6_candidates
     from .probes import (
         DEFAULT_RIDGE_ALPHAS,
         FastRidge2D,
@@ -35,7 +40,7 @@ except ImportError:  # pragma: no cover - direct CLI execution
     _SEARCH_DIR = str(Path(__file__).resolve().parent)
     if _SEARCH_DIR not in sys.path:
         sys.path.insert(0, _SEARCH_DIR)
-    from param_space import candidate_to_dict, is_admissible, sample_candidates  # type: ignore[no-redef]
+    from param_space import CP6Candidate, candidate_to_dict, cp6_candidate_from_dict, cp6_candidate_to_dict, is_admissible, is_cp6_admissible, sample_candidates, sample_cp6_candidates  # type: ignore[no-redef]
     from probes import (  # type: ignore[no-redef]
         DEFAULT_RIDGE_ALPHAS,
         FastRidge2D,
@@ -167,7 +172,7 @@ def load_train_val_embeddings(
 
 
 def _compute_candidate_targets(
-    cand: CandidateParams,
+    cand: Any,
     meta: Mapping[str, Any],
     seed: int,
     min_val_per_class: int = 1,
@@ -178,7 +183,17 @@ def _compute_candidate_targets(
     jd_utc = np.array([persons[p]["jd_utc"] for p in pids], dtype=np.float64)
     jd_local = np.array([persons[p]["jd_local"] for p in pids], dtype=np.float64)
 
-    ev = evaluate_candidate(jd_utc, jd_local, cand)
+    if isinstance(cand, CP6Candidate):
+        ev = _cpe.compute_cp6_targets(
+            jd_utc,
+            jd_local,
+            cand.astro,
+            beta=cand.beta,
+            radial_span_frac=cand.radial_span_frac,
+            smoothstep_order=cand.smoothstep_order,
+        )
+    else:
+        ev = evaluate_candidate(jd_utc, jd_local, cand)
     xy = np.asarray(ev["xy"], dtype=np.float64)
     classes = np.asarray(ev["classes"], dtype=np.int64)
     r6 = float(ev["r6"])
@@ -220,7 +235,8 @@ def run_parameter_search(
     x_val_by_backbone: Mapping[str, np.ndarray],
     meta: Mapping[str, Any],
     *,
-    candidates: Optional[Sequence[CandidateParams]] = None,
+    candidates: Optional[Sequence[Any]] = None,
+    target_mode: str = "base",
     n_candidates: int = 24,
     n_refine: int = 8,
     n_folds: int = 5,
@@ -241,33 +257,65 @@ def run_parameter_search(
         for bb, x_tr in x_train_by_backbone.items()
     }
 
-    cand_list = list(candidates) if candidates is not None else sample_candidates(n_candidates, seed=seed)
+    if target_mode not in ("base", "cp6"):
+        raise ValueError(f"Unsupported target_mode={target_mode!r}; expected 'base' or 'cp6'")
+    if candidates is not None:
+        cand_list = list(candidates)
+    elif target_mode == "cp6":
+        cand_list = sample_cp6_candidates(n_candidates, seed=seed)
+    else:
+        cand_list = sample_candidates(n_candidates, seed=seed)
     trial_records: List[Dict[str, Any]] = []
     best_overall_r2 = -float("inf")
-    best_overall_cand: Optional[CandidateParams] = None
+    best_overall_cand: Optional[Any] = None
 
-    def _eval_batch(batch: Sequence[CandidateParams], stage: str) -> None:
+    def _eval_batch(batch: Sequence[Any], stage: str) -> None:
         nonlocal best_overall_r2, best_overall_cand
         for cand in batch:
-            ok, report = is_admissible(cand)
-            rec: Dict[str, Any] = {
-                "trial_index": len(trial_records),
-                "stage": stage,
-                "admissible": ok,
-                "violations": list(report.violations),
-                "params": candidate_to_dict(cand),
-                "alignment": {
-                    "noon_anchor_accuracy": report.noon_anchor_accuracy,
-                    "birth_time_fidelity": report.birth_time_fidelity,
-                    "target_rms_radius": report.target_rms_radius,
-                    "r_out": report.r_out,
-                    "r6": report.r6,
-                    "jpl_max_lon_err_deg": report.jpl_max_lon_err_deg,
-                    "jpl_max_dist_rel_err": report.jpl_max_dist_rel_err,
-                    "venus_inward_share": report.venus_inward_share,
-                },
-                "scores": {},
-            }
+            if isinstance(cand, CP6Candidate):
+                ok, rep = is_cp6_admissible(cand)
+                rec: Dict[str, Any] = {
+                    "trial_index": len(trial_records),
+                    "stage": stage,
+                    "admissible": ok,
+                    "violations": list(rep.get("violations", [])),
+                    "params": cp6_candidate_to_dict(cand),
+                    "alignment": {
+                        "noon_anchor_accuracy": rep.get("noon_anchor_accuracy", 0.0),
+                        "birth_time_fidelity": rep.get("birth_time_fidelity", 0.0),
+                        "target_rms_radius": rep.get("target_rms_radius", 0.0),
+                        "r_out": rep.get("r_out", 0.0),
+                        "r6": rep.get("r6", 0.0),
+                        "guaranteed_half_window_hours": rep.get("guaranteed_half_window_hours", 0.0),
+                        "raw_half_window_hours": rep.get("raw_half_window_hours", 0.0),
+                        "analytic_6h_net_margin": rep.get("analytic_6h_net_margin", -1.0),
+                        "covers_0600_1800_lst": rep.get("covers_0600_1800_lst", False),
+                        "jpl_max_lon_err_deg": rep.get("jpl_max_lon_err_deg", 0.0),
+                        "jpl_max_dist_rel_err": rep.get("jpl_max_dist_rel_err", 0.0),
+                        "venus_inward_share": rep.get("venus_inward_share", 0.0),
+                    },
+                    "scores": {},
+                }
+            else:
+                ok, report = is_admissible(cand)
+                rec = {
+                    "trial_index": len(trial_records),
+                    "stage": stage,
+                    "admissible": ok,
+                    "violations": list(report.violations),
+                    "params": candidate_to_dict(cand),
+                    "alignment": {
+                        "noon_anchor_accuracy": report.noon_anchor_accuracy,
+                        "birth_time_fidelity": report.birth_time_fidelity,
+                        "target_rms_radius": report.target_rms_radius,
+                        "r_out": report.r_out,
+                        "r6": report.r6,
+                        "jpl_max_lon_err_deg": report.jpl_max_lon_err_deg,
+                        "jpl_max_dist_rel_err": report.jpl_max_dist_rel_err,
+                        "venus_inward_share": report.venus_inward_share,
+                    },
+                    "scores": {},
+                }
             if not ok:
                 trial_records.append(rec)
                 continue
@@ -303,12 +351,20 @@ def run_parameter_search(
 
     _eval_batch(cand_list, stage="explore")
     if candidates is None and n_refine > 0 and best_overall_cand is not None:
-        refine_cands = sample_candidates(
-            n_refine,
-            seed=seed + 1000,
-            center=best_overall_cand,
-            radius_frac=0.35,
-        )
+        if isinstance(best_overall_cand, CP6Candidate):
+            refine_cands: Sequence[Any] = sample_cp6_candidates(
+                n_refine,
+                seed=seed + 1000,
+                center=best_overall_cand,
+                radius_frac=0.35,
+            )
+        else:
+            refine_cands = sample_candidates(
+                n_refine,
+                seed=seed + 1000,
+                center=best_overall_cand,
+                radius_frac=0.35,
+            )
         _eval_batch(refine_cands, stage="refine")
 
     best_by_backbone: Dict[str, Any] = {}
@@ -318,18 +374,21 @@ def run_parameter_search(
             best_by_backbone[bb] = None
             continue
         best_rec = max(scored, key=lambda r: r["scores"][bb]["val_metrics"]["r2_2d"])
-        best_cand = CandidateParams(
-            astro_mode=best_rec["params"]["astro_mode"],
-            A_astro=best_rec["params"]["A_astro"],
-            gamma=best_rec["params"]["gamma"],
-            body_multipliers=best_rec["params"]["body_multipliers"],
-            phase_swing_deg=best_rec["params"]["phase_swing_deg"],
-            dignity_strength=best_rec["params"]["dignity_strength"],
-            venus_radial_eps=best_rec["params"]["venus_radial_eps"],
-            pluto_mode=best_rec["params"]["pluto_mode"],
-            r6_mode=best_rec["params"]["r6_mode"],
-            r6_override=best_rec["params"]["r6_override"],
-        )
+        if "astro" in best_rec["params"]:
+            best_cand: Any = cp6_candidate_from_dict(best_rec["params"])
+        else:
+            best_cand = CandidateParams(
+                astro_mode=best_rec["params"]["astro_mode"],
+                A_astro=best_rec["params"]["A_astro"],
+                gamma=best_rec["params"]["gamma"],
+                body_multipliers=best_rec["params"]["body_multipliers"],
+                phase_swing_deg=best_rec["params"]["phase_swing_deg"],
+                dignity_strength=best_rec["params"]["dignity_strength"],
+                venus_radial_eps=best_rec["params"]["venus_radial_eps"],
+                pluto_mode=best_rec["params"]["pluto_mode"],
+                r6_mode=best_rec["params"]["r6_mode"],
+                r6_override=best_rec["params"]["r6_override"],
+            )
         tgt = _compute_candidate_targets(best_cand, meta, seed=seed, min_val_per_class=min_val_per_class)
         assert tgt is not None
         x_va_sub = x_val_by_backbone[bb][tgt["val_mask"]]
@@ -389,6 +448,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--n-folds", type=int, default=5, help="Person-grouped CV folds for Ridge alpha selection.")
     p.add_argument("--n-permutations", type=int, default=200, help="Number of person-level target permutations.")
     p.add_argument("--no-mlp", action="store_true", help="Skip MLP probe on best candidate.")
+    p.add_argument("--target-mode", choices=("base", "cp6"), default="base", help="Target model: base (CP-0) or cp6 (variable peaks).")
     p.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed.")
     args = p.parse_args(argv)
 
@@ -412,6 +472,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             {bb: x_tr},
             {bb: x_va},
             meta,
+            target_mode=args.target_mode,
             n_candidates=args.n_candidates,
             n_refine=args.n_refine,
             n_folds=args.n_folds,
@@ -448,6 +509,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             {"concat-all-pca1024": x_tr_cat},
             {"concat-all-pca1024": x_va_cat},
             meta,
+            target_mode=args.target_mode,
             n_candidates=args.n_candidates,
             n_refine=args.n_refine,
             n_folds=args.n_folds,
@@ -462,6 +524,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         gc.collect()
 
     res = {
+        "target_mode": args.target_mode,
         "seed": int(args.seed),
         "n_trials_total": n_total,
         "n_trials_admissible": n_adm,

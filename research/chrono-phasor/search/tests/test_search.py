@@ -191,3 +191,65 @@ def test_mlp_probe_runs_pure_numpy():
     mlp = res["best_by_backbone"]["dummy"]["mlp"]
     assert mlp["probe"] == "mlp"
     assert np.isfinite(mlp["val_metrics"]["r2_2d"])
+
+
+def test_cp6_admissibility_enforces_0600_1800_window_and_rms():
+    from search.param_space import CP6Candidate, is_cp6_admissible
+
+    good = CP6Candidate(astro=CandidateParams(), beta=0.85, radial_span_frac=0.60, smoothstep_order=5)
+    ok_g, rep_g = is_cp6_admissible(good)
+    assert ok_g is True, rep_g
+    assert rep_g["covers_0600_1800_lst"] is True
+    assert rep_g["birth_time_fidelity"] == 1.0
+    assert rep_g["target_rms_radius"] >= 0.80
+
+    bad_win = CP6Candidate(astro=CandidateParams(), beta=0.85, radial_span_frac=0.60, smoothstep_order=3)
+    ok_w, rep_w = is_cp6_admissible(bad_win)
+    assert ok_w is False
+    assert rep_w["covers_0600_1800_lst"] is False
+
+    bad_rms = CP6Candidate(astro=CandidateParams(), beta=0.85, radial_span_frac=0.95, smoothstep_order=5)
+    ok_r, rep_r = is_cp6_admissible(bad_rms)
+    assert ok_r is False
+    assert any("RMS" in v for v in rep_r["violations"])
+
+
+def test_cp3b_cp6_targets_planted_signal_and_rejection():
+    from search.param_space import CP6Candidate
+    import chrono_phasor_ennead as cpe
+
+    meta = _make_synthetic_meta(n_train_per_class=10, n_val_per_class=4, photos_per_person=2)
+    good = CP6Candidate(astro=CandidateParams(), beta=0.85, radial_span_frac=0.60, smoothstep_order=5)
+    bad = CP6Candidate(astro=CandidateParams(), beta=0.85, radial_span_frac=0.60, smoothstep_order=3)
+
+    pids = sorted(meta["persons"].keys())
+    jds = np.array([meta["persons"][p]["jd_utc"] for p in pids], dtype=np.float64)
+    ev = cpe.compute_cp6_targets(
+        jds, jds, good.astro, beta=good.beta, radial_span_frac=good.radial_span_frac, smoothstep_order=good.smoothstep_order
+    )
+    pid_to_xy = {pid: ev["xy"][i] for i, pid in enumerate(pids)}
+
+    rng = np.random.default_rng(11)
+    x_tr = rng.standard_normal((len(meta["train_images"]), 10)).astype(np.float32) * 0.2
+    x_va = rng.standard_normal((len(meta["val_images"]), 10)).astype(np.float32) * 0.2
+    for i, r in enumerate(meta["train_images"]):
+        x_tr[i, :2] += pid_to_xy[r["person_id"]].astype(np.float32)
+    for i, r in enumerate(meta["val_images"]):
+        x_va[i, :2] += pid_to_xy[r["person_id"]].astype(np.float32)
+
+    res = run_parameter_search(
+        {"sig": x_tr},
+        {"sig": x_va},
+        meta,
+        target_mode="cp6",
+        candidates=[bad, good],
+        n_folds=3,
+        n_permutations=25,
+        run_mlp_on_best=False,
+        seed=42,
+    )
+    assert res["n_trials_rejected"] == 1
+    assert res["n_trials_admissible"] == 1
+    best = res["best_by_backbone"]["sig"]
+    assert best["ridge"]["val_metrics"]["r2_2d"] > 0.70
+    assert best["permutation_test"]["p_value"] < 0.05

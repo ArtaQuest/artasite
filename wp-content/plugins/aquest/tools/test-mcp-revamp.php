@@ -648,6 +648,111 @@ tool_call( $tokA, 'gh_get_file', [ 'path' => 'huge.txt', 'start_line' => 1, 'end
 $bigKeys = array_filter( array_keys( $GLOBALS['__aq_options'] ), function ( $k ) { return 0 === strpos( $k, '_transient_aq_mcp_gh_' ) && '_transient_aq_mcp_gh_gen' !== $k && is_array( $GLOBALS['__aq_options'][ $k ] ) && strlen( (string) ( $GLOBALS['__aq_options'][ $k ][2] ?? '' ) ) > 262144; } );
 eq( count( $bigKeys ), 0, 'GitHub GET responses over 256 KB are not stored in transients' );
 
+
+// =========================================================================
+// 13. MCP follow-up: gh_search rate limiting (shared token, cache, budgets, cooldown, Retry-After).
+AQ\Mcp::$gh_cache_enabled = true;
+function aq_reset_search_state() {
+	AQ\Mcp::clear_gh_cache();
+	aq_fresh_worker();
+	delete_transient( 'aq_mcp_ghs_cooldown' );
+	$rp = new ReflectionProperty( 'AQ\\Mcp', 'gh_search_cooldown_until' );
+	$rp->setAccessible( true );
+	$rp->setValue( null, 0 );
+	foreach ( array_keys( $GLOBALS['__aq_options'] ) as $k ) {
+		if ( 0 === strpos( $k, '_transient_aq_rl_' ) || 0 === strpos( $k, '_transient_timeout_aq_rl_' ) ) { unset( $GLOBALS['__aq_options'][ $k ] ); }
+	}
+	foreach ( glob( $GLOBALS['__aq_upload_dir'] . '/aq-rate/*' ) ?: [] as $f ) { @unlink( $f ); }
+}
+function aq_search_calls() {
+	return count( array_filter( $GLOBALS['__aq_http_log'], function ( $c ) { return false !== strpos( $c['url'], '/search/code' ); } ) );
+}
+$searchOk = [ 'total_count' => 1, 'items' => [ [ 'path' => 'a.php', 'text_matches' => [ [ 'fragment' => 'foo' ] ] ] ] ];
+
+// 13a. identical query within 30s is served from the GitHub GET cache, across workers, without spending budget.
+aq_reset_search_state();
+$GLOBALS['__aq_http_log'] = [];
+$GLOBALS['__aq_http'] = [ gh_ok( $searchOk ), gh_ok( $searchOk ) ];
+$s1 = tool_call( $tokA, 'gh_search', [ 'query' => 'foo' ] );
+aq_fresh_worker();
+$s2 = tool_call( $tokB, 'gh_search', [ 'query' => 'foo' ] );
+eq( $s1['isError'], false, 'gh_search first call succeeds' );
+eq( $s2['isError'], false, 'gh_search repeated query succeeds' );
+eq( $s2['data']['cached'] ?? false, true, 'gh_search repeated query is marked cached' );
+eq( aq_search_calls(), 1, 'gh_search repeated query within 30s makes no second GitHub call' );
+
+// 13b. GitHub secondary rate limit (403, remaining > 0, Retry-After) -> GITHUB_RATE_LIMITED + retry_after_seconds; cooldown shared by all Neons.
+aq_reset_search_state();
+$GLOBALS['__aq_http_log'] = [];
+$GLOBALS['__aq_http'] = [ gh_ok( [ 'message' => 'You have exceeded a secondary rate limit' ], 403, [ 'retry-after' => '25' ] ) ];
+$s3 = tool_call( $tokC, 'gh_search', [ 'query' => 'redirect_guess_404_permalink' ] );
+eq( $s3['data']['code'] ?? '', 'GITHUB_RATE_LIMITED', 'gh_search secondary 403 maps to GITHUB_RATE_LIMITED' );
+eq( $s3['data']['retry_after_seconds'] ?? 0, 25, 'gh_search honors Retry-After in retry_after_seconds' );
+eq( $s3['data']['retry_after'] ?? 0, 25, 'gh_search retry_after matches Retry-After' );
+eq( $s3['data']['retryable'] ?? false, true, 'gh_search rate limit is retryable' );
+$GLOBALS['__aq_http'] = [ gh_ok( $searchOk ) ];
+aq_fresh_worker();
+$s4 = tool_call( $tokA, 'gh_search', [ 'query' => 'something else' ] );
+eq( $s4['data']['code'] ?? '', 'GITHUB_RATE_LIMITED', 'gh_search during cooldown fails fast for another Neon' );
+ok( ( $s4['data']['retry_after_seconds'] ?? 0 ) >= 20 && ( $s4['data']['retry_after_seconds'] ?? 0 ) <= 25, 'gh_search cooldown reports remaining retry_after_seconds' );
+eq( aq_search_calls(), 1, 'gh_search during cooldown makes no GitHub call' );
+// Cached results are still served during a cooldown.
+$GLOBALS['__aq_http'] = [];
+
+// 13c. Primary search quota: 403 "API rate limit exceeded" with remaining 0 uses X-RateLimit-Reset.
+aq_reset_search_state();
+$GLOBALS['__aq_http'] = [ gh_ok( [ 'message' => 'API rate limit exceeded for user ID 15813444' ], 403, [ 'x-ratelimit-remaining' => '0', 'x-ratelimit-reset' => (string) ( time() + 20 ) ] ) ];
+$s5 = tool_call( $tokA, 'gh_search', [ 'query' => 'set_transient(' ] );
+eq( $s5['data']['code'] ?? '', 'GITHUB_RATE_LIMITED', 'gh_search primary quota 403 maps to GITHUB_RATE_LIMITED' );
+ok( ( $s5['data']['retry_after_seconds'] ?? 0 ) >= 18 && ( $s5['data']['retry_after_seconds'] ?? 0 ) <= 20, 'gh_search derives retry_after_seconds from X-RateLimit-Reset' );
+
+// 13d. Secondary 403 without Retry-After does not borrow a far-away primary reset; falls back to 60.
+aq_reset_search_state();
+$GLOBALS['__aq_http'] = [ gh_ok( [ 'message' => 'You have exceeded a secondary rate limit' ], 403, [ 'x-ratelimit-remaining' => '4000', 'x-ratelimit-reset' => (string) ( time() + 1800 ) ] ) ];
+$s6 = tool_call( $tokA, 'gh_search', [ 'query' => 'class AQ_I18N_Router' ] );
+eq( $s6['data']['retry_after_seconds'] ?? 0, 60, 'gh_search secondary 403 without Retry-After falls back to 60s' );
+
+// 13e. Retry-After as HTTP-date.
+aq_reset_search_state();
+$GLOBALS['__aq_http'] = [ gh_ok( [ 'message' => 'rate limit' ], 429, [ 'retry-after' => gmdate( 'D, d M Y H:i:s', time() + 30 ) . ' GMT' ] ) ];
+$s7 = tool_call( $tokA, 'gh_search', [ 'query' => 'dateform' ] );
+ok( ( $s7['data']['retry_after_seconds'] ?? 0 ) >= 25 && ( $s7['data']['retry_after_seconds'] ?? 0 ) <= 31, 'gh_search parses Retry-After HTTP-date' );
+
+// 13f. Per-Neon budget: 4 outbound searches per minute per Neon; the 5th is refused locally.
+aq_reset_search_state();
+$GLOBALS['__aq_http_log'] = [];
+$GLOBALS['__aq_http'] = array_fill( 0, 6, gh_ok( $searchOk ) );
+for ( $i = 0; $i < 4; $i++ ) { $sx = tool_call( $tokA, 'gh_search', [ 'query' => "neonbudget$i" ] ); }
+eq( $sx['isError'], false, 'gh_search allows 4 distinct searches per minute for one Neon' );
+$s8 = tool_call( $tokA, 'gh_search', [ 'query' => 'neonbudget5' ] );
+eq( $s8['data']['code'] ?? '', 'GITHUB_RATE_LIMITED', 'gh_search 5th search in a minute by one Neon is throttled' );
+ok( ( $s8['data']['retry_after_seconds'] ?? 0 ) >= 1, 'gh_search per-Neon throttle includes retry_after_seconds' );
+ok( str_contains( $s8['data']['message'] ?? '', 'your gh_search budget' ), 'gh_search per-Neon throttle names the per-Neon budget' );
+eq( aq_search_calls(), 4, 'gh_search per-Neon throttle makes no GitHub call' );
+$s9 = tool_call( $tokB, 'gh_search', [ 'query' => 'otherneon' ] );
+eq( $s9['isError'], false, 'gh_search per-Neon throttle does not block another Neon' );
+
+// 13g. Global budget: 8 outbound searches per minute across all Neons.
+aq_reset_search_state();
+$GLOBALS['__aq_http_log'] = [];
+$GLOBALS['__aq_http'] = array_fill( 0, 10, gh_ok( $searchOk ) );
+for ( $i = 0; $i < 4; $i++ ) { tool_call( $tokA, 'gh_search', [ 'query' => "ga$i" ] ); }
+for ( $i = 0; $i < 4; $i++ ) { $sg = tool_call( $tokB, 'gh_search', [ 'query' => "gb$i" ] ); }
+eq( $sg['isError'], false, 'gh_search allows 8 searches per minute across Neons' );
+$s10 = tool_call( $tokC, 'gh_search', [ 'query' => 'gc0' ] );
+eq( $s10['data']['code'] ?? '', 'GITHUB_RATE_LIMITED', 'gh_search 9th search in a minute across Neons is throttled' );
+ok( str_contains( $s10['data']['message'] ?? '', 'shared search budget' ), 'gh_search global throttle names the shared budget' );
+eq( aq_search_calls(), 8, 'gh_search global throttle makes no GitHub call' );
+
+// 13h. Non-rate-limit GitHub errors keep their own mapping.
+aq_reset_search_state();
+$GLOBALS['__aq_http'] = [ gh_ok( [ 'message' => 'Validation Failed' ], 422 ) ];
+$s11 = tool_call( $tokA, 'gh_search', [ 'query' => 'bad' ] );
+eq( $s11['isError'], true, 'gh_search 422 is an error' );
+ok( 'GITHUB_RATE_LIMITED' !== ( $s11['data']['code'] ?? '' ), 'gh_search 422 is not reported as rate limited' );
+
+AQ\Mcp::$gh_cache_enabled = null;
+
 AQ\Mcp::$gh_cache_enabled = null;
 
 // Cleanup temp dir.
