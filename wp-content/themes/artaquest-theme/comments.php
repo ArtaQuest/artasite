@@ -32,10 +32,10 @@ if ( post_password_required() ) {
 					$prev_link = get_previous_comments_link( esc_html__( 'Older Comments', 'starter-text-domain' ) );
 					$next_link = get_next_comments_link( esc_html__( 'Newer Comments', 'starter-text-domain' ) );
 					if ( $prev_link ) {
-						printf( '<div class="nav-previous">%s</div>', esc_url( $prev_link ) );
+						printf( '<div class="nav-previous">%s</div>', wp_kses_post( $prev_link ) );
 					}
 					if ( $next_link ) {
-						printf( '<div class="nav-next">%s</div>', esc_url( $next_link ) );
+						printf( '<div class="nav-next">%s</div>', wp_kses_post( $next_link ) );
 					}
 					?>
 				</div>
