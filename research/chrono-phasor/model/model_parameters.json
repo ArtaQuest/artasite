@@ -309,5 +309,62 @@
         0.00073
       ]
     }
-  ]
+  ],
+  "cp6_variable_peaks": {
+    "enabled_by_default": true,
+    "astro_mode": "aligned_chaldean",
+    "pluto_mode": "zero",
+    "phase_swing_deg": 18.0,
+    "dignity_strength": 0.25,
+    "venus_radial_eps": 0.05,
+    "chaldean_planet_to_number": {
+      "Sun": 1,
+      "Moon": 2,
+      "Jupiter": 3,
+      "Uranus": 4,
+      "Mercury": 5,
+      "Venus": 6,
+      "Neptune": 7,
+      "Saturn": 8,
+      "Mars": 9
+    },
+    "domicile_midpoint_deg": {
+      "Sun": 135.0,
+      "Moon": 105.0,
+      "Jupiter": 255.0,
+      "Uranus": 315.0,
+      "Mercury": 165.0,
+      "Venus": 195.0,
+      "Neptune": 345.0,
+      "Saturn": 285.0,
+      "Mars": 15.0,
+      "Pluto": 225.0
+    },
+    "astro_bound_a_max": 0.14338815,
+    "r_out": 1.14338815,
+    "r6_threshold": 0.38112938,
+    "beta": 0.85,
+    "radial_span_frac": 0.6,
+    "smoothstep_order": 5,
+    "smoothstep_formula": "h_p(s) = s^p / (s^p + (1 - s)^p), C^(p-1) across noon",
+    "r_min": 0.71471052,
+    "r_max": 1.0,
+    "r6_max": 0.20208005,
+    "calibrated_1900_2030_interference_stats": {
+      "mu_re": -0.0035878510657342275,
+      "mu_im": 0.06354004386292587,
+      "sd_re": 0.015352175050120143,
+      "sd_im": 0.012594756176315072
+    },
+    "guaranteed_half_window_hours": 6.0,
+    "raw_analytic_half_window_hours": 6.8422,
+    "analytic_6h_net_margin": 0.011771,
+    "d_max_adjacent": 2.0,
+    "covers_0600_1800_lst": true,
+    "2027_shannon_entropy_bits": 3.152653,
+    "2027_uniform_efficiency_pct": 99.4551,
+    "2027_overall_24h_day_match_pct": 92.74,
+    "2027_day6_24h_dwell_pct": 96.41,
+    "2027_max_abs_z_tot": 1.05501717
+  }
 }
