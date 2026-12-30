@@ -94,3 +94,79 @@ Photos per person (`n_photos`):
 | 18 | 167 |
 
 Most people (53.9%) have a single photo; 4,096 have exactly 10.
+
+## Preparation
+
+`data/prepare.py` (backed by the reusable API in `data/chrono_data.py`) converts
+the extracted dataset into person-grouped, leakage-free splits with continuous
+2D Chrono Phasor targets `(target_x, target_y)` and derived 9-way classes
+(`1..9`).
+
+### Usage
+
+```bash
+python3 research/chrono-phasor/data/prepare.py \
+  --dataset-root /path/to/extracted-dataset \
+  --out-dir /path/to/prepared \
+  --seed 42
+```
+
+Key options:
+- `--birth-time-mode`: `civil_0900` (default) evaluates each person at 09:00
+  local civil time in `place_of_birth` using historical `zoneinfo` UTC offsets,
+  clamped to the guaranteed Local Solar Time window `[06:00, 18:00]` so every
+  birth date lands in its day-of-month digit-root class; un-geocodable places
+  fall back to 09:00 LST at longitude 0 (`09:00 UTC`). `noon_lon0` / `solar_noon`
+  reproduce the base-model noon audit.
+- `--geocode-table`: optional offline CSV or JSON gazetteer mapping
+  `place_of_birth` to `(lon, iana_tz)` (extends the built-in offline lookup).
+- `--phash-threshold`: 64-bit DCT pHash Hamming distance threshold (default `6`).
+  Exact and near-duplicates within a person are dropped; cross-person
+  near-duplicates are either grouped together into `train` (`group_to_train`,
+  default) or dropped (`drop_duplicate`) so no near-duplicate crosses splits.
+- `--face-backend`: `none` (default), `auto`, or `insightface`, with a clean
+  fallback to the full image whenever the detector is unavailable or finds no
+  face.
+- `--val-per-class`, `--test-per-class`: exact uniform persons per class for
+  validation and test (default 10% of the smallest eligible class each).
+
+### Outputs
+
+- `persons.csv`: `person_id, slug, dob, place_of_birth, lon, tz_name, utc_iso, lst_hours, birth_time_status, target_x, target_y, digit_root, label, split`
+- `images.csv`: `person_id, rel_path, split, target_x, target_y, label, phash, face_found`
+- `split_summary.json`: per-split person and image counts by class, duplicate
+  counts, face-detection rate, geocode hit rate, birth-time clamp/fallback
+  rates, numerology fidelity, target RMS radius, seed, and model parameters.
+
+### Reusable API (for CP-2, CP-3, CP-4)
+
+Import from `research/chrono-phasor/data/chrono_data.py`:
+- `evaluate_person(dob, lon, params, ...)` / `label_person(dob, lon, params, ...)`
+- `evaluate_people(df, params, ...)` / `label_people(df, params, ...)`
+- `resample_uniform(pool, labels, per_class, seed)` to rebuild uniform 9-class
+  val/test subsets when candidate parameters change the labels.
+
+When CP-6 (#471) merges variable astro-modulated peaks into
+`model/chrono_phasor_ennead.py`, `chrono_data.py` inherits the updated targets
+automatically.
+
+### Unit tests (CPU-only, offline)
+
+```bash
+python3 -m pytest -q research/chrono-phasor/data
+```
+
+### Real-dataset split manifest (`split_manifest.csv`, `split_summary.json`)
+
+`split_manifest.csv` stores `person_id_sha1,split`, where `person_id_sha1` is the first 16 hex characters of `sha1(person_id)`. Raw person slugs are not committed; regenerate the slug-to-hash mapping locally from `persons.csv` with `chrono_data.manifest_person_key`.
+
+Generated with `prepare.py --birth-time-mode civil_0900 --phash-threshold 6 --val-frac 0.10 --test-frac 0.10 --seed 42`:
+
+- **Persons:** 32,049 input / 32,049 kept
+- **Images:** 114,536 input / 0 missing / 114,449 kept (87 within-person near-duplicates removed; 349 cross-person near-duplicate groups / 4,880 persons locked to `train` so no near-duplicate crosses split boundaries)
+- **Geocoding & birth time:** 31,647 / 32,049 geocoded (**98.75%**), 402 fallback to 09:00 LST at lon 0 (**1.25%**), **0.0%** clamped, **100.0%** day-of-month numerology fidelity (32,049 / 32,049)
+- **Target RMS radius:** `0.87475472`
+- **Splits (person-grouped, uniform 9-class val & test):**
+  - `train`: 27,279 persons (100,161 images)
+  - `val`: 2,385 persons (265 per class × 9 classes; 7,169 images)
+  - `test`: 2,385 persons (265 per class × 9 classes; 7,119 images) — **frozen until final CP-4 evaluation**
