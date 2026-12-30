@@ -9,6 +9,7 @@
  */
 
 import { aqFetch } from "./offline/fetch";
+import { buildQueryString, parseApiErrorBody, type QueryParams } from "./api-helpers";
 
 const BASE = "/wp-json/aq/v1";
 
@@ -84,12 +85,13 @@ async function send(url: string, init: RequestInit = {}, headers: Record<string,
 
 type Json = Record<string, unknown>;
 
-async function get<T>(path: string, params?: Record<string, string | number>): Promise<T> {
-  const qs = params
-    ? "?" + new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString()
-    : "";
+async function get<T>(path: string, params?: QueryParams): Promise<T> {
+  const qs = buildQueryString(params);
   const r = await send(`${BASE}${path}${qs}`);
-  if (!r.ok) throw new ApiError(path, r.status);
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw apiError(path, r.status, j);
+  }
   return r.json();
 }
 
@@ -150,15 +152,11 @@ export const BIRTHDAY_REQUIRED_EVENT = "aq:birthday-required";
 
 /** Build the error for a failed call and, when the reason is the missing birthday, announce it. */
 function apiError(path: string, status: number, j: unknown): ApiError {
-  const body = (j ?? {}) as { message?: string; error?: string; code?: string };
-  // `error` is OUR code (Rest::err); `code` is WP core's, on anything refused before dispatch
-  // (rest_cookie_invalid_nonce, rest_no_route…). Reading only the first left those with an EMPTY
-  // code, so a caller could branch on nothing and the member got the bare "Cookie check failed".
-  const code = body.error || body.code || "";
+  const { message, code, data } = parseApiErrorBody(j);
   if (code === "birthday_required" && typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(BIRTHDAY_REQUIRED_EVENT));
   }
-  return new ApiError(path, status, body.message, code, (j ?? {}) as Record<string, unknown>);
+  return new ApiError(path, status, message, code, data);
 }
 
 // ── Types (mirror the PHP response shapes) ──────────────────────────────────

@@ -84,10 +84,16 @@ foreach(Watchdog::TRAPS as $t){ $r=Extra::redact_row('wp_options',['option_name'
   $check("DECOY $t → public",$r['option_value'],false); }
 // credential regression guard
 foreach(['jetpack_private_options'=>true,'session_tokens'=>true,'auth_key'=>true,'nonce_salt'=>true,
+         '_transient_aq_code_abc'=>true,'_transient_aq_otp_abc'=>true,'_transient_timeout_aq_otp_abc'=>true,
+         '_site_transient_aq_otp_abc'=>true,'_transient_aq_otp_tries_abc'=>true,'_transient_aq_otp_ver_rl_abc'=>true,
+         '_transient_aq_del_42'=>true,'_transient_aq_cpurge_42'=>true,
+         '_transient_aq_ig_oauth_0123456789abcdef'=>true,'_transient_aq_ig_bio_abc'=>true,'_transient_aq_pk_reg_42'=>true,
          'aq_passkey_table_version'=>false,'aq_grants_authored'=>false,'disallowed_keys'=>false,
          'aq_recaptcha_site_key'=>false] as $k=>$w){
   $r=Extra::redact_row('wp_options',['option_name'=>$k,'option_value'=>'v']);
   $check("options.$k",$r['option_value'],$w); }
+$r=Extra::redact_row('wp_usermeta',['meta_key'=>'_aq_device_gen','meta_value'=>'0123456789abcdef0123456789abcdef']);
+$check('usermeta._aq_device_gen',$r['meta_value'],true);
 // aq_notifications is decided ROW BY ROW by `type` (Extra::NOTIFY_PRIVATE). Two directions matter
 // equally here: a member-to-member event must not name anyone, and a Watchdog alarm must stay
 // READABLE — its whole purpose is public accountability, and a blanket column mask silently hid it.

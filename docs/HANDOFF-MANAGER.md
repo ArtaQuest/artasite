@@ -263,6 +263,11 @@ Active Gemini chat URLs (10 slots, A1…E2) are tracked in the manager's box-loc
 
 ## 12. Gotchas
 
+- AQ Security Copy/Reveal: a manager logged in to wp-admin can read the Neon passwords on
+  AQ Security (Neon logins). Each NEON_GOOGLE_U*_PASSWORD row has Copy (to the clipboard, not
+  shown) and Reveal (shown for up to 30 seconds). Only these rows can be read; reads are
+  audit-logged and limited to 30 per hour per user. tools/neon-creds.sh also works.
+
 - Google shows an "unusual traffic" page (429) on bursts of new tab loads; reuse open tabs, solve the
   captcha if offered, and space out navigations.
 - Neons commit through MCP `gh_commit_files`, which needs whole-file content: large files such as

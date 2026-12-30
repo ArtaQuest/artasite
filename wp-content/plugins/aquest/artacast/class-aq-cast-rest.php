@@ -235,10 +235,12 @@ class AQ_Cast_REST {
 			$application['opensText'] = $can_enter ? 'Enter live room' : 'Opens 15 min before';
 		}
 
-		return new \WP_REST_Response( [
+		$res = new \WP_REST_Response( [
 			'liveShow'    => $live_show,
 			'application' => is_array( $application ) ? $application : null,
 		], 200 );
+		$res->header( 'Cache-Control', 'private, no-store' );
+		return $res;
 	}
 
 	/** Room state and ranked questions snapshot for GET /aquest/v1/cast/rooms/{room_id}. */
@@ -319,8 +321,7 @@ class AQ_Cast_REST {
 			'key'  => self::room_live_key( $request ),
 			'body' => $chat_body,
 		] );
-		$result = \AQ\CastQA::chat( $sub );
-		return is_wp_error( $result ) ? $result : new \WP_REST_Response( $result, 200 );
+		return self::wrap_qa_result( \AQ\CastQA::chat( $sub ) );
 	}
 
 	public static function post_room_question( \WP_REST_Request $request ) {
@@ -333,8 +334,7 @@ class AQ_Cast_REST {
 			'key'  => self::room_live_key( $request ),
 			'body' => $body_text,
 		] );
-		$result = \AQ\CastQA::ask( $sub );
-		return is_wp_error( $result ) ? $result : new \WP_REST_Response( $result, 200 );
+		return self::wrap_qa_result( \AQ\CastQA::ask( $sub ) );
 	}
 
 	public static function vote_room_question( \WP_REST_Request $request ) {
@@ -346,8 +346,15 @@ class AQ_Cast_REST {
 			'key' => self::room_live_key( $request ),
 			'id'  => (int) $request->get_param( 'question_id' ),
 		] );
-		$result = \AQ\CastQA::vote( $sub );
-		return is_wp_error( $result ) ? $result : new \WP_REST_Response( $result, 200 );
+		return self::wrap_qa_result( \AQ\CastQA::vote( $sub ) );
+	}
+
+	/** Preserve WP_REST_Response (including Rest::err() 4xx/5xx) and WP_Error from CastQA without double-wrapping as 200. */
+	private static function wrap_qa_result( $result ) {
+		if ( is_wp_error( $result ) || $result instanceof \WP_REST_Response ) {
+			return $result;
+		}
+		return new \WP_REST_Response( $result, 200 );
 	}
 
 	private static function live_room_url(): string {

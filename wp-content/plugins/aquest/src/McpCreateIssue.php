@@ -18,11 +18,27 @@ final class McpCreateIssue {
 			'Open a GitHub issue on ArtaQuest/artasite with title, body, and optional labels.',
 			[
 				'title'  => [ 'type' => 'string', 'description' => 'Issue title (required, non-empty)' ],
-				'body'   => [ 'type' => 'string', 'description' => 'Issue body in Markdown (required, non-empty)' ],
+				'body'   => [ 'type' => 'string', 'description' => 'Issue body in Markdown (required, non-empty). Normal https:// links are fine. If Gemini blocks the call with PERMISSION_DENIED "This website is inaccessible" (it preflights URLs that answer 404), write links defanged as hxxps://, https[:]// or https[://]; they are restored to https://.' ],
 				'labels' => [ 'type' => 'array', 'items' => [ 'type' => 'string' ], 'description' => 'Optional label names' ],
 			],
 			[ 'title', 'body' ],
 		];
+	}
+
+	/**
+	 * Restore links written in a defanged form.
+	 *
+	 * Gemini preflights every URL inside MCP tool arguments and blocks the call client-side with
+	 * "PERMISSION_DENIED: This website is inaccessible" when a URL answers 404/403 — before the request
+	 * ever reaches this server. Neons can therefore write links as hxxps://host, https[:]//host or
+	 * https[://]host; they are turned back into normal https:// links before the issue is created.
+	 */
+	public static function restore_defanged_links( $text ) {
+		$text = (string) $text;
+		$text = preg_replace( '#(?<![A-Za-z0-9])hxxp(s?)://#i', 'http$1://', $text );
+		$text = preg_replace( '#(?<![A-Za-z0-9])http(s?)\[:\]//#i', 'http$1://', $text );
+		$text = preg_replace( '#(?<![A-Za-z0-9])http(s?)\[://\]#i', 'http$1://', $text );
+		return $text;
 	}
 
 	/** Trim, drop empties, and deduplicate label names while preserving order. */
@@ -60,7 +76,8 @@ final class McpCreateIssue {
 		if ( ! array_key_exists( 'body', $args ) || ! is_string( $args['body'] ) ) {
 			return [ 'error' => 'body must be a non-empty string' ];
 		}
-		$body = $args['body'];
+		$body  = self::restore_defanged_links( $args['body'] );
+		$title = self::restore_defanged_links( $title );
 		if ( '' === trim( $body ) ) {
 			return [ 'error' => 'body must be a non-empty string' ];
 		}

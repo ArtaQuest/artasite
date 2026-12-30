@@ -555,6 +555,8 @@ run_web_unit_test "brand links"    src/lib/brand-links.test.ts
 run_web_unit_test "profile claim"  src/pages/profile-claim.test.ts
 run_web_unit_test "happy ring"     src/components/happy-ring.test.ts
 run_web_unit_test "id verify edge" src/lib/id-verify-edge.test.ts
+run_web_unit_test "topbar layout"  src/components/topbar-layout.test.ts
+run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
@@ -709,6 +711,12 @@ if [ -f wp-content/plugins/aquest/tools/test-health.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-health.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-health.php failed"; mark; fi
 else fail "test-health.php missing"; mark; fi
+
+step "ArtaCast REST — error status passthrough and /cast/state Cache-Control"
+if [ -f wp-content/plugins/aquest/tools/test-cast-rest.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-rest.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-rest.php failed"; mark; fi
+else fail "test-cast-rest.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
