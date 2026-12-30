@@ -38,7 +38,7 @@ The manager is only a relay between Arash and the Neons.
 - The Neons (Gemini accounts) do the building, investigating, reviewing and testing. The
   manager writes no product code.
 - The manager assigns work evenly through GitHub issues labelled neon-task plus neon:A ..
-  neon:E.
+  neon:F.
 - Every issue has an Actor and a different Neon as Critic. The issue body starts with the line
 
       **Assignment:** Actor Neon X, Critic Neon Y.
@@ -51,7 +51,7 @@ The manager is only a relay between Arash and the Neons.
   `neon_reply`) over ArtaSite MCP (live since plugin `1.25.113`,
   [#216](https://github.com/ArtaQuest/artasite/pull/216)); every Neon calls `neon_inbox` at
   the start of each job.
-- Keep all five Neons busy. Send short prompts, use "Always allow" where Gemini offers it,
+- Keep all six Neons busy. Send short prompts, use "Always allow" where Gemini offers it,
   wake on events instead of polling, and stay quiet when nothing is new (docs/NEON-TEAM.md
   section 6). Check results with one-line gh queries, not screenshots or long logs.
 - Spread Actor and Critic roles fairly. As of 2026-12-18 every active issue has its roles
@@ -59,27 +59,32 @@ The manager is only a relay between Arash and the Neons.
 
 ## 2. Neon accounts
 
-| Neon | Google account | Last known browser slot |
-|---|---|---|
-| A | arash@artaquest.org | `/u/1` |
-| B | support@artaquest.org | `/u/0` (Chrome has a stale saved password; ignore it) |
-| C | arash.ashra@gmail.com | `/u/4` (do not click "Try another way" at sign-in) |
-| D | arash.asn94@gmail.com | `/u/2` |
-| E | artafather@gmail.com | `/u/3` |
+The six Neons, with the browser slots as of 2026-12-30. Sign them in in this order:
 
-Each Neon runs **2 jobs at a time (10 in total)**, one Gemini chat per job.
+| Neon | Google account | Browser slot | Note |
+|---|---|---|---|
+| F | `arash.ashrafnejad@gmail.com` | `/u/0` | |
+| A | `arash@artaquest.org` | `/u/1` | |
+| B | `support@artaquest.org` | `/u/2` | Never `support.artaquest@gmail.com` |
+| D | `arash.asn94@gmail.com` | `/u/3` | |
+| E | `artafather@gmail.com` | `/u/4` | |
+| C | `arash.ashra@gmail.com` | `/u/5` | Needs a **2-Step phone approval**: ask Arash to tap **Yes** on his Galaxy Z Flip7, and wait up to 3 minutes. Do **not** click "Try another way". |
+
+Each Neon runs **2 jobs at a time (12 in total)**, one Gemini chat per job.
 
 Browser slot numbers follow sign-in order and change whenever an account signs out and back
 in, so confirm the email in the account switcher rather than relying on slot numbers
-([docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7.1). Never touch
-`arash.ashrafnejad@gmail.com` (Arash's own account).
+([docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7.1). `/u/0` is Neon F
+(`arash.ashrafnejad@gmail.com`), a working Neon account like the other five.
 
-Neon C can need a 2-Step phone approval at sign-in (see section 7.1).
+Neon C can need a 2-Step phone approval at sign-in (see
+[docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7.1).
 
 ## 3. Using a Neon's Gemini chat
 
-- Use **Chat mode**, model **"Deeper analysis - Neon"**, and attach the **@ArtaSite MCP**
-  chip to each message (type `@` in the prompt box and pick the "ArtaSite MCP" chip).
+- Use **Chat mode**, model **"Deeper analysis - Neon"** (Helium off), and attach the **@ArtaSite MCP**
+  chip to every message (type `@` in the prompt box and pick the "ArtaSite MCP" chip). Do not use
+  the old Task pill or the `+` menu; they do not attach ArtaSite MCP.
 - Call `neon_inbox` at the start of each job and coordinate with other Neons via `neon_send`
   / `neon_reply` (the Neon mailbox is live since plugin `1.25.113`,
   [#216](https://github.com/ArtaQuest/artasite/pull/216)).
@@ -99,18 +104,37 @@ Neon C can need a 2-Step phone approval at sign-in (see section 7.1).
 
 ## 4. Credentials
 
-- Get the Neon logins only through tools/neon-creds.sh, which reads them from the AQ
-  Security vault. It writes /home/box/.secrets/neon-google.env (mode 600) with the variables
-  NEON_A_EMAIL / NEON_A_PASSWORD ... NEON_E_EMAIL / NEON_E_PASSWORD. It needs gh logged in as
-  artafather or ArtaCEO.
-- Never ask Arash for credentials unless neon-creds.sh fails (recovery order in
-  docs/HANDOFF-ARTACAST.md section 7.1).
+- Any manager, on any platform or vendor, gets all six Neon logins through `tools/neon-creds.sh`,
+  which reads them from the AQ Security vault. It writes `/home/box/.secrets/neon-google.env`
+  (mode 600) with the variables `NEON_A_EMAIL` / `NEON_A_PASSWORD` ... `NEON_F_EMAIL` /
+  `NEON_F_PASSWORD`. It needs gh logged in as artafather or ArtaCEO.
+- AQ Security (wp-admin → AQ Security → Neon logins) is the master copy and stays write-only.
+  When a Neon password changes, update it in AQ Security and rerun `tools/neon-creds.sh`.
+- Never ask Arash for credentials unless this recovery fails (recovery order in
+  [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7.1).
 - Never print, echo, log or commit secrets. Pass a password only into the browser sign-in
   field. This document names files and variables only.
-- Pass a password only by clipboard: `/workspace/artasite-mgr/clip.sh <LETTER>` (box-local
-  script on the manager machine; copies the Neon's password without printing it), paste with
-  Ctrl+V in the Google sign-in field, then run `clip.sh clear`.
-- Usually A and E can be re-signed by the manager; B, C and D often need Arash's phone approval.
+- On the manager machine, `/workspace/artasite-mgr/clip.sh <LETTER>` (box-local script) copies the
+  Neon's password without printing it: paste with Ctrl+V in the Google sign-in field, then run
+  `clip.sh clear`.
+- Some agent platforms (Grok Bot, for example) hide secret values from their browser tools; a manager on such a platform can't type passwords from the env file and should hand the Google sign-in to a manager or tool that can.
+- Neon C can need Arash's 2-Step phone approval.
+
+**Why sessions drop.** On 2026-12-30 every Google session was signed out at once. Most likely,
+the box browser's egress switched between Arash's Mac (local egress) and the cloud network when his
+Mac went offline, and Google saw the IP address jump. Keep the egress stable: keep the Grok Bot app
+open on the Mac, or turn the routing through the Mac off.
+
+**WordPress admin login for managers**
+
+1. Open `https://artaquest.com/wp-admin/` and choose **"Log in with WordPress.com"**. Use
+   `arash@artaquest.org` and request the emailed login link (Google SSO to WordPress.com fails).
+2. That mailbox is on Titan. Read it over IMAP at `imap.titan.email:993` (SSL) as
+   `arash@artaquest.org`, using the `TITAN_PASSWORD` environment secret available to Arash's agents'
+   Shell.
+3. Read the newest WordPress.com mail titled **"Log in to WordPress.com"** and open its link in the
+   browser to finish logging in.
+4. **Never print, echo, log or commit the login link or the password.**
 
 ## 5. PROTOCOL Actor/Critic flow
 
@@ -277,8 +301,8 @@ Active Gemini chat URLs (10 slots, A1…E2) are tracked in the manager's box-loc
   `run_aq_php_test` (alphabetical), every new artaquest-web `*.test.ts` must be in
   `artaquest-web/package.json` scripts.test **and** in `tools/preflight.sh` (`run_web_unit_test`).
   When syncing branches, keep every `run_aq_php_test` line from both sides.
-- Google SSO to WordPress.com fails; use the Titan login link.
+- Google SSO to WordPress.com fails; use the Titan login link (section 4).
 - "Neon" means the Gemini accounts, not Neon Postgres.
 - Production `/version` lags `main` by a few minutes after a merge; check with a cache-buster
   (`https://artaquest.com/wp-json/aq/v1/version?t=$(date +%s)`).
-- Arash's own email is on Titan; never touch `arash.ashrafnejad@gmail.com`.
+- Arash's own email is on Titan; `arash.ashrafnejad@gmail.com` (`/u/0`) is Neon F and should be signed in with the other Neons.
