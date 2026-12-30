@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { isLoggedIn, localePath } from "../lib/wp";
+import { isLoggedIn, localePath, routerPath } from "../lib/wp";
 import { Shop as ShopApi, Economy, ApiError, type ShopProduct, type ShopQuote, type ShopOrder } from "../lib/api";
 import {
   Button, Card, PageHero, EmptyState, StatusNote, SkeletonGrid, LoadMoreButton,
@@ -42,12 +42,12 @@ const basketSpec = (b: BasketLine[]) => b.map((l) => `${l.id}:${l.qty}`).join(",
 function ProductCard({ p, onAdd }: { p: ShopProduct; onAdd: (p: ShopProduct) => void }) {
   return (
     <Card className="flex h-full flex-col overflow-hidden p-0">
-      <Link to={localePath(`/shop/${p.id}/`)} className="block aspect-square w-full overflow-hidden bg-space-2 no-underline">
+      <Link to={routerPath(`/shop/${p.id}/`)} className="block aspect-square w-full overflow-hidden bg-space-2 no-underline">
         <CoverArt title={p.title} src={p.image} />
       </Link>
       <div className="flex grow flex-col gap-1.5 p-3">
         {!p.available && <span className="flex"><Pill className="text-red-400">Sold out</Pill></span>}
-        <Link to={localePath(`/shop/${p.id}/`)} className="font-semibold tracking-tight text-ink no-underline hover:underline">{p.title}</Link>
+        <Link to={routerPath(`/shop/${p.id}/`)} className="font-semibold tracking-tight text-ink no-underline hover:underline">{p.title}</Link>
         <div className="mt-auto flex items-center justify-between gap-2 pt-2">
           <span className="text-[15px] font-bold text-ink">₳{p.price_coins}</span>
           <Button size="sm" variant="outline" onClick={() => onAdd(p)} disabled={!p.available}>Add to basket</Button>
