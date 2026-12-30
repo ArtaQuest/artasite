@@ -433,6 +433,49 @@ function aq_app_current_notebook() {
 	return $cache;
 }
 
+/**
+ * The PUBLISHED ArtaSound track at the current /listen/<id>/ URL, or null.
+ *
+ * Same shape as aq_app_current_notebook() and aq_app_current_detection(): /listen/<id>/ is a
+ * React SPA route that WordPress marks is_404() (no matching post or page). Resolving to a
+ * published row in aq_tracks lets us return HTTP 200, emit the track title/meta/SEO fallback,
+ * and keep draft/removed/nonexistent IDs on their hard 404.
+ *
+ * Keyed by request path so unit tests exercising multiple URIs in one process never read stale
+ * cache entries while production requests still query at most once.
+ */
+function aq_app_current_track() {
+	static $cached_path = null;
+	static $cache       = null;
+	$raw_path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	if ( $cached_path === $raw_path ) {
+		return $cache;
+	}
+	$cached_path = $raw_path;
+	$cache       = null;
+	$path        = $raw_path;
+	// Strip an optional leading locale segment (/fa/listen/5/, /zh-tw/listen/5/) when present.
+	if ( preg_match( '#^([a-z]{2,3}(?:-[a-z]{2})?)/(listen/[0-9]+)$#i', $path, $lm ) ) {
+		if ( ! class_exists( '\AQ\I18n' ) || AQI18n::is_locale( $lm[1] ) ) {
+			$path = $lm[2];
+		}
+	}
+	if ( preg_match( '#^listen/([0-9]+)$#', $path, $m ) ) {
+		$tid = (int) $m[1];
+		if ( $tid > 0 ) {
+			global $wpdb;
+			$t = $wpdb->prefix . 'aq_tracks';
+			if ( (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) ) === $t ) {
+				$cache = $wpdb->get_row( $wpdb->prepare(
+					"SELECT id, author_id, slug, title, kind, seconds, summary, audio_url, audio_mime, cover, status, track_state, play_count, created, updated FROM {$t} WHERE id = %d AND status = 'published'",
+					$tid
+				) );
+			}
+		}
+	}
+	return $cache;
+}
+
 /** published_at as a unix timestamp — tolerant of either an epoch int or a DATETIME string. */
 function aq_notebook_published_ts( $n ) {
 	$v = isset( $n->published_at ) ? $n->published_at : '';
@@ -521,6 +564,11 @@ add_filter( 'document_title_parts', function ( $parts ) {
 	// An ArtaNews detection. Without this the page returns 200 and still titles itself
 	// "Page not found" — the status was corrected but the title was not, which is the worse
 	// half: a crawler and every social share read the title, not the status line.
+	$track = aq_app_current_track();
+	if ( $track ) {
+		$parts['title'] = (string) $track->title;
+		return $parts;
+	}
 	$det = aq_app_current_detection();
 	if ( $det ) {
 		$parts['title'] = (string) $det->headline;
@@ -901,6 +949,23 @@ function aq_app_seo_html() {
 		}
 		return $html;
 	}
+	$track = aq_app_current_track();
+	if ( $track ) {
+		$au   = get_userdata( (int) $track->author_id );
+		$html = '<h1>' . esc_html( (string) $track->title ) . '</h1>';
+		if ( $au ) {
+			$html .= '<p>By <a href="' . esc_url( aq_unprefixed_url( home_url( '/u/' . $au->user_nicename . '/' ) ) ) . '">' . esc_html( aq_profile_name( $au ) ) . '</a></p>';
+		}
+		$summary = trim( wp_strip_all_tags( (string) ( $track->summary ?? '' ) ) );
+		if ( '' !== $summary ) {
+			$html .= '<p>' . esc_html( $summary ) . '</p>';
+		}
+		if ( ! empty( $track->audio_url ) ) {
+			$html .= '<p><audio controls src="' . esc_url( (string) $track->audio_url ) . '"></audio></p>';
+		}
+		$html .= '<p><a href="' . esc_url( home_url( '/music/' ) ) . '">More music on ArtaQuest</a> · <a href="' . esc_url( home_url( '/works/' ) ) . '">The Feed</a></p>';
+		return $html;
+	}
 	// The Feed hub (/works/) + the eleven kind hubs: the route summary + every published notebook
 	// (of that kind) as a crawlable link, so search engines discover works from the hubs (the React
 	// grids are JS-only). Guarded — the aq_notebooks table may not exist yet on a cold site.
@@ -1231,6 +1296,7 @@ function aq_app_head_meta() {
 	$pslug  = get_query_var( 'aq_profile' );
 	$post   = get_post();
 	$nb     = aq_app_current_notebook();   // /nb/<id>/(<slug>/) — a published feed notebook
+	$track  = aq_app_current_track();      // /listen/<id>/ — a published ArtaSound track
 	$det    = aq_app_current_detection();  // /news/<slug>/ — one instrument detection
 	$thread = aq_app_current_thread();     // /discussions/?thread=<id> — its own indexable forum post
 	$fpost  = aq_app_current_feed_post();  // /works/?post=<id> — one feed post (what Share links to)
@@ -1259,6 +1325,12 @@ function aq_app_head_meta() {
 			$desc = 'A published work on the ArtaQuest feed — a public Kaggle notebook that has been run, checked against Kaggle\'s public record, credited to its Kaggle author and carrying a permanent DOI short link.';
 		}
 		$type = 'article';
+	} elseif ( $track ) {
+		$desc = trim( wp_strip_all_tags( (string) ( $track->summary ?? '' ) ) );
+		if ( '' === $desc ) {
+			$desc = 'Listen to ' . (string) $track->title . ' on ArtaQuest.';
+		}
+		$type = 'music.song';
 	} elseif ( $det ) {
 		// Describe it the way the page does: an instrument measured something, at a place, at a
 		// time. No interpretation — the detector's own words are all this is allowed to claim.
@@ -1368,6 +1440,8 @@ function aq_app_head_meta() {
 	// form canonicalises onto the slugged one, so the two forms never compete); front page → home; …
 	if ( $nb ) {
 		$url = aq_notebook_url( $nb ); // self-canonical: each published notebook is its own indexable page
+	} elseif ( $track ) {
+		$url = home_url( '/listen/' . (int) $track->id . '/' );
 	} elseif ( $fpost ) {
 		$url = home_url( '/works/?post=' . (int) $fpost['id'] );
 	} elseif ( $thread ) {
@@ -1408,6 +1482,9 @@ function aq_app_head_meta() {
 	if ( $nb && ! empty( $nb->thumb ) ) {
 		$image = (string) $nb->thumb; // the work's own card
 		$image_w = 0; $image_h = 0; // stored thumbs vary in size — don't declare wrong dims
+	} elseif ( $track && ! empty( $track->cover ) ) {
+		$image = (string) $track->cover;
+		$image_w = 0; $image_h = 0;
 	} elseif ( $fpost && class_exists( '\\AQ\\ShareCard' ) && '' !== ( $card = \AQ\ShareCard::url( (int) $fpost['id'], 'og' ) ) ) {
 		// The post's generated 1200×630 share card (text, author, photo, brand) — cached per content hash.
 		$image = $card; $image_w = 1200; $image_h = 630; $fpost_img = true;
@@ -2221,6 +2298,9 @@ function aq_app_is_genuine_404() {
 	if ( aq_app_current_notebook() ) {
 		return false; // a published notebook at /nb/<id>/(<slug>/) is real, indexable content
 	}
+	if ( function_exists( 'aq_app_current_track' ) && aq_app_current_track() ) {
+		return false; // a published track at /listen/<id>/ is real, indexable content
+	}
 	if ( function_exists( 'aq_app_current_detection' ) && aq_app_current_detection() ) {
 		return false; // an ArtaNews detection at /news/<slug>/ is real, indexable content
 	}
@@ -2348,7 +2428,7 @@ function aq_app_current_detection() {
 add_action( 'template_redirect', function () {
 	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 	$soft_public = ( 'works' === $path || array_key_exists( $path, aq_feed_hubs() )
-		|| aq_app_current_notebook() || aq_app_current_detection() );
+		|| aq_app_current_notebook() || aq_app_current_track() || aq_app_current_detection() );
 	if ( $soft_public || aq_app_is_private_soft_path() ) {
 		status_header( 200 );
 	}

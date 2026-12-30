@@ -241,7 +241,7 @@ function aq_brand_svg( $height = 32 ) {
         '<svg class="aq-brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" '
         . 'width="%1$d" height="%1$d" role="img" aria-label="%2$s" focusable="false" fill="none">'
         . '<defs><linearGradient id="aq-brand-ring-grad" gradientUnits="userSpaceOnUse" x1="2.57" y1="50" x2="97.43" y2="50">'
-        . '<stop offset="0%" stop-color="%7$s"/><stop offset="100%" stop-color="%3$s"/></linearGradient>'
+        . '<stop offset="0%%" stop-color="%7$s"/><stop offset="100%%" stop-color="%3$s"/></linearGradient>'
         . '<mask id="aq-brand-ring-cut">'
         . '<rect width="100" height="100" fill="white"/>'
         . '<path d="%5$s" fill="black" stroke="black" stroke-width="7" stroke-linejoin="round"/>'
