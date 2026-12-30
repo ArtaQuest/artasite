@@ -2425,6 +2425,35 @@ function aq_app_current_detection() {
  * noindex, since the resolver returns null; /console/ + /studio/nb/ render 200 but noindex'd as
  * dashboard surfaces).
  */
+/**
+ * Decide the Cache-Control header value for an anonymous GET response, or null to leave
+ * WordPress's existing headers (e.g. nocache_headers() on 404s or logged-in responses) untouched.
+ *
+ * Private/transactional/HMAC routes (aq_app_is_dashboard()) always return 'private, no-store'
+ * so shared caches never store them; genuine 404s return null so their no-cache headers stay intact.
+ *
+ * @param bool $soft_public Whether the current request matched a public SPA soft route.
+ * @return string|null
+ */
+function aq_app_resolve_cache_control( $soft_public ) {
+	if ( is_user_logged_in() || is_admin() || is_feed() || is_robots() ) {
+		return null;
+	}
+	if ( ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) !== 'GET' ) {
+		return null;
+	}
+	if ( aq_app_is_dashboard() ) {
+		return 'private, no-store';
+	}
+	if ( $soft_public ) {
+		return 'max-age=30, must-revalidate';
+	}
+	if ( aq_app_is_genuine_404() ) {
+		return null;
+	}
+	return 'public, max-age=0, s-maxage=60, must-revalidate';
+}
+
 add_action( 'template_redirect', function () {
 	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 	$soft_public = ( 'works' === $path || array_key_exists( $path, aq_feed_hubs() )
@@ -2432,51 +2461,16 @@ add_action( 'template_redirect', function () {
 	if ( $soft_public || aq_app_is_private_soft_path() ) {
 		status_header( 200 );
 	}
-	// AND LET THE EDGE KEEP THEM. These are is_404() to WP, so core's send_headers() has already
-	// attached no-cache/no-store — it runs on `wp`, before this hook, so correcting the STATUS left
-	// the caching untouched. The result: /works/ and all eleven kind hubs, the busiest public pages
-	// on the site, re-executed WordPress at origin on every single view, while / and /about/ (real
-	// pages) were served from the edge.
-	//
-	// Only for a signed-OUT visitor, and only for the public soft routes. The shell injects
-	// window.AQ_USER and a nonce, so a member's response must never be shared — for them the
-	// no-store above is correct and stays. Anonymously AQ_USER is null, and this is exactly what
-	// the front page already does (max-age=30, must-revalidate), so it is the site's own pattern
-	// rather than a new policy. Private surfaces (/console/, /studio/nb/) are excluded outright.
-	if ( $soft_public && ! is_user_logged_in() && ! headers_sent() ) {
+	// Let the edge cache public anonymous GETs with short revalidation (max-age=30 for public soft
+	// routes; public, max-age=0, s-maxage=60, must-revalidate for real public pages), while keeping
+	// private/transactional/HMAC routes (aq_app_is_dashboard()) strictly private, no-store and
+	// preserving WordPress's no-cache headers on genuine 404s and logged-in responses (#518).
+	$cc = aq_app_resolve_cache_control( $soft_public );
+	if ( null !== $cc && ! headers_sent() ) {
 		header_remove( 'Cache-Control' );
 		header_remove( 'Pragma' );
 		header_remove( 'Expires' );
-		header( 'Cache-Control: max-age=30, must-revalidate' );
-		return;
-	}
-
-	// AND EVERY OTHER SHELL RESPONSE MUST REVALIDATE TOO, because the document names the BUILD.
-	//
-	// The rule above deliberately covers the soft routes, which are is_404() to WP. `/`, `/about/`
-	// and the rest are REAL pages, so they were already edge-cacheable and were left alone — but
-	// "cacheable" here meant no Cache-Control header at all, so the edge applied its own TTL to a
-	// document that hard-codes this build's hashed asset filenames (aq_app_assets()).
-	//
-	// That is how a deploy stops arriving. Measured on production: the origin served
-	// `index-DwWLkZsg.js` while the bare URL served `index-D1_oWDYH.js` from a cached document, and
-	// a returning visitor booted the older SPA. It does not 404 and it never looks broken, because
-	// hashed chunks are immutable and every chunk this site has ever built is still on disk — so the
-	// stale document finds exactly the stale code it asks for and runs it. The symptom surfaces much
-	// later and somewhere else: a bug fixed weeks ago, still on screen, with the fix provably
-	// deployed. (It is also why the asset directory only ever grows.)
-	//
-	// So: still cacheable at the edge — these are the busiest public pages and re-executing
-	// WordPress for each view is what the rule above exists to avoid — but revalidated, so the
-	// window between a deploy and the document that points at it is a minute, not a TTL nobody set.
-	// Signed-out only, for the same reason as above: the shell injects window.AQ_USER and a nonce,
-	// so a member's response must never be shared.
-	if ( ! is_user_logged_in() && ! headers_sent() && ! is_admin() && ! is_feed()
-		&& ! is_robots() && ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) === 'GET' ) {
-		header_remove( 'Cache-Control' );
-		header_remove( 'Pragma' );
-		header_remove( 'Expires' );
-		header( 'Cache-Control: public, max-age=0, s-maxage=60, must-revalidate' );
+		header( 'Cache-Control: ' . $cc );
 	}
 }, 6 );
 
