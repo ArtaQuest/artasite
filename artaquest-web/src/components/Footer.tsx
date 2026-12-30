@@ -11,8 +11,8 @@ import { LEGAL, SOCIALS } from "../lib/brand-links";
  *   • below lg, as a full-width band under the page (<Footer>).
  * Both share lib/brand-links.ts, so they cannot drift.
  *
- * The four marks link to the official ArtaQuest accounts — Bluesky, YouTube, Facebook, Audiomack —
- * same 32px circle / 16px glyph as the profile row.
+ * The eight marks link to the official ArtaQuest company accounts — X, Instagram, LinkedIn,
+ * Bluesky, YouTube, Facebook, SoundCloud, GitHub — same 32px circle / 16px glyph as the profile row.
  */
 export function SiteFooter({ className = "" }: { className?: string }) {
   const year = new Date().getFullYear();
@@ -23,7 +23,7 @@ export function SiteFooter({ className = "" }: { className?: string }) {
           .map((l) => <a key={l.href} href={localePath(l.href)} className="-mx-1 -my-2 inline-flex min-h-[40px] items-center px-1 transition-colors hover:text-ink hover:underline">{l.label}</a>)}
       </nav>
       {/* Same marks as the profile row: 32px circle, 16px glyph, 38px invisible hit via padding. */}
-      <ul role="list" className="-m-[3px] flex items-center gap-2 p-[3px]" aria-label="Social media links">
+      <ul role="list" className="-m-[3px] flex flex-wrap items-center gap-2 p-[3px]" aria-label="Social media links">
         {SOCIALS.map((s) => (
           <li key={s.href} className="shrink-0">
             <a href={s.href} target="_blank" rel="noopener noreferrer" aria-label={s.label} title={s.label}
