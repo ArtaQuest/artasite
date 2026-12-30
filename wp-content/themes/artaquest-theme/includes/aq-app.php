@@ -2418,14 +2418,6 @@ function aq_app_current_detection() {
 }
 
 /**
- * 200-correction for the Notebook Feed soft routes: the Feed front door (/works/), the
- * eleven kind hubs, a PUBLISHED notebook (/nb/<id>/(<slug>/)) and the member-only /console/ +
- * /studio/nb/<id>/ editors are real content but is_404() to WP (no post). Correct the status so the
- * indexable ones earn a canonical + are indexed (an unknown/unpublished /nb/<id> keeps the hard 404 →
- * noindex, since the resolver returns null; /console/ + /studio/nb/ render 200 but noindex'd as
- * dashboard surfaces).
- */
-/**
  * Decide the Cache-Control header value for an anonymous GET response, or null to leave
  * WordPress's existing headers (e.g. nocache_headers() on 404s or logged-in responses) untouched.
  *
@@ -2454,6 +2446,14 @@ function aq_app_resolve_cache_control( $soft_public ) {
 	return 'public, max-age=0, s-maxage=60, must-revalidate';
 }
 
+/**
+ * 200-correction for the Notebook Feed soft routes: the Feed front door (/works/), the
+ * eleven kind hubs, a PUBLISHED notebook (/nb/<id>/(<slug>/)) and the member-only /console/ +
+ * /studio/nb/<id>/ editors are real content but is_404() to WP (no post). Correct the status so the
+ * indexable ones earn a canonical + are indexed (an unknown/unpublished /nb/<id> keeps the hard 404 →
+ * noindex, since the resolver returns null; /console/ + /studio/nb/ render 200 but noindex'd as
+ * dashboard surfaces).
+ */
 add_action( 'template_redirect', function () {
 	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
 	$soft_public = ( 'works' === $path || array_key_exists( $path, aq_feed_hubs() )
