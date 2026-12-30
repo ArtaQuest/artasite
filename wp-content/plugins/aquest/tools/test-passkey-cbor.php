@@ -70,14 +70,14 @@ namespace {
 	};
 
 	$cbor_ref = new \ReflectionMethod( \AQ\Passkey::class, 'cbor' );
-	$cbor_ref->setAccessible( true );
+	if ( PHP_VERSION_ID < 80100 ) { $cbor_ref->setAccessible( true ); }
 	$cbor = static function ( $bin ) use ( $cbor_ref ) {
 		$off = 0;
 		return $cbor_ref->invokeArgs( null, [ $bin, &$off ] );
 	};
 
 	$cose_ref = new \ReflectionMethod( \AQ\Passkey::class, 'cose_to_pem' );
-	$cose_ref->setAccessible( true );
+	if ( PHP_VERSION_ID < 80100 ) { $cose_ref->setAccessible( true ); }
 	$cose_to_pem = static function ( $bin ) use ( $cose_ref ) {
 		return $cose_ref->invoke( null, $bin );
 	};
