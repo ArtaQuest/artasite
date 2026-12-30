@@ -3,7 +3,11 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.236
+<<<<<<< HEAD
+ * Version:     1.25.237
+=======
+ * Version:     1.25.234
+>>>>>>> origin/main
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +23,11 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.236' );
+<<<<<<< HEAD
+define( 'AQ_VERSION', '1.25.237' );
+=======
+define( 'AQ_VERSION', '1.25.234' );
+>>>>>>> origin/main
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
