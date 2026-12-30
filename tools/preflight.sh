@@ -428,6 +428,7 @@ run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mir
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "FeedHide — admin hide/unhide, auth, feed filtering"  test-notebook-hide.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
+run_aq_php_test "Passkey — CBOR bounds, depth, item-count, register"  test-passkey-cbor.php
 run_aq_php_test "ProfileAd — member ad button, founder default, auth" test-profile-ad.php
 run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-profile-names.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
