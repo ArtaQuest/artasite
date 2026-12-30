@@ -66,26 +66,70 @@ final class Passkey {
 
 	// ── Minimal CBOR (just enough to walk an attestationObject / COSE key) ───
 
+	/** Maximum CBOR nesting depth and container item count (DoS defense on untrusted attestationObject). */
+	const CBOR_MAX_DEPTH = 16;
+	const CBOR_MAX_ITEMS = 256;
+
 	private static function cbor( $bin, &$off ) {
-		$b = ord( $bin[ $off++ ] );
+		if ( ! is_string( $bin ) ) { return null; }
+		$ok  = true;
+		$val = self::cbor_read( $bin, $off, 0, $ok );
+		return $ok ? $val : null;
+	}
+
+	private static function cbor_read( $bin, &$off, $depth, &$ok ) {
+		$len = strlen( $bin );
+		if ( $depth >= self::CBOR_MAX_DEPTH || $off < 0 || $off >= $len ) {
+			$ok = false;
+			return null;
+		}
+		$b   = ord( $bin[ $off++ ] );
 		$maj = $b >> 5;
 		$val = $b & 0x1f;
-		if ( $val === 24 ) { $val = ord( $bin[ $off++ ] ); }
-		elseif ( $val === 25 ) { $val = unpack( 'n', substr( $bin, $off, 2 ) )[1]; $off += 2; }
-		elseif ( $val === 26 ) { $val = unpack( 'N', substr( $bin, $off, 4 ) )[1]; $off += 4; }
-		elseif ( $val === 27 ) { $val = unpack( 'J', substr( $bin, $off, 8 ) )[1]; $off += 8; }
+		if ( $val === 24 ) {
+			if ( $len - $off < 1 ) { $ok = false; return null; }
+			$val = ord( $bin[ $off++ ] );
+		} elseif ( $val === 25 ) {
+			if ( $len - $off < 2 ) { $ok = false; return null; }
+			$val  = unpack( 'n', substr( $bin, $off, 2 ) )[1];
+			$off += 2;
+		} elseif ( $val === 26 ) {
+			if ( $len - $off < 4 ) { $ok = false; return null; }
+			$val  = unpack( 'N', substr( $bin, $off, 4 ) )[1];
+			$off += 4;
+		} elseif ( $val === 27 ) {
+			if ( $len - $off < 8 ) { $ok = false; return null; }
+			$val  = unpack( 'J', substr( $bin, $off, 8 ) )[1];
+			$off += 8;
+		} elseif ( $val > 27 ) {
+			$ok = false;
+			return null;
+		}
 		switch ( $maj ) {
 			case 0: return $val;                      // uint
 			case 1: return -1 - $val;                 // negint
 			case 2: case 3:                           // bytes / text
+				if ( $val < 0 || $val > $len - $off ) { $ok = false; return null; }
 				$s = substr( $bin, $off, $val ); $off += $val; return $s;
 			case 4:                                   // array
+				if ( $val < 0 || $val > self::CBOR_MAX_ITEMS || $val > $len - $off ) { $ok = false; return null; }
 				$a = [];
-				for ( $i = 0; $i < $val; $i++ ) { $a[] = self::cbor( $bin, $off ); }
+				for ( $i = 0; $i < $val; $i++ ) {
+					$item = self::cbor_read( $bin, $off, $depth + 1, $ok );
+					if ( ! $ok ) { return null; }
+					$a[] = $item;
+				}
 				return $a;
 			case 5:                                   // map
+				if ( $val < 0 || $val > self::CBOR_MAX_ITEMS || $val > intdiv( $len - $off, 2 ) ) { $ok = false; return null; }
 				$m = [];
-				for ( $i = 0; $i < $val; $i++ ) { $k = self::cbor( $bin, $off ); $m[ is_string( $k ) ? $k : (string) $k ] = self::cbor( $bin, $off ); }
+				for ( $i = 0; $i < $val; $i++ ) {
+					$k = self::cbor_read( $bin, $off, $depth + 1, $ok );
+					if ( ! $ok || ( ! is_string( $k ) && ! is_int( $k ) ) ) { $ok = false; return null; }
+					$v = self::cbor_read( $bin, $off, $depth + 1, $ok );
+					if ( ! $ok ) { return null; }
+					$m[ is_string( $k ) ? $k : (string) $k ] = $v;
+				}
 				return $m;
 			default: return null;                     // tags/floats — not needed here
 		}
@@ -95,7 +139,7 @@ final class Passkey {
 	private static function cose_to_pem( $cose_bin ) {
 		$off = 0;
 		$k   = self::cbor( $cose_bin, $off );
-		if ( ! is_array( $k ) || ( $k['3'] ?? null ) !== -7 || strlen( (string) ( $k['-2'] ?? '' ) ) !== 32 || strlen( (string) ( $k['-3'] ?? '' ) ) !== 32 ) { return ''; }
+		if ( ! is_array( $k ) || ( $k['3'] ?? null ) !== -7 || ! is_string( $k['-2'] ?? null ) || ! is_string( $k['-3'] ?? null ) || strlen( $k['-2'] ) !== 32 || strlen( $k['-3'] ) !== 32 ) { return ''; }
 		$spki = hex2bin( '3059301306072a8648ce3d020106082a8648ce3d030107034200' ) . "\x04" . $k['-2'] . $k['-3'];
 		return "-----BEGIN PUBLIC KEY-----\n" . chunk_split( base64_encode( $spki ), 64, "\n" ) . "-----END PUBLIC KEY-----\n";
 	}
@@ -141,8 +185,8 @@ final class Passkey {
 		}
 		$att = self::b64u_dec( (string) Rest::p( $req, 'attestationObject', '' ) );
 		$off = 0;
-		$obj = $att !== '' ? self::cbor( $att, $off ) : null;
-		$auth = is_array( $obj ) ? (string) ( $obj['authData'] ?? '' ) : '';
+		$obj = ( is_string( $att ) && $att !== '' ) ? self::cbor( $att, $off ) : null;
+		$auth = ( is_array( $obj ) && is_string( $obj['authData'] ?? null ) ) ? $obj['authData'] : '';
 		// authData: rpIdHash(32) flags(1) signCount(4) | AT: aaguid(16) credIdLen(2) credId cosePubkey
 		// flags: 0x01 UP (user present) · 0x04 UV (user VERIFIED = biometric/PIN) · 0x40 AT (cred data)
 		if ( strlen( $auth ) < 55 || ! ( ord( $auth[32] ) & 0x40 ) ) { return Rest::err( 'bad_attestation', 'No credential data present.' ); }
@@ -151,6 +195,7 @@ final class Passkey {
 			return Rest::err( 'bad_rp', 'Wrong relying party.' );
 		}
 		$len  = unpack( 'n', substr( $auth, 53, 2 ) )[1];
+		if ( 55 + $len > strlen( $auth ) ) { return Rest::err( 'bad_attestation', 'No credential data present.' ); }
 		$cid  = substr( $auth, 55, $len );
 		$pem  = self::cose_to_pem( substr( $auth, 55 + $len ) );
 		if ( $pem === '' ) { return Rest::err( 'bad_key', 'Only ES256 (P-256) passkeys are supported.' ); }

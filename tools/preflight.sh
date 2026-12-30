@@ -428,6 +428,7 @@ run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mir
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "FeedHide — admin hide/unhide, auth, feed filtering"  test-notebook-hide.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
+run_aq_php_test "Passkey — CBOR bounds, depth, item-count, register"  test-passkey-cbor.php
 run_aq_php_test "ProfileAd — member ad button, founder default, auth" test-profile-ad.php
 run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-profile-names.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
@@ -446,8 +447,10 @@ run_aq_php_test "SeedProfiles — unclaimed, IG claim, DOB, KVKK purge" test-see
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Social links — ArtaQuest org vs ArtaCEO founder schema & footer" test-social-links.php
 run_aq_php_test "SoundCloud OAuth — token refresh, rotation lock, scrubbing" test-soundcloud-oauth.php
+run_aq_php_test "Stripe — webhook multi-v1 signature verification"    test-stripe-webhook.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
+run_aq_php_test "Theme comments nav — wp_kses_post anchor links"      test-theme-comments-nav.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
 run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php
