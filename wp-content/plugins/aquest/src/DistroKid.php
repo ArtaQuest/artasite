@@ -143,8 +143,11 @@ final class DistroKid {
 		return $got !== '' && hash_equals( $want, $got );
 	}
 
-	/** Signed-in member auth for viewing own DistroKid release jobs (admins see all). */
+	/** Signed-in member auth for viewing own DistroKid release jobs (admins see all); cookie session only. */
 	public static function user_ok() {
+		if ( class_exists( 'AQ\\Api' ) && method_exists( 'AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return false;
+		}
 		return function_exists( 'is_user_logged_in' ) && is_user_logged_in();
 	}
 
@@ -652,7 +655,9 @@ final class DistroKid {
 			$out['worker_configured'] = trim( (string) Secrets::get( 'BOT_WORKER_TOKEN' ) ) !== '';
 		}
 
-		return $out;
+		$res = new \WP_REST_Response( $out, 200 );
+		$res->header( 'Cache-Control', 'private, no-store' );
+		return $res;
 	}
 
 	/**

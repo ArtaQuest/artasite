@@ -45,6 +45,7 @@ namespace {
 	$GLOBALS['aq_test_query_filters'] = [];
 	$GLOBALS['aq_test_uid']           = 77;
 	$GLOBALS['aq_test_is_admin']      = false;
+	$GLOBALS['aq_test_via_token']     = false;
 	$GLOBALS['aq_test_secrets']       = [ 'BOT_WORKER_TOKEN' => 'test-worker-secret-0123456789abcdef' ];
 
 	function get_option( $k, $d = false ) {
@@ -86,12 +87,17 @@ namespace {
 	class WP_REST_Response {
 		public $data;
 		public $status;
+		public $headers = [];
 		public function __construct( $data = null, $status = 200 ) {
 			$this->data   = $data;
 			$this->status = $status;
 		}
 		public function get_status() { return $this->status; }
 		public function get_data() { return $this->data; }
+		public function header( $key, $value, $replace = true ) {
+			$this->headers[ (string) $key ] = (string) $value;
+		}
+		public function get_headers() { return $this->headers; }
 	}
 
 	function dbDelta( $sql ) {
@@ -198,7 +204,7 @@ namespace AQ {
 		}
 	}
 	final class Api {
-		public static function via_token() { return false; }
+		public static function via_token() { return ! empty( $GLOBALS['aq_test_via_token'] ); }
 	}
 	final class Rest {
 		const NS = 'aq/v1';
@@ -460,14 +466,31 @@ namespace {
 	$ok( strpos( (string) ( $failed['job']['error_message'] ?? '' ), 'SuperSecret123' ) === false, 'Failed error_message scrubs password' );
 	$ok( strpos( (string) ( $failed['job']['error_message'] ?? '' ), 'abcdefgh12345678' ) === false, 'Failed error_message scrubs Bearer token' );
 
-	// List scoping: creator 77 sees only track 1; admin sees both + counts.
+	// Auth & cache-control regression (#481): session-only user_ok() + private, no-store on rest_list().
+	$GLOBALS['aq_test_uid']       = 77;
+	$GLOBALS['aq_test_is_admin']  = false;
+	$GLOBALS['aq_test_via_token'] = false;
+	$ok( true === AQ\DistroKid::user_ok(), 'Cookie-authenticated user passes user_ok()' );
+	$GLOBALS['aq_test_via_token'] = true;
+	$ok( false === AQ\DistroKid::user_ok(), 'Personal access token rejected by user_ok() (#481)' );
+	$GLOBALS['aq_test_via_token'] = false;
+	$GLOBALS['aq_test_uid']       = 0;
+	$ok( false === AQ\DistroKid::user_ok(), 'Logged-out caller rejected by user_ok()' );
+
+	// List scoping: creator 77 sees only track 1; admin sees both + counts; both send Cache-Control: private, no-store.
 	$GLOBALS['aq_test_uid']      = 77;
 	$GLOBALS['aq_test_is_admin'] = false;
-	$list_user                   = AQ\DistroKid::rest_list( new T_DK_Req() );
+	$list_user_res               = AQ\DistroKid::rest_list( new T_DK_Req() );
+	$list_user                   = $list_user_res instanceof WP_REST_Response ? $list_user_res->get_data() : $list_user_res;
+	$ok( $list_user_res instanceof WP_REST_Response && $list_user_res->get_status() === 200, 'Creator rest_list() returns 200 WP_REST_Response (#481)' );
+	$ok( ( $list_user_res instanceof WP_REST_Response ? ( $list_user_res->get_headers()['Cache-Control'] ?? '' ) : '' ) === 'private, no-store', 'Creator rest_list() sets Cache-Control: private, no-store (#481)' );
 	$ok( count( $list_user['items'] ) === 1 && (int) $list_user['items'][0]['track_id'] === $track_id, 'Creator list scoped to own tracks' );
 
 	$GLOBALS['aq_test_is_admin'] = true;
-	$list_admin                  = AQ\DistroKid::rest_list( new T_DK_Req() );
+	$list_admin_res              = AQ\DistroKid::rest_list( new T_DK_Req() );
+	$list_admin                  = $list_admin_res instanceof WP_REST_Response ? $list_admin_res->get_data() : $list_admin_res;
+	$ok( $list_admin_res instanceof WP_REST_Response && $list_admin_res->get_status() === 200, 'Admin rest_list() returns 200 WP_REST_Response (#481)' );
+	$ok( ( $list_admin_res instanceof WP_REST_Response ? ( $list_admin_res->get_headers()['Cache-Control'] ?? '' ) : '' ) === 'private, no-store', 'Admin rest_list() sets Cache-Control: private, no-store (#481)' );
 	$ok( count( $list_admin['items'] ) === 2 && (int) ( $list_admin['counts']['published'] ?? 0 ) === 1 && (int) ( $list_admin['counts']['failed'] ?? 0 ) === 1, 'Admin list sees all jobs and status counts' );
 
 	// Unpublishing track 2 marks its failed job unpublished.
