@@ -447,6 +447,7 @@ run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-tas
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
 run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php
+run_aq_php_test "VaultUx — AQ Security vault UX helpers and views"    test-vault-ux.php
 run_aq_php_test "Verify — identity, birthday fallback, and blue check" test-verify.php
 run_aq_php_test "Verify edge — advisory telemetry, server authority"  test-verify-edge.php
 
