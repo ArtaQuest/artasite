@@ -52,6 +52,9 @@ final class LyricVideoPublisher {
 	const TIKTOK_VERIFY_PATH     = '/tiktokszd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ.txt';
 	const TIKTOK_VERIFY_TOKEN    = 'tiktok-developers-site-verification=szd1SMiwZNtY1XF1sdnk3aZrbh5PzfiZ';
 	const SOUNDCLOUD_API         = 'https://api.soundcloud.com/';
+	const SOUNDCLOUD_OAUTH       = 'https://secure.soundcloud.com/oauth/token';
+	const SOUNDCLOUD_LOCK_OPTION = 'aq_sc_oauth_refresh_lock';
+	const SOUNDCLOUD_LOCK_TTL    = 30;
 	const LINKEDIN_API           = 'https://api.linkedin.com/rest/';
 	const LINKEDIN_VERSION       = '202611';
 	const X_CHUNK_BYTES          = 4194304;  // 4 MiB per X APPEND chunk
@@ -168,7 +171,8 @@ final class LyricVideoPublisher {
 				return $has( 'TIKTOK_ACCESS_TOKEN' )
 					|| ( $has( 'TIKTOK_REFRESH_TOKEN' ) && $has( 'TIKTOK_CLIENT_KEY' ) && $has( 'TIKTOK_CLIENT_SECRET' ) );
 			case 'soundcloud':
-				return $has( 'SOUNDCLOUD_ACCESS_TOKEN' );
+				return $has( 'SOUNDCLOUD_ACCESS_TOKEN' )
+					|| ( $has( 'SOUNDCLOUD_REFRESH_TOKEN' ) && $has( 'SOUNDCLOUD_CLIENT_ID' ) && $has( 'SOUNDCLOUD_CLIENT_SECRET' ) );
 			case 'linkedin':
 				return $has( 'LINKEDIN_PUBLISH_ACCESS_TOKEN' ) && $has( 'LINKEDIN_ORG_URN' );
 			default:
@@ -439,6 +443,24 @@ final class LyricVideoPublisher {
 			if ( $access === '' && ! $has_refresh_triad ) {
 				$missing[] = 'TIKTOK_ACCESS_TOKEN';
 			}
+		} elseif ( $platform === 'soundcloud' ) {
+			$access            = trim( (string) $get_secret( 'SOUNDCLOUD_ACCESS_TOKEN' ) );
+			$cid               = trim( (string) $get_secret( 'SOUNDCLOUD_CLIENT_ID' ) );
+			$csec              = trim( (string) $get_secret( 'SOUNDCLOUD_CLIENT_SECRET' ) );
+			$refresh           = trim( (string) $get_secret( 'SOUNDCLOUD_REFRESH_TOKEN' ) );
+			$has_refresh_triad = ( $refresh !== '' && $cid !== '' && $csec !== '' );
+
+			if ( $access !== '' ) {
+				$secrets['SOUNDCLOUD_ACCESS_TOKEN'] = $access;
+			}
+			if ( $has_refresh_triad ) {
+				$secrets['SOUNDCLOUD_CLIENT_ID']     = $cid;
+				$secrets['SOUNDCLOUD_CLIENT_SECRET'] = $csec;
+				$secrets['SOUNDCLOUD_REFRESH_TOKEN'] = $refresh;
+			}
+			if ( $access === '' && ! $has_refresh_triad ) {
+				$missing[] = 'SOUNDCLOUD_ACCESS_TOKEN';
+			}
 		} else {
 			foreach ( self::required_secrets( $platform ) as $name ) {
 				$val = trim( (string) $get_secret( $name ) );
@@ -486,7 +508,7 @@ final class LyricVideoPublisher {
 					$res = self::publish_tiktok( $media, $secrets, $extra_secrets, $author_tag );
 					break;
 				case 'soundcloud':
-					$res = self::publish_soundcloud( $media, $secrets, $author_tag );
+					$res = self::publish_soundcloud( $media, $secrets, $extra_secrets, $author_tag );
 					break;
 				case 'linkedin':
 					$res = self::publish_linkedin( $media, $secrets, $author_tag );
@@ -1928,17 +1950,134 @@ final class LyricVideoPublisher {
 		return $out;
 	}
 
-	// ── SoundCloud (Track Upload API for audio items) ─────────────────────────
+	// ── SoundCloud (OAuth 2.1 auto-refresh + Track Upload API) ───────────────
 
-	private static function publish_soundcloud( array $media, array $secrets, $author_tag = '' ) {
-		$token = $secrets['SOUNDCLOUD_ACCESS_TOKEN'];
-		$asrc  = self::media_source( $media, 'audio' );
+	/**
+	 * Acquire a short-lived lock before refreshing SoundCloud's single-use OAuth 2.1 refresh token
+	 * so concurrent workers cannot burn the same refresh token in parallel (#448).
+	 */
+	private static function acquire_soundcloud_refresh_lock() {
+		$now = time();
+		if ( function_exists( 'add_option' ) && function_exists( 'get_option' ) && function_exists( 'delete_option' ) ) {
+			if ( add_option( self::SOUNDCLOUD_LOCK_OPTION, $now + self::SOUNDCLOUD_LOCK_TTL, '', 'no' ) ) {
+				return true;
+			}
+			$exp = (int) get_option( self::SOUNDCLOUD_LOCK_OPTION, 0 );
+			if ( $exp > 0 && $exp < $now ) {
+				delete_option( self::SOUNDCLOUD_LOCK_OPTION );
+				return (bool) add_option( self::SOUNDCLOUD_LOCK_OPTION, $now + self::SOUNDCLOUD_LOCK_TTL, '', 'no' );
+			}
+			return false;
+		}
+		return true;
+	}
+
+	private static function release_soundcloud_refresh_lock() {
+		if ( function_exists( 'delete_option' ) ) {
+			delete_option( self::SOUNDCLOUD_LOCK_OPTION );
+		}
+	}
+
+	private static function refresh_soundcloud_token( array $secrets, array &$extra_secrets = [] ) {
+		$cid     = trim( (string) ( $secrets['SOUNDCLOUD_CLIENT_ID'] ?? '' ) );
+		$csec    = trim( (string) ( $secrets['SOUNDCLOUD_CLIENT_SECRET'] ?? '' ) );
+		$refresh = trim( (string) ( $secrets['SOUNDCLOUD_REFRESH_TOKEN'] ?? '' ) );
+		if ( $cid === '' || $csec === '' || $refresh === '' ) {
+			return [
+				'ok'    => false,
+				'error' => 'SoundCloud OAuth token refresh requires SOUNDCLOUD_CLIENT_ID, SOUNDCLOUD_CLIENT_SECRET, and SOUNDCLOUD_REFRESH_TOKEN.',
+			];
+		}
+
+		if ( ! self::acquire_soundcloud_refresh_lock() ) {
+			return [
+				'ok'    => false,
+				'error' => 'SoundCloud OAuth token refresh is already in progress; retry shortly.',
+			];
+		}
+
+		try {
+			[ $rc, $rj ] = self::http_full( 'POST', self::SOUNDCLOUD_OAUTH, [
+				'headers' => [
+					'Content-Type' => 'application/x-www-form-urlencoded',
+					'Accept'       => 'application/json; charset=utf-8',
+				],
+				'body' => http_build_query( [
+					'grant_type'    => 'refresh_token',
+					'client_id'     => $cid,
+					'client_secret' => $csec,
+					'refresh_token' => $refresh,
+				], '', '&' ),
+				'timeout' => 30,
+			] );
+
+			$new_access = ( $rc >= 200 && $rc < 300 && is_array( $rj ) && ! empty( $rj['access_token'] ) )
+				? trim( (string) $rj['access_token'] )
+				: '';
+			if ( $new_access === '' ) {
+				return [
+					'ok'    => false,
+					'error' => 'SoundCloud OAuth token refresh failed: ' . self::soundcloud_error( $rc, $rj ),
+				];
+			}
+
+			$extra_secrets[] = $new_access;
+			self::persist_secret( 'SOUNDCLOUD_ACCESS_TOKEN', $new_access );
+
+			$rotated     = false;
+			$new_refresh = is_array( $rj ) ? trim( (string) ( $rj['refresh_token'] ?? '' ) ) : '';
+			if ( $new_refresh !== '' ) {
+				$extra_secrets[] = $new_refresh;
+				if ( $new_refresh !== $refresh ) {
+					$rotated = self::persist_secret( 'SOUNDCLOUD_REFRESH_TOKEN', $new_refresh );
+				}
+			}
+
+			return [
+				'ok'           => true,
+				'access_token' => $new_access,
+				'rotated'      => $rotated,
+			];
+		} finally {
+			self::release_soundcloud_refresh_lock();
+		}
+	}
+
+	private static function publish_soundcloud( array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
+		$asrc = self::media_source( $media, 'audio' );
 		if ( $asrc['size'] <= 0 ) {
 			return [
 				'status' => 'failed',
 				'error'  => 'SoundCloud publish requires audio media (audio_bytes or audio_path).',
 			];
 		}
+
+		$token           = trim( (string) ( $secrets['SOUNDCLOUD_ACCESS_TOKEN'] ?? '' ) );
+		$can_refresh     = ! empty( $secrets['SOUNDCLOUD_CLIENT_ID'] )
+			&& ! empty( $secrets['SOUNDCLOUD_CLIENT_SECRET'] )
+			&& ! empty( $secrets['SOUNDCLOUD_REFRESH_TOKEN'] );
+		$token_refreshed = false;
+		$refresh_rotated = false;
+
+		if ( $token === '' ) {
+			if ( ! $can_refresh ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'SoundCloud publish requires SOUNDCLOUD_ACCESS_TOKEN or OAuth refresh credentials.',
+				];
+			}
+			$rf = self::refresh_soundcloud_token( $secrets, $extra_secrets );
+			if ( empty( $rf['ok'] ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => (string) ( $rf['error'] ?? 'SoundCloud OAuth token refresh failed.' ),
+				];
+			}
+			$token           = (string) $rf['access_token'];
+			$token_refreshed = true;
+			$refresh_rotated = ! empty( $rf['rotated'] );
+		}
+
 		$mime    = (string) ( $media['audio_mime'] ?? 'audio/mpeg' );
 		$name    = (string) ( $media['audio_name'] ?? 'track.mp3' );
 		$copy    = self::prepare_platform_copy( 'soundcloud', $media, $author_tag );
@@ -1978,23 +2117,40 @@ final class LyricVideoPublisher {
 		}
 
 		$sc_url = self::SOUNDCLOUD_API . 'tracks';
-		if ( $asrc['path'] !== '' ) {
-			[ $code, $j ] = self::http_stream_multipart( $sc_url, $fields, $files, [
-				'Authorization' => 'Bearer ' . $token,
-				'Accept'        => 'application/json; charset=utf-8',
-			], 300 );
-		} else {
+		$upload = static function ( $tok ) use ( $asrc, $sc_url, $fields, $files ) {
+			if ( $asrc['path'] !== '' ) {
+				return self::http_stream_multipart( $sc_url, $fields, $files, [
+					'Authorization' => 'OAuth ' . $tok,
+					'Accept'        => 'application/json; charset=utf-8',
+				], 300 );
+			}
 			[ $boundary, $body ] = self::build_multipart( $fields, $files );
-			[ $code, $j ] = self::http_full( 'POST', $sc_url, [
+			return self::http_full( 'POST', $sc_url, [
 				'headers' => [
-					'Authorization' => 'Bearer ' . $token,
+					'Authorization' => 'OAuth ' . $tok,
 					'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
 					'Accept'        => 'application/json; charset=utf-8',
 				],
 				'body'    => $body,
 				'timeout' => 120,
 			] );
+		};
+
+		[ $code, $j ] = $upload( $token );
+		if ( $code === 401 && $can_refresh && ! $token_refreshed ) {
+			$rf = self::refresh_soundcloud_token( $secrets, $extra_secrets );
+			if ( empty( $rf['ok'] ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => (string) ( $rf['error'] ?? 'SoundCloud OAuth token refresh failed.' ),
+				];
+			}
+			$token           = (string) $rf['access_token'];
+			$token_refreshed = true;
+			$refresh_rotated = ! empty( $rf['rotated'] );
+			[ $code, $j ]    = $upload( $token );
 		}
+
 		$tid = (string) ( $j['id'] ?? $j['urn'] ?? '' );
 		if ( $code < 200 || $code >= 300 || $tid === '' ) {
 			return [
@@ -2006,13 +2162,20 @@ final class LyricVideoPublisher {
 			? (string) $j['permalink_url']
 			: 'https://soundcloud.com/';
 
-		return [
+		$out = [
 			'status'           => 'published',
 			'id'               => $tid,
 			'url'              => $url,
 			'artwork_uploaded' => isset( $files['track[artwork_data]'] ),
 			'message'          => 'Published to SoundCloud.',
 		];
+		if ( $token_refreshed ) {
+			$out['token_refreshed'] = true;
+		}
+		if ( $refresh_rotated ) {
+			$out['refresh_token_rotated'] = true;
+		}
+		return $out;
 	}
 
 	// ── LinkedIn (Organization-only Posts/Videos REST API) ────────────────────
