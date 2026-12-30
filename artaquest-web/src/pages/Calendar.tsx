@@ -5,7 +5,7 @@ import {
   type CalendarCal, type CalendarItem, type CalendarKind,
 } from "../lib/api";
 import { RailPortal } from "../components/RightRail";
-import { isLoggedIn, localePath, routerPath } from "../lib/wp";
+import { isLoggedIn, routerPath } from "../lib/wp";
 import { Button, EmptyState, ErrorNote, PageHero, Segmented, StatusNote, Toolbar, cx } from "../components/ui";
 
 /**
