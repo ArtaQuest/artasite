@@ -104,6 +104,9 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `TIKTOK_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
 | `TIKTOK_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
 | `SOUNDCLOUD_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
+| `SOUNDCLOUD_CLIENT_ID` | Social publishing | none | — | optional | — |
+| `SOUNDCLOUD_CLIENT_SECRET` | Social publishing | standard | annual | optional | — |
+| `SOUNDCLOUD_REFRESH_TOKEN` | Social publishing | standard | annual | optional | — |
 | `LINKEDIN_ORG_URN` | Social publishing | none | — | optional | — |
 | `LINKEDIN_PUBLISH_ACCESS_TOKEN` | Social publishing | standard | annual | optional | — |
 | `BOT_ARTA_TOKEN` | Bot tokens | standard | annual | optional | `AQ_ARTA_REPLY_TOKEN` |
@@ -835,12 +838,39 @@ Admin-only and auto-publish credentials for official ArtaQuest pages/channels on
 
 ### `SOUNDCLOUD_ACCESS_TOKEN`
 
-- **Purpose:** SoundCloud OAuth 2.1 bearer token for uploading audio tracks to the official ArtaQuest SoundCloud account.
+- **Purpose:** SoundCloud OAuth 2.1 access token (~1h TTL) for uploading audio tracks to the official ArtaQuest SoundCloud account. Refreshed automatically when SOUNDCLOUD_CLIENT_ID + SOUNDCLOUD_CLIENT_SECRET + SOUNDCLOUD_REFRESH_TOKEN are set.
 - **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
-- **Get / rotate:** soundcloud.com/you/apps → authorize the official ArtaQuest SoundCloud account and store the OAuth token here.
+- **Get / rotate:** soundcloud.com/you/apps → authorize the official ArtaQuest SoundCloud account and store the OAuth access token here.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
-- **If missing:** SoundCloud audio publishing returns not_connected.
+- **If missing:** Falls back to refreshing via SOUNDCLOUD_CLIENT_ID + SOUNDCLOUD_CLIENT_SECRET + SOUNDCLOUD_REFRESH_TOKEN; with neither set, SoundCloud audio publishing returns not_connected.
+
+### `SOUNDCLOUD_CLIENT_ID`
+
+- **Purpose:** SoundCloud OAuth 2.1 client ID for refreshing the official ArtaQuest SoundCloud publishing token (pairs with SOUNDCLOUD_CLIENT_SECRET and SOUNDCLOUD_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** soundcloud.com/you/apps → ArtaQuest app → Client ID.
+- **Rotation:** no rotation
+- **Need:** optional
+- **If missing:** SoundCloud OAuth auto-refresh is off; falls back to short-lived SOUNDCLOUD_ACCESS_TOKEN if set.
+
+### `SOUNDCLOUD_CLIENT_SECRET`
+
+- **Purpose:** SoundCloud OAuth 2.1 client secret for refreshing the official ArtaQuest SoundCloud publishing token (pairs with SOUNDCLOUD_CLIENT_ID and SOUNDCLOUD_REFRESH_TOKEN).
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** soundcloud.com/you/apps → ArtaQuest app → Client Secret.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** SoundCloud OAuth auto-refresh is off; falls back to short-lived SOUNDCLOUD_ACCESS_TOKEN if set.
+
+### `SOUNDCLOUD_REFRESH_TOKEN`
+
+- **Purpose:** SoundCloud OAuth 2.1 single-use refresh token for automatically refreshing expired ~1h access tokens. Rotated access and refresh tokens are persisted back to AQ Security under a lock.
+- **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
+- **Get / rotate:** Authorize SOUNDCLOUD_CLIENT_ID as the official ArtaQuest SoundCloud account and store the initial refresh_token here.
+- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
+- **Need:** optional
+- **If missing:** SoundCloud publishing cannot refresh expired access tokens; falls back to SOUNDCLOUD_ACCESS_TOKEN if set, else returns not_connected.
 
 ### `LINKEDIN_ORG_URN`
 
