@@ -57,29 +57,39 @@ namespace {
 	// ── 1. Official ArtaQuest defaults in aq_social_profiles() ────────────────
 	$profiles = aq_social_profiles();
 	$expected_org = array(
-		'bluesky'   => 'https://bsky.app/profile/artaquest.com',
-		'youtube'   => 'https://www.youtube.com/@ArtaQuestOfficial',
-		'facebook'  => 'https://www.facebook.com/profile.php?id=61594732287692',
-		'audiomack' => 'https://audiomack.com/artaquest',
+		'x'          => 'https://x.com/ArtaQuestMedia',
+		'instagram'  => 'https://www.instagram.com/artaquest/',
+		'linkedin'   => 'https://www.linkedin.com/company/artaquest',
+		'bluesky'    => 'https://bsky.app/profile/artaquest.com',
+		'youtube'    => 'https://www.youtube.com/@ArtaQuestOfficial',
+		'facebook'   => 'https://www.facebook.com/profile.php?id=61594732287692',
+		'soundcloud' => 'https://soundcloud.com/artaquest',
+		'github'     => 'https://github.com/ArtaQuest',
 	);
-	$ok( $profiles === $expected_org, 'aq_social_profiles() returns the four canonical ArtaQuest URLs' );
+	$ok( $profiles === $expected_org, 'aq_social_profiles() returns the eight canonical ArtaQuest URLs in order' );
 
 	foreach ( $profiles as $k => $url ) {
 		$ok( false === stripos( $url, 'artafather' ), "aq_social_profiles()[$k] contains no old artafather handle" );
 		$ok( false === stripos( $url, 'ArtaMusicOfficial' ), "aq_social_profiles()[$k] does not link unpublished ArtaMusicOfficial" );
 	}
 
-	// Option override support.
+	// Option override support + guard that a stale removed-platform option never leaks.
 	$GLOBALS['T_OPTIONS']['aq_social_facebook'] = 'https://www.facebook.com/ArtaQuestOfficial';
+	$GLOBALS['T_OPTIONS']['aq_social_' . 'audio' . 'mack'] = 'https://example.invalid/removed';
 	$overridden = aq_social_profiles();
 	$ok(
 		'https://www.facebook.com/ArtaQuestOfficial' === ( $overridden['facebook'] ?? '' ),
 		'aq_social_profiles() honors aq_social_* option overrides'
 	);
+	$ok(
+		! isset( $overridden[ 'audio' . 'mack' ] ) && ! in_array( 'https://example.invalid/removed', aq_org_same_as(), true ),
+		'stale removed social option never leaks into aq_social_profiles() or aq_org_same_as()'
+	);
 	$GLOBALS['T_OPTIONS'] = array();
 
 	// ── 2. Organization sameAs ────────────────────────────────────────────────
 	$org_same_as = aq_org_same_as();
+	$ok( count( $org_same_as ) === count( array_unique( $org_same_as ) ), 'aq_org_same_as() contains no duplicates' );
 	$ok( in_array( 'https://github.com/ArtaQuest', $org_same_as, true ), 'aq_org_same_as() includes GitHub org' );
 	foreach ( $expected_org as $k => $url ) {
 		$ok( in_array( $url, $org_same_as, true ), "aq_org_same_as() includes official $k URL" );

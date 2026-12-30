@@ -186,13 +186,17 @@ function aq_founder_facts() {
 }
 
 function aq_social_profiles() {
-	// Official ArtaQuest content pages (#360) — matches artaquest-web/src/lib/brand-links.ts (SOCIALS),
+	// Official ArtaQuest company accounts (#360, #431) — matches artaquest-web/src/lib/brand-links.ts (SOCIALS),
 	// served by both the WordPress fallback footer (templates/footer/index.php) and Organization.sameAs.
 	return array_filter( array(
-		'bluesky'   => get_option( 'aq_social_bluesky', 'https://bsky.app/profile/artaquest.com' ),
-		'youtube'   => get_option( 'aq_social_youtube', 'https://www.youtube.com/@ArtaQuestOfficial' ),
-		'facebook'  => get_option( 'aq_social_facebook', 'https://www.facebook.com/profile.php?id=61594732287692' ),
-		'audiomack' => get_option( 'aq_social_audiomack', 'https://audiomack.com/artaquest' ),
+		'x'          => get_option( 'aq_social_x', 'https://x.com/ArtaQuestMedia' ),
+		'instagram'  => get_option( 'aq_social_instagram', 'https://www.instagram.com/artaquest/' ),
+		'linkedin'   => get_option( 'aq_social_linkedin', 'https://www.linkedin.com/company/artaquest' ),
+		'bluesky'    => get_option( 'aq_social_bluesky', 'https://bsky.app/profile/artaquest.com' ),
+		'youtube'    => get_option( 'aq_social_youtube', 'https://www.youtube.com/@ArtaQuestOfficial' ),
+		'facebook'   => get_option( 'aq_social_facebook', 'https://www.facebook.com/profile.php?id=61594732287692' ),
+		'soundcloud' => get_option( 'aq_social_soundcloud', 'https://soundcloud.com/artaquest' ),
+		'github'     => get_option( 'aq_social_github', 'https://github.com/ArtaQuest' ),
 	) );
 }
 
