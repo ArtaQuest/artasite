@@ -455,8 +455,8 @@ function aq_app_current_track() {
 	$cache       = null;
 	$path        = $raw_path;
 	// Strip an optional leading locale segment (/fa/listen/5/, /zh-tw/listen/5/) when present.
-	if ( preg_match( '#^([a-z]{2,3}(?:-[a-z]{2})?)/(listen/[0-9]+)$#i', $path, $lm ) ) {
-		if ( ! class_exists( '\AQ\I18n' ) || AQI18n::is_locale( $lm[1] ) ) {
+	if ( preg_match( '#^([a-z]{2,3}(?:-[a-z]{2,4})?)/(listen/[0-9]+)$#i', $path, $lm ) ) {
+		if ( ! class_exists( '\AQ\I18n' ) || \AQ\I18n::is_locale( $lm[1] ) ) {
 			$path = $lm[2];
 		}
 	}

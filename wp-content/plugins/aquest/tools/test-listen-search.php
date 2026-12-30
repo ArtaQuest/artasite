@@ -63,6 +63,10 @@ namespace {
 	function sanitize_title( $s ) { return strtolower( preg_replace( '/[^a-zA-Z0-9_-]+/', '-', (string) $s ) ); }
 	function get_userdata( $id ) { return $GLOBALS['T_USERS'][ (int) $id ] ?? false; }
 	function aq_unprefixed_url( $u ) { return $u; }
+	function wp_get_document_title() { return 'Enma Daio vs Susanoo'; }
+	function aq_display_mentions( $t ) { return (string) $t; }
+	function set_url_scheme( $u, $scheme = null ) { return (string) $u; }
+	function get_theme_file_uri( $f = '' ) { return 'https://artaquest.com/wp-content/themes/artaquest-theme/' . ltrim( (string) $f, '/' ); }
 	function __( $s, $d = '' ) { return $s; }
 	function _n( $s, $p, $n, $d = '' ) { return $n === 1 ? $s : $p; }
 
@@ -173,6 +177,9 @@ namespace {
 	$ok( strpos( $logo_html, '<svg class="aq-brand-mark"' ) !== false && strpos( $logo_html, 'ArtaQuest' ) !== false, 'templates/header/parts/logo.php renders cleanly (no 500 on /?s=test)' );
 
 	// ── 2. /listen/{id}/ soft-route resolution in includes/aq-app.php ─────────
+	// Load the real \AQ\I18n so the locale-prefix branch in aq_app_current_track() runs the
+	// production path (class_exists( '\AQ\I18n' ) === true) instead of short-circuiting.
+	require_once dirname( __DIR__ ) . '/src/I18n.php';
 	require_once $theme_dir . '/includes/aq-app.php';
 
 	// 2a. Published track /listen/5/ resolves
@@ -204,10 +211,29 @@ namespace {
 	$ok( strpos( $seo_html, 'Mythological shamisen rock track.' ) !== false, 'aq_app_seo_html() emits track summary' );
 	$ok( strpos( $seo_html, 'audio.wav' ) !== false, 'aq_app_seo_html() emits track audio element' );
 
-	// 2e. Locale-prefixed /fa/listen/5/ also resolves
+	// 2e. Locale-prefixed track URLs, with \AQ\I18n loaded (production path)
+	$ok( class_exists( '\AQ\I18n' ), '\AQ\I18n is loaded so the locale branch is exercised' );
 	$_SERVER['REQUEST_URI'] = '/fa/listen/5/';
 	$t5_fa = aq_app_current_track();
 	$ok( is_object( $t5_fa ) && (int) $t5_fa->id === 5, '/fa/listen/5/ resolves published track 5' );
+	$ok( aq_app_is_genuine_404() === false, '/fa/listen/5/ is not a genuine 404' );
+	$_SERVER['REQUEST_URI'] = '/zh-tw/listen/5/';
+	$t5_zh = aq_app_current_track();
+	$ok( is_object( $t5_zh ) && (int) $t5_zh->id === 5, '/zh-tw/listen/5/ resolves published track 5' );
+	foreach ( array( '/zz/listen/5/', '/foo/listen/5/' ) as $bad_prefix_uri ) {
+		$_SERVER['REQUEST_URI'] = $bad_prefix_uri;
+		$ok( aq_app_current_track() === null && aq_app_is_genuine_404() === true, $bad_prefix_uri . ' (non-locale prefix) stays genuine 404' );
+	}
+
+	// 2e-meta. aq_app_head_meta() on /listen/5/: description, canonical, music.song, og:image
+	$_SERVER['REQUEST_URI'] = '/listen/5/';
+	ob_start();
+	aq_app_head_meta();
+	$head = (string) ob_get_clean();
+	$ok( strpos( $head, '<meta name="description" content="Mythological shamisen rock track." />' ) !== false, 'aq_app_head_meta() emits track summary as meta description on /listen/5/' );
+	$ok( strpos( $head, '<link rel="canonical" href="https://artaquest.com/listen/5/" />' ) !== false, 'aq_app_head_meta() emits canonical /listen/5/' );
+	$ok( strpos( $head, '<meta property="og:type" content="music.song" />' ) !== false, 'aq_app_head_meta() emits og:type music.song on /listen/5/' );
+	$ok( strpos( $head, '<meta property="og:image" content="https://artaquest.com/wp-content/uploads/aq-releases/5/cover.jpg" />' ) !== false, 'aq_app_head_meta() emits track cover as og:image on /listen/5/' );
 
 	// 2f. Draft track /listen/6/ stays 404
 	$_SERVER['REQUEST_URI']   = '/listen/6/';
