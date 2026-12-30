@@ -777,13 +777,23 @@ final class AutoPublishQueue {
 			return "Platform 'shorts' requires a dedicated vertical short_video asset; skipped to avoid uploading a landscape video as a YouTube Short.";
 		}
 
-		// All remaining API platforms in LyricVideoPublisher require video media (`video_bytes` or `video_path`).
+		// All remaining API platforms in LyricVideoPublisher require video media (`video_bytes` or `video_path`),
+		// except LinkedIn which supports text/article-link organization posts without video (#431).
 		// Tracks that include a rendered video asset are allowed on all video platforms (#416, #450).
 		$video      = (string) ( $media['video_bytes'] ?? '' );
 		$video_path = trim( (string) ( $media['video_path'] ?? '' ) );
 		$video_size = (int) ( $media['video_size'] ?? 0 );
 		if ( $video !== '' || ( $video_path !== '' && $video_size > 0 ) ) {
 			return null;
+		}
+		if ( $platform === 'linkedin' ) {
+			$caption = trim( (string) ( $media['caption'] ?? '' ) );
+			$title   = trim( (string) ( $media['title'] ?? '' ) );
+			$url     = trim( (string) ( $media['url'] ?? '' ) );
+			if ( $caption !== '' || $title !== '' || $url !== '' ) {
+				return null;
+			}
+			return "No caption, title, or URL available for {$kind} post to 'linkedin'.";
 		}
 		if ( ! in_array( $kind, self::VIDEO_KINDS, true ) ) {
 			return "Platform '{$platform}' requires video media; kind '{$kind}' has no video asset.";
@@ -1029,6 +1039,11 @@ final class AutoPublishQueue {
 				$selected_video_mime          = '';
 			}
 		} elseif ( in_array( $pf, [ 'tiktok', 'instagram' ], true ) && $short_video_path !== '' ) {
+			if ( self::validate_safe_upload_path( $short_video_path, self::MAX_MEDIA_BYTES ) !== null ) {
+				$selected_video_path = $short_video_path;
+				$selected_video_mime = $short_video_mime;
+			}
+		} elseif ( $selected_video_path === '' && $short_video_path !== '' ) {
 			if ( self::validate_safe_upload_path( $short_video_path, self::MAX_MEDIA_BYTES ) !== null ) {
 				$selected_video_path = $short_video_path;
 				$selected_video_mime = $short_video_mime;
