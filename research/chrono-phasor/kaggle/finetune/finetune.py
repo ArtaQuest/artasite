@@ -96,6 +96,7 @@ class SampleRecord:
     target_y: float
     label: int
     bbox: Optional[Tuple[float, float, float, float]] = None
+    aux_target: Optional[Tuple[float, ...]] = None
 
 
 def find_dataset_root(search_root: Path, work_dir: Optional[Path] = None) -> Path:
@@ -149,7 +150,12 @@ def load_person_targets(
     split_code = {"0": "train", "1": "val", "2": "test"}
     out: Dict[str, Dict[str, Any]] = {}
     with open(targets_csv, newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
+        reader = csv.DictReader(f)
+        aux_cols = sorted(
+            [c for c in (reader.fieldnames or []) if c.startswith("aux_")],
+            key=lambda c: int(c.split("_", 1)[1]) if c.split("_", 1)[1].isdigit() else 9999,
+        )
+        for row in reader:
             raw_split = (row.get("split") if "split" in row else row.get("s", "")).strip().lower()
             sp = split_code.get(raw_split, raw_split)
             if sp == "test" and not allow_test:
@@ -160,7 +166,13 @@ def load_person_targets(
             tx = float(row["target_x"] if "target_x" in row else row["x"])
             ty = float(row["target_y"] if "target_y" in row else row["y"])
             lbl = int(row["label"] if "label" in row else row["k"])
-            out[pid] = {"person_id": pid, "split": sp, "target_x": tx, "target_y": ty, "label": lbl}
+            aux_t = None
+            if sp == "train" and aux_cols and row.get(aux_cols[0], "") != "":
+                aux_t = tuple(float(row[c]) for c in aux_cols)
+            out[pid] = {
+                "person_id": pid, "split": sp, "target_x": tx, "target_y": ty, "label": lbl,
+                "aux_target": aux_t,
+            }
     return out
 
 
@@ -192,6 +204,7 @@ def build_sample_records(
                         target_x=float(info["target_x"]),
                         target_y=float(info["target_y"]),
                         label=int(info["label"]),
+                        aux_target=info.get("aux_target"),
                     )
                 )
     return records
@@ -435,6 +448,7 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
             self.strong_aug = strong_aug
             self.face_crop = face_crop
             self.face_crop_margin = float(face_crop_margin)
+            self.aux_dim = max((len(r.aux_target) for r in self.recs if r.aux_target is not None), default=0)
 
         def __len__(self):
             return len(self.recs)
@@ -485,11 +499,17 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                     im = im.resize((self.size, self.size), Image.BICUBIC)
                     arr = np.asarray(im, dtype=np.float32) / 255.0
             chw = (np.transpose(arr, (2, 0, 1)) - self.mean) / self.std
+            aux = (
+                torch.tensor(r.aux_target, dtype=torch.float32)
+                if (self.aux_dim > 0 and r.aux_target is not None)
+                else torch.zeros(max(1, self.aux_dim), dtype=torch.float32)
+            )
             return (
                 torch.from_numpy(np.ascontiguousarray(chw, dtype=np.float32)),
                 torch.tensor([r.target_x, r.target_y], dtype=torch.float32),
                 r.person_id,
                 r.label,
+                aux,
             )
 
     class LoRALinear(nn.Module):
@@ -567,9 +587,25 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                     raise RuntimeError("No attention layers found for LoRA")
                 if self.backend == "transformers" and args.lora_blocks > 0:
                     self.frozen_prefix = max(0, len(self.backbone.encoder.layers) - args.lora_blocks)
-            self.head = nn.Sequential(nn.LayerNorm(fdim), nn.Dropout(0.15), nn.Linear(fdim, 2))
+            self.embed_dim = int(getattr(args, "embed_dim", 0) or 0)
+            self.aux_dim = int(aux_dim)
+            if self.embed_dim > 0:
+                self.neck = nn.Sequential(
+                    nn.LayerNorm(fdim),
+                    nn.Dropout(0.15),
+                    nn.Linear(fdim, self.embed_dim),
+                    nn.GELU(),
+                    nn.LayerNorm(self.embed_dim),
+                    nn.Linear(self.embed_dim, self.embed_dim),
+                )
+                self.head = nn.Linear(self.embed_dim, 2)
+                self.aux_head = nn.Linear(self.embed_dim, self.aux_dim) if self.aux_dim > 0 else None
+            else:
+                self.neck = None
+                self.head = nn.Sequential(nn.LayerNorm(fdim), nn.Dropout(0.15), nn.Linear(fdim, 2))
+                self.aux_head = None
 
-        def forward(self, x):
+        def _extract_feats(self, x):
             if self.backend == "transformers":
                 if self.frozen_prefix > 0:
                     bb = self.backbone
@@ -580,12 +616,19 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                     for layer in bb.encoder.layers[self.frozen_prefix :]:
                         h = layer(h, attention_mask=None)
                     h = bb.post_layernorm(h)
-                    feats = bb.head(h) if bb.use_head else h.mean(dim=1)
-                    return self.head(feats)
+                    return bb.head(h) if bb.use_head else h.mean(dim=1)
                 out = self.backbone(pixel_values=x)
-                feats = out.pooler_output if getattr(out, "pooler_output", None) is not None else out.last_hidden_state.mean(dim=1)
-            else:
-                feats = self.backbone(x)
+                return out.pooler_output if getattr(out, "pooler_output", None) is not None else out.last_hidden_state.mean(dim=1)
+            return self.backbone(x)
+
+        def forward(self, x):
+            feats = self._extract_feats(x)
+            if self.neck is not None:
+                emb = nn.functional.normalize(self.neck(feats), p=2, dim=-1)
+                pred = self.head(emb)
+                if self.aux_head is not None:
+                    return pred, emb, self.aux_head(emb)
+                return pred, emb
             return self.head(feats)
 
         def trainable_state_dict(self):
@@ -594,14 +637,31 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
 
     import gc
     gc.collect()
+    aux_dim = max((len(r.aux_target) for r in train_recs if r.aux_target is not None), default=0)
+    if float(getattr(args, "aux_ephemeris_weight", 0.0) or 0.0) <= 0.0:
+        aux_dim = 0
+    # Class-balanced weights w_c = N / (9 * N_c) on train so train matches uniform val/test priors
+    cls_counts = np.bincount([r.label for r in train_recs], minlength=10).astype(np.float64)
+    n_tr_imgs = float(len(train_recs))
+    cls_weight_arr = np.ones(10, dtype=np.float32)
+    for c in range(1, 10):
+        if cls_counts[c] > 0:
+            cls_weight_arr[c] = float(n_tr_imgs / (9.0 * cls_counts[c]))
+    cls_weight_tensor = torch.tensor(cls_weight_arr, dtype=torch.float32, device=device)
+
     spec = BACKBONE_SPECS[args.backbone]
     model = Regressor(args.backbone).to(device)
-    # Start from the training-set mean, which is the constant baseline.
+    # Start from the (class-balanced) training-set mean, which is the constant baseline.
+    tr_xy = np.asarray([[r.target_x, r.target_y] for r in train_recs], dtype=np.float64)
+    if getattr(args, "class_balanced_loss", False):
+        tr_w = np.asarray([cls_weight_arr[r.label] for r in train_recs], dtype=np.float64)
+        init_mean = (tr_w[:, None] * tr_xy).sum(axis=0) / max(tr_w.sum(), 1e-8)
+    else:
+        init_mean = tr_xy.mean(axis=0)
     with torch.no_grad():
-        model.head[-1].weight.mul_(0.01)
-        model.head[-1].bias.copy_(torch.tensor(
-            np.mean([[r.target_x, r.target_y] for r in train_recs], axis=0),
-            dtype=torch.float32, device=device))
+        head_lin = model.head if isinstance(model.head, nn.Linear) else model.head[-1]
+        head_lin.weight.mul_(0.05 if getattr(args, "embed_dim", 0) > 0 else 0.01)
+        head_lin.bias.copy_(torch.tensor(init_mean, dtype=torch.float32, device=device))
     net = model
     if device.type == "cuda" and torch.cuda.device_count() > 1 and not args.single_gpu:
         net = nn.DataParallel(model)
@@ -616,12 +676,13 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
     )
 
     last_image_preds: Dict[str, Any] = {}
+    last_person_embs: Dict[str, Any] = {}
 
     @torch.no_grad()
     def predict(recs: Sequence[SampleRecord]):
         model.eval()
         passes = [False, True] if args.tta else [False]
-        p_passes, pids_o, yt_o, lb_o = [], [], [], []
+        p_passes, e_passes, pids_o, yt_o, lb_o = [], [], [], [], []
         for pi, fl in enumerate(passes):
             ld = DataLoader(
                 FaceDS(recs, spec["input_size"], spec["mean"], spec["std"], augment=False, hflip=fl, face_crop=args.face_crop, face_crop_margin=args.face_crop_margin),
@@ -630,33 +691,86 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                 num_workers=args.num_workers,
                 pin_memory=(device.type == "cuda"),
             )
-            pl = []
-            for x, y, pids, lbls in ld:
+            pl, el = [], []
+            for x, y, pids, lbls, _aux in ld:
                 x = x.to(device, non_blocking=True)
                 with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
-                    p = net(x)
+                    out = net(x)
+                if isinstance(out, tuple):
+                    p, e = out[0], out[1]
+                    el.append(e.float().cpu().numpy())
+                else:
+                    p = out
                 pl.append(p.float().cpu().numpy())
                 if pi == 0:
                     pids_o.extend(list(pids))
                     yt_o.append(y.numpy())
                     lb_o.extend([int(v) for v in lbls])
             p_passes.append(np.concatenate(pl, axis=0))
+            if el:
+                e_passes.append(np.concatenate(el, axis=0))
         img_p = np.mean(np.stack(p_passes, axis=0), axis=0)
         p_ids, p_true, p_pred, p_lbl = aggregate_person_predictions(pids_o, np.concatenate(yt_o, axis=0), img_p, lb_o)
         assert p_lbl is not None
         last_image_preds.clear()
         last_image_preds.update(pids=list(pids_o), yt=np.concatenate(yt_o, axis=0), yp=img_p, labels=list(lb_o))
+        last_person_embs.clear()
+        if e_passes:
+            img_e = np.mean(np.stack(e_passes, axis=0), axis=0)
+            by_p: Dict[str, List[np.ndarray]] = {}
+            for pid, ev in zip(pids_o, img_e):
+                by_p.setdefault(pid, []).append(ev)
+            emb_mat = np.stack([np.mean(by_p[pid], axis=0) for pid in p_ids], axis=0).astype(np.float32)
+            norms = np.linalg.norm(emb_mat, axis=1, keepdims=True)
+            emb_mat = emb_mat / np.maximum(norms, 1e-8)
+            last_person_embs.update(person_ids=list(p_ids), embeddings=emb_mat)
         return p_ids, p_true, p_pred, p_lbl
 
     opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=args.weight_decay)
-    def compute_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    def compute_loss(
+        out: Any,
+        target: torch.Tensor,
+        lbls: torch.Tensor,
+        aux_target: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        if isinstance(out, tuple):
+            pred = out[0]
+            emb = out[1]
+            aux_pred = out[2] if len(out) > 2 else None
+        else:
+            pred, emb, aux_pred = out, None, None
+        if getattr(args, "class_balanced_loss", False):
+            sw = cls_weight_tensor[lbls.long()]
+            sw = sw / sw.mean().clamp_min(1e-6)
+        else:
+            sw = torch.ones(pred.shape[0], dtype=pred.dtype, device=pred.device)
         if args.loss == "huber":
-            return nn.functional.smooth_l1_loss(pred, target, beta=0.25)
+            per = nn.functional.smooth_l1_loss(pred, target, beta=0.25, reduction="none").mean(dim=-1)
+            return (sw * per).mean()
+        mse = (sw * ((pred - target) ** 2).mean(dim=-1)).mean()
         if args.loss == "mse_cosine":
-            mse = nn.functional.mse_loss(pred, target)
-            cos = nn.functional.cosine_similarity(pred + 1e-6, target + 1e-6, dim=-1).mean()
-            return mse + 0.15 * (1.0 - cos)
-        return nn.functional.mse_loss(pred, target)
+            cos_w = float(getattr(args, "cosine_loss_weight", 0.15))
+            cos = nn.functional.cosine_similarity(pred + 1e-6, target + 1e-6, dim=-1)
+            return mse + cos_w * (sw * (1.0 - cos)).mean()
+        if args.loss == "joint":
+            cos_w = float(getattr(args, "cosine_loss_weight", 0.15))
+            met_w = float(getattr(args, "metric_loss_weight", 0.03))
+            aux_w = float(getattr(args, "aux_ephemeris_weight", 0.08))
+            total = mse
+            if cos_w > 0.0:
+                cos = nn.functional.cosine_similarity(pred + 1e-6, target + 1e-6, dim=-1)
+                total = total + cos_w * (sw * (1.0 - cos)).mean()
+            if met_w > 0.0 and emb is not None and emb.shape[0] >= 4:
+                emb_sim = 0.5 * (emb @ emb.T + 1.0)
+                d2 = torch.cdist(target.float(), target.float(), p=2.0).pow(2)
+                tgt_sim = torch.exp(-d2 / 0.5)
+                off_diag = ~torch.eye(emb.shape[0], dtype=torch.bool, device=emb.device)
+                total = total + met_w * nn.functional.mse_loss(emb_sim[off_diag], tgt_sim[off_diag])
+            if aux_w > 0.0 and aux_pred is not None and aux_target is not None and aux_dim > 0:
+                aux_per = ((aux_pred - aux_target) ** 2).mean(dim=-1)
+                total = total + aux_w * (sw * aux_per).mean()
+            return total
+        return mse
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
     # Compute single warmup + cosine decay schedule across the entire run (optimizer steps only)
     est_ep_len = len(sample_class_balanced_epoch(train_recs, np.random.default_rng(args.seed), max_persons=args.max_train_persons_per_epoch))
@@ -709,11 +823,15 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
         )
         model.train()
         rloss, nseen = 0.0, 0
+        steady_t0, steady_seen = None, 0
         opt.zero_grad(set_to_none=True)
-        for st, (x, y, _, _) in enumerate(tr_ld, 1):
-            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+        for st, (x, y, _, lbls, aux_t) in enumerate(tr_ld, 1):
+            x = x.to(device, non_blocking=True)
+            y = y.to(device, non_blocking=True)
+            lbls_dev = lbls.to(device, non_blocking=True)
+            aux_dev = aux_t.to(device, non_blocking=True) if aux_dim > 0 else None
             with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
-                loss = compute_loss(net(x), y) / max(1, args.grad_accum)
+                loss = compute_loss(net(x), y, lbls_dev, aux_dev) / max(1, args.grad_accum)
             scaler.scale(loss).backward()
             if st % max(1, args.grad_accum) == 0 or st == len(tr_ld):
                 scaler.unscale_(opt)
@@ -726,28 +844,34 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                     sched.step()
             rloss += float(loss.item()) * max(1, args.grad_accum) * len(x)
             nseen += len(x)
+            if st == 5:
+                steady_t0 = time.time()
+                steady_seen = 0
+            elif steady_t0 is not None:
+                steady_seen += len(x)
 
             if st == 1 or st % 50 == 0:
-                rate = nseen / max(1e-6, time.time() - ep_t0)
+                rate = (steady_seen / max(1e-6, time.time() - steady_t0)) if (steady_t0 is not None and steady_seen > 0) else (nseen / max(1e-6, time.time() - ep_t0))
                 print(f"[Epoch {epoch}/{args.epochs}] step {st}/{len(tr_ld)} "
                       f"loss={rloss/max(1,nseen):.5f} rate={rate:.2f} img/s "
                       f"elapsed={time.time()-t0:.0f}s", flush=True)
 
-            # Reserve time for validation so a completed checkpoint is still saved.
-            train_rate = nseen / max(1e-6, time.time() - ep_t0)
-            passes = 2 if args.tta else 1
-            reserve = max(300.0, prev_val_sec * 1.3,
-                          len(val_recs) * passes / max(train_rate, 0.1) * 1.1)
-            if time.time() + reserve >= deadline:
-                if st % max(1, args.grad_accum) != 0:
-                    scaler.unscale_(opt)
-                    torch.nn.utils.clip_grad_norm_(trainable, 1.0)
-                    scaler.step(opt)
-                    scaler.update()
-                    opt.zero_grad(set_to_none=True)
-                print(f"Time budget: ending epoch {epoch} training at step {st}", flush=True)
-                time_limited = True
-                break
+            # Reserve time for validation (only check after warmup step >= 20, capped at 900s).
+            if st >= 20 and math.isfinite(deadline):
+                steady_rate = steady_seen / max(1e-6, time.time() - steady_t0) if (steady_t0 is not None and steady_seen > 0) else max(1.0, nseen / max(1e-6, time.time() - ep_t0))
+                passes = 2 if args.tta else 1
+                est_val = len(val_recs) * passes / max(steady_rate, 1.0) * 1.1
+                reserve = min(900.0, max(300.0, prev_val_sec * 1.3, est_val))
+                if time.time() + reserve >= deadline:
+                    if st % max(1, args.grad_accum) != 0:
+                        scaler.unscale_(opt)
+                        torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                        scaler.step(opt)
+                        scaler.update()
+                        opt.zero_grad(set_to_none=True)
+                    print(f"Time budget: ending epoch {epoch} training at step {st}", flush=True)
+                    time_limited = True
+                    break
 
         tr_loss = rloss / max(1, nseen)
         val_t0 = time.time()
@@ -795,6 +919,12 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                 "r2_2d", "norm_euclid_error", "derived_class_acc",
                 "derived_balanced_acc", "derived_macro_f1")}
             best_image_metrics["n_images"] = len(iy)
+            if last_person_embs:
+                ed = int(last_person_embs["embeddings"].shape[1])
+                np.save(out_dir / f"{prefix}val_embeddings_{ed}d.npy", last_person_embs["embeddings"])
+                (out_dir / f"{prefix}val_embedding_person_ids.json").write_text(
+                    json.dumps(last_person_embs["person_ids"]), encoding="utf-8"
+                )
             torch.save(
                 {
                     "backbone": args.backbone,
@@ -804,6 +934,8 @@ def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleR
                     "unfreeze_stages": args.unfreeze_stages,
                     "face_crop": args.face_crop,
                     "face_crop_margin": args.face_crop_margin,
+                    "embed_dim": int(getattr(args, "embed_dim", 0) or 0),
+                    "aux_dim": int(aux_dim),
                     "full_finetune": args.full_finetune,
                     "seed": args.seed,
                     "job_index": args.job_index,
@@ -881,7 +1013,7 @@ def train_and_validate(args: argparse.Namespace) -> Dict[str, Any]:
                 if (rp, r.split) in allowed:
                     bb = bboxes.get(rp)
                     filtered_recs.append(
-                        SampleRecord(r.person_id, r.image_path, r.split, r.target_x, r.target_y, r.label, bbox=bb)
+                        SampleRecord(r.person_id, r.image_path, r.split, r.target_x, r.target_y, r.label, bbox=bb, aux_target=r.aux_target)
                         if bb is not None else r
                     )
             all_recs = filtered_recs
@@ -1044,7 +1176,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--grad-accum", type=int, default=2)
     p.add_argument("--lr", type=float, default=2e-4)
     p.add_argument("--weight-decay", type=float, default=1e-2)
-    p.add_argument("--loss", choices=("huber", "mse", "mse_cosine"), default="huber")
+    p.add_argument("--loss", choices=("huber", "mse", "mse_cosine", "joint"), default="huber")
+    p.add_argument("--embed-dim", type=int, default=0, help="L2-normalized embedding neck dim (0 = direct linear head; 128 for Round 3).")
+    p.add_argument("--class-balanced-loss", action="store_true", help="Weight train loss by w_c = N / (9 * N_c) to match uniform val/test priors.")
+    p.add_argument("--cosine-loss-weight", type=float, default=0.15)
+    p.add_argument("--metric-loss-weight", type=float, default=0.03)
+    p.add_argument("--aux-ephemeris-weight", type=float, default=0.08)
     p.add_argument("--warmup-frac", type=float, default=0.05)
     p.add_argument("--lora-rank", type=int, default=8)
     p.add_argument("--lora-alpha", type=float, default=16.0)
