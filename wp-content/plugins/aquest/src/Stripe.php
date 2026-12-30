@@ -119,23 +119,28 @@ final class Stripe {
 	/**
 	 * Verify a webhook's `Stripe-Signature` header against STRIPE_WEBHOOK_SECRET and return the decoded
 	 * event (array) when the signature is valid and fresh, else null. Implements Stripe's scheme:
-	 * HMAC-SHA256 of "<t>.<payload>" with the signing secret, constant-time compared to the v1 sig,
-	 * rejecting timestamps older than the tolerance (replay protection). Pure — no side effects.
+	 * HMAC-SHA256 of "<t>.<payload>" with the signing secret, constant-time compared against every
+	 * v1 sig (Stripe sends multiple v1 values during signing-secret rotation), rejecting timestamps
+	 * older than the tolerance (replay protection). Pure — no side effects.
 	 */
 	public static function verify_webhook( $payload, $sig_header, $tolerance = 300 ) {
 		$secret = Secrets::get( 'STRIPE_WEBHOOK_SECRET' );
 		if ( $secret === '' || (string) $payload === '' || (string) $sig_header === '' ) { return null; }
-		$t = ''; $v1 = '';
+		$t = ''; $v1s = [];
 		foreach ( explode( ',', (string) $sig_header ) as $part ) {
 			$kv = explode( '=', trim( $part ), 2 );
 			if ( count( $kv ) !== 2 ) { continue; }
 			if ( $kv[0] === 't' && $t === '' ) { $t = $kv[1]; }
-			elseif ( $kv[0] === 'v1' && $v1 === '' ) { $v1 = $kv[1]; } // first v1 (Stripe may send several)
+			elseif ( $kv[0] === 'v1' && $kv[1] !== '' ) { $v1s[] = $kv[1]; }
 		}
-		if ( $t === '' || $v1 === '' || ! ctype_digit( $t ) ) { return null; }
+		if ( $t === '' || empty( $v1s ) || ! ctype_digit( $t ) ) { return null; }
 		if ( abs( time() - (int) $t ) > (int) $tolerance ) { return null; }
 		$expected = hash_hmac( 'sha256', $t . '.' . $payload, $secret );
-		if ( ! hash_equals( $expected, $v1 ) ) { return null; }
+		$matched  = false;
+		foreach ( $v1s as $sig ) {
+			if ( hash_equals( $expected, $sig ) ) { $matched = true; break; }
+		}
+		if ( ! $matched ) { return null; }
 		$event = json_decode( (string) $payload, true );
 		return is_array( $event ) ? $event : null;
 	}

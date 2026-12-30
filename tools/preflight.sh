@@ -447,6 +447,7 @@ run_aq_php_test "SeedProfiles — unclaimed, IG claim, DOB, KVKK purge" test-see
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Social links — ArtaQuest org vs ArtaCEO founder schema & footer" test-social-links.php
 run_aq_php_test "SoundCloud OAuth — token refresh, rotation lock, scrubbing" test-soundcloud-oauth.php
+run_aq_php_test "Stripe — webhook multi-v1 signature verification"    test-stripe-webhook.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
