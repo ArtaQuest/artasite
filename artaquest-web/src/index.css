@@ -1649,13 +1649,25 @@ html[data-theme="dark"] .aq-pdf-crop[data-invert] svg { filter: invert(1) hue-ro
    Arta launcher clear of it (hit-testing proved the launcher was swallowing the Next-track click). */
 .aq-pl-bar { z-index: 61; }
 html[data-aq-player="1"] .aq-bot-panel { bottom: calc(4.25rem + var(--aq-safe-bottom)); }
+/* Signed-in phones carry AppShell's fixed BottomTabs on the bottom edge (md:hidden). Park the
+   mini-player directly above that bar (which already absorbs safe-area-inset-bottom), and lift
+   the ArtaChat dock clear of both bars so neither covers the mobile nav. */
+@media (max-width: 767px) {
+  .aq-pl-bar.aq-pl-above-tabs { bottom: var(--aq-bottom-bar); padding-bottom: 0.5rem; }
+  html[data-aq-player="1"] .aq-bot-panel.aq-bot-above-tabs { bottom: calc(4.25rem + var(--aq-bottom-bar)); }
+  html[data-aq-player="1"] .aq-bot-panel.aq-bot-above-tabs .aq-bot-body { height: min(560px, calc(100dvh - 21.25rem - var(--aq-safe-bottom))); }
+  html[data-aq-player="1"] .aq-bot-panel.aq-bot-above-tabs .aq-bot-body[data-collapsed="1"] { height: 0; }
+}
 
 /* A MODAL OWNS THE SCREEN. The dock is welded to the bottom edge at z-60, which put it on top of the
    account drawer (z-50 until 2026-08-13) — and Sign out is that drawer's bottom row, so logging out
    was not possible on a phone. The drawer now outranks it, and this takes the dock out of the
    picture entirely rather than leaving it glowing through the scrim. Set by UserMenu. */
 html[data-aq-modal="1"] .aq-bot-panel { visibility: hidden; opacity: 0; pointer-events: none; }
-@media (max-width: 560px) { html[data-aq-player="1"] .aq-bot-panel { bottom: calc(4.75rem + var(--aq-safe-bottom)); } }
+@media (max-width: 560px) {
+  html[data-aq-player="1"] .aq-bot-panel { bottom: calc(4.75rem + var(--aq-safe-bottom)); }
+  html[data-aq-player="1"] .aq-bot-panel.aq-bot-above-tabs { bottom: calc(4.75rem + var(--aq-bottom-bar)); }
+}
 /* cloud shelf panel */
 .aq-lib-cloud { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.7rem;
   padding: 0.55rem 0.75rem; border-radius: 12px; background: var(--color-space-2); border: 1px solid var(--color-line); }

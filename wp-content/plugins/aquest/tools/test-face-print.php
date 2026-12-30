@@ -349,9 +349,9 @@ namespace {
 	\AQ\FacePrint::hooks();
 
 	// Seed test users.
-	$seed_user( 10, 'Alice', 'alice', 'https://artaquest.com/uploads/alice-v1.jpg', [ 'happy_score' => 91 ] );
-	$seed_user( 11, 'Bob', 'bob', 'https://artaquest.com/uploads/bob.jpg', [ 'happy_score' => 77 ] );
-	$seed_user( 12, 'Celine', 'celine', 'https://artaquest.com/uploads/celine.jpg', [ 'happy_score' => 84 ] );
+	$seed_user( 10, 'Alice', 'alice', 'https://artaquest.com/uploads/alice-v1.jpg', [ 'happy_score' => '91.1234' ] );
+	$seed_user( 11, 'Bob', 'bob', 'https://artaquest.com/uploads/bob.jpg', [ 'happy_score' => '77.6543' ] );
+	$seed_user( 12, 'Celine', 'celine', 'https://artaquest.com/uploads/celine.jpg', [ 'happy_score' => '0.4321' ] );
 	$seed_user( 13, 'David', 'david', 'https://artaquest.com/uploads/david.jpg' );
 	$seed_user( 14, 'Elena', 'elena', 'https://artaquest.com/uploads/elena.jpg' );
 	$seed_user( 15, 'Suspended User', 'suspended-u', 'https://artaquest.com/uploads/susp.jpg', [ 'suspended' => true ] );
@@ -451,7 +451,8 @@ namespace {
 	$check( is_array( $sim ) && $sim['status'] === 'ok' && count( $sim['items'] ) === 4, 'similar returns 4 active members (excludes self and deleted)' );
 	$ids = array_column( $sim['items'], 'id' );
 	$check( $ids === [ 13, 11, 12, 14 ], 'similar orders by similarity DESC, user_id ASC tie-break' );
-	$check( $sim['items'][1]['happy_score'] === 77 && $sim['items'][1]['happy_status'] === 'scored', 'similar includes happy_score and happy_status' );
+	$check( $sim['items'][1]['happy_score'] === 77.6543 && $sim['items'][1]['happy_status'] === 'scored', 'similar preserves 4-decimal float happy_score' );
+	$check( $sim['items'][2]['happy_score'] === 0.4321 && $sim['items'][2]['happy_status'] === 'scored', 'similar preserves sub-1.0 float happy_score without truncating to 0' );
 	$check( $sim['items'][0]['happy_score'] === null && $sim['items'][0]['happy_status'] === 'unscored', 'unscored member returns null/unscored' );
 	$json_sim = json_encode( $sim );
 	$check( false === strpos( $json_sim, 'embedding' ), 'similar response never leaks embedding key' );
@@ -615,6 +616,59 @@ namespace {
 	], 200 );
 	$cat_out = \AQ\FacePrint::hide_from_public_catalogs( $cat_res, null, new T_FacePrint_Request( '/aq/v1/db', [] ) );
 	$check( count( $cat_out->get_data()['tables'] ) === 1 && $cat_out->get_data()['tables'][0]['name'] === 'wp_aq_notebooks', 'public /db catalog strips aq_face_prints' );
+
+	// ── 9. Happy score precision & strict (0, 100) bounds (#555) ──────────────
+	$find_item = static function ( $res, $target_id ) {
+		foreach ( $res['items'] ?? [] as $it ) {
+			if ( (int) ( $it['id'] ?? 0 ) === $target_id ) {
+				return $it;
+			}
+		}
+		return null;
+	};
+
+	// Standalone fallback path (AQ\HappyScore not loaded yet).
+	$check( ! class_exists( '\\AQ\\HappyScore', false ), 'HappyScore not loaded yet (exercises standalone fallback)' );
+	$fallback_cases = [
+		[ '87.6543', 87.6543, 'scored', 'fallback preserves 87.6543 float' ],
+		[ '0.4321', 0.4321, 'scored', 'fallback preserves 0.4321 float' ],
+		[ '0.0001', 0.0001, 'scored', 'fallback accepts lower boundary 0.0001' ],
+		[ '99.9999', 99.9999, 'scored', 'fallback accepts upper boundary 99.9999' ],
+		[ '0', null, 'unscored', 'fallback rejects 0 as unscored' ],
+		[ '100', null, 'unscored', 'fallback rejects 100 as unscored' ],
+		[ '-5.1234', null, 'unscored', 'fallback rejects negative score' ],
+		[ '0.00001', null, 'unscored', 'fallback rejects sub-0.0001 rounding to 0' ],
+		[ '99.99999', null, 'unscored', 'fallback rejects >99.9999 rounding to 100' ],
+	];
+	foreach ( $fallback_cases as [ $raw_val, $exp_score, $exp_status, $label ] ) {
+		$GLOBALS['aq_test_transients'] = [];
+		$GLOBALS['aq_test_usermeta'][11]['aq_happy_score']  = $raw_val;
+		$GLOBALS['aq_test_usermeta'][11]['aq_happy_status'] = 'scored';
+		$GLOBALS['aq_test_usermeta'][11]['aq_happy_avatar'] = 'https://artaquest.com/uploads/bob.jpg';
+		$res_fb = \AQ\FacePrint::similar( new T_FacePrint_Request( '/aq/v1/profile/similar', [ 'slug' => 'alice' ] ) );
+		$bob_it = $find_item( $res_fb, 11 );
+		$check( is_array( $bob_it ) && $bob_it['happy_score'] === $exp_score && $bob_it['happy_status'] === $exp_status, $label );
+	}
+
+	// Delegation path (AQ\HappyScore loaded): FacePrint::happy_for_user delegates to HappyScore::for_user.
+	require_once $plugin_dir . '/src/HappyScore.php';
+	$check( class_exists( '\\AQ\\HappyScore', false ), 'HappyScore loaded (exercises delegation path)' );
+	$delegated_cases = [
+		[ '87.6543', 87.6543, 'scored', 'delegated path preserves 87.6543 float' ],
+		[ '0.4321', 0.4321, 'scored', 'delegated path preserves 0.4321 float' ],
+		[ '0', null, 'unscored', 'delegated path rejects 0 as unscored' ],
+		[ '100', null, 'unscored', 'delegated path rejects 100 as unscored' ],
+	];
+	foreach ( $delegated_cases as [ $raw_val, $exp_score, $exp_status, $label ] ) {
+		$GLOBALS['aq_test_transients'] = [];
+		$GLOBALS['aq_test_usermeta'][11]['aq_happy_score']  = $raw_val;
+		$GLOBALS['aq_test_usermeta'][11]['aq_happy_status'] = 'scored';
+		$GLOBALS['aq_test_usermeta'][11]['aq_happy_avatar'] = 'https://artaquest.com/uploads/bob.jpg';
+		\AQ\HappyScore::reset_cache( 11 );
+		$res_del = \AQ\FacePrint::similar( new T_FacePrint_Request( '/aq/v1/profile/similar', [ 'slug' => 'alice' ] ) );
+		$bob_it  = $find_item( $res_del, 11 );
+		$check( is_array( $bob_it ) && $bob_it['happy_score'] === $exp_score && $bob_it['happy_status'] === $exp_status, $label );
+	}
 
 	echo "FacePrint: {$pass} passed, {$fail} failed\n";
 	exit( $fail === 0 ? 0 : 1 );

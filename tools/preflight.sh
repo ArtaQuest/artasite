@@ -428,6 +428,7 @@ run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mir
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "FeedHide — admin hide/unhide, auth, feed filtering"  test-notebook-hide.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
+run_aq_php_test "Passkey — CBOR bounds, depth, item-count, register"  test-passkey-cbor.php
 run_aq_php_test "ProfileAd — member ad button, founder default, auth" test-profile-ad.php
 run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-profile-names.php
 run_aq_php_test "ProfileSync — name split, plan/sync, preview/apply"  test-profile-sync.php
@@ -449,12 +450,14 @@ run_aq_php_test "SoundCloud OAuth — token refresh, rotation lock, scrubbing" t
 run_aq_php_test "Stripe — webhook multi-v1 signature verification"    test-stripe-webhook.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
+run_aq_php_test "Theme comments nav — wp_kses_post anchor links"      test-theme-comments-nav.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
 run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php
 run_aq_php_test "VaultUx — AQ Security vault UX helpers and views"    test-vault-ux.php
 run_aq_php_test "Verify — identity, birthday fallback, and blue check" test-verify.php
 run_aq_php_test "Verify edge — advisory telemetry, server authority"  test-verify-edge.php
+run_aq_php_test "Wishlist & legacy links — single-hop /articles/ and live /works/ CTAs" test-wishlist-and-legacy-links.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
@@ -556,6 +559,7 @@ run_web_unit_test "profile claim"  src/pages/profile-claim.test.ts
 run_web_unit_test "happy ring"     src/components/happy-ring.test.ts
 run_web_unit_test "id verify edge" src/lib/id-verify-edge.test.ts
 run_web_unit_test "topbar layout"  src/components/topbar-layout.test.ts
+run_web_unit_test "player layout"  src/components/player-layout.test.ts
 run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
@@ -717,6 +721,12 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-rest.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-rest.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-rest.php failed"; mark; fi
 else fail "test-cast-rest.php missing"; mark; fi
+
+step "Happy leaderboard route — page self-heal, HTTP 200, SEO meta (#516)"
+if [ -f wp-content/plugins/aquest/tools/test-happy-route.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-happy-route.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-happy-route.php failed"; mark; fi
+else fail "test-happy-route.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
