@@ -18,7 +18,7 @@ This page is the map. The detail lives in the files it links to — **read those
 | [`DEPLOYING.md`](../DEPLOYING.md) | deploy = push to `main`; the CI gates; how a deploy is confirmed |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | commit and PR rules (no machine attribution, explicit paths, preflight) |
 | [`PROTOCOL.md`](../PROTOCOL.md) | standing management protocol (mandatory): builders do the work; a different critic-manager gates the ship |
-| **§7.1 below — Neon team: Google sign-in (read first)** | sign in to all five Gemini Neon Google accounts, or check they are still signed in, on its own while the browser sessions or the box file exist |
+| **§7.1 below — Neon team: Google sign-in (read first)** | sign in to all six Gemini Neon Google accounts, or check they are still signed in, on its own, from any manager platform |
 
 ## 1. The goal
 
@@ -224,30 +224,44 @@ YouTube**, choose the @artafather brand account.
 
 ### 7.1 Neon team: Google sign-in (read first)
 
-Arta's standing instruction (2026-12-13): a fresh manager signs in to **all five** Neon Google
-accounts by itself, just by reading this section, without asking Arash for the passwords again
-while the browser sessions or the box file below still exist, and, if they are gone, by running
-`tools/neon-creds.sh` once GitHub is logged in. Asking Arash is only a last resort (see "Recovery order" below).
+Arta's standing instruction (2026-12-13, updated 2026-12-30): every fresh manager, whatever agent
+platform or vendor it runs on, signs in to **all six** Neon Google accounts by itself, just by reading
+this section, without asking Arash for the passwords again. Asking Arash is only a last resort (see
+"Recovery order" below).
+
+**Universal sign-in for every manager (any platform or vendor).** The universal source of the Neon
+passwords is **AQ Security** (artaquest.com wp-admin → AQ Security → Neon logins) together with
+`tools/neon-creds.sh`. Any manager checks out `ArtaQuest/artasite`, makes sure GitHub CLI is logged in
+as `artafather` or `ArtaCEO`, and runs `tools/neon-creds.sh`. The script writes all six Neon Google
+logins to `/home/box/.secrets/neon-google.env` (mode 600). This works from the box, from a replacement
+box, or from another manager's machine, and does not require asking Arash for passwords at each
+handoff.
+
 Emails are listed here; passwords are not, and never go in the repo.
 
-**What a Neon is.** Neons run in **Chat mode** on the **"Deeper analysis - Neon"** model across five
-Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. See
+**What a Neon is.** Neons run in **Chat mode** on the **"Deeper analysis - Neon"** model (Helium off)
+across six Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Attach the
+**@ArtaSite MCP** chip to every message (type `@` in the prompt box and pick the "ArtaSite MCP" chip);
+do not use the old Task pill or the `+` menu, which do not attach it. See
 [docs/NEON-TEAM.md](NEON-TEAM.md) for the full Neon team roster, operating process, and MCP workflow.
 
-**The five accounts**
+**The six accounts** (as of 2026-12-30; sign them in in this order, F, A, B, D, E, C)
 
-| Neon | Google account | Note |
-|---|---|---|
-| Neon A | `arash@artaquest.org` | |
-| Neon B | `support@artaquest.org` | |
-| Neon C | `arash.ashra@gmail.com` | Needs a **2-Step phone approval**: ask Arash to tap **Yes** on his Galaxy Z Flip7, and wait up to 3 minutes. Do **not** click "Try another way". |
-| Neon D | `arash.asn94@gmail.com` | |
-| Neon E | `artafather@gmail.com` | |
+| Neon | Google account | Browser slot | Note |
+|---|---|---|---|
+| F | `arash.ashrafnejad@gmail.com` | `/u/0` | |
+| A | `arash@artaquest.org` | `/u/1` | |
+| B | `support@artaquest.org` | `/u/2` | Never `support.artaquest@gmail.com` |
+| D | `arash.asn94@gmail.com` | `/u/3` | |
+| E | `artafather@gmail.com` | `/u/4` | |
+| C | `arash.ashra@gmail.com` | `/u/5` | Needs a **2-Step phone approval**: ask Arash to tap **Yes** on his Galaxy Z Flip7, and wait up to 3 minutes. Do **not** click "Try another way". |
+
+`/u/0` is Neon F, a working Neon account. Use each address exactly as listed.
 
 **Where the passwords are** (names only)
 
 - **Working copy on the shared bot box:** `/home/box/.secrets/neon-google.env` (mode 600, owner
-  `box`). Variables: `NEON_A_EMAIL` / `NEON_A_PASSWORD` … `NEON_E_EMAIL` / `NEON_E_PASSWORD`
+  `box`). Variables: `NEON_A_EMAIL` / `NEON_A_PASSWORD` … `NEON_F_EMAIL` / `NEON_F_PASSWORD`
   (plus a `NEON_C_NOTE` about the 2-Step approval). Read it with the shell. **Never print, echo,
   log, commit or paste its values in chat** — not even to check them. Pass a value only to the
   browser sign-in step.
@@ -265,8 +279,8 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
   HANDOFF-MANAGER.md still calls the AQ Security page write-only with no reveal, this paragraph
   supersedes it for the Neon password rows.
 - **Master copy:** artaquest.com wp-admin → **AQ Security → Neon logins** → `NEON_GOOGLE_U0` …
-  `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). The numbering is only a slot: the server matches each pair to
-  Neon A–E **by email**, so the order does not matter. The wp-admin page is **write-only, with no
+  `NEON_GOOGLE_U5` (each with `_EMAIL` / `_PASSWORD`). The numbering is only a slot: the server matches each pair to
+  Neon A–F **by email**, so the order does not matter. The wp-admin page is **write-only, with no
   reveal**, so do not try to read it from the browser. Instead, **any machine logged in to GitHub as
   `artafather` or `ArtaCEO` (or another login in `NEON_GITHUB_LOGINS`) with write access to `ArtaQuest/artasite`
   can rebuild the box file with one command:**
@@ -278,7 +292,7 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
   How it works: the script sends the machine's GitHub token (`gh auth token`, passed to curl on stdin,
   never in argv) to `GET https://artaquest.com/wp-json/aq/v1/secret/neon`. The server asks GitHub who the
   token belongs to, checks the login against the allowlist (default `artafather` and `ArtaCEO`) and that the user can
-  push to `ArtaQuest/artasite`, then returns the five logins. It is HTTPS-only, `no-store`, limited to
+  push to `ArtaQuest/artasite`, then returns the six logins. It is HTTPS-only, `no-store`, limited to
   5 requests/hour/IP and 20/hour overall, and every attempt is audited (result, IP, GitHub login; never the
   token or a password). It is the second and last secret served over HTTP (the other is Titan, for
   ArtaMail); there is deliberately no generic `secret/{name}` route. The script prints only the emails and
@@ -286,29 +300,35 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
   reply is missing some Neons, the script **merges**: a letter missing from the reply keeps the value
   already in the file, so a partial reply never drops a working login. Code:
   `Vault::rest_neon`, tests: `wp-content/plugins/aquest/tools/test-secret-neon.php`.
-  AQ Security's `U0`–`U4` numbering is unrelated to the browser's `/u/N` index, which follows sign-in
+  AQ Security's `U0`–`U5` numbering is unrelated to the browser's `/u/N` index, which follows sign-in
   order — only the email address in the account switcher identifies a Neon (see
   [docs/NEON-TEAM.md](NEON-TEAM.md)).
+- **When a Neon password changes:** save the new password in AQ Security, which remains write-only
+  and is the master copy for the server, then rerun `tools/neon-creds.sh` to refresh the env file.
 - **Recovery order** when a Neon is not signed in:
   1. **Existing live sessions** in the main browser: open `https://gemini.google.com/app` and check
-     each signed-in account in the account switcher. If all five are signed in, nothing else is needed.
+     each signed-in account in the account switcher. If all six are signed in, nothing else is needed.
   2. **The box file** `/home/box/.secrets/neon-google.env`: sign in the missing accounts as below.
   3. **Run `tools/neon-creds.sh`** (needs only `gh auth login` as artafather or ArtaCEO, no password from Arash). It
      recreates the box file with the same variable names and `chmod 600`. If it answers 404, the vault
      entries are missing; 403, the GitHub login is not allowed or lacks write access; 429, wait an hour.
   4. **Ask Arash**, only if step 3 fails.
 
+Some agent platforms (ArtaSite's current platform, for example) hide secret values from their browser tools; a manager on such a platform can't type passwords from the env file and should hand the Google sign-in to a manager or tool that can.
+
 **How to sign in**
 
 1. Sessions persist in the browser, so **first just check**: open `https://gemini.google.com/app`
    and confirm which emails are signed in (account switcher, top right). Usually nothing else is needed.
-2. Sign all five into the **ONE main box browser** as Google multi-login (driven by the browser
+2. Sign all six into the **ONE main box browser** as Google multi-login (driven by the browser
    tools). **Do not launch separate Chrome profiles**; the browser tools cannot reach them. The
    folders `/home/box/neon-profiles/neon-a` … `neon-e` are **abandoned** leftovers of an earlier
    separate-profile attempt: do not launch or use them.
+   When no account is signed in, sign them in in the order F, A, B, D, E, C (the table above), so
+   that F is `/u/0` and C is `/u/5`.
 3. For each missing account, open
    `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`, enter the email
-   and the password from the file, and skip passkey, recovery and add-phone prompts with **"Not now"**.
+   and the password from the env file, and skip passkey, recovery and add-phone prompts with **"Not now"**.
    For Neon C, handle the 2-Step prompt as in the table above.
    **Entering a password without displaying it:** in the shell, source the file
    (`. /home/box/.secrets/neon-google.env`) and pass the variable (for example `$NEON_A_PASSWORD`)
@@ -322,8 +342,25 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
    always identify each Neon by its email address in the account switcher; see
    [docs/NEON-TEAM.md](NEON-TEAM.md)).
 
-**Verify each Neon:** in each account, **Chat mode** is available and the model picker lists
-**"Deeper analysis - Neon"** (see [docs/NEON-TEAM.md](NEON-TEAM.md)).
+**Verify each Neon:** in each account, check that the email matches the table above, **Chat mode** is
+available, the model picker lists **"Deeper analysis - Neon"**, and the **@ArtaSite MCP** chip can be
+attached to a message (see [docs/NEON-TEAM.md](NEON-TEAM.md)).
+
+**Why sessions drop.** On 2026-12-30 every Google session was signed out at once. Most likely,
+the box browser's egress switched between Arash's Mac (local egress) and the cloud network when his
+Mac went offline, and Google saw the IP address jump. Keep the egress stable: keep the agent desktop app
+open on the Mac, or turn the routing through the Mac off.
+
+**WordPress admin login for managers**
+
+1. Open `https://artaquest.com/wp-admin/` and choose **"Log in with WordPress.com"**. Use
+   `arash@artaquest.org` and request the emailed login link (Google SSO to WordPress.com fails).
+2. That mailbox is on Titan. Read it over IMAP at `imap.titan.email:993` (SSL) as
+   `arash@artaquest.org`, using the `TITAN_PASSWORD` environment secret available to Arash's agents'
+   Shell.
+3. Read the newest WordPress.com mail titled **"Log in to WordPress.com"** and open its link in the
+   browser to finish logging in.
+4. **Never print, echo, log or commit the login link or the password.**
 
 Historical Orbit v2 brand review links (Neon, one new session per round, no history):
 
@@ -509,7 +546,7 @@ Everything below is ArtaSite's to finish.
 - The host needs **≥ 20 Mbit/s upload** and Chrome/Edge with hardware H.264.
 - A broadcast left live is completed 3 hours after the booked end.
 - `production /version` lags `main` by a few minutes; never claim a deploy from CI alone.
-- Gemini: the **consent has been accepted** by Arta; the five Neon accounts share the one main box browser (§7.1), not separate Chrome profiles; only one
+- Gemini: the **consent has been accepted** by Arta; the six Neon accounts share the one main box browser (§7.1), not separate Chrome profiles; only one
   computer-use worker can run at a time; subagent calls need a `difficulty` field.
 - The bot box is replaced from time to time: anything under `/workspace` in a folder named `dist`,
   `build`, `out`, `coverage`, `target` or a dot-cache is lost. Durable state belongs in the repo.
