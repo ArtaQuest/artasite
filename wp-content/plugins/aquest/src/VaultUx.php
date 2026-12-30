@@ -260,7 +260,7 @@ final class VaultUx {
 			return [ 'type' => 'info', 'text' => 'Test alert sent to ' . $m[1] . '.' ];
 		}
 
-		if ( preg_match( '/^(rotated|imported|forgot|flagged|unflagged|empty|fail|exists|duplicate_name):([A-Z0-9_]{1,128})$/', $msg, $m ) ) {
+		if ( preg_match( '/^(rotated|imported|forgot|flagged|unflagged|empty|fail|exists|duplicate_name|invalid_hashes|partial_hashes):([A-Z0-9_]{1,128})$/', $msg, $m ) ) {
 			$code = $m[1];
 			$key  = $m[2];
 			switch ( $code ) {
@@ -273,6 +273,8 @@ final class VaultUx {
 				case 'fail':           return [ 'type' => 'error',   'text' => "Save failed for {$key}. Check vault availability and file permissions." ];
 				case 'exists':         return [ 'type' => 'warning', 'text' => "{$key} already exists in the vault. Use its Rotate button or confirm overwrite to replace it." ];
 				case 'duplicate_name': return [ 'type' => 'error',   'text' => "Key name looks pasted twice. Did you mean {$key}?" ];
+				case 'invalid_hashes': return [ 'type' => 'error',   'text' => "Refused {$key}: entries must be A–F:<64-char SHA-256 hex> with no duplicates." ];
+				case 'partial_hashes': return [ 'type' => 'error',   'text' => "Refused {$key}: partial hash list would drop an already-configured Neon. Include all active Neon letters." ];
 			}
 		}
 
