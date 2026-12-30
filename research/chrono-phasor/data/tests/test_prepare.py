@@ -346,5 +346,9 @@ def test_split_manifest_csv_written_and_consistent(tmp_path):
     with open(manifest, encoding="utf-8") as f:
         m_rows = dict(list(csv.reader(f))[1:])
     with open(out / "persons.csv", encoding="utf-8") as f:
-        p_rows = {r["person_id"]: r["split"] for r in csv.DictReader(f)}
+        p_rows = {cd.manifest_person_key(r["person_id"]): r["split"] for r in csv.DictReader(f)}
     assert m_rows == p_rows
+    # The committed manifest must not carry raw person slugs.
+    with open(out / "persons.csv", encoding="utf-8") as f:
+        raw_ids = {r["person_id"] for r in csv.DictReader(f)}
+    assert raw_ids.isdisjoint(m_rows)

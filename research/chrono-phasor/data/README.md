@@ -158,6 +158,8 @@ python3 -m pytest -q research/chrono-phasor/data
 
 ### Real-dataset split manifest (`split_manifest.csv`, `split_summary.json`)
 
+`split_manifest.csv` stores `person_id_sha1,split`, where `person_id_sha1` is the first 16 hex characters of `sha1(person_id)`. Raw person slugs are not committed; regenerate the slug-to-hash mapping locally from `persons.csv` with `chrono_data.manifest_person_key`.
+
 Generated with `prepare.py --birth-time-mode civil_0900 --phash-threshold 6 --val-frac 0.10 --test-frac 0.10 --seed 42`:
 
 - **Persons:** 32,049 input / 32,049 kept

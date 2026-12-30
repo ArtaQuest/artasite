@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import csv
 import datetime
+import hashlib
 import importlib.util
 import json
 import math
@@ -1393,6 +1394,11 @@ def split_persons(
 # ------------------------------------------------------------------------------
 # 7. END-TO-END DATASET PREPARATION PIPELINE
 # ------------------------------------------------------------------------------
+def manifest_person_key(person_id: str) -> str:
+    """Stable anonymised key for the committed split manifest: sha1(person_id)[:16]."""
+    return hashlib.sha1(str(person_id).encode("utf-8")).hexdigest()[:16]
+
+
 def prepare_dataset(
     dataset_root: str | Path,
     out_dir: str | Path,
@@ -1627,12 +1633,15 @@ def prepare_dataset(
         "target_rms_radius": round(rms_radius, 8),
         "splits": split_stats,
     }
-    # Write lightweight person_id -> split manifest (safe to commit to git)
+    # Write lightweight hashed person_id -> split manifest (safe to commit to git).
+    # Raw person slugs are replaced by the first 16 hex chars of sha1(slug) so the
+    # committed manifest carries no personal names; the slug -> hash mapping is
+    # regenerated locally from persons.csv and is never committed.
     with open(out / "split_manifest.csv", "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["person_id", "split"])
-        for p in sorted(active_people, key=lambda x: x["person_id"]):
-            w.writerow([p["person_id"], splits[p["person_id"]]])
+        w.writerow(["person_id_sha1", "split"])
+        for p in sorted(active_people, key=lambda x: manifest_person_key(x["person_id"])):
+            w.writerow([manifest_person_key(p["person_id"]), splits[p["person_id"]]])
 
     with open(out / "split_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
