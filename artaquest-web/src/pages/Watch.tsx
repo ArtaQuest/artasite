@@ -83,7 +83,7 @@ export default function Watch() {
   const [err, setErr] = useState("");
   const [showScript, setShowScript] = useState(false);
   const load = useCallback(() => {
-    getAnimation(animId).then((a) => { if ((a as unknown as { status?: string }).status === "removed") { nav(localePath("/animations/")); return; } setAnim(a); })
+    getAnimation(animId).then((a) => { if ((a as unknown as { status?: string }).status === "removed") { nav(routerPath("/animations/")); return; } setAnim(a); })
       .catch((e) => setErr(e instanceof ApiError && e.status === 404 ? "Animation not found" : "Could not load this animation"));
   }, [animId, nav]);
   useEffect(() => { if (animId) load(); }, [animId, load]);
@@ -104,7 +104,7 @@ export default function Watch() {
           <h1 className="text-[28px] font-bold leading-tight tracking-tight text-ink">{anim.title}</h1>
           {anim.status === "published" && <WorkHeart kind="animation" id={Number(anim.id)} authorSlug={anim.author?.slug} />}
         </div>
-        {anim.author && <p className="text-[14px] text-ink-3">by <Link to={localePath(`/u/${anim.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{anim.author.name}</Link> · {anim.length}{anim.status === "published" ? <> · {fmtWhen(anim.created)}</> : <> · draft preview</>}</p>}
+        {anim.author && <p className="text-[14px] text-ink-3">by <Link to={routerPath(`/u/${anim.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{anim.author.name}</Link> · {anim.length}{anim.status === "published" ? <> · {fmtWhen(anim.created)}</> : <> · draft preview</>}</p>}
         {anim.video_url
           ? <video controls preload="metadata" poster={anim.poster || undefined} src={anim.video_url} aria-label={`Play “${anim.title}”`} className="aspect-video w-full rounded-card bg-black">Your browser can't play this video. <a href={anim.video_url}>Download</a>.</video>
           : <Card className="p-6 text-center text-ink-3">{anim.is_owner ? "Render the animation in your studio below to watch it here." : "This animation isn't available."}</Card>}

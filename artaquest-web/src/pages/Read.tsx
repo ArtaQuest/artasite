@@ -225,7 +225,7 @@ function BookArt({ bookId, isOwner }: { bookId: number; isOwner: boolean }) {
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {items.map((i) => (
-            <Link key={i.id} to={localePath(`/illustration/${i.id}/`)} className="group flex flex-col overflow-hidden rounded-card border border-line bg-space-1/40 transition-colors hover:border-yin-ink/50">
+            <Link key={i.id} to={routerPath(`/illustration/${i.id}/`)} className="group flex flex-col overflow-hidden rounded-card border border-line bg-space-1/40 transition-colors hover:border-yin-ink/50">
               <span className="aspect-square w-full overflow-hidden bg-space-2"><img src={i.image} alt={i.summary || i.title} loading="lazy" className="h-full w-full object-cover" /></span>
               <span className="truncate p-2 text-[12.5px] font-medium text-ink-2 group-hover:text-ink">{i.title}</span>
             </Link>

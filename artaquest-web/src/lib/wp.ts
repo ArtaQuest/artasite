@@ -300,11 +300,11 @@ export function routerPath(href: string): string {
   const cur = typeof window !== "undefined"
     ? ((window as unknown as { AQ_I18N?: { current?: string } }).AQ_I18N?.current || "").toLowerCase().split("-")[0]
     : "";
-  const m = rest.match(/^\/([a-z]{2,3})(?=\/|$|\?|#)(.*)$/i);
-  if (m) {
-    const seg = m[1].toLowerCase();
-    if (!cur || seg === cur || seg === "en") {
-      return (m[2] || "/") || "/";
+  if (cur && cur !== "en") {
+    const m = rest.match(/^\/([a-z]{2,3})(?=\/|$|\?|#)(.*)$/i);
+    if (m && m[1].toLowerCase() === cur) {
+      const tail = m[2] || "/";
+      return tail.startsWith("/") ? tail : "/" + tail;
     }
   }
   return rest;

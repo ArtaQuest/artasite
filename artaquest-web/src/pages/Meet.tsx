@@ -1410,7 +1410,7 @@ function MeetingPage({ id }: { id: number }) {
             /* Not `compact`: the full form is the one that caps its own height on a phone
                (100dvh − chrome) and hands the sizing to the row on desktop. Compact has neither,
                so the transcript would push the composer off the bottom of a phone screen. */
-            <RoomThread managed roomId={roomId} me={me} onLeave={() => nav(localePath("/messages/?box=meetings"))}
+            <RoomThread managed roomId={roomId} me={me} onLeave={() => nav(routerPath("/messages/?box=meetings"))}
               renderCall={(room, meId, leaveCall) => (room.in_call.includes(meId)
                 ? <RoomCall room={room} me={meId} onLeft={leaveCall} episode={episode}
                     meeting={{ id: Number(meet.id), title: meet.title || "Meeting", hostId: Number(meet.host_id) }} />
@@ -1597,7 +1597,7 @@ function MeetingPage({ id }: { id: number }) {
           )}
 
           <PrivacyNote />
-          <Link to={localePath("/messages/?box=meetings")} className="inline-flex min-h-[40px] items-center text-[13px] font-semibold text-ink-2 hover:text-ink">
+          <Link to={routerPath("/messages/?box=meetings")} className="inline-flex min-h-[40px] items-center text-[13px] font-semibold text-ink-2 hover:text-ink">
             ← All your meetings
           </Link>
           {/* THE NEWS, HERE TOO: the meeting page carries its own column instead of the shell's. */}

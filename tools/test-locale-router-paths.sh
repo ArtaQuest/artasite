@@ -21,15 +21,24 @@ if (!m) {
   console.error("FAIL: routerPath not found in artaquest-web/src/lib/wp.ts");
   process.exit(1);
 }
-const fnCode = m[0].replace("export function routerPath", "function routerPath") + "\nreturn routerPath;";
+const fnCode = m[0]
+  .replace("export function routerPath(href: string): string", "function routerPath(href)")
+  .replace("(window as unknown as { AQ_I18N?: { current?: string } })", "window")
+  + "\nreturn routerPath;";
 const routerPath = new Function(fnCode)();
 
 const assert = require("assert");
 global.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "fa" } };
 assert.strictEqual(routerPath("/fa/u/artafather/"), "/u/artafather/");
 assert.strictEqual(routerPath("/fa/"), "/");
+assert.strictEqual(routerPath("/fa"), "/");
+assert.strictEqual(routerPath("/fa?box=meetings"), "/?box=meetings");
 assert.strictEqual(routerPath("/u/artafather/"), "/u/artafather/");
+assert.strictEqual(routerPath("/lab/"), "/lab/");
 assert.strictEqual(routerPath("https://artaquest.com/fa/meet/123"), "/meet/123");
 assert.strictEqual(routerPath("https://example.com/fa/foo"), "https://example.com/fa/foo");
+global.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "en" } };
+assert.strictEqual(routerPath("/lab/"), "/lab/");
+assert.strictEqual(routerPath("/ceo/"), "/ceo/");
 console.log("PASS: routerPath regression checks");
 '

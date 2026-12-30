@@ -337,7 +337,7 @@ function SourcesPanel() {
           <li key={s.href}>
             <p className="text-[13px] font-semibold text-ink">{s.label}</p>
             <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-2">{s.body}</p>
-            <Link to={localePath(s.href)} className="-mx-1 mt-0.5 inline-flex h-10 items-center px-1 text-[12.5px] font-semibold text-ink-2 hover:text-ink">
+            <Link to={routerPath(s.href)} className="-mx-1 mt-0.5 inline-flex h-10 items-center px-1 text-[12.5px] font-semibold text-ink-2 hover:text-ink">
               {s.cta} →
             </Link>
           </li>
