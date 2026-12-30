@@ -710,6 +710,12 @@ if [ -f wp-content/plugins/aquest/tools/test-health.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-health.php failed"; mark; fi
 else fail "test-health.php missing"; mark; fi
 
+step "ArtaCast REST — error status passthrough and /cast/state Cache-Control"
+if [ -f wp-content/plugins/aquest/tools/test-cast-rest.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-rest.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-rest.php failed"; mark; fi
+else fail "test-cast-rest.php missing"; mark; fi
+
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
 # shellcheck disable=SC2034

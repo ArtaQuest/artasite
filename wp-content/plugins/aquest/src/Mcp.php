@@ -65,6 +65,12 @@ final class Mcp {
 	const GH_CACHE_TTL          = 30;
 	const GH_CACHE_MAX_BYTES    = 262144; // skip persisting GitHub GET responses whose body exceeds 256 KB
 	const GH_HEALTH_CACHE_TTL   = 60;
+	// gh_search shares one GITHUB_MCP_TOKEN across all Neons. GitHub code search allows 10 requests/minute
+	// per token and applies secondary (burst/concurrency) limits, so outbound searches are budgeted and serialized.
+	const GH_SEARCH_GLOBAL_LIMIT  = 8;  // outbound searches per minute across all Neons (GitHub allows 10)
+	const GH_SEARCH_NEON_LIMIT    = 4;  // outbound searches per minute per Neon
+	const GH_SEARCH_WINDOW        = 60;
+	const GH_SEARCH_LOCK_WAIT_MS  = 8000;
 
 	// Stable machine-readable error codes
 	const ERR_AUTH_INVALID        = 'MCP_AUTH_INVALID';
@@ -100,6 +106,7 @@ final class Mcp {
 	private static $client_ip    = '';
 	private static $last_rl      = [];
 	private static $gh_cache     = [];
+	private static $gh_search_cooldown_until = 0;
 	private static $gh_cache_gen = '0';
 	private static $last_gh_headers = [];
 	private static $gh_meta      = [];
@@ -1690,13 +1697,7 @@ final class Mcp {
 		) {
 			$err_code  = self::ERR_GH_RATE_LIMITED;
 			$retryable = true;
-			if ( isset( $headers['retry-after'] ) && is_numeric( $headers['retry-after'] ) ) {
-				$retry_after = max( 1, (int) $headers['retry-after'] );
-			} elseif ( isset( $headers['x-ratelimit-reset'] ) && is_numeric( $headers['x-ratelimit-reset'] ) ) {
-				$retry_after = max( 1, (int) $headers['x-ratelimit-reset'] - self::now() );
-			} else {
-				$retry_after = 60;
-			}
+			$retry_after = self::gh_retry_after( $headers );
 		} elseif ( 403 === $code ) {
 			$err_code  = self::ERR_GH_PERMISSION;
 			$retryable = false;
@@ -1706,6 +1707,36 @@ final class Mcp {
 		}
 
 		return self::tool_err( $err_code, $msg, $retryable, $retry_after );
+	}
+
+	/**
+	 * Seconds to wait after a GitHub rate-limit response. Retry-After (seconds or HTTP-date) wins; otherwise
+	 * X-RateLimit-Reset, but only when the primary quota is exhausted (remaining 0) or unknown — a secondary
+	 * limit leaves remaining > 0 and its reset can be up to an hour away. Falls back to 60.
+	 */
+	private static function gh_retry_after( array $headers ) {
+		if ( isset( $headers['retry-after'] ) ) {
+			$ra = trim( (string) $headers['retry-after'] );
+			if ( is_numeric( $ra ) ) { return max( 1, (int) $ra ); }
+			$ts = strtotime( $ra );
+			if ( false !== $ts && $ts > self::now() ) { return max( 1, $ts - self::now() ); }
+		}
+		$remaining = isset( $headers['x-ratelimit-remaining'] ) ? trim( (string) $headers['x-ratelimit-remaining'] ) : null;
+		if ( isset( $headers['x-ratelimit-reset'] ) && is_numeric( $headers['x-ratelimit-reset'] ) && ( null === $remaining || '0' === $remaining ) ) {
+			return max( 1, min( 3600, (int) $headers['x-ratelimit-reset'] - self::now() ) );
+		}
+		return 60;
+	}
+
+	/** Is this gh() result a GitHub rate-limit failure (429, or 403 with quota 0 / rate-limit wording)? */
+	private static function gh_is_rate_limited( $code, $j, $raw, array $headers ) {
+		$code = (int) $code;
+		if ( 429 === $code ) { return true; }
+		if ( 403 !== $code ) { return false; }
+		if ( isset( $headers['x-ratelimit-remaining'] ) && '0' === trim( (string) $headers['x-ratelimit-remaining'] ) ) { return true; }
+		if ( isset( $headers['retry-after'] ) ) { return true; }
+		$msg = (string) ( is_array( $j ) ? ( $j['message'] ?? $raw ) : $raw );
+		return 1 === preg_match( '/rate limit|secondary rate|abuse detection/i', $msg );
 	}
 
 	/** A ref argument (branch, tag or SHA), validated: '.'/'..' would climb out of the /commits/<ref> URL segment. */
@@ -1847,9 +1878,53 @@ final class Mcp {
 		return $res;
 	}
 
-	private static function t_gh_search( $a ) {
-		[ $code, $j, $raw ] = self::gh( 'GET', '/search/code?per_page=25&q=' . rawurlencode( (string) $a['query'] . ' repo:' . self::REPO ), null, 'application/vnd.github.text-match+json' );
-		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
+	/** Cached successful gh_search result for this exact GitHub path, from the 30s GitHub GET cache (shared across workers). */
+	private static function gh_search_cached( $path, $accept ) {
+		if ( ! self::gh_cache_active() ) { return null; }
+		$ck  = 'aq_mcp_gh_' . md5( self::gh_cache_generation() ) . '_' . md5( $path . '|' . $accept );
+		$now = self::now();
+		if ( isset( self::$gh_cache[ $ck ] ) && ( $now - (int) self::$gh_cache[ $ck ]['at'] ) < self::GH_CACHE_TTL ) {
+			return self::$gh_cache[ $ck ]['val'];
+		}
+		if ( function_exists( 'get_transient' ) ) {
+			$hit = get_transient( $ck );
+			if ( is_array( $hit ) && count( $hit ) === 4 ) { return $hit; }
+		}
+		return null;
+	}
+
+	private static function gh_search_cooldown_key() {
+		return 'aq_mcp_ghs_cooldown';
+	}
+
+	/** Seconds left of a shared gh_search cooldown set by an earlier GitHub rate-limit response, else 0. */
+	private static function gh_search_cooldown_left() {
+		$until = 0;
+		if ( function_exists( 'get_transient' ) ) { $until = (int) get_transient( self::gh_search_cooldown_key() ); }
+		if ( ! $until && isset( self::$gh_search_cooldown_until ) ) { $until = (int) self::$gh_search_cooldown_until; }
+		return max( 0, $until - self::now() );
+	}
+
+	private static function gh_search_set_cooldown( $seconds ) {
+		$seconds = max( 1, min( 3600, (int) $seconds ) );
+		$until   = self::now() + $seconds;
+		self::$gh_search_cooldown_until = $until;
+		if ( function_exists( 'set_transient' ) ) { set_transient( self::gh_search_cooldown_key(), $until, $seconds ); }
+	}
+
+	private static function gh_search_limit_err( $why, $retry_after ) {
+		$retry_after = max( 1, (int) $retry_after );
+		$e = self::tool_err(
+			self::ERR_GH_RATE_LIMITED,
+			'gh_search rate limited: ' . $why . '. Retry in ' . $retry_after . 's, or read files directly with gh_get_file / gh_get_files / gh_tree.',
+			true,
+			$retry_after
+		);
+		$e['retry_after_seconds'] = $retry_after;
+		return $e;
+	}
+
+	private static function gh_search_format( $j ) {
 		$out = [];
 		foreach ( (array) ( $j['items'] ?? [] ) as $it ) {
 			$frag = [];
@@ -1857,6 +1932,81 @@ final class Mcp {
 			$out[] = [ 'path' => $it['path'] ?? '', 'fragments' => $frag ];
 		}
 		return [ 'total' => (int) ( $j['total_count'] ?? 0 ), 'items' => $out ];
+	}
+
+	/**
+	 * gh_search: code search on the shared GITHUB_MCP_TOKEN.
+	 *  - identical queries within 30s are served from the GitHub GET cache (no GitHub call, no budget spent);
+	 *  - after a GitHub rate-limit response, all Neons get a fast local GITHUB_RATE_LIMITED until the cooldown ends;
+	 *  - outbound searches are serialized through one lock (GitHub secondary limits punish concurrency) and
+	 *    budgeted per minute, globally (8) and per Neon (4), under GitHub's 10/minute code-search quota.
+	 */
+	private static function t_gh_search( $a ) {
+		$query  = trim( (string) $a['query'] );
+		$path   = '/search/code?per_page=25&q=' . rawurlencode( $query . ' repo:' . self::REPO );
+		$accept = 'application/vnd.github.text-match+json';
+
+		$hit = self::gh_search_cached( $path, $accept );
+		if ( is_array( $hit ) && 200 === (int) $hit[0] ) {
+			$res = self::gh_search_format( $hit[1] );
+			$res['cached'] = true;
+			return $res;
+		}
+
+		$left = self::gh_search_cooldown_left();
+		if ( $left > 0 ) {
+			return self::gh_search_limit_err( 'GitHub asked the shared token to back off', $left );
+		}
+
+		$locked = false;
+		if ( class_exists( '\\AQ\\Economy' ) ) {
+			$deadline = microtime( true ) + self::GH_SEARCH_LOCK_WAIT_MS / 1000;
+			do {
+				$locked = (bool) Economy::acquire_lock( 'mcp_gh_search', 30 );
+				if ( ! $locked ) { usleep( 150000 ); }
+			} while ( ! $locked && microtime( true ) < $deadline );
+			if ( ! $locked ) {
+				return self::gh_search_limit_err( 'another gh_search is still running on the shared token; searches run one at a time', 3 );
+			}
+		}
+		try {
+			// A concurrent identical search may have filled the cache while we waited for the lock.
+			$hit = self::gh_search_cached( $path, $accept );
+			if ( is_array( $hit ) && 200 === (int) $hit[0] ) {
+				$res = self::gh_search_format( $hit[1] );
+				$res['cached'] = true;
+				return $res;
+			}
+			$left = self::gh_search_cooldown_left();
+			if ( $left > 0 ) {
+				return self::gh_search_limit_err( 'GitHub asked the shared token to back off', $left );
+			}
+
+			$letter = '' !== self::$letter ? self::$letter : '-';
+			$n = self::check_rate_limit( 'mcp_gh_search_neon_' . $letter, self::GH_SEARCH_NEON_LIMIT, self::GH_SEARCH_WINDOW, 'neon:' . $letter );
+			if ( ! empty( $n['limited'] ) || ! empty( $n['busy'] ) ) {
+				return self::gh_search_limit_err( 'your gh_search budget of ' . self::GH_SEARCH_NEON_LIMIT . ' per minute used up', (int) ( $n['retry_after'] ?? 10 ) );
+			}
+			$g = self::check_rate_limit( 'mcp_gh_search_global', self::GH_SEARCH_GLOBAL_LIMIT, self::GH_SEARCH_WINDOW, 'shared' );
+			if ( ! empty( $g['limited'] ) || ! empty( $g['busy'] ) ) {
+				return self::gh_search_limit_err( 'shared search budget of ' . self::GH_SEARCH_GLOBAL_LIMIT . ' per minute used up', (int) ( $g['retry_after'] ?? 10 ) );
+			}
+
+			[ $code, $j, $raw, $hdr ] = array_pad( self::gh( 'GET', $path, null, $accept ), 4, [] );
+			$hdr = is_array( $hdr ) ? $hdr : [];
+			if ( 200 !== (int) $code ) {
+				if ( self::gh_is_rate_limited( $code, $j, $raw, $hdr ) ) {
+					$ra = self::gh_retry_after( $hdr );
+					self::gh_search_set_cooldown( $ra );
+					$msg = (string) ( is_array( $j ) ? ( $j['message'] ?? $raw ) : $raw );
+					return self::gh_search_limit_err( 'GitHub HTTP ' . (int) $code . ': ' . mb_substr( $msg, 0, 200 ), $ra );
+				}
+				return self::gh_err( $code, $j, $raw, $path, $hdr );
+			}
+			return self::gh_search_format( $j );
+		} finally {
+			if ( $locked ) { Economy::release_lock( 'mcp_gh_search' ); }
+		}
 	}
 
 	private static function t_gh_branches( $a ) {

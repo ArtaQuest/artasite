@@ -570,6 +570,58 @@ def run_audit_and_export_json(out_dir: str):
         ],
     }
 
+    # CP-6 variable daily peaks parameters & 2027 audit
+    import variable_peaks as vp
+    from alignment import CHALDEAN_PLANET_TO_NUMBER, CandidateParams, compute_r_out_and_r6
+    from alignment.astro_term import DOMICILE_MIDPOINT_DEG
+
+    cp6_cand = CandidateParams()
+    cp6_a_max, cp6_r_out, cp6_r6 = compute_r_out_and_r6(cp6_cand)
+    cp6_win = vp.derive_guaranteed_half_window_analytic(cp6_a_max, cp6_r6)
+    ts_2027_cp6 = JD_2027_EPOCH + 0.5 + np.arange(8760, dtype=np.float64) / 24.0
+    ev_2027_cp6 = vp.evaluate_variable_peak_model(ts_2027_cp6, ts_2027_cp6, cp6_cand)
+    cls_2027_cp6 = ev_2027_cp6["classes"]
+    true_2027_cp6 = vp.digit_root_from_noon_jd(np.floor(ts_2027_cp6 + 0.5).astype(np.int64))
+    counts_cp6 = np.array([np.sum(cls_2027_cp6 == k) for k in range(1, 10)], dtype=np.float64)
+    probs_cp6 = counts_cp6 / np.sum(counts_cp6)
+    H_cp6 = -float(np.sum(probs_cp6 * np.log2(np.maximum(probs_cp6, 1e-15))))
+    params["cp6_variable_peaks"] = {
+        "enabled_by_default": True,
+        "astro_mode": cp6_cand.astro_mode,
+        "pluto_mode": cp6_cand.pluto_mode,
+        "phase_swing_deg": cp6_cand.phase_swing_deg,
+        "dignity_strength": cp6_cand.dignity_strength,
+        "venus_radial_eps": cp6_cand.venus_radial_eps,
+        "chaldean_planet_to_number": dict(CHALDEAN_PLANET_TO_NUMBER),
+        "domicile_midpoint_deg": dict(DOMICILE_MIDPOINT_DEG),
+        "astro_bound_a_max": round(cp6_a_max, 8),
+        "r_out": round(cp6_r_out, 8),
+        "r6_threshold": round(cp6_r6, 8),
+        "beta": vp.DEFAULT_PEAK_BETA,
+        "radial_span_frac": vp.DEFAULT_RADIAL_SPAN_FRAC,
+        "smoothstep_order": vp.DEFAULT_SMOOTHSTEP_ORDER,
+        "smoothstep_formula": "h_p(s) = s^p / (s^p + (1 - s)^p), C^(p-1) across noon",
+        "r_min": round(cp6_win["r_min"], 8),
+        "r_max": round(cp6_win["r_max"], 8),
+        "r6_max": round(cp6_win["r6_max"], 8),
+        "calibrated_1900_2030_interference_stats": {
+            "mu_re": vp.DEFAULT_I_MU_RE,
+            "mu_im": vp.DEFAULT_I_MU_IM,
+            "sd_re": vp.DEFAULT_I_SD_RE,
+            "sd_im": vp.DEFAULT_I_SD_IM,
+        },
+        "guaranteed_half_window_hours": cp6_win["guaranteed_half_window_hours"],
+        "raw_analytic_half_window_hours": round(cp6_win["raw_half_window_hours"], 4),
+        "analytic_6h_net_margin": round(cp6_win["analytic_6h_net_margin"], 6),
+        "d_max_adjacent": round(cp6_win["d_max_adjacent"], 6),
+        "covers_0600_1800_lst": cp6_win["covers_0600_1800_lst"],
+        "2027_shannon_entropy_bits": round(H_cp6, 6),
+        "2027_uniform_efficiency_pct": round(100.0 * H_cp6 / H_max, 4),
+        "2027_overall_24h_day_match_pct": round(100.0 * float(np.mean(cls_2027_cp6 == true_2027_cp6)), 2),
+        "2027_day6_24h_dwell_pct": round(100.0 * float(np.mean(cls_2027_cp6[true_2027_cp6 == 6] == 6)), 2),
+        "2027_max_abs_z_tot": round(float(np.max(np.abs(ev_2027_cp6["z_tot"]))), 8),
+    }
+
     os.makedirs(out_dir, exist_ok=True)
     json_path = os.path.join(out_dir, "model_parameters.json")
     with open(json_path, "w", encoding="utf-8") as f:
@@ -646,18 +698,53 @@ def evaluate_single_birth(birth_iso: str, lon_deg: float, r6_thresh: float = R6_
 # ==============================================================================
 # 6. SELF-CONTAINED INTERACTIVE HTML5 EXPLORER GENERATOR
 # ==============================================================================
+def compute_cp6_targets(
+    ut_jds: np.ndarray,
+    lst_jds: np.ndarray,
+    params=None,
+    *,
+    beta: float | None = None,
+    radial_span_frac: float | None = None,
+    smoothstep_order: int | None = None,
+):
+    """Public CP-6 variable-peak target/label function for CP-1 and CP-3.
+
+    Delegates to `variable_peaks.compute_cp6_targets` using the Chaldean-aligned
+    CP-0 astrological interference and C^4 rational smoothstep carrier.
+    """
+    import variable_peaks as vp
+
+    kwargs = {}
+    if beta is not None:
+        kwargs["beta"] = beta
+    if radial_span_frac is not None:
+        kwargs["radial_span_frac"] = radial_span_frac
+    if smoothstep_order is not None:
+        kwargs["smoothstep_order"] = smoothstep_order
+    return vp.compute_cp6_targets(ut_jds, lst_jds, params=params, **kwargs)
+
+
 def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
     """Write the self-contained interactive explorer `chrono_phasor_explorer.html`.
 
-    The page embeds the same constants, Fejer-Hermite coefficients c_m, JPL
-    elements, masses and palette as this module, and recomputes Z(t) in
-    JavaScript for the 2027 calendar year at longitude 0 (UTC = Local Solar Time).
+    Embeds both the CP-6 astro-modulated variable-peak model (default, Chaldean-aligned
+    with C^4 rational smoothstep and area-preserving peak map) and the legacy fixed-peak
+    base carrier, with exact JS-Python parity.
     """
+    import variable_peaks as vp
+    from alignment import CHALDEAN_PLANET_TO_NUMBER, CandidateParams, compute_r_out_and_r6
+    from alignment.astro_term import DOMICILE_MIDPOINT_DEG
+
+    cp6_cand = CandidateParams()
+    cp6_a_max, cp6_r_out, cp6_r6 = compute_r_out_and_r6(cp6_cand)
+
     html_path = os.path.join(out_dir, "chrono_phasor_explorer.html")
     cm_js = json.dumps({str(m): {"re": float(CMS[m].real), "im": float(CMS[m].imag), "amp": float(abs(CMS[m]))} for m in SORTED_HARMONICS})
     sorted_m_js = json.dumps(SORTED_HARMONICS)
     colors_hex = {k: "#{:02x}{:02x}{:02x}".format(*rgb) for k, rgb in P_COLORS.items()}
     colors_js = json.dumps(colors_hex)
+    chaldean_js = json.dumps(dict(CHALDEAN_PLANET_TO_NUMBER))
+    domicile_js = json.dumps(dict(DOMICILE_MIDPOINT_DEG))
 
     html = f"""<!DOCTYPE html>
 <html>
@@ -685,6 +772,7 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
       <div class="flex items-center gap-1.5">
         <button id="playBtn" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer">Play 1d/s</button>
         <button id="speedBtn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">1×</button>
+        <button id="modeBtn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">CP-6 Peaks</button>
         <button id="day15Btn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Jan 15 (Day 15→6)</button>
         <button id="feb1Btn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Feb 1 (Day 1→1)</button>
       </div>
@@ -707,24 +795,42 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
           </div>
           <div id="coordBadge" class="font-mono text-right whitespace-nowrap">
             <div>x=+0.000 y=+0.000</div>
-            <div id="rBadge" class="text-[var(--muted-foreground)]">r=0.061 ≤ R₆=R_out/3 ({r6_thresh:.3f})</div>
+            <div id="rBadge" class="text-[var(--muted-foreground)]">r=0.061 ≤ R₆=R_out/3 ({cp6_r6:.3f})</div>
           </div>
         </div>
-        <div class="text-[var(--muted-foreground)] font-medium">10 Bodies · Weight ∝ (M/d)¹ᐟ⁵ (Solar Norm Σ₀={SIGMA_0:.4f})</div>
+        <div class="text-[var(--muted-foreground)] font-medium">10 Bodies · Chaldean CP-6 Variable Peaks (Σ₀={SIGMA_0:.4f})</div>
         <div id="bodyGrid" class="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-xs"></div>
       </div>
     </div>
   </div>
 
   <script>
+    // === CHRONO_PHASOR_MATH_START ===
     const AU_M = {AU_M};
-    const R_OUT = {R_OUT:.15f};
-    const R6 = {r6_thresh:.15f};
-    const A_ASTRO = {A_ASTRO:.10f};
+    const R_OUT_BASE = {R_OUT:.15f};
+    const R6_BASE = {r6_thresh:.15f};
+    const A_ASTRO = {A_ASTRO:.16f};
     const GAMMA = {GAMMA};
-    const PHI_SUN_0 = {PHI_SUN_0:.10e};
-    const SIGMA_0 = {SIGMA_0:.10f};
+    const PHI_SUN_0 = {PHI_SUN_0:.16e};
+    const SIGMA_0 = {SIGMA_0:.15f};
     const JD_EPOCH = {JD_2027_EPOCH};
+
+    const CP6_A_MAX = {cp6_a_max:.15f};
+    const CP6_R_OUT = {cp6_r_out:.15f};
+    const CP6_R6 = {cp6_r6:.15f};
+    const CP6_BETA = {vp.DEFAULT_PEAK_BETA};
+    const CP6_RADIAL_SPAN_FRAC = {vp.DEFAULT_RADIAL_SPAN_FRAC};
+    const CP6_SMOOTHSTEP_ORDER = {vp.DEFAULT_SMOOTHSTEP_ORDER};
+    const CP6_MU_RE = {vp.DEFAULT_I_MU_RE:.17g};
+    const CP6_MU_IM = {vp.DEFAULT_I_MU_IM:.17g};
+    const CP6_SD_RE = {vp.DEFAULT_I_SD_RE:.17g};
+    const CP6_SD_IM = {vp.DEFAULT_I_SD_IM:.17g};
+    const CP6_C_TANH = Math.sqrt(2.0 / Math.PI);
+    const CP6_PHASE_SWING_RAD = ({cp6_cand.phase_swing_deg} * Math.PI) / 180.0;
+    const CP6_DIGNITY_STRENGTH = {cp6_cand.dignity_strength};
+    const CP6_VENUS_EPS = {cp6_cand.venus_radial_eps};
+    const CHALDEAN_NUM = {chaldean_js};
+    const DOMICILE_DEG = {domicile_js};
 
     const CMS = {cm_js};
     const SORTED_M = {sorted_m_js};
@@ -788,11 +894,18 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
       return [lonDeg * Math.PI / 180, (distKm * 1000) / AU_M];
     }}
 
-    function evalUniverse(t) {{
-      const T = (JD_EPOCH + t - 2451545.0) / 36525.0;
+    function digitRootFromNoonJD(noonJD) {{
+      // Unix epoch 1970-01-01 12:00 UTC is JD 2440588.0
+      const ms = (noonJD - 2440588) * 86400000;
+      const day = new Date(ms).getUTCDate();
+      return ((day - 1) % 9) + 1;
+    }}
+
+    function evalEphemerisJD(jd) {{
+      const T = (jd - 2451545.0) / 36525.0;
       const prec = (1.39697 * T) * Math.PI / 180;
       const [xe, ye, ze] = helioXYZ("Earth", T);
-      const bodies = [];
+      const out = [];
       for (const b of BODY_ORDER) {{
         let lon, dAU;
         if (b === "Sun") {{
@@ -808,9 +921,104 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
           dAU = Math.hypot(xb - xe, yb - ye, zb - ze);
         }}
         const md = MASS_KG[b] / (dAU * AU_M);
-        const wt = (A_ASTRO / SIGMA_0) * Math.pow(md / PHI_SUN_0, GAMMA);
-        bodies.push({{ name: b, lon, dAU, md, amp: wt, re: wt * Math.cos(lon), im: wt * Math.sin(lon), col: BODY_COL[b] }});
+        const baseW = (A_ASTRO / SIGMA_0) * Math.pow(md / PHI_SUN_0, GAMMA);
+        out.push({{ name: b, lon, dAU, md, baseW, col: BODY_COL[b] }});
       }}
+      return out;
+    }}
+
+    function evalChaldeanAstro(jd, zNumRe, zNumIm) {{
+      const eph = evalEphemerisJD(jd);
+      const rNum = Math.hypot(zNumRe, zNumIm);
+      const inwEnv = rNum / Math.sqrt(rNum * rNum + CP6_VENUS_EPS * CP6_VENUS_EPS);
+      const uRe = rNum > 1e-12 ? zNumRe / rNum : 0.0;
+      const uIm = rNum > 1e-12 ? zNumIm / rNum : 0.0;
+      const bodies = [];
+      let sumRe = 0.0, sumIm = 0.0;
+      for (const e of eph) {{
+        const refRad = (DOMICILE_DEG[e.name] * Math.PI) / 180.0;
+        const dignity = 1.0 + CP6_DIGNITY_STRENGTH * Math.cos(e.lon - refRad);
+        const mB = e.name === "Pluto" ? 0.0 : 1.0;
+        const wEff = mB * e.baseW * dignity;
+        let re = 0.0, im = 0.0;
+        if (mB > 0.0) {{
+          const delta = CP6_PHASE_SWING_RAD * Math.sin(e.lon - refRad);
+          if (e.name === "Venus") {{
+            const mag = Math.min(wEff * inwEnv, rNum);
+            const cd = Math.cos(delta), sd = Math.sin(delta);
+            re = -mag * (uRe * cd - uIm * sd);
+            im = -mag * (uRe * sd + uIm * cd);
+          }} else {{
+            const numB = CHALDEAN_NUM[e.name];
+            const ang = (TARGET_DEG[numB] * Math.PI) / 180.0 + delta;
+            re = wEff * Math.cos(ang);
+            im = wEff * Math.sin(ang);
+          }}
+        }}
+        sumRe += re; sumIm += im;
+        bodies.push({{ name: e.name, lon: e.lon, dAU: e.dAU, md: e.md, amp: Math.hypot(re, im), re, im, col: e.col }});
+      }}
+      return {{ bodies, sumRe, sumIm }};
+    }}
+
+    function mapInterferenceToPeak(iRe, iIm, k) {{
+      const x = (iRe - CP6_MU_RE) / CP6_SD_RE;
+      const y = (iIm - CP6_MU_IM) / CP6_SD_IM;
+      const rInner = CP6_R6 + CP6_A_MAX;
+      const rMax = 1.0;
+      const rMin = rMax - CP6_RADIAL_SPAN_FRAC * (rMax - rInner);
+      const r6Max = CP6_BETA * (CP6_R6 - CP6_A_MAX);
+      if (k === 6) {{
+        const rr2 = x * x + y * y;
+        const scale = rr2 < 1e-18 ? Math.sqrt(0.5) : Math.sqrt((1.0 - Math.exp(-0.5 * rr2)) / rr2);
+        return [r6Max * scale * x, r6Max * scale * y];
+      }}
+      const thetaK = (TARGET_DEG[k] * Math.PI) / 180.0;
+      const ct = Math.cos(thetaK), st = Math.sin(thetaK);
+      const zPar = x * ct + y * st;
+      const zPerp = -x * st + y * ct;
+      const uPar = 0.5 * (1.0 + Math.tanh(CP6_C_TANH * zPar));
+      const uPerp = Math.tanh(CP6_C_TANH * zPerp);
+      const rD = Math.sqrt(rMin * rMin + uPar * (rMax * rMax - rMin * rMin));
+      const safeHalfAng = (22.5 * Math.PI) / 180.0 - Math.asin(Math.min(0.9999, CP6_A_MAX / rD));
+      const dtheta = CP6_BETA * Math.max(0.0, safeHalfAng) * uPerp;
+      const ang = thetaK + dtheta;
+      return [rD * Math.cos(ang), rD * Math.sin(ang)];
+    }}
+
+    function peakForNoonJD(noonJD) {{
+      const k = digitRootFromNoonJD(noonJD);
+      // Anchor T_k for noon interference evaluation
+      let tRe = 0.0, tIm = 0.0;
+      if (k !== 6) {{
+        const ang = (TARGET_DEG[k] * Math.PI) / 180.0;
+        tRe = Math.cos(ang); tIm = Math.sin(ang);
+      }}
+      const iNoon = evalChaldeanAstro(noonJD, tRe, tIm);
+      return mapInterferenceToPeak(iNoon.sumRe, iNoon.sumIm, k);
+    }}
+
+    function evalCP6(utJD, lstJD) {{
+      const jd0 = Math.floor(lstJD);
+      const s = lstJD - jd0;
+      const sp = Math.pow(s, CP6_SMOOTHSTEP_ORDER);
+      const omp = Math.pow(1.0 - s, CP6_SMOOTHSTEP_ORDER);
+      const h = sp / (sp + omp);
+      const [p0Re, p0Im] = peakForNoonJD(jd0);
+      const [p1Re, p1Im] = peakForNoonJD(jd0 + 1);
+      const zNumRe = (1.0 - h) * p0Re + h * p1Re;
+      const zNumIm = (1.0 - h) * p0Im + h * p1Im;
+      const live = evalChaldeanAstro(utJD, zNumRe, zNumIm);
+      const zTotRe = zNumRe + live.sumRe;
+      const zTotIm = zNumIm + live.sumIm;
+      const cls = classifyWithR6(zTotRe, zTotIm, CP6_R6);
+      const nums = [{{ re: zNumRe, im: zNumIm, amp: Math.hypot(zNumRe, zNumIm) }}];
+      return {{ bodies: live.bodies, nums, zNum: [zNumRe, zNumIm], zAstro: [live.sumRe, live.sumIm], zTot: [zTotRe, zTotIm], cls, r6: CP6_R6, rOut: CP6_R_OUT }};
+    }}
+
+    function evalUniverseBase(t) {{
+      const eph = evalEphemerisJD(JD_EPOCH + t);
+      const bodies = eph.map(e => ({{ name: e.name, lon: e.lon, dAU: e.dAU, md: e.md, amp: e.baseW, re: e.baseW * Math.cos(e.lon), im: e.baseW * Math.sin(e.lon), col: e.col }}));
       const jd0Offset = Math.floor(t);
       const u = t - jd0Offset;
       const dt0 = new Date(Date.UTC(2026, 11, 31) + jd0Offset * 86400000);
@@ -837,13 +1045,14 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
           nums.push({{ re, im, amp: Math.hypot(re, im) }});
         }}
       }}
-      return {{ bodies, nums }};
+      return {{ bodies, nums, r6: R6_BASE, rOut: R_OUT_BASE }};
     }}
 
-    function classify(re, im) {{
-      if (Math.hypot(re, im) <= R6) return 6;
+    function classifyWithR6(re, im, r6) {{
+      if (Math.hypot(re, im) <= r6) return 6;
       return SECTOR_TO_P[String(Math.round(Math.atan2(im, re) / (Math.PI / 4)))];
     }}
+    // === CHRONO_PHASOR_MATH_END ===
 
     const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
     function digitChainStr(n) {{
@@ -862,10 +1071,11 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
     const slider = document.getElementById("timeSlider");
     const playBtn = document.getElementById("playBtn");
     const speedBtn = document.getElementById("speedBtn");
+    const modeBtn = document.getElementById("modeBtn");
     const day15Btn = document.getElementById("day15Btn");
     const feb1Btn = document.getElementById("feb1Btn");
     const bodyGrid = document.getElementById("bodyGrid");
-    let tCurr = 15.0, playing = false, speed = 1, lastTs = null;
+    let tCurr = 15.0, playing = false, speed = 1, lastTs = null, useCP6 = true;
 
     function draw() {{
       const dpr = window.devicePixelRatio || 1, sz = 306;
@@ -875,11 +1085,15 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
       }}
       ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, sz, sz);
 
+      const res = useCP6 ? evalCP6(JD_EPOCH + tCurr, JD_EPOCH + tCurr) : evalUniverseBase(tCurr);
+      const R_OUT = res.rOut, R6 = res.r6;
+      const bodies = res.bodies, nums = res.nums;
+
       const style = getComputedStyle(document.documentElement);
       const fg = style.getPropertyValue("--foreground").trim() || "#e2e8f0";
       const muted = style.getPropertyValue("--muted-foreground").trim() || "#94a3b8";
       const borderCol = style.getPropertyValue("--border").trim() || "rgba(148,163,184,0.3)";
-      const cx = sz / 2, cy = sz / 2, sc = 114, maxR = R_OUT * sc;
+      const cx = sz / 2, cy = sz / 2, sc = 112, maxR = R_OUT * sc;
 
       for (const [pStr, deg] of Object.entries(TARGET_DEG)) {{
         const p = Number(pStr);
@@ -902,11 +1116,10 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
       ctx.beginPath(); ctx.arc(cx, cy, maxR, 0, 2 * Math.PI);
       ctx.strokeStyle = borderCol; ctx.lineWidth = 1.2; ctx.stroke();
 
-      const {{ bodies, nums }} = evalUniverse(tCurr);
       let sumRe = 0, sumIm = 0;
       for (const b of bodies) {{ sumRe += b.re; sumIm += b.im; }}
       for (const n of nums) {{ sumRe += n.re; sumIm += n.im; }}
-      const pActive = classify(sumRe, sumIm);
+      const pActive = classifyWithR6(sumRe, sumIm, R6);
 
       ctx.save();
       ctx.beginPath(); ctx.arc(cx, cy, R6 * sc, 0, 2 * Math.PI);
@@ -925,6 +1138,16 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
       ctx.fillText("6", cx, cy - R6 * sc + 10);
 
       let px = cx, py = cy;
+      for (const n of nums) {{
+        const nx = px + n.re * sc, ny = py - n.im * sc;
+        if (n.amp * sc >= 1.5) {{
+          ctx.beginPath(); ctx.arc(px, py, n.amp * sc, 0, 2 * Math.PI);
+          ctx.strokeStyle = muted + "35"; ctx.lineWidth = 1; ctx.stroke();
+        }}
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
+        ctx.strokeStyle = fg; ctx.lineWidth = 1.5; ctx.stroke();
+        px = nx; py = ny;
+      }}
       for (const b of bodies) {{
         const nx = px + b.re * sc, ny = py - b.im * sc;
         if (b.amp * sc >= 1.5) {{
@@ -933,16 +1156,6 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
         }}
         ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
         ctx.strokeStyle = b.col; ctx.lineWidth = 1.8; ctx.stroke();
-        px = nx; py = ny;
-      }}
-      for (const n of nums) {{
-        const nx = px + n.re * sc, ny = py - n.im * sc;
-        if (n.amp * sc >= 1.5) {{
-          ctx.beginPath(); ctx.arc(px, py, n.amp * sc, 0, 2 * Math.PI);
-          ctx.strokeStyle = muted + "35"; ctx.lineWidth = 1; ctx.stroke();
-        }}
-        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
-        ctx.strokeStyle = fg; ctx.lineWidth = 1.3; ctx.stroke();
         px = nx; py = ny;
       }}
 
@@ -997,6 +1210,11 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
       speedBtn.textContent = speed + "×";
       if (!playing) playBtn.textContent = `Play ${{speed}}d/s`;
     }});
+    modeBtn.addEventListener("click", () => {{
+      useCP6 = !useCP6;
+      modeBtn.textContent = useCP6 ? "CP-6 Peaks" : "Base Fixed";
+      draw();
+    }});
     day15Btn.addEventListener("click", () => {{
       playing = false; playBtn.textContent = `Play ${{speed}}d/s`;
       tCurr = 15.0; slider.value = "15.00"; draw();
@@ -1012,9 +1230,10 @@ def export_interactive_html(out_dir: str, r6_thresh: float = R6_EQUAL_AREA):
 </body>
 </html>
 """
+    os.makedirs(out_dir, exist_ok=True)
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"Saved interactive HTML explorer -> {html_path}")
+    print(f"Saved interactive explorer -> {html_path}")
     return html_path
 
 
