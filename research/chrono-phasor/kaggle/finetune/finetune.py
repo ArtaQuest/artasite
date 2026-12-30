@@ -1,0 +1,867 @@
+#!/usr/bin/env python3
+"""CP-4 (#468): Fine-tune SOTA vision backbone (LoRA or end-to-end) as a 2D regressor on CP-6 targets.
+
+Strict data hygiene:
+  - Train and val splits are used for training, model selection, and early stopping ONLY.
+  - The frozen test split is NEVER loaded during training; it can only be evaluated ONCE
+    via the separate `--eval-test-only --checkpoint <path>` entrypoint.
+  - Zero credentials or tokens are ever embedded or logged.
+  - PyTorch is imported lazily for GPU backbones (`siglip2-so400m`, `timm`); the `tiny`
+    backbone runs in pure NumPy so offline CPU unit tests require no torch or downloads.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import random
+import sys
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+import numpy as np
+from PIL import Image, ImageOps
+
+_THIS_DIR = str(Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from ensemble import (  # noqa: E402
+    aggregate_person_predictions,
+    compute_2d_regression_and_class_metrics,
+)
+
+DEFAULT_CP6_R6 = 0.38112938330749174
+
+BACKBONE_SPECS: Dict[str, Dict[str, Any]] = {
+    "siglip2-so400m": {
+        "backend": "transformers",
+        "model_id": "google/siglip2-so400m-patch14-384",
+        "input_size": 384,
+        "mean": (0.5, 0.5, 0.5),
+        "std": (0.5, 0.5, 0.5),
+    },
+    "dinov2-large-reg": {
+        "backend": "timm",
+        "model_id": "vit_large_patch14_reg4_dinov2.lvd142m",
+        "input_size": 518,
+        "mean": (0.485, 0.456, 0.406),
+        "std": (0.229, 0.224, 0.225),
+    },
+    "eva02-large": {
+        "backend": "timm",
+        "model_id": "eva02_large_patch14_448.mim_m38m_ft_in22k_in1k",
+        "input_size": 448,
+        "mean": (0.48145466, 0.4578275, 0.40821073),
+        "std": (0.26862954, 0.26130258, 0.27577711),
+    },
+    "convnextv2-large": {
+        "backend": "timm",
+        "model_id": "convnextv2_large.fcmae_ft_in22k_in1k_384",
+        "input_size": 384,
+        "mean": (0.485, 0.456, 0.406),
+        "std": (0.229, 0.224, 0.225),
+    },
+    "tiny": {
+        "backend": "tiny_numpy",
+        "model_id": "tiny-numpy-cpu",
+        "input_size": 16,
+        "mean": (0.5, 0.5, 0.5),
+        "std": (0.5, 0.5, 0.5),
+    },
+}
+
+
+@dataclass(frozen=True)
+class SampleRecord:
+    person_id: str
+    image_path: Path
+    split: str
+    target_x: float
+    target_y: float
+    label: int
+
+
+def find_dataset_root(search_root: Path, work_dir: Optional[Path] = None) -> Path:
+    """Recursively locate an extracted `photos/` directory or `turkish_female_famousbirthdays.zip`.
+
+    Handles Kaggle's nested mount layout `/kaggle/input/datasets/<account>/chrono-phasor-faces-z`.
+    """
+    root = Path(search_root)
+    if (root / "photos").is_dir():
+        return root
+
+    for p in sorted(root.rglob("photos")):
+        if p.is_dir():
+            return p.parent
+
+    zips = sorted(root.rglob("turkish_female_famousbirthdays.zip"))
+    if not zips:
+        zips = sorted(root.rglob("*.zip"))
+    if not zips:
+        raise FileNotFoundError(f"No photos/ directory or dataset zip found under {root}")
+
+    extract_dir = Path(work_dir) if work_dir is not None else Path(tempfile.gettempdir()) / "cp4_data"
+    if (extract_dir / "photos").is_dir():
+        return extract_dir
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zips[0], "r") as zf:
+        zf.extractall(extract_dir)
+    if (extract_dir / "photos").is_dir():
+        return extract_dir
+    for p in sorted(extract_dir.rglob("photos")):
+        if p.is_dir():
+            return p.parent
+    raise FileNotFoundError(f"Extracted {zips[0]} but found no photos/ directory under {extract_dir}")
+
+
+def _person_sha1(person_id: str) -> str:
+    return hashlib.sha1(person_id.encode("utf-8")).hexdigest()[:16]
+
+
+def load_person_targets(
+    targets_csv: Path,
+    *,
+    allowed_splits: Sequence[str],
+    allow_test: bool = False,
+) -> Dict[str, Dict[str, Any]]:
+    """Load person-level CP-6 targets CSV, enforcing strict test-split firewall."""
+    allowed = {s.lower() for s in allowed_splits}
+    if "test" in allowed and not allow_test:
+        raise ValueError("Forbidden: test split may only be loaded with allow_test=True (--eval-test-only)")
+
+    split_code = {"0": "train", "1": "val", "2": "test"}
+    out: Dict[str, Dict[str, Any]] = {}
+    with open(targets_csv, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            raw_split = (row.get("split") if "split" in row else row.get("s", "")).strip().lower()
+            sp = split_code.get(raw_split, raw_split)
+            if sp == "test" and not allow_test:
+                continue
+            if sp not in allowed:
+                continue
+            pid = (row.get("person_id_sha1") or row.get("person_id") or row.get("h") or "").strip()
+            tx = float(row["target_x"] if "target_x" in row else row["x"])
+            ty = float(row["target_y"] if "target_y" in row else row["y"])
+            lbl = int(row["label"] if "label" in row else row["k"])
+            out[pid] = {"person_id": pid, "split": sp, "target_x": tx, "target_y": ty, "label": lbl}
+    return out
+
+
+def build_sample_records(
+    data_root: Path,
+    person_targets: Mapping[str, Mapping[str, Any]],
+) -> List[SampleRecord]:
+    """Scan `data_root/photos/<person_dir>/*.jpg` and join with person_targets by id or sha1[:16]."""
+    photos_dir = data_root / "photos"
+    if not photos_dir.is_dir():
+        raise FileNotFoundError(f"Expected photos/ directory at {photos_dir}")
+
+    records: List[SampleRecord] = []
+    for pdir in sorted(photos_dir.iterdir()):
+        if not pdir.is_dir():
+            continue
+        name = pdir.name
+        info = person_targets.get(name) or person_targets.get(_person_sha1(name))
+        if info is None:
+            continue
+        pid = str(info["person_id"])
+        for img_path in sorted(pdir.iterdir()):
+            if img_path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                records.append(
+                    SampleRecord(
+                        person_id=pid,
+                        image_path=img_path,
+                        split=str(info["split"]),
+                        target_x=float(info["target_x"]),
+                        target_y=float(info["target_y"]),
+                        label=int(info["label"]),
+                    )
+                )
+    return records
+
+
+def verify_uniform_classes(records: Sequence[SampleRecord], split_name: str = "test") -> Dict[int, int]:
+    """Verify that all 9 classes have equal person counts in a uniform split."""
+    per_person: Dict[str, int] = {}
+    for r in records:
+        per_person[r.person_id] = r.label
+    counts = {c: 0 for c in range(1, 10)}
+    for lbl in per_person.values():
+        if lbl in counts:
+            counts[lbl] += 1
+    vals = list(counts.values())
+    if min(vals) == 0 or len(set(vals)) != 1:
+        raise ValueError(f"{split_name} split is not uniform across all 9 classes: {counts}")
+    return counts
+
+
+def permute_person_targets(
+    records: Sequence[SampleRecord],
+    seed: int,
+) -> List[SampleRecord]:
+    """Deterministically shuffle (target_x, target_y, label) across persons (preserving person grouping)."""
+    per_person: Dict[str, Tuple[float, float, int]] = {}
+    for r in records:
+        per_person[r.person_id] = (r.target_x, r.target_y, r.label)
+    pids = sorted(per_person.keys())
+    targets = [per_person[p] for p in pids]
+    rng = np.random.default_rng(int(seed))
+    perm = rng.permutation(len(pids))
+    mapped = {pids[i]: targets[int(perm[i])] for i in range(len(pids))}
+    return [
+        SampleRecord(
+            person_id=r.person_id,
+            image_path=r.image_path,
+            split=r.split,
+            target_x=mapped[r.person_id][0],
+            target_y=mapped[r.person_id][1],
+            label=mapped[r.person_id][2],
+        )
+        for r in records
+    ]
+
+
+def sample_class_balanced_epoch(
+    train_records: Sequence[SampleRecord],
+    rng: np.random.Generator,
+    max_persons: Optional[int] = None,
+) -> List[SampleRecord]:
+    """Sample 1 random photo per person, balanced across all 9 digit-root classes."""
+    by_person: Dict[str, List[SampleRecord]] = {}
+    for r in train_records:
+        by_person.setdefault(r.person_id, []).append(r)
+
+    by_class: Dict[int, List[str]] = {c: [] for c in range(1, 10)}
+    for pid, recs in by_person.items():
+        lbl = recs[0].label
+        if lbl in by_class:
+            by_class[lbl].append(pid)
+
+    non_empty = [c for c in range(1, 10) if by_class[c]]
+    if not non_empty:
+        return []
+    per_class = max(len(by_class[c]) for c in non_empty)
+    if max_persons is not None and max_persons > 0:
+        per_class = min(per_class, max(1, max_persons // len(non_empty)))
+
+    epoch_recs: List[SampleRecord] = []
+    for c in non_empty:
+        pool = by_class[c]
+        replace = len(pool) < per_class
+        chosen_idx = rng.choice(len(pool), size=per_class, replace=replace)
+        for ci in chosen_idx:
+            pid = pool[int(ci)]
+            photos = by_person[pid]
+            epoch_recs.append(photos[int(rng.integers(0, len(photos)))])
+    rng.shuffle(epoch_recs)
+    return epoch_recs
+
+
+def save_predictions_csv(
+    path: Path,
+    person_ids: Sequence[str],
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    labels: Sequence[int],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["person_id", "target_x", "target_y", "pred_x", "pred_y", "label"])
+        for pid, yt, yp, lbl in zip(person_ids, y_true, y_pred, labels):
+            w.writerow([pid, f"{yt[0]:.6f}", f"{yt[1]:.6f}", f"{yp[0]:.6f}", f"{yp[1]:.6f}", int(lbl)])
+
+
+# --- Pure-NumPy tiny CPU backend for offline tests (zero torch / network needed) ---
+def _tiny_featurize(records: Sequence[SampleRecord], size: int = 16, hflip: bool = False) -> np.ndarray:
+    feats = np.empty((len(records), size * size * 3), dtype=np.float32)
+    for i, r in enumerate(records):
+        with Image.open(r.image_path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            if hflip:
+                im = ImageOps.mirror(im)
+            im = im.resize((size, size), Image.BILINEAR)
+            feats[i] = (np.asarray(im, dtype=np.float32) / 255.0 - 0.5).reshape(-1)
+    return feats
+
+
+def _tiny_train_and_validate(args: argparse.Namespace, train_recs: List[SampleRecord], val_recs: List[SampleRecord]) -> Dict[str, Any]:
+    t0 = time.time()
+    rng = np.random.default_rng(args.seed)
+    spec = BACKBONE_SPECS["tiny"]
+    dim = spec["input_size"] * spec["input_size"] * 3
+    w = rng.normal(0.0, 0.01, size=(dim, 2)).astype(np.float64)
+    b = np.zeros(2, dtype=np.float64)
+
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_path = out_dir / "best_checkpoint.npz"
+
+    x_va_0 = _tiny_featurize(val_recs, spec["input_size"], hflip=False)
+    x_va_1 = _tiny_featurize(val_recs, spec["input_size"], hflip=True) if args.tta else x_va_0
+    va_pids = [r.person_id for r in val_recs]
+    va_true = np.array([[r.target_x, r.target_y] for r in val_recs], dtype=np.float64)
+    va_lbls = [r.label for r in val_recs]
+
+    best_r2 = -float("inf")
+    best_metrics: Optional[Dict[str, Any]] = None
+    best_preds: Optional[Tuple[List[str], np.ndarray, np.ndarray, np.ndarray]] = None
+    history: List[Dict[str, Any]] = []
+
+    for epoch in range(1, args.epochs + 1):
+        ep_recs = sample_class_balanced_epoch(train_recs, rng, max_persons=args.max_train_persons_per_epoch)
+        x_tr = _tiny_featurize(ep_recs, spec["input_size"], hflip=False)
+        y_tr = np.array([[r.target_x, r.target_y] for r in ep_recs], dtype=np.float64)
+        pred_tr = x_tr @ w + b
+        err = pred_tr - y_tr
+        tr_loss = float(np.mean(err * err))
+        grad_w = (2.0 / len(x_tr)) * (x_tr.T @ err) + args.weight_decay * w
+        grad_b = (2.0 / len(x_tr)) * np.sum(err, axis=0)
+        w -= args.lr * grad_w
+        b -= args.lr * grad_b
+
+        img_pred = 0.5 * ((x_va_0 @ w + b) + (x_va_1 @ w + b)) if args.tta else (x_va_0 @ w + b)
+        p_ids, p_true, p_pred, p_lbl = aggregate_person_predictions(va_pids, va_true, img_pred, va_lbls)
+        assert p_lbl is not None
+        val_m = compute_2d_regression_and_class_metrics(
+            p_true, p_pred, r6=args.r6, true_labels=p_lbl, n_bootstrap=args.n_bootstrap, n_permutations=args.n_permutations, seed=args.seed
+        )
+        history.append({"epoch": epoch, "train_loss": round(tr_loss, 6), "val_r2_2d": round(val_m["r2_2d"], 6)})
+        if val_m["r2_2d"] > best_r2:
+            best_r2 = val_m["r2_2d"]
+            best_metrics = val_m
+            best_preds = (p_ids, p_true, p_pred, p_lbl)
+            np.savez(ckpt_path, w=w, b=b, r6=np.array([args.r6]), backbone=np.array(["tiny"]))
+
+    assert best_metrics is not None and best_preds is not None
+    prefix = "perm_" if args.permute_labels else ""
+    save_predictions_csv(out_dir / f"{prefix}val_predictions.csv", *best_preds)
+    summary = {
+        "mode": "train_val_only",
+        "backbone": "tiny",
+        "job_index": args.job_index,
+        "seed": args.seed,
+        "permute_labels": bool(args.permute_labels),
+        "elapsed_sec": round(time.time() - t0, 2),
+        "history": history,
+        "best_val_metrics": best_metrics,
+    }
+    (out_dir / f"{prefix}val_metrics.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def _tiny_eval_test(args: argparse.Namespace, test_recs: List[SampleRecord], class_counts: Dict[int, int]) -> Dict[str, Any]:
+    ck = np.load(args.checkpoint)
+    w, b = ck["w"], ck["b"]
+    r6 = float(ck["r6"][0])
+    spec = BACKBONE_SPECS["tiny"]
+    x0 = _tiny_featurize(test_recs, spec["input_size"], hflip=False)
+    x1 = _tiny_featurize(test_recs, spec["input_size"], hflip=True) if args.tta else x0
+    img_pred = 0.5 * ((x0 @ w + b) + (x1 @ w + b)) if args.tta else (x0 @ w + b)
+    p_ids, p_true, p_pred, p_lbl = aggregate_person_predictions(
+        [r.person_id for r in test_recs],
+        np.array([[r.target_x, r.target_y] for r in test_recs], dtype=np.float64),
+        img_pred,
+        [r.label for r in test_recs],
+    )
+    assert p_lbl is not None
+    test_m = compute_2d_regression_and_class_metrics(
+        p_true, p_pred, r6=r6, true_labels=p_lbl, n_bootstrap=args.n_bootstrap, n_permutations=args.n_permutations, seed=args.seed
+    )
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_predictions_csv(out_dir / "test_predictions.csv", p_ids, p_true, p_pred, p_lbl)
+    summary = {
+        "mode": "eval_test_only",
+        "checkpoint": str(args.checkpoint),
+        "backbone": "tiny",
+        "test_class_counts": class_counts,
+        "test_metrics": test_m,
+    }
+    (out_dir / "test_metrics.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+# --- PyTorch GPU LoRA / End-to-End Fine-Tune Backend ---
+def _torch_train_and_validate(args: argparse.Namespace, train_recs: List[SampleRecord], val_recs: List[SampleRecord]) -> Dict[str, Any]:
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader, Dataset
+
+    t0 = time.time()
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
+
+    class FaceDS(Dataset):
+        def __init__(self, recs: Sequence[SampleRecord], size: int, mean, std, augment: bool = False, hflip: bool = False):
+            self.recs = list(recs)
+            self.size = int(size)
+            self.mean = np.asarray(mean, dtype=np.float32).reshape(3, 1, 1)
+            self.std = np.asarray(std, dtype=np.float32).reshape(3, 1, 1)
+            self.augment = augment
+            self.hflip = hflip
+
+        def __len__(self):
+            return len(self.recs)
+
+        def __getitem__(self, idx: int):
+            r = self.recs[idx]
+            with Image.open(r.image_path) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                if self.augment:
+                    w_i, h_i = im.size
+                    sc = random.uniform(0.82, 1.0)
+                    nw, nh = max(8, int(w_i * sc)), max(8, int(h_i * sc))
+                    x0 = random.randint(0, max(0, w_i - nw))
+                    y0 = random.randint(0, max(0, h_i - nh))
+                    im = im.crop((x0, y0, x0 + nw, y0 + nh))
+                    if random.random() < 0.5:
+                        im = ImageOps.mirror(im)
+                    if random.random() < 0.3:
+                        im = im.rotate(random.uniform(-10.0, 10.0), resample=Image.BILINEAR)
+                    im = im.resize((self.size, self.size), Image.BICUBIC)
+                    arr = np.asarray(im, dtype=np.float32) / 255.0
+                    bf = random.uniform(0.88, 1.12)
+                    cf = random.uniform(0.88, 1.12)
+                    arr = np.clip((arr - 0.5) * cf + 0.5 * bf, 0.0, 1.0)
+                else:
+                    if self.hflip:
+                        im = ImageOps.mirror(im)
+                    im = im.resize((self.size, self.size), Image.BICUBIC)
+                    arr = np.asarray(im, dtype=np.float32) / 255.0
+            chw = (np.transpose(arr, (2, 0, 1)) - self.mean) / self.std
+            return (
+                torch.from_numpy(np.ascontiguousarray(chw, dtype=np.float32)),
+                torch.tensor([r.target_x, r.target_y], dtype=torch.float32),
+                r.person_id,
+                r.label,
+            )
+
+    class LoRALinear(nn.Module):
+        def __init__(self, base: nn.Linear, rank: int = 8, alpha: float = 16.0, dropout: float = 0.05):
+            super().__init__()
+            self.base = base
+            for p in self.base.parameters():
+                p.requires_grad = False
+            self.scaling = float(alpha) / float(rank)
+            self.drop = nn.Dropout(dropout)
+            self.lora_a = nn.Parameter(torch.empty(rank, base.in_features))
+            self.lora_b = nn.Parameter(torch.zeros(base.out_features, rank))
+            nn.init.kaiming_uniform_(self.lora_a, a=math.sqrt(5.0))
+
+        def forward(self, x):
+            return self.base(x) + (self.drop(x) @ self.lora_a.t() @ self.lora_b.t()) * self.scaling
+
+    def inject_lora(mod: nn.Module, rank: int, alpha: float, n_blocks: int) -> int:
+        for p in mod.parameters():
+            p.requires_grad = False
+        blks = None
+        if hasattr(mod, "encoder") and hasattr(mod.encoder, "layers"):
+            blks = mod.encoder.layers
+        elif hasattr(mod, "blocks"):
+            blks = mod.blocks
+        elif hasattr(mod, "stages"):
+            blks = mod.stages
+        targets = list(blks)[-n_blocks:] if blks is not None and n_blocks > 0 else [mod]
+        n_rep = 0
+        for blk in targets:
+            for _, parent in list(blk.named_modules()):
+                for cname, child in list(parent.named_children()):
+                    if isinstance(child, nn.Linear) and any(k in cname.lower() for k in ("q_proj", "v_proj", "qkv")):
+                        setattr(parent, cname, LoRALinear(child, rank=rank, alpha=alpha))
+                        n_rep += 1
+        return n_rep
+
+    class Regressor(nn.Module):
+        def __init__(self, bb_name: str):
+            super().__init__()
+            sp = BACKBONE_SPECS[bb_name]
+            self.backend = sp["backend"]
+            if self.backend == "transformers":
+                from transformers import AutoModel
+
+                full = AutoModel.from_pretrained(sp["model_id"])
+                self.backbone = full.vision_model
+                fdim = int(self.backbone.config.hidden_size)
+            else:
+                import timm
+
+                self.backbone = timm.create_model(sp["model_id"], pretrained=True, num_classes=0)
+                fdim = int(self.backbone.num_features)
+            if not args.full_finetune and args.lora_rank > 0:
+                inject_lora(self.backbone, args.lora_rank, args.lora_alpha, args.lora_blocks)
+            self.head = nn.Sequential(nn.LayerNorm(fdim), nn.Dropout(0.1), nn.Linear(fdim, 2))
+
+        def forward(self, x):
+            if self.backend == "transformers":
+                out = self.backbone(pixel_values=x)
+                feats = out.pooler_output if getattr(out, "pooler_output", None) is not None else out.last_hidden_state.mean(dim=1)
+            else:
+                feats = self.backbone(x)
+            return self.head(feats)
+
+        def trainable_state_dict(self):
+            tn = {n for n, p in self.named_parameters() if p.requires_grad}
+            return {k: v.detach().cpu() for k, v in self.state_dict().items() if k in tn}
+
+    spec = BACKBONE_SPECS[args.backbone]
+    model = Regressor(args.backbone).to(device)
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    n_trainable = sum(p.numel() for p in trainable)
+    n_total = sum(p.numel() for p in model.parameters())
+    print(
+        f"[CP-4 job={args.job_index} seed={args.seed} perm={args.permute_labels}] "
+        f"device={device} backbone={args.backbone} trainable={n_trainable:,}/{n_total:,} "
+        f"train_imgs={len(train_recs)} val_imgs={len(val_recs)}",
+        flush=True,
+    )
+
+    @torch.no_grad()
+    def predict(recs: Sequence[SampleRecord]):
+        model.eval()
+        passes = [False, True] if args.tta else [False]
+        p_passes, pids_o, yt_o, lb_o = [], [], [], []
+        for pi, fl in enumerate(passes):
+            ld = DataLoader(
+                FaceDS(recs, spec["input_size"], spec["mean"], spec["std"], augment=False, hflip=fl),
+                batch_size=args.batch_size,
+                shuffle=False,
+                num_workers=args.num_workers,
+                pin_memory=(device.type == "cuda"),
+            )
+            pl = []
+            for x, y, pids, lbls in ld:
+                x = x.to(device, non_blocking=True)
+                with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
+                    p = model(x)
+                pl.append(p.float().cpu().numpy())
+                if pi == 0:
+                    pids_o.extend(list(pids))
+                    yt_o.append(y.numpy())
+                    lb_o.extend([int(v) for v in lbls])
+            p_passes.append(np.concatenate(pl, axis=0))
+        img_p = np.mean(np.stack(p_passes, axis=0), axis=0)
+        p_ids, p_true, p_pred, p_lbl = aggregate_person_predictions(pids_o, np.concatenate(yt_o, axis=0), img_p, lb_o)
+        assert p_lbl is not None
+        return p_ids, p_true, p_pred, p_lbl
+
+    opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=args.weight_decay)
+    crit = nn.SmoothL1Loss(beta=0.25) if args.loss == "huber" else nn.MSELoss()
+    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
+
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_path = out_dir / ("perm_best_checkpoint.pt" if args.permute_labels else "best_checkpoint.pt")
+    rng = np.random.default_rng(args.seed)
+
+    best_r2 = -float("inf")
+    best_metrics = None
+    best_preds = None
+    no_imp = 0
+    history = []
+
+    for epoch in range(1, args.epochs + 1):
+        ep_t0 = time.time()
+        ep_recs = sample_class_balanced_epoch(train_recs, rng, max_persons=args.max_train_persons_per_epoch)
+        tr_ld = DataLoader(
+            FaceDS(ep_recs, spec["input_size"], spec["mean"], spec["std"], augment=True),
+            batch_size=args.batch_size,
+            shuffle=True,
+            num_workers=args.num_workers,
+            pin_memory=(device.type == "cuda"),
+        )
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, len(tr_ld)))
+        model.train()
+        rloss, nseen = 0.0, 0
+        opt.zero_grad(set_to_none=True)
+        for st, (x, y, _, _) in enumerate(tr_ld, 1):
+            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+            with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
+                loss = crit(model(x), y) / max(1, args.grad_accum)
+            scaler.scale(loss).backward()
+            if st % max(1, args.grad_accum) == 0 or st == len(tr_ld):
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                scaler.step(opt)
+                scaler.update()
+                opt.zero_grad(set_to_none=True)
+            sched.step()
+            rloss += float(loss.item()) * max(1, args.grad_accum) * len(x)
+            nseen += len(x)
+
+        tr_loss = rloss / max(1, nseen)
+        p_ids, p_true, p_pred, p_lbl = predict(val_recs)
+        val_m = compute_2d_regression_and_class_metrics(
+            p_true, p_pred, r6=args.r6, true_labels=p_lbl, n_bootstrap=args.n_bootstrap, n_permutations=args.n_permutations, seed=args.seed
+        )
+        ep_sec = time.time() - ep_t0
+        history.append(
+            {
+                "epoch": epoch,
+                "train_loss": round(tr_loss, 6),
+                "val_r2_2d": round(val_m["r2_2d"], 6),
+                "val_nee": round(val_m["norm_euclid_error"], 6),
+                "val_class_acc": round(val_m["derived_class_acc"], 4),
+                "val_bal_acc": round(val_m["derived_balanced_acc"], 4),
+                "val_perm_p": round(val_m["permutation_p_value"], 4),
+                "epoch_sec": round(ep_sec, 1),
+            }
+        )
+        print(
+            f"[Epoch {epoch}/{args.epochs}] loss={tr_loss:.5f} val_R2={val_m['r2_2d']:+.5f} "
+            f"val_NEE={val_m['norm_euclid_error']:.4f} val_bal_acc={val_m['derived_balanced_acc']*100:.2f}% "
+            f"perm_p={val_m['permutation_p_value']:.4f} ({ep_sec:.1f}s)",
+            flush=True,
+        )
+        if val_m["r2_2d"] > best_r2:
+            best_r2 = val_m["r2_2d"]
+            best_metrics = val_m
+            best_preds = (p_ids, p_true, p_pred, p_lbl)
+            no_imp = 0
+            torch.save(
+                {
+                    "backbone": args.backbone,
+                    "lora_rank": args.lora_rank,
+                    "lora_alpha": args.lora_alpha,
+                    "lora_blocks": args.lora_blocks,
+                    "full_finetune": args.full_finetune,
+                    "seed": args.seed,
+                    "job_index": args.job_index,
+                    "permute_labels": args.permute_labels,
+                    "epoch": epoch,
+                    "val_r2_2d": best_r2,
+                    "r6": args.r6,
+                    "state_dict": model.trainable_state_dict(),
+                },
+                ckpt_path,
+            )
+        else:
+            no_imp += 1
+            if args.patience > 0 and no_imp >= args.patience:
+                print(f"Early stopping at epoch {epoch}", flush=True)
+                break
+
+    assert best_metrics is not None and best_preds is not None
+    prefix = "perm_" if args.permute_labels else ""
+    save_predictions_csv(out_dir / f"{prefix}val_predictions.csv", *best_preds)
+    summary = {
+        "mode": "train_val_only",
+        "backbone": args.backbone,
+        "job_index": args.job_index,
+        "seed": args.seed,
+        "permute_labels": bool(args.permute_labels),
+        "lora_rank": args.lora_rank,
+        "lora_blocks": args.lora_blocks,
+        "full_finetune": bool(args.full_finetune),
+        "n_trainable_params": n_trainable,
+        "n_total_params": n_total,
+        "elapsed_sec": round(time.time() - t0, 1),
+        "history": history,
+        "best_val_metrics": best_metrics,
+    }
+    (out_dir / f"{prefix}val_metrics.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def train_and_validate(args: argparse.Namespace) -> Dict[str, Any]:
+    """Train on train split and select best checkpoint on val split ONLY. Test is never loaded."""
+    data_root = find_dataset_root(Path(args.data_root))
+    targets = load_person_targets(Path(args.targets_csv), allowed_splits=("train", "val"), allow_test=False)
+    all_recs = build_sample_records(data_root, targets)
+    train_recs = [r for r in all_recs if r.split == "train"]
+    val_recs = [r for r in all_recs if r.split == "val"]
+    if not train_recs or not val_recs:
+        raise RuntimeError(f"Empty split: train={len(train_recs)}, val={len(val_recs)}")
+    if args.permute_labels:
+        train_recs = permute_person_targets(train_recs, seed=args.seed + 9999)
+    if args.backbone == "tiny":
+        return _tiny_train_and_validate(args, train_recs, val_recs)
+    return _torch_train_and_validate(args, train_recs, val_recs)
+
+
+def evaluate_frozen_test_once(args: argparse.Namespace) -> Dict[str, Any]:
+    """Separate final step: evaluate the frozen test split ONCE with a frozen checkpoint."""
+    if not args.checkpoint:
+        raise ValueError("--checkpoint is required with --eval-test-only")
+    data_root = find_dataset_root(Path(args.data_root))
+    targets = load_person_targets(Path(args.targets_csv), allowed_splits=("test",), allow_test=True)
+    test_recs = build_sample_records(data_root, targets)
+    if not test_recs:
+        raise RuntimeError("No test records found")
+    class_counts = verify_uniform_classes(test_recs, split_name="test")
+    if args.backbone == "tiny" or str(args.checkpoint).endswith(".npz"):
+        return _tiny_eval_test(args, test_recs, class_counts)
+
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader, Dataset
+
+    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+    bb = str(ckpt.get("backbone", args.backbone))
+    spec = BACKBONE_SPECS[bb]
+    device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
+
+    # Build matching model and load trainable LoRA + head weights
+    args_eval = argparse.Namespace(**vars(args))
+    args_eval.backbone = bb
+    args_eval.lora_rank = int(ckpt.get("lora_rank", args.lora_rank))
+    args_eval.lora_alpha = float(ckpt.get("lora_alpha", args.lora_alpha))
+    args_eval.lora_blocks = int(ckpt.get("lora_blocks", args.lora_blocks))
+    args_eval.full_finetune = bool(ckpt.get("full_finetune", args.full_finetune))
+
+    # Minimal inference-only loader
+    class EvalDS(Dataset):
+        def __init__(self, recs, size, mean, std, hflip=False):
+            self.recs, self.size, self.hflip = list(recs), int(size), hflip
+            self.mean = np.asarray(mean, dtype=np.float32).reshape(3, 1, 1)
+            self.std = np.asarray(std, dtype=np.float32).reshape(3, 1, 1)
+
+        def __len__(self):
+            return len(self.recs)
+
+        def __getitem__(self, idx):
+            r = self.recs[idx]
+            with Image.open(r.image_path) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                if self.hflip:
+                    im = ImageOps.mirror(im)
+                im = im.resize((self.size, self.size), Image.BICUBIC)
+                arr = np.asarray(im, dtype=np.float32) / 255.0
+            chw = (np.transpose(arr, (2, 0, 1)) - self.mean) / self.std
+            return torch.from_numpy(np.ascontiguousarray(chw, dtype=np.float32)), torch.tensor([r.target_x, r.target_y], dtype=torch.float32), r.person_id, r.label
+
+    class LoRALinear(nn.Module):
+        def __init__(self, base: nn.Linear, rank: int, alpha: float):
+            super().__init__()
+            self.base = base
+            self.scaling = float(alpha) / float(rank)
+            self.lora_a = nn.Parameter(torch.zeros(rank, base.in_features))
+            self.lora_b = nn.Parameter(torch.zeros(base.out_features, rank))
+
+        def forward(self, x):
+            return self.base(x) + (x @ self.lora_a.t() @ self.lora_b.t()) * self.scaling
+
+    if spec["backend"] == "transformers":
+        from transformers import AutoModel
+
+        backbone = AutoModel.from_pretrained(spec["model_id"]).vision_model
+        fdim = int(backbone.config.hidden_size)
+    else:
+        import timm
+
+        backbone = timm.create_model(spec["model_id"], pretrained=True, num_classes=0)
+        fdim = int(backbone.num_features)
+
+    if not args_eval.full_finetune and args_eval.lora_rank > 0:
+        blks = backbone.encoder.layers if hasattr(backbone, "encoder") and hasattr(backbone.encoder, "layers") else getattr(backbone, "blocks", [backbone])
+        for blk in list(blks)[-args_eval.lora_blocks :]:
+            for _, parent in list(blk.named_modules()):
+                for cname, child in list(parent.named_children()):
+                    if isinstance(child, nn.Linear) and any(k in cname.lower() for k in ("q_proj", "v_proj", "qkv")):
+                        setattr(parent, cname, LoRALinear(child, args_eval.lora_rank, args_eval.lora_alpha))
+
+    head = nn.Sequential(nn.LayerNorm(fdim), nn.Dropout(0.1), nn.Linear(fdim, 2))
+    model = nn.Module()
+    model.backbone = backbone
+    model.head = head
+    model.load_state_dict(ckpt["state_dict"], strict=False)
+    model.to(device).eval()
+
+    passes = [False, True] if args.tta else [False]
+    p_passes, pids_o, yt_o, lb_o = [], [], [], []
+    with torch.no_grad():
+        for pi, fl in enumerate(passes):
+            ld = DataLoader(EvalDS(test_recs, spec["input_size"], spec["mean"], spec["std"], hflip=fl), batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
+            pl = []
+            for x, y, pids, lbls in ld:
+                x = x.to(device)
+                with torch.amp.autocast(device_type=device.type, enabled=(device.type == "cuda")):
+                    if spec["backend"] == "transformers":
+                        o = model.backbone(pixel_values=x)
+                        f = o.pooler_output if getattr(o, "pooler_output", None) is not None else o.last_hidden_state.mean(dim=1)
+                    else:
+                        f = model.backbone(x)
+                    p = model.head(f)
+                pl.append(p.float().cpu().numpy())
+                if pi == 0:
+                    pids_o.extend(list(pids))
+                    yt_o.append(y.numpy())
+                    lb_o.extend([int(v) for v in lbls])
+            p_passes.append(np.concatenate(pl, axis=0))
+
+    p_ids, p_true, p_pred, p_lbl = aggregate_person_predictions(pids_o, np.concatenate(yt_o, axis=0), np.mean(np.stack(p_passes, axis=0), axis=0), lb_o)
+    assert p_lbl is not None
+    r6 = float(ckpt.get("r6", args.r6))
+    test_m = compute_2d_regression_and_class_metrics(
+        p_true, p_pred, r6=r6, true_labels=p_lbl, n_bootstrap=args.n_bootstrap, n_permutations=args.n_permutations, seed=args.seed
+    )
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_predictions_csv(out_dir / "test_predictions.csv", p_ids, p_true, p_pred, p_lbl)
+    summary = {
+        "mode": "eval_test_only",
+        "checkpoint": str(args.checkpoint),
+        "backbone": bb,
+        "test_class_counts": class_counts,
+        "test_metrics": test_m,
+    }
+    (out_dir / "test_metrics.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="CP-4 fine-tune 2D regressor on CP-6 Chrono Phasor targets.")
+    p.add_argument("--data-root", default="/kaggle/input", help="Root to search recursively for photos/ or dataset zip.")
+    p.add_argument("--targets-csv", required=True, help="CSV with person-level CP-6 targets & split.")
+    p.add_argument("--output-dir", default=".", help="Output directory for checkpoints, predictions, and metrics.")
+    p.add_argument("--backbone", default="siglip2-so400m", choices=list(BACKBONE_SPECS.keys()))
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--job-index", type=int, default=0)
+    p.add_argument("--epochs", type=int, default=3)
+    p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument("--grad-accum", type=int, default=2)
+    p.add_argument("--lr", type=float, default=2e-4)
+    p.add_argument("--weight-decay", type=float, default=1e-2)
+    p.add_argument("--loss", choices=("huber", "mse"), default="huber")
+    p.add_argument("--lora-rank", type=int, default=8)
+    p.add_argument("--lora-alpha", type=float, default=16.0)
+    p.add_argument("--lora-blocks", type=int, default=8)
+    p.add_argument("--full-finetune", action="store_true")
+    p.add_argument("--patience", type=int, default=2)
+    p.add_argument("--max-train-persons-per-epoch", type=int, default=None)
+    p.add_argument("--tta", action="store_true", default=True)
+    p.add_argument("--no-tta", dest="tta", action="store_false")
+    p.add_argument("--r6", type=float, default=DEFAULT_CP6_R6)
+    p.add_argument("--n-bootstrap", type=int, default=500)
+    p.add_argument("--n-permutations", type=int, default=200)
+    p.add_argument("--num-workers", type=int, default=2)
+    p.add_argument("--cpu", action="store_true")
+    p.add_argument("--permute-labels", action="store_true", help="Train shuffled-target null baseline.")
+    p.add_argument("--eval-test-only", action="store_true", help="Final ONCE-only frozen test evaluation.")
+    p.add_argument("--checkpoint", type=str, default="", help="Checkpoint path for --eval-test-only.")
+    return p
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    if args.eval_test_only:
+        evaluate_frozen_test_once(args)
+    else:
+        train_and_validate(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
