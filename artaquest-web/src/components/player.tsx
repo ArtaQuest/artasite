@@ -10,7 +10,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { type MediaItem, fileUrl, coverUrl, notePlayed, getProgress, setProgress, pinMedia } from "../lib/media-store";
 import { useMotionOff } from "../lib/theme";
+import { isLoggedIn } from "../lib/wp";
 import { Spectrum } from "./audio-player";
+import { playerBarClassName } from "./player-layout";
 
 export type Repeat = "off" | "all" | "one";
 
@@ -243,6 +245,7 @@ export function PlayerBar({ p }: { p: ReturnType<typeof usePlayer> }) {
   const { state } = p;
   const motionOff = useMotionOff();
   const [big, setBig] = useState(false);
+  const aboveTabs = isLoggedIn();
   const item = state.current;
   // Mark the document while the bar is up so other fixed furniture (the Arta launcher, which is
   // also bottom-right at z-60) lifts clear of it — verified by hit-testing: it was swallowing the
@@ -305,7 +308,7 @@ export function PlayerBar({ p }: { p: ReturnType<typeof usePlayer> }) {
           </div>
         </div>
       )}
-      <div className="aq-pl-bar" role="region" aria-label="Player">
+      <div className={playerBarClassName(aboveTabs)} role="region" aria-label="Player">
         <span className="aq-pl-prog" aria-hidden><span style={{ width: `${pct}%` }} /></span>
         <button type="button" className="aq-pl-meta" onClick={() => setBig(true)} aria-label="Open now playing">
           <Cover item={item} />
