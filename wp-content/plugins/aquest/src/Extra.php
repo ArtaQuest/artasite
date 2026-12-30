@@ -1097,7 +1097,7 @@ final class Extra {
 		if ( in_array( $key, self::REDACT_PUBLIC, true ) ) { return ''; }
 		// Private identity — masked by name, since nothing about its SHAPE says "withhold me".
 		if ( isset( self::REDACT_IDENTITY[ $key ] ) ) { return self::REDACT_IDENTITY[ $key ]; }
-		if ( preg_match( '/^_(site_)?transient(_timeout)?_aq_(code(try)?|otp_(tries_)?|del|cpurge|ig_oauth|ig_bio|pk_reg)_/', $key ) ) { return 'active auth or verification state'; }
+		if ( preg_match( '/^_(site_)?transient(_timeout)?_aq_(code(try)?|otp|del|cpurge|ig_oauth|ig_bio|pk_reg)_/', $key ) ) { return 'active auth or verification state'; }
 		if ( 'session_tokens' === $key || '_aq_device_gen' === $key ) { return 'active sign-in sessions'; }
 		if ( preg_match( self::REDACT_NAME_RE, $key ) ) { return 'credential-shaped key — masked by default'; }
 		if ( preg_match( self::REDACT_VALUE_RE, $value ) ) { return 'credential-shaped value — masked by default'; }
