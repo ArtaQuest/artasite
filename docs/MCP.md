@@ -91,6 +91,18 @@ Every tool description is kept to `<= 120` characters to minimize per-turn schem
 - **Trimmed GitHub JSON.** Responses keep only the fields a Neon needs (e.g. check runs omit verbose
   HTML URLs, `gh_tree` caps at 500 entries, `gh_search` caps at 25 items / 200-char fragments, and
   per-file patches cap at 8,000 characters).
+- **`gh_search` on the shared token.** All Neons share one `GITHUB_MCP_TOKEN`, and GitHub code search
+  allows 10 requests/minute per token plus secondary burst limits. Identical queries within 30s are
+  served from the GitHub GET cache (`cached: true`). Outbound searches run one at a time behind a lock
+  and are budgeted per minute: 8 across all Neons, 4 per Neon. After a GitHub rate-limit response every
+  Neon gets a local `GITHUB_RATE_LIMITED` until the cooldown ends. The cooldown follows `Retry-After`
+  (seconds or HTTP-date), else `X-RateLimit-Reset` when the quota is exhausted, else 60s. These errors
+  carry `retry_after` and `retry_after_seconds`.
+- **`gh_create_issue` links.** Normal `https://` links are accepted. Gemini itself preflights URLs in
+  tool arguments and blocks the call client-side with `PERMISSION_DENIED: This website is inaccessible`
+  when a linked page answers 404, before the request reaches this server. Links written as `hxxps://`,
+  `https[:]//` or `https[://]` are restored to `https://` before the issue is created.
+
 - **Paginated & filtered `gh_pr_files`.** Supports `page` (default `1`) and `per_page` (default `20`,
   max `100`), and skips lockfiles, minified bundles, source maps, and generated/built asset files
   unless `include_generated: true` is passed (listing skipped paths so nothing is hidden).
