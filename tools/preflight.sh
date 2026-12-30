@@ -448,6 +448,7 @@ run_aq_php_test "Social links — ArtaQuest org vs ArtaCEO founder schema & foot
 run_aq_php_test "SoundCloud OAuth — token refresh, rotation lock, scrubbing" test-soundcloud-oauth.php
 run_aq_php_test "Stripe — webhook multi-v1 signature verification"    test-stripe-webhook.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
+run_aq_php_test "ThemeI18nRouter — aq_current_locale, sanctioned, RTL logo, content hrefs" test-theme-i18n-router.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
