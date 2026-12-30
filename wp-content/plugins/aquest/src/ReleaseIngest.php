@@ -172,7 +172,17 @@ final class ReleaseIngest {
 		if ( $genre === '' ) {
 			$genre = 'Electronic';
 		}
-		$caption = self::clip_textarea( (string) self::param( $req, 'caption', '' ), 2000 );
+		$max_caption        = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_CAPTION_STORE : 20000;
+		$max_lyrics         = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_LYRICS_STORE : 20000;
+		$caption            = self::clip_textarea( (string) self::param( $req, 'caption', '' ), $max_caption );
+		$lyrics             = self::clip_textarea( (string) self::param( $req, 'lyrics', '' ), $max_lyrics );
+		$lore               = self::clip_textarea( (string) ( self::param( $req, 'lore', null ) ?? self::param( $req, 'sources', '' ) ), 1000 );
+		$bpm                = self::clip_text( (string) self::param( $req, 'bpm', '' ), 32 );
+		$musical_key        = self::clip_text( (string) ( self::param( $req, 'musical_key', null ) ?? self::param( $req, 'key', '' ) ), 32 );
+		$tags_raw           = self::param( $req, 'tags', [] );
+		$tags               = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::normalize_tags( $tags_raw ) : [];
+		$overrides_raw      = self::param( $req, 'platform_overrides', [] );
+		$platform_overrides = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::normalize_platform_overrides( $overrides_raw ) : [];
 
 		$ai_param     = self::param( $req, 'ai_generated', null );
 		$ai_generated = ( null === $ai_param || $ai_param === '' ) ? true : AutoPublishOutbox::is_truthy_flag( $ai_param );
@@ -269,9 +279,9 @@ final class ReleaseIngest {
 				'kind'        => 'music',
 				'voice'       => '',
 				'seconds'     => 0,
-				'brief'       => $caption !== '' ? $caption : 'Finished release ingest',
-				'manuscript'  => '',
-				'summary'     => $caption,
+				'brief'       => $caption !== '' ? $caption : ( $lore !== '' ? $lore : 'Finished release ingest' ),
+				'manuscript'  => $lyrics,
+				'summary'     => $caption !== '' ? $caption : $lyrics,
 				'audio_url'   => '',
 				'audio_mime'  => $audio_spec['mime'],
 				'cover'       => '',
@@ -381,14 +391,20 @@ final class ReleaseIngest {
 		}
 
 		$release_meta = [
-			'track_id'         => $track_id,
-			'title'            => $title,
-			'slug'             => $slug,
-			'artist_name'      => $artist_name,
-			'language'         => $language,
-			'genre'            => $genre,
-			'caption'          => $caption,
-			'ai_generated'     => $ai_generated,
+			'track_id'           => $track_id,
+			'title'              => $title,
+			'slug'               => $slug,
+			'artist_name'        => $artist_name,
+			'language'           => $language,
+			'genre'              => $genre,
+			'caption'            => $caption,
+			'lyrics'             => $lyrics,
+			'lore'               => $lore,
+			'bpm'                => $bpm,
+			'musical_key'        => $musical_key,
+			'tags'               => $tags,
+			'platform_overrides' => $platform_overrides,
+			'ai_generated'       => $ai_generated,
 			'notebook_id'      => $notebook_id,
 			'notebook_url'     => $notebook_url,
 			'audio_path'       => $audio_path,
@@ -539,10 +555,36 @@ final class ReleaseIngest {
 			(string) self::param( $req, 'genre', (string) ( $stored_meta['genre'] ?? 'Electronic' ) ),
 			64
 		);
-		$caption = self::clip_textarea(
+		$max_caption = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_CAPTION_STORE : 20000;
+		$max_lyrics  = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_LYRICS_STORE : 20000;
+		$caption     = self::clip_textarea(
 			(string) self::param( $req, 'caption', (string) ( $stored_meta['caption'] ?? $track['summary'] ?? '' ) ),
-			2000
+			$max_caption
 		);
+		$lyrics = self::clip_textarea(
+			(string) self::param( $req, 'lyrics', (string) ( $stored_meta['lyrics'] ?? $track['manuscript'] ?? '' ) ),
+			$max_lyrics
+		);
+		$lore = self::clip_textarea(
+			(string) ( self::param( $req, 'lore', null ) ?? self::param( $req, 'sources', (string) ( $stored_meta['lore'] ?? '' ) ) ),
+			1000
+		);
+		$bpm = self::clip_text(
+			(string) self::param( $req, 'bpm', (string) ( $stored_meta['bpm'] ?? '' ) ),
+			32
+		);
+		$musical_key = self::clip_text(
+			(string) ( self::param( $req, 'musical_key', null ) ?? self::param( $req, 'key', (string) ( $stored_meta['musical_key'] ?? '' ) ) ),
+			32
+		);
+		$tags_param = self::param( $req, 'tags', null );
+		$tags       = class_exists( '\\AQ\\ReleaseCopy' )
+			? ReleaseCopy::normalize_tags( null !== $tags_param ? $tags_param : ( $stored_meta['tags'] ?? [] ) )
+			: [];
+		$ov_param           = self::param( $req, 'platform_overrides', null );
+		$platform_overrides = class_exists( '\\AQ\\ReleaseCopy' )
+			? ReleaseCopy::normalize_platform_overrides( null !== $ov_param ? $ov_param : ( $stored_meta['platform_overrides'] ?? [] ) )
+			: [];
 		$notebook_id = (int) self::param( $req, 'notebook_id', (int) ( $stored_meta['notebook_id'] ?? 0 ) );
 
 		$audio_path = trim( (string) ( $stored_meta['audio_path'] ?? '' ) );
@@ -563,13 +605,19 @@ final class ReleaseIngest {
 		$thumb_mime = trim( (string) ( $stored_meta['thumb_mime'] ?? '' ) );
 
 		$merged_meta = [
-			'title'            => (string) ( $track['title'] ?? $stored_meta['title'] ?? '' ),
-			'slug'             => (string) ( $track['slug'] ?? $stored_meta['slug'] ?? '' ),
-			'artist_name'      => $artist_name,
-			'language'         => $language !== '' ? $language : 'English',
-			'genre'            => $genre !== '' ? $genre : 'Electronic',
-			'caption'          => $caption,
-			'ai_generated'     => true,
+			'title'              => (string) ( $track['title'] ?? $stored_meta['title'] ?? '' ),
+			'slug'               => (string) ( $track['slug'] ?? $stored_meta['slug'] ?? '' ),
+			'artist_name'        => $artist_name,
+			'language'           => $language !== '' ? $language : 'English',
+			'genre'              => $genre !== '' ? $genre : 'Electronic',
+			'caption'            => $caption,
+			'lyrics'             => $lyrics,
+			'lore'               => $lore,
+			'bpm'                => $bpm,
+			'musical_key'        => $musical_key,
+			'tags'               => $tags,
+			'platform_overrides' => $platform_overrides,
+			'ai_generated'       => true,
 			'notebook_id'      => $notebook_id,
 			'audio_path'       => $audio_path,
 			'audio_mime'       => $audio_mime,
@@ -665,6 +713,17 @@ final class ReleaseIngest {
 		}
 		if ( ! empty( $m['cover_url'] ) ) {
 			$meta['cover_url'] = (string) $m['cover_url'];
+		}
+		foreach ( [ 'lyrics', 'lore', 'bpm', 'musical_key' ] as $tk ) {
+			if ( ! empty( $m[ $tk ] ) && is_string( $m[ $tk ] ) ) {
+				$meta[ $tk ] = $m[ $tk ];
+			}
+		}
+		if ( ! empty( $m['tags'] ) && is_array( $m['tags'] ) ) {
+			$meta['tags'] = $m['tags'];
+		}
+		if ( ! empty( $m['platform_overrides'] ) && is_array( $m['platform_overrides'] ) ) {
+			$meta['platform_overrides'] = $m['platform_overrides'];
 		}
 		return $meta;
 	}

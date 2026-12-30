@@ -726,6 +726,17 @@ final class LyricVideoPublisher {
 		}
 	}
 
+	/**
+	 * Build optimized per-platform copy/metadata/thread via AQ\ReleaseCopy when the
+	 * `$media` payload carries release metadata (#451); returns null for legacy minimal payloads.
+	 */
+	private static function prepare_platform_copy( $platform, array $media, $author_tag = '' ) {
+		if ( ! class_exists( '\\AQ\\ReleaseCopy' ) || ! ReleaseCopy::should_optimize( $media ) ) {
+			return null;
+		}
+		return ReleaseCopy::build_platform_copy( (string) $platform, $media, (string) $author_tag );
+	}
+
 	// ── YouTube / YouTube Shorts (official ArtaQuest channel ONLY, never @artafather) ──
 
 	private static function publish_youtube( $platform, array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
@@ -753,13 +764,19 @@ final class LyricVideoPublisher {
 			}
 			$extra_secrets[] = $access_token;
 
-			$title = (string) ( $media['title'] ?? '' );
-			if ( $platform === 'shorts' && stripos( $title, '#shorts' ) === false ) {
-				$title = CastLive::yt_text( $title, 92 ) . ' #Shorts';
+			$copy = self::prepare_platform_copy( $platform, $media, $author_tag );
+			if ( is_array( $copy ) ) {
+				$title = (string) $copy['title'];
+				$desc  = (string) $copy['text'];
 			} else {
-				$title = CastLive::yt_text( $title, 100 );
+				$title = (string) ( $media['title'] ?? '' );
+				if ( $platform === 'shorts' && stripos( $title, '#shorts' ) === false ) {
+					$title = CastLive::yt_text( $title, 92 ) . ' #Shorts';
+				} else {
+					$title = CastLive::yt_text( $title, 100 );
+				}
+				$desc = self::apply_author_tag( CastLive::yt_text( (string) ( $media['caption'] ?? $title ), 5000 ), $author_tag, 5000 );
 			}
-			$desc    = self::apply_author_tag( CastLive::yt_text( (string) ( $media['caption'] ?? $title ), 4900 ), $author_tag, 4900 );
 			$privacy = (string) ( $media['privacy'] ?? 'unlisted' );
 			if ( ! in_array( $privacy, CastLive::PRIVACIES, true ) ) {
 				$privacy = 'unlisted';
@@ -775,13 +792,25 @@ final class LyricVideoPublisher {
 			}
 			$mime = (string) ( $media['video_mime'] ?? 'video/mp4' );
 
+			$snippet = [
+				'title'       => $title,
+				'description' => $desc,
+				'categoryId'  => is_array( $copy ) ? (string) ( $copy['category_id'] ?? '10' ) : '10', // Music
+			];
+			if ( is_array( $copy ) ) {
+				if ( ! empty( $copy['tags'] ) && is_array( $copy['tags'] ) ) {
+					$snippet['tags'] = array_values( $copy['tags'] );
+				}
+				$lang_code = trim( (string) ( $copy['default_language'] ?? '' ) );
+				if ( $lang_code !== '' ) {
+					$snippet['defaultLanguage']      = $lang_code;
+					$snippet['defaultAudioLanguage'] = $lang_code;
+				}
+			}
+
 			$metadata = [
-				'snippet' => [
-					'title'       => $title,
-					'description' => $desc,
-					'categoryId'  => '10', // Music
-				],
-				'status' => [
+				'snippet' => $snippet,
+				'status'  => [
 					'privacyStatus'           => $privacy,
 					'selfDeclaredMadeForKids' => false,
 				],
@@ -896,7 +925,10 @@ final class LyricVideoPublisher {
 				'error'  => 'Instagram publish requires rendered video media.',
 			];
 		}
-		$caption = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
+		$copy    = self::prepare_platform_copy( 'instagram', $media, $author_tag );
+		$caption = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
 
 		// 1. Initialize resumable Reels media container (with optional Reels collaborator invite).
 		$init_payload = [
@@ -1066,8 +1098,11 @@ final class LyricVideoPublisher {
 	private static function publish_facebook( array $media, array $secrets, $author_tag = '' ) {
 		$page_id = $secrets['FB_PAGE_ID'];
 		$token   = $secrets['FB_PAGE_ACCESS_TOKEN'];
-		$title   = self::clip_utf8( (string) ( $media['title'] ?? '' ), 255 );
-		$desc    = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 5000 );
+		$copy  = self::prepare_platform_copy( 'facebook', $media, $author_tag );
+		$title = self::clip_utf8( is_array( $copy ) ? (string) $copy['title'] : (string) ( $media['title'] ?? '' ), 255 );
+		$desc  = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 5000 );
 		$vsrc    = self::media_source( $media, 'video' );
 		if ( $vsrc['size'] <= 0 ) {
 			return [
@@ -1188,9 +1223,15 @@ final class LyricVideoPublisher {
 				'error'  => 'X publish requires rendered video media.',
 			];
 		}
-		$mime = (string) ( $media['video_mime'] ?? 'video/mp4' );
-		$name = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
-		$text = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 280 );
+		$mime   = (string) ( $media['video_mime'] ?? 'video/mp4' );
+		$name   = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
+		$copy   = self::prepare_platform_copy( 'x', $media, $author_tag );
+		$text   = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 280 );
+		$thread = ( is_array( $copy ) && ! empty( $copy['thread'] ) && is_array( $copy['thread'] ) )
+			? $copy['thread']
+			: [];
 
 		// 1. INIT
 		[ $c1, $j1 ] = self::http_full( 'POST', self::X_API . 'media/upload/initialize', [
@@ -1306,12 +1347,47 @@ final class LyricVideoPublisher {
 			];
 		}
 
+		// 6. Publish full-lyrics reply thread (chained replies; root stays published if a reply fails).
+		$thread_ids   = [];
+		$thread_error = '';
+		$prev_id      = $tweet_id;
+		foreach ( $thread as $reply_text ) {
+			$reply_text = trim( (string) $reply_text );
+			if ( $reply_text === '' ) {
+				continue;
+			}
+			[ $cr, $jr ] = self::http_full( 'POST', self::X_API . 'tweets', [
+				'headers' => [
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'application/json',
+					'Accept'        => 'application/json',
+				],
+				'body' => wp_json_encode( [
+					'text'  => $reply_text,
+					'reply' => [ 'in_reply_to_tweet_id' => $prev_id ],
+				] ),
+			] );
+			$rid = (string) ( $jr['data']['id'] ?? '' );
+			if ( $cr < 200 || $cr >= 300 || $rid === '' ) {
+				$thread_error = 'X lyrics thread reply failed: ' . self::x_error( $cr, $jr );
+				break;
+			}
+			$thread_ids[] = $rid;
+			$prev_id      = $rid;
+		}
+
 		$out = [
 			'status'  => 'published',
 			'id'      => $tweet_id,
 			'url'     => 'https://x.com/i/status/' . rawurlencode( $tweet_id ),
 			'message' => 'Published to X.',
 		];
+		if ( ! empty( $thread_ids ) ) {
+			$out['thread_ids'] = $thread_ids;
+		}
+		if ( $thread_error !== '' ) {
+			$out['thread_error'] = $thread_error;
+		}
 		if ( $rotated ) {
 			$out['refresh_token_rotated'] = true;
 		}
@@ -1330,10 +1406,17 @@ final class LyricVideoPublisher {
 				'error'  => 'Bluesky publish requires rendered video media.',
 			];
 		}
-		$mime  = (string) ( $media['video_mime'] ?? 'video/mp4' );
-		$name  = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
-		$title = self::clip_utf8( (string) ( $media['title'] ?? '' ), 160 );
-		$text  = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 300 );
+		$mime      = (string) ( $media['video_mime'] ?? 'video/mp4' );
+		$name      = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
+		$copy      = self::prepare_platform_copy( 'bsky', $media, $author_tag );
+		$title     = self::clip_utf8( is_array( $copy ) ? (string) $copy['title'] : (string) ( $media['title'] ?? '' ), 160 );
+		$text      = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 300 );
+		$thread    = ( is_array( $copy ) && ! empty( $copy['thread'] ) && is_array( $copy['thread'] ) )
+			? $copy['thread']
+			: [];
+		$bsky_lang = is_array( $copy ) ? trim( (string) ( $copy['default_language'] ?? '' ) ) : '';
 
 		// 1. Authenticate session.
 		[ $c1, $j1 ] = self::http_full( 'POST', self::BSKY_PDS . 'com.atproto.server.createSession', [
@@ -1465,7 +1548,26 @@ final class LyricVideoPublisher {
 			];
 		}
 
-		// 5. Create post record with embedded video against the user's PDS.
+		// 5. Create root post record with embedded video (and rich-text facets/langs when optimized).
+		$root_record = [
+			'$type'     => 'app.bsky.feed.post',
+			'text'      => $text,
+			'createdAt' => gmdate( 'Y-m-d\TH:i:s\Z' ),
+			'embed'     => [
+				'$type' => 'app.bsky.embed.video',
+				'video' => $blob,
+				'alt'   => $title,
+			],
+		];
+		if ( is_array( $copy ) ) {
+			$facets = ReleaseCopy::bsky_facets( $text );
+			if ( ! empty( $facets ) ) {
+				$root_record['facets'] = $facets;
+			}
+			if ( $bsky_lang !== '' ) {
+				$root_record['langs'] = [ $bsky_lang ];
+			}
+		}
 		[ $c4, $j4 ] = self::http_full( 'POST', $pds_xrpc . 'com.atproto.repo.createRecord', [
 			'headers' => [
 				'Authorization' => 'Bearer ' . $jwt,
@@ -1475,35 +1577,85 @@ final class LyricVideoPublisher {
 			'body' => wp_json_encode( [
 				'repo'       => $did,
 				'collection' => 'app.bsky.feed.post',
-				'record'     => [
-					'$type'     => 'app.bsky.feed.post',
-					'text'      => $text,
-					'createdAt' => gmdate( 'Y-m-d\TH:i:s\Z' ),
-					'embed'     => [
-						'$type' => 'app.bsky.embed.video',
-						'video' => $blob,
-						'alt'   => $title,
-					],
-				],
+				'record'     => $root_record,
 			] ),
 		] );
-		$uri = (string) ( $j4['uri'] ?? '' );
+		$uri      = (string) ( $j4['uri'] ?? '' );
+		$root_cid = (string) ( $j4['cid'] ?? '' );
 		if ( $c4 < 200 || $c4 >= 300 || $uri === '' ) {
 			return [
 				'status' => 'failed',
 				'error'  => 'Bluesky post creation failed: ' . self::bsky_error( $c4, $j4 ),
 			];
 		}
+
+		// 6. Publish chained full-lyrics reply thread (root stays published if a reply fails).
+		$thread_uris  = [];
+		$thread_error = '';
+		if ( ! empty( $thread ) && $root_cid !== '' ) {
+			$parent_uri = $uri;
+			$parent_cid = $root_cid;
+			foreach ( $thread as $reply_text ) {
+				$reply_text = trim( (string) $reply_text );
+				if ( $reply_text === '' ) {
+					continue;
+				}
+				$reply_record = [
+					'$type'     => 'app.bsky.feed.post',
+					'text'      => $reply_text,
+					'createdAt' => gmdate( 'Y-m-d\TH:i:s\Z' ),
+					'reply'     => [
+						'root'   => [ 'uri' => $uri, 'cid' => $root_cid ],
+						'parent' => [ 'uri' => $parent_uri, 'cid' => $parent_cid ],
+					],
+				];
+				$rfacets = ReleaseCopy::bsky_facets( $reply_text );
+				if ( ! empty( $rfacets ) ) {
+					$reply_record['facets'] = $rfacets;
+				}
+				if ( $bsky_lang !== '' ) {
+					$reply_record['langs'] = [ $bsky_lang ];
+				}
+				[ $cr, $jr ] = self::http_full( 'POST', $pds_xrpc . 'com.atproto.repo.createRecord', [
+					'headers' => [
+						'Authorization' => 'Bearer ' . $jwt,
+						'Content-Type'  => 'application/json',
+						'Accept'        => 'application/json',
+					],
+					'body' => wp_json_encode( [
+						'repo'       => $did,
+						'collection' => 'app.bsky.feed.post',
+						'record'     => $reply_record,
+					] ),
+				] );
+				$ruri = (string) ( $jr['uri'] ?? '' );
+				$rcid = (string) ( $jr['cid'] ?? '' );
+				if ( $cr < 200 || $cr >= 300 || $ruri === '' || $rcid === '' ) {
+					$thread_error = 'Bluesky lyrics thread reply failed: ' . self::bsky_error( $cr, $jr );
+					break;
+				}
+				$thread_uris[] = $ruri;
+				$parent_uri    = $ruri;
+				$parent_cid    = $rcid;
+			}
+		}
 		$parts = explode( '/', $uri );
 		$rkey  = end( $parts );
 		$url   = 'https://bsky.app/profile/' . rawurlencode( $resolved_handle ) . '/post/' . rawurlencode( (string) $rkey );
 
-		return [
+		$out = [
 			'status'  => 'published',
 			'id'      => $uri,
 			'url'     => $url,
 			'message' => 'Published to Bluesky.',
 		];
+		if ( ! empty( $thread_uris ) ) {
+			$out['thread_uris'] = $thread_uris;
+		}
+		if ( $thread_error !== '' ) {
+			$out['thread_error'] = $thread_error;
+		}
+		return $out;
 	}
 
 	// ── TikTok (OAuth v2 token refresh + Content Posting API v2 FILE_UPLOAD) ─
@@ -1598,7 +1750,10 @@ final class LyricVideoPublisher {
 		}
 
 		$mime    = (string) ( $media['video_mime'] ?? 'video/mp4' );
-		$title   = self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
+		$copy    = self::prepare_platform_copy( 'tiktok', $media, $author_tag );
+		$title   = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 4000 );
 		$privacy = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' )
 			? 'PUBLIC_TO_EVERYONE'
 			: 'SELF_ONLY';
@@ -1786,8 +1941,11 @@ final class LyricVideoPublisher {
 		}
 		$mime    = (string) ( $media['audio_mime'] ?? 'audio/mpeg' );
 		$name    = (string) ( $media['audio_name'] ?? 'track.mp3' );
-		$title   = self::clip_utf8( (string) ( $media['title'] ?? 'ArtaQuest Track' ), 255 );
-		$desc    = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 4000 );
+		$copy    = self::prepare_platform_copy( 'soundcloud', $media, $author_tag );
+		$title   = self::clip_utf8( is_array( $copy ) && $copy['title'] !== '' ? (string) $copy['title'] : (string) ( $media['title'] ?? 'ArtaQuest Track' ), 255 );
+		$desc    = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 4000 );
 		$sharing = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' ) ? 'public' : 'private';
 
 		$fields = [
@@ -1795,6 +1953,14 @@ final class LyricVideoPublisher {
 			'track[description]' => $desc,
 			'track[sharing]'     => $sharing,
 		];
+		if ( is_array( $copy ) ) {
+			if ( ! empty( $copy['genre'] ) ) {
+				$fields['track[genre]'] = (string) $copy['genre'];
+			}
+			if ( ! empty( $copy['tag_list'] ) ) {
+				$fields['track[tag_list]'] = (string) $copy['tag_list'];
+			}
+		}
 		$files = [
 			'track[asset_data]' => $asrc['path'] !== ''
 				? [ 'filename' => $name, 'mime' => $mime, 'path' => $asrc['path'] ]
@@ -1870,8 +2036,11 @@ final class LyricVideoPublisher {
 			'Accept'                    => 'application/json',
 		];
 
-		$title      = self::clip_utf8( (string) ( $media['title'] ?? '' ), 200 );
-		$commentary = self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 3000 );
+		$copy       = self::prepare_platform_copy( 'linkedin', $media, $author_tag );
+		$title      = self::clip_utf8( is_array( $copy ) ? (string) $copy['title'] : (string) ( $media['title'] ?? '' ), 200 );
+		$commentary = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 3000 );
 		$vsrc       = self::media_source( $media, 'video' );
 		$total      = $vsrc['size'];
 		$video_urn  = '';

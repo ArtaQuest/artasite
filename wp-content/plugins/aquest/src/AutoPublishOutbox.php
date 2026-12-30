@@ -96,12 +96,14 @@ final class AutoPublishOutbox {
 		'thumb_mime',
 	];
 
-	/** Release metadata text keys preserved in `meta_json` across updates (#416, #450). */
+	/** Release metadata text keys preserved in `meta_json` across updates (#416, #450, #451). */
 	const RELEASE_TEXT_KEYS = [
 		'artist_name',
 		'language',
 		'genre',
 		'publish_at',
+		'bpm',
+		'musical_key',
 	];
 
 	/** Test seam: when true (or callable returning true), simulates an outbox DB failure. */
@@ -346,10 +348,46 @@ final class AutoPublishOutbox {
 					$payload[ $k ] = self::clip_text( (string) $meta[ $k ], 500 );
 				}
 			}
+			$max_caption = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_CAPTION_STORE : 20000;
+			$max_lyrics  = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_LYRICS_STORE : 20000;
 			if ( isset( $meta['caption'] ) && (string) $meta['caption'] !== '' ) {
-				$payload['caption'] = self::clip_text( (string) $meta['caption'], 2000 );
+				$payload['caption'] = self::clip_textarea( (string) $meta['caption'], $max_caption );
 			} elseif ( isset( $prev_meta['caption'] ) && (string) $prev_meta['caption'] !== '' ) {
-				$payload['caption'] = self::clip_text( (string) $prev_meta['caption'], 2000 );
+				$payload['caption'] = self::clip_textarea( (string) $prev_meta['caption'], $max_caption );
+			}
+			if ( array_key_exists( 'lyrics', $meta ) ) {
+				$ly = self::clip_textarea( (string) $meta['lyrics'], $max_lyrics );
+				if ( $ly !== '' ) {
+					$payload['lyrics'] = $ly;
+				}
+			} elseif ( isset( $prev_meta['lyrics'] ) && (string) $prev_meta['lyrics'] !== '' ) {
+				$payload['lyrics'] = self::clip_textarea( (string) $prev_meta['lyrics'], $max_lyrics );
+			}
+			if ( array_key_exists( 'lore', $meta ) || array_key_exists( 'sources', $meta ) ) {
+				$lr = self::clip_textarea( (string) ( $meta['lore'] ?? $meta['sources'] ?? '' ), 1000 );
+				if ( $lr !== '' ) {
+					$payload['lore'] = $lr;
+				}
+			} elseif ( isset( $prev_meta['lore'] ) && (string) $prev_meta['lore'] !== '' ) {
+				$payload['lore'] = self::clip_textarea( (string) $prev_meta['lore'], 1000 );
+			}
+			$raw_tags = array_key_exists( 'tags', $meta ) ? $meta['tags'] : ( $prev_meta['tags'] ?? [] );
+			if ( ! empty( $raw_tags ) ) {
+				$norm_tags = class_exists( '\\AQ\\ReleaseCopy' )
+					? ReleaseCopy::normalize_tags( $raw_tags )
+					: ( is_array( $raw_tags ) ? array_values( array_filter( array_map( 'strval', $raw_tags ) ) ) : [] );
+				if ( ! empty( $norm_tags ) ) {
+					$payload['tags'] = $norm_tags;
+				}
+			}
+			$raw_ov = array_key_exists( 'platform_overrides', $meta ) ? $meta['platform_overrides'] : ( $prev_meta['platform_overrides'] ?? [] );
+			if ( ! empty( $raw_ov ) ) {
+				$norm_ov = class_exists( '\\AQ\\ReleaseCopy' )
+					? ReleaseCopy::normalize_platform_overrides( $raw_ov )
+					: ( is_array( $raw_ov ) ? $raw_ov : [] );
+				if ( ! empty( $norm_ov ) ) {
+					$payload['platform_overrides'] = $norm_ov;
+				}
 			}
 			// Preserve local media paths, MIME types, and release metadata (#416, #450); carry forward
 			// prior values on updates when the caller omits them (e.g. generic status-change hooks).
@@ -897,6 +935,14 @@ final class AutoPublishOutbox {
 
 	private static function clip_text( $text, $max ) {
 		$s = function_exists( 'sanitize_text_field' ) ? sanitize_text_field( (string) $text ) : trim( strip_tags( (string) $text ) );
+		if ( function_exists( 'mb_substr' ) ) {
+			return mb_substr( $s, 0, $max );
+		}
+		return substr( $s, 0, $max );
+	}
+
+	private static function clip_textarea( $text, $max ) {
+		$s = function_exists( 'sanitize_textarea_field' ) ? sanitize_textarea_field( (string) $text ) : trim( strip_tags( (string) $text ) );
 		if ( function_exists( 'mb_substr' ) ) {
 			return mb_substr( $s, 0, $max );
 		}
