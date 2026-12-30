@@ -2922,12 +2922,12 @@ if ( class_exists( 'WP_Sitemaps_Provider' ) ) {
 	} );
 }
 
-/** Arta's profile moved from /u/arta/ to /u/artabot/: old links (and locale copies) 301 to the new handle. */
+/** Arta's canonical handle is /u/arta/ (#318): legacy /u/artabot/ links (and locale copies) 301 to /u/arta/. */
 add_action( 'template_redirect', function () {
 	$path = (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH );
-	if ( preg_match( '#^(/(?:[a-z]{2,3}(?:-[a-z]{2,4})?/)?)u/arta/?$#i', $path, $m ) ) {
+	if ( preg_match( '#^(/(?:[a-z]{2,3}(?:-[a-z]{2,4})?/)?)u/artabot/?$#i', $path, $m ) ) {
 		$q = (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_QUERY );
-		wp_safe_redirect( $m[1] . 'u/artabot/' . ( '' !== $q ? '?' . $q : '' ), 301 );
+		wp_safe_redirect( $m[1] . 'u/arta/' . ( '' !== $q ? '?' . $q : '' ), 301 );
 		exit;
 	}
-}, 0 ); // before the app shell (template_redirect priority 1), which would 404 the old slug
+}, 0 ); // before the app shell (template_redirect priority 1), which would 404 the legacy slug

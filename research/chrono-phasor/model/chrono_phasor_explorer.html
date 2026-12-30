@@ -24,6 +24,7 @@
       <div class="flex items-center gap-1.5">
         <button id="playBtn" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer">Play 1d/s</button>
         <button id="speedBtn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">1×</button>
+        <button id="modeBtn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">CP-6 Peaks</button>
         <button id="day15Btn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Jan 15 (Day 15→6)</button>
         <button id="feb1Btn" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Feb 1 (Day 1→1)</button>
       </div>
@@ -46,24 +47,42 @@
           </div>
           <div id="coordBadge" class="font-mono text-right whitespace-nowrap">
             <div>x=+0.000 y=+0.000</div>
-            <div id="rBadge" class="text-[var(--muted-foreground)]">r=0.061 ≤ R₆=R_out/3 (0.372)</div>
+            <div id="rBadge" class="text-[var(--muted-foreground)]">r=0.061 ≤ R₆=R_out/3 (0.381)</div>
           </div>
         </div>
-        <div class="text-[var(--muted-foreground)] font-medium">10 Bodies · Weight ∝ (M/d)¹ᐟ⁵ (Solar Norm Σ₀=1.7325)</div>
+        <div class="text-[var(--muted-foreground)] font-medium">10 Bodies · Chaldean CP-6 Variable Peaks (Σ₀=1.7325)</div>
         <div id="bodyGrid" class="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-xs"></div>
       </div>
     </div>
   </div>
 
   <script>
+    // === CHRONO_PHASOR_MATH_START ===
     const AU_M = 149597870700.0;
-    const R_OUT = 1.115467318852437;
-    const R6 = 0.371822439617479;
-    const A_ASTRO = 0.1111111111;
+    const R_OUT_BASE = 1.115467318852437;
+    const R6_BASE = 0.371822439617479;
+    const A_ASTRO = 0.1111111111111111;
     const GAMMA = 0.2;
-    const PHI_SUN_0 = 1.3292100955e+19;
-    const SIGMA_0 = 1.7324627295;
+    const PHI_SUN_0 = 1.3292100955017136e+19;
+    const SIGMA_0 = 1.732462729480595;
     const JD_EPOCH = 2461406.0;
+
+    const CP6_A_MAX = 0.143388149922475;
+    const CP6_R_OUT = 1.143388149922475;
+    const CP6_R6 = 0.381129383307492;
+    const CP6_BETA = 0.85;
+    const CP6_RADIAL_SPAN_FRAC = 0.6;
+    const CP6_SMOOTHSTEP_ORDER = 5;
+    const CP6_MU_RE = -0.0035878510657342275;
+    const CP6_MU_IM = 0.063540043862925874;
+    const CP6_SD_RE = 0.015352175050120143;
+    const CP6_SD_IM = 0.012594756176315072;
+    const CP6_C_TANH = Math.sqrt(2.0 / Math.PI);
+    const CP6_PHASE_SWING_RAD = (18.0 * Math.PI) / 180.0;
+    const CP6_DIGNITY_STRENGTH = 0.25;
+    const CP6_VENUS_EPS = 0.05;
+    const CHALDEAN_NUM = {"Sun": 1, "Moon": 2, "Jupiter": 3, "Uranus": 4, "Mercury": 5, "Venus": 6, "Neptune": 7, "Saturn": 8, "Mars": 9};
+    const DOMICILE_DEG = {"Sun": 135.0, "Moon": 105.0, "Jupiter": 255.0, "Uranus": 315.0, "Mercury": 165.0, "Venus": 195.0, "Neptune": 345.0, "Saturn": 285.0, "Mars": 15.0, "Pluto": 225.0};
 
     const CMS = {"1": {"re": 0.31208511425243785, "im": -0.16349348113793416, "amp": 0.3523169551874522}, "-1": {"re": -0.30073621981065657, "im": -0.059555243384336876, "amp": 0.30657641938115715}, "-4": {"re": 0.11198570799358007, "im": -0.24499544234955212, "amp": 0.2693762527894322}, "-2": {"re": -0.22906847920491388, "im": -0.11057680150330937, "amp": 0.25436115504525125}, "5": {"re": 0.08958856639486427, "im": -0.19599635387964132, "amp": 0.21550100223154553}, "3": {"re": -0.05977831138453113, "im": -0.20620467196184078, "amp": 0.21469469777075617}, "-3": {"re": -0.09735652887914557, "im": 0.14111729000329581, "amp": 0.1714420696715663}, "4": {"re": 0.14744229889794455, "im": 0.04391112296800801, "amp": 0.1538421861019348}, "-5": {"re": 0.11795383911835568, "im": 0.03512889837440599, "amp": 0.12307374888154776}, "2": {"re": 0.03926296722784373, "im": -0.11458001623168346, "amp": 0.1211204388829052}, "-6": {"re": -0.02988915569226635, "im": -0.10310233598092043, "amp": 0.10734734888537834}, "6": {"re": -0.04867826443957282, "im": 0.07055864500164788, "amp": 0.08572103483578315}, "7": {"re": -0.06544813691568963, "im": -0.03159337185808863, "amp": 0.0726746157272147}, "-8": {"re": 0.03901063928155469, "im": -0.020436685142241885, "amp": 0.04403961939843155}, "8": {"re": -0.03759202747633203, "im": -0.0074444054230421485, "amp": 0.03832205242264461}, "-7": {"re": 0.01121799063652681, "im": -0.03273714749476664, "amp": 0.03460583968083001}};
     const SORTED_M = [1, -1, -4, -2, 5, 3, -3, 4, -5, 2, -6, 6, 7, -8, 8, -7];
@@ -127,11 +146,18 @@
       return [lonDeg * Math.PI / 180, (distKm * 1000) / AU_M];
     }
 
-    function evalUniverse(t) {
-      const T = (JD_EPOCH + t - 2451545.0) / 36525.0;
+    function digitRootFromNoonJD(noonJD) {
+      // Unix epoch 1970-01-01 12:00 UTC is JD 2440588.0
+      const ms = (noonJD - 2440588) * 86400000;
+      const day = new Date(ms).getUTCDate();
+      return ((day - 1) % 9) + 1;
+    }
+
+    function evalEphemerisJD(jd) {
+      const T = (jd - 2451545.0) / 36525.0;
       const prec = (1.39697 * T) * Math.PI / 180;
       const [xe, ye, ze] = helioXYZ("Earth", T);
-      const bodies = [];
+      const out = [];
       for (const b of BODY_ORDER) {
         let lon, dAU;
         if (b === "Sun") {
@@ -147,9 +173,104 @@
           dAU = Math.hypot(xb - xe, yb - ye, zb - ze);
         }
         const md = MASS_KG[b] / (dAU * AU_M);
-        const wt = (A_ASTRO / SIGMA_0) * Math.pow(md / PHI_SUN_0, GAMMA);
-        bodies.push({ name: b, lon, dAU, md, amp: wt, re: wt * Math.cos(lon), im: wt * Math.sin(lon), col: BODY_COL[b] });
+        const baseW = (A_ASTRO / SIGMA_0) * Math.pow(md / PHI_SUN_0, GAMMA);
+        out.push({ name: b, lon, dAU, md, baseW, col: BODY_COL[b] });
       }
+      return out;
+    }
+
+    function evalChaldeanAstro(jd, zNumRe, zNumIm) {
+      const eph = evalEphemerisJD(jd);
+      const rNum = Math.hypot(zNumRe, zNumIm);
+      const inwEnv = rNum / Math.sqrt(rNum * rNum + CP6_VENUS_EPS * CP6_VENUS_EPS);
+      const uRe = rNum > 1e-12 ? zNumRe / rNum : 0.0;
+      const uIm = rNum > 1e-12 ? zNumIm / rNum : 0.0;
+      const bodies = [];
+      let sumRe = 0.0, sumIm = 0.0;
+      for (const e of eph) {
+        const refRad = (DOMICILE_DEG[e.name] * Math.PI) / 180.0;
+        const dignity = 1.0 + CP6_DIGNITY_STRENGTH * Math.cos(e.lon - refRad);
+        const mB = e.name === "Pluto" ? 0.0 : 1.0;
+        const wEff = mB * e.baseW * dignity;
+        let re = 0.0, im = 0.0;
+        if (mB > 0.0) {
+          const delta = CP6_PHASE_SWING_RAD * Math.sin(e.lon - refRad);
+          if (e.name === "Venus") {
+            const mag = Math.min(wEff * inwEnv, rNum);
+            const cd = Math.cos(delta), sd = Math.sin(delta);
+            re = -mag * (uRe * cd - uIm * sd);
+            im = -mag * (uRe * sd + uIm * cd);
+          } else {
+            const numB = CHALDEAN_NUM[e.name];
+            const ang = (TARGET_DEG[numB] * Math.PI) / 180.0 + delta;
+            re = wEff * Math.cos(ang);
+            im = wEff * Math.sin(ang);
+          }
+        }
+        sumRe += re; sumIm += im;
+        bodies.push({ name: e.name, lon: e.lon, dAU: e.dAU, md: e.md, amp: Math.hypot(re, im), re, im, col: e.col });
+      }
+      return { bodies, sumRe, sumIm };
+    }
+
+    function mapInterferenceToPeak(iRe, iIm, k) {
+      const x = (iRe - CP6_MU_RE) / CP6_SD_RE;
+      const y = (iIm - CP6_MU_IM) / CP6_SD_IM;
+      const rInner = CP6_R6 + CP6_A_MAX;
+      const rMax = 1.0;
+      const rMin = rMax - CP6_RADIAL_SPAN_FRAC * (rMax - rInner);
+      const r6Max = CP6_BETA * (CP6_R6 - CP6_A_MAX);
+      if (k === 6) {
+        const rr2 = x * x + y * y;
+        const scale = rr2 < 1e-18 ? Math.sqrt(0.5) : Math.sqrt((1.0 - Math.exp(-0.5 * rr2)) / rr2);
+        return [r6Max * scale * x, r6Max * scale * y];
+      }
+      const thetaK = (TARGET_DEG[k] * Math.PI) / 180.0;
+      const ct = Math.cos(thetaK), st = Math.sin(thetaK);
+      const zPar = x * ct + y * st;
+      const zPerp = -x * st + y * ct;
+      const uPar = 0.5 * (1.0 + Math.tanh(CP6_C_TANH * zPar));
+      const uPerp = Math.tanh(CP6_C_TANH * zPerp);
+      const rD = Math.sqrt(rMin * rMin + uPar * (rMax * rMax - rMin * rMin));
+      const safeHalfAng = (22.5 * Math.PI) / 180.0 - Math.asin(Math.min(0.9999, CP6_A_MAX / rD));
+      const dtheta = CP6_BETA * Math.max(0.0, safeHalfAng) * uPerp;
+      const ang = thetaK + dtheta;
+      return [rD * Math.cos(ang), rD * Math.sin(ang)];
+    }
+
+    function peakForNoonJD(noonJD) {
+      const k = digitRootFromNoonJD(noonJD);
+      // Anchor T_k for noon interference evaluation
+      let tRe = 0.0, tIm = 0.0;
+      if (k !== 6) {
+        const ang = (TARGET_DEG[k] * Math.PI) / 180.0;
+        tRe = Math.cos(ang); tIm = Math.sin(ang);
+      }
+      const iNoon = evalChaldeanAstro(noonJD, tRe, tIm);
+      return mapInterferenceToPeak(iNoon.sumRe, iNoon.sumIm, k);
+    }
+
+    function evalCP6(utJD, lstJD) {
+      const jd0 = Math.floor(lstJD);
+      const s = lstJD - jd0;
+      const sp = Math.pow(s, CP6_SMOOTHSTEP_ORDER);
+      const omp = Math.pow(1.0 - s, CP6_SMOOTHSTEP_ORDER);
+      const h = sp / (sp + omp);
+      const [p0Re, p0Im] = peakForNoonJD(jd0);
+      const [p1Re, p1Im] = peakForNoonJD(jd0 + 1);
+      const zNumRe = (1.0 - h) * p0Re + h * p1Re;
+      const zNumIm = (1.0 - h) * p0Im + h * p1Im;
+      const live = evalChaldeanAstro(utJD, zNumRe, zNumIm);
+      const zTotRe = zNumRe + live.sumRe;
+      const zTotIm = zNumIm + live.sumIm;
+      const cls = classifyWithR6(zTotRe, zTotIm, CP6_R6);
+      const nums = [{ re: zNumRe, im: zNumIm, amp: Math.hypot(zNumRe, zNumIm) }];
+      return { bodies: live.bodies, nums, zNum: [zNumRe, zNumIm], zAstro: [live.sumRe, live.sumIm], zTot: [zTotRe, zTotIm], cls, r6: CP6_R6, rOut: CP6_R_OUT };
+    }
+
+    function evalUniverseBase(t) {
+      const eph = evalEphemerisJD(JD_EPOCH + t);
+      const bodies = eph.map(e => ({ name: e.name, lon: e.lon, dAU: e.dAU, md: e.md, amp: e.baseW, re: e.baseW * Math.cos(e.lon), im: e.baseW * Math.sin(e.lon), col: e.col }));
       const jd0Offset = Math.floor(t);
       const u = t - jd0Offset;
       const dt0 = new Date(Date.UTC(2026, 11, 31) + jd0Offset * 86400000);
@@ -176,13 +297,14 @@
           nums.push({ re, im, amp: Math.hypot(re, im) });
         }
       }
-      return { bodies, nums };
+      return { bodies, nums, r6: R6_BASE, rOut: R_OUT_BASE };
     }
 
-    function classify(re, im) {
-      if (Math.hypot(re, im) <= R6) return 6;
+    function classifyWithR6(re, im, r6) {
+      if (Math.hypot(re, im) <= r6) return 6;
       return SECTOR_TO_P[String(Math.round(Math.atan2(im, re) / (Math.PI / 4)))];
     }
+    // === CHRONO_PHASOR_MATH_END ===
 
     const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
     function digitChainStr(n) {
@@ -201,10 +323,11 @@
     const slider = document.getElementById("timeSlider");
     const playBtn = document.getElementById("playBtn");
     const speedBtn = document.getElementById("speedBtn");
+    const modeBtn = document.getElementById("modeBtn");
     const day15Btn = document.getElementById("day15Btn");
     const feb1Btn = document.getElementById("feb1Btn");
     const bodyGrid = document.getElementById("bodyGrid");
-    let tCurr = 15.0, playing = false, speed = 1, lastTs = null;
+    let tCurr = 15.0, playing = false, speed = 1, lastTs = null, useCP6 = true;
 
     function draw() {
       const dpr = window.devicePixelRatio || 1, sz = 306;
@@ -214,11 +337,15 @@
       }
       ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, sz, sz);
 
+      const res = useCP6 ? evalCP6(JD_EPOCH + tCurr, JD_EPOCH + tCurr) : evalUniverseBase(tCurr);
+      const R_OUT = res.rOut, R6 = res.r6;
+      const bodies = res.bodies, nums = res.nums;
+
       const style = getComputedStyle(document.documentElement);
       const fg = style.getPropertyValue("--foreground").trim() || "#e2e8f0";
       const muted = style.getPropertyValue("--muted-foreground").trim() || "#94a3b8";
       const borderCol = style.getPropertyValue("--border").trim() || "rgba(148,163,184,0.3)";
-      const cx = sz / 2, cy = sz / 2, sc = 114, maxR = R_OUT * sc;
+      const cx = sz / 2, cy = sz / 2, sc = 112, maxR = R_OUT * sc;
 
       for (const [pStr, deg] of Object.entries(TARGET_DEG)) {
         const p = Number(pStr);
@@ -241,11 +368,10 @@
       ctx.beginPath(); ctx.arc(cx, cy, maxR, 0, 2 * Math.PI);
       ctx.strokeStyle = borderCol; ctx.lineWidth = 1.2; ctx.stroke();
 
-      const { bodies, nums } = evalUniverse(tCurr);
       let sumRe = 0, sumIm = 0;
       for (const b of bodies) { sumRe += b.re; sumIm += b.im; }
       for (const n of nums) { sumRe += n.re; sumIm += n.im; }
-      const pActive = classify(sumRe, sumIm);
+      const pActive = classifyWithR6(sumRe, sumIm, R6);
 
       ctx.save();
       ctx.beginPath(); ctx.arc(cx, cy, R6 * sc, 0, 2 * Math.PI);
@@ -264,6 +390,16 @@
       ctx.fillText("6", cx, cy - R6 * sc + 10);
 
       let px = cx, py = cy;
+      for (const n of nums) {
+        const nx = px + n.re * sc, ny = py - n.im * sc;
+        if (n.amp * sc >= 1.5) {
+          ctx.beginPath(); ctx.arc(px, py, n.amp * sc, 0, 2 * Math.PI);
+          ctx.strokeStyle = muted + "35"; ctx.lineWidth = 1; ctx.stroke();
+        }
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
+        ctx.strokeStyle = fg; ctx.lineWidth = 1.5; ctx.stroke();
+        px = nx; py = ny;
+      }
       for (const b of bodies) {
         const nx = px + b.re * sc, ny = py - b.im * sc;
         if (b.amp * sc >= 1.5) {
@@ -272,16 +408,6 @@
         }
         ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
         ctx.strokeStyle = b.col; ctx.lineWidth = 1.8; ctx.stroke();
-        px = nx; py = ny;
-      }
-      for (const n of nums) {
-        const nx = px + n.re * sc, ny = py - n.im * sc;
-        if (n.amp * sc >= 1.5) {
-          ctx.beginPath(); ctx.arc(px, py, n.amp * sc, 0, 2 * Math.PI);
-          ctx.strokeStyle = muted + "35"; ctx.lineWidth = 1; ctx.stroke();
-        }
-        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny);
-        ctx.strokeStyle = fg; ctx.lineWidth = 1.3; ctx.stroke();
         px = nx; py = ny;
       }
 
@@ -335,6 +461,11 @@
       speed = speed === 1 ? 5 : speed === 5 ? 20 : 1;
       speedBtn.textContent = speed + "×";
       if (!playing) playBtn.textContent = `Play ${speed}d/s`;
+    });
+    modeBtn.addEventListener("click", () => {
+      useCP6 = !useCP6;
+      modeBtn.textContent = useCP6 ? "CP-6 Peaks" : "Base Fixed";
+      draw();
     });
     day15Btn.addEventListener("click", () => {
       playing = false; playBtn.textContent = `Play ${speed}d/s`;

@@ -246,6 +246,21 @@ Readouts:
 - **Coordinates** — $x$, $y$, and $r$ compared with $R_6 = R_{\text{out}}/3$.
 - **10-body table** — geocentric distance (AU), weight $w \propto (M/d)^{1/5}$, and zodiac sign/degree.
 
+## CP-6: Astro-Modulated Variable Daily Peaks
+
+`variable_peaks.py` (exposed via `chrono_phasor_ennead.compute_cp6_targets`, exported to `model_parameters.json`, and mirrored in `chrono_phasor_explorer.html` with **0 JS–Python mismatches**) replaces the fixed anchor $T_k$ with a smooth, area-preserving astrological peak $P_d = \Phi_k(I_d)$ inside class $k$'s safe region:
+
+1. **Interference $I_d$ & Birthplace-Longitude Rule:** $I_d = Z_{\text{astro}}(\text{noon}_d)$ is the CP-0 Chaldean-aligned planetary interference at Greenwich noon (`UT = noon_jd(d)`, `lon = 0`). Keeping $P_d$ a pure calendar-day anchor ensures a single continuous 1D LST carrier (matching the explorer) with zero longitude discontinuity across midnight, while birthplace longitude still enters $Z_{\text{tot}} = Z_{\text{num,var}}(\text{LST}) + Z_{\text{astro}}(\text{UT})$ via exact birth UT and the civil-to-LST offset.
+2. **Empirical Normalization & Area-Preserving Map $\Phi_k(I_d)$:** $I_d$ is whitened using its calibrated 1900–2030 mean/std ($\mu = (-0.003588, +0.063540)$, $\sigma = (0.015352, 0.012595)$) into $(z_x, z_y)$:
+   - **Class 6** (center disc $|Z| \le R_6$): $r_{6,\max} = \beta (R_6 - A_{\max})$, $P_d = r_{6,\max}\sqrt{(1 - e^{-(z_x^2+z_y^2)/2})/(z_x^2+z_y^2)}\,(z_x + i z_y)$ ($C^\infty$, exact area-preserving Gaussian-to-disc map).
+   - **Outer 8 classes** (45° annular wedge $R_6 < r \le R_{\text{out}}$): rotate $(z_x, z_y)$ to sector coordinates $(z_\parallel, z_\perp)$, apply $u_\parallel = \tfrac{1}{2}(1 + \tanh(\sqrt{2/\pi}\, z_\parallel))$ and $u_\perp = \tanh(\sqrt{2/\pi}\, z_\perp)$, map area-preservingly to $r_d = \sqrt{r_{\min}^2 + u_\parallel (r_{\max}^2 - r_{\min}^2)}$ with $r_{\max} = 1.0$, $r_{\min} = 1.0 - \alpha_r (1 - R_6 - A_{\max})$, and $\Delta\theta_d = \beta (\pi/8 - \arcsin(A_{\max}/r_d))\, u_\perp$.
+   - Default parameters: $\beta = 0.85$, $\alpha_r = 0.60$ (chosen to span the usable region while preserving CP-0's target RMS radius $\ge 0.80$ guardrail: RMS = `0.8077` on the 32,049-person dataset, `0.8095` on the CP-0 benchmark).
+3. **$C^4$ Rational Symmetric Smoothstep Carrier:** Between consecutive noons,
+   $$h_5(s) = \frac{s^5}{s^5 + (1 - s)^5}, \qquad Z_{\text{num,var}}(t) = (1 - h_5(s)) P_0 + h_5(s) P_1,$$
+   which is $C^\infty$ on $(0, 1)$ and $C^4$ (hence $C^1$ and $C^2$) across every noon with stationary dwell, preserves $|Z_{\text{num,var}}| \le 1$ and $|Z_{\text{tot}}| \le R_{\text{out}}$, and recomputes Venus's smooth inward pull directly against $Z_{\text{num,var}}$.
+4. **Tighter Analytic Guaranteed Window & 1900–2030 Proof:** Using the exact worst-case neighbouring-peak distance $D_{\max} = 2.000$ across all 13 Gregorian calendar transitions, the analytic guaranteed half-window is **$h^* = 6.842\text{ h}$** (capped at **$[06{:}00, 18{:}00]$ LST**, analytic $\pm 6\text{ h}$ net margin `+0.0118`). Verified **100.0% numerology fidelity** and $|Z_{\text{tot}}| \le R_{\text{out}}$ on all **47,847 days (1900–2030)** across 13 LST hours `06:00..18:00` and 7 longitudes `-180°..+180°`.
+5. **Real-Dataset Within-Class Spread (32,049 persons):** Within-class 2D variance rises from `0.000618` (fixed peaks) and `0.001508` (initial prototype, 0.3%) to **`0.02171`** (**3.40% of total variance**, **14.4×** the initial prototype and **35.1×** fixed peaks), lowering the class-only $R^2$ ceiling to **`0.96599`** (vs `1.00000` with peaks).
+
 ## Caveats and Limitations
 
 - **Longitude** uses Local Solar Time ($\text{UTC} + \text{lon}/15\text{ h}$), not civil time zones. The HTML explorer and video are for longitude 0; use `--birth` with `--lon` for other birthplaces.
