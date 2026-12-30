@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *
  * Strictly UI/UX only: never changes how secrets are stored, encrypted, resolved, or exposed,
  * and NEVER renders or echoes any secret value (only set/unset status and existing last-4 tail).
+ * The Neon Google password rows get Copy / Reveal buttons, which fetch the value on request from
+ * the audited admin-ajax read (Vault::ajax_neon_read); the page itself still never contains it.
  */
 final class VaultUx {
 
@@ -400,7 +402,8 @@ final class VaultUx {
 		echo self::card( 'Last sweep', $wd['last_run'] ? esc_html( human_time_diff( $wd['last_run'] ) ) : '—', $wd['last_run'] ? 'ago' : 'never run', $wd['last_run'] && $now - $wd['last_run'] < 2 * HOUR_IN_SECONDS ? 'ok' : 'info' );
 		echo '</div>';
 
-		echo '<p class="aq-lead">Values are <strong>write-only</strong> here, encrypted on disk with the wp-config salts, and <strong>never touch the database</strong> (the whole DB is public at <code>/data/</code>). Saving takes effect immediately and overrides any environment variable or wp-config constant.</p>';
+		echo '<p class="aq-lead">Values are <strong>write-only</strong> here, encrypted on disk with the wp-config salts, and <strong>never touch the database</strong> (the whole DB is public at <code>/data/</code>). Saving takes effect immediately and overrides any environment variable or wp-config constant. '
+			. 'The one exception: the six Neon Google password rows (<code>NEON_GOOGLE_U0_PASSWORD</code> &hellip; <code>NEON_GOOGLE_U5_PASSWORD</code>) can be read by an administrator with <strong>Copy</strong> (puts the password on the clipboard without showing it) or <strong>Reveal</strong> (shows it for up to 30 seconds). Every such read is audit-logged, and no password is ever part of this page when it loads.</p>';
 
 		// Search + Filter Toolbar
 		echo '<div id="aq-secrets" class="aq-toolbar">';
@@ -436,6 +439,8 @@ final class VaultUx {
 
 		echo '<div id="aq-empty-state" class="aq-empty" hidden><p>No secrets match the current search or filter.</p>'
 			. '<button type="button" class="button" data-aq-reset-filters="1">Clear filters</button></div>';
+
+		$neon_read_ui = false;
 
 		// Grouped collapsible sections
 		echo '<div id="aq-groups">';
@@ -517,6 +522,17 @@ final class VaultUx {
 					. '<button type="button" class="button button-small aq-cancel-edit">Cancel</button></div>';
 				echo '</form></details>';
 
+				// Neon Google password rows only: Copy / Reveal on request (never rendered on load).
+				if ( $m['set'] && Vault::is_neon_password_row( (string) $name ) ) {
+					echo '<div class="aq-neon-read" data-name="' . esc_attr( $name ) . '">'
+						. '<button type="button" class="button button-small aq-neon-copy" title="Copy the password to the clipboard without showing it">Copy</button> '
+						. '<button type="button" class="button button-small aq-neon-reveal" aria-pressed="false" title="Show the password for up to 30 seconds">Reveal</button>'
+						. '<code class="aq-neon-shown" hidden></code>'
+						. '<span class="aq-neon-msg" role="status" aria-live="polite"></span>'
+						. '</div>';
+					$neon_read_ui = true;
+				}
+
 				$more = '';
 				if ( $m['set'] && ! $m['in_vault'] ) { $more .= self::inline_action( $name, 'import', 'Import', false, $init_f, $init_q ); }
 				if ( $m['in_vault'] ) { $more .= self::inline_action( $name, 'forget', 'Forget', true, $init_f, $init_q ); }
@@ -587,8 +603,94 @@ final class VaultUx {
 		echo '<script type="application/json" id="aq-vault-meta">'
 			. wp_json_encode( $js_meta, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES )
 			. '</script>';
+		if ( $neon_read_ui ) {
+			// Endpoint + nonce only (never a value).
+			echo '<div id="aq-neon-read-cfg" hidden data-ajax="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-nonce="' . esc_attr( wp_create_nonce( Vault::NEON_READ_ACTION ) ) . '" data-action="' . esc_attr( Vault::NEON_READ_ACTION ) . '"></div>';
+			echo self::neon_read_script();
+		}
 		echo self::script();
 		echo '</div>';
+	}
+
+	/** JS for the Neon password Copy / Reveal buttons. The value lives only in the fetch response and, for Reveal, in the DOM until hidden or 30 s pass. */
+	private static function neon_read_script() {
+		return <<<'JS'
+<script>
+(function(){
+	var cfg = document.getElementById('aq-neon-read-cfg');
+	if (!cfg || !window.fetch) return;
+	var HIDE_MS = 30000;
+	function fetchValue(name, purpose) {
+		var body = new URLSearchParams();
+		body.set('action', cfg.getAttribute('data-action'));
+		body.set('nonce', cfg.getAttribute('data-nonce'));
+		body.set('name', name);
+		body.set('purpose', purpose);
+		return fetch(cfg.getAttribute('data-ajax'), {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: body})
+			.then(function(r){ return r.json().catch(function(){ return null; }).then(function(j){
+				if (r.ok && j && j.success && j.data && typeof j.data.value === 'string') return j.data.value;
+				var e = (j && j.data && j.data.error) ? j.data.error : ('http_' + r.status);
+				throw new Error(e);
+			}); });
+	}
+	function say(box, text) { var m = box.querySelector('.aq-neon-msg'); if (m) m.textContent = text; }
+	function fallbackCopy(text) {
+		var ta = document.createElement('textarea');
+		ta.value = text;
+		ta.setAttribute('readonly', '');
+		ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+		document.body.appendChild(ta);
+		ta.select();
+		var ok = false;
+		try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+		ta.value = '';
+		document.body.removeChild(ta);
+		return ok;
+	}
+	function copyText(text) {
+		if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+			return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return fallbackCopy(text); });
+		}
+		return Promise.resolve(fallbackCopy(text));
+	}
+	function hide(box) {
+		var out = box.querySelector('.aq-neon-shown');
+		if (out) { out.textContent = ''; out.hidden = true; }
+		var b = box.querySelector('.aq-neon-reveal');
+		if (b) { b.textContent = 'Reveal'; b.setAttribute('aria-pressed', 'false'); }
+		if (box._aqTimer) { clearTimeout(box._aqTimer); box._aqTimer = null; }
+	}
+	function hideAll() { Array.prototype.forEach.call(document.querySelectorAll('.aq-neon-read'), hide); }
+	document.addEventListener('click', function(ev){
+		var btn = ev.target && ev.target.closest ? ev.target.closest('.aq-neon-copy, .aq-neon-reveal') : null;
+		if (!btn) return;
+		var box = btn.closest('.aq-neon-read');
+		if (!box) return;
+		var name = box.getAttribute('data-name');
+		if (btn.classList.contains('aq-neon-reveal') && btn.getAttribute('aria-pressed') === 'true') { hide(box); say(box, ''); return; }
+		var purpose = btn.classList.contains('aq-neon-copy') ? 'copy' : 'reveal';
+		btn.disabled = true;
+		say(box, '');
+		fetchValue(name, purpose).then(function(v){
+			if (purpose === 'copy') {
+				return copyText(v).then(function(ok){ say(box, ok ? 'Copied to clipboard' : 'Copy failed: clipboard unavailable'); });
+			}
+			var out = box.querySelector('.aq-neon-shown');
+			out.textContent = v;
+			out.hidden = false;
+			btn.textContent = 'Hide';
+			btn.setAttribute('aria-pressed', 'true');
+			if (box._aqTimer) clearTimeout(box._aqTimer);
+			box._aqTimer = setTimeout(function(){ hide(box); }, HIDE_MS);
+		}).catch(function(err){
+			say(box, err && err.message === 'rate_limited' ? 'Too many reads this hour' : 'Could not read the password');
+		}).then(function(){ btn.disabled = false; });
+	});
+	window.addEventListener('pagehide', hideAll);
+	document.addEventListener('visibilitychange', function(){ if (document.hidden) hideAll(); });
+})();
+</script>
+JS;
 	}
 
 	private static function card( $label, $value, $sub, $tone = 'info' ) {
@@ -674,6 +776,9 @@ final class VaultUx {
 		.aq-name{font-size:13px;font-weight:600;background:none;padding:0;color:#0C1E32;word-break:break-word}
 		.aq-desc{font-size:12px;color:#6a7280;margin-top:3px;max-width:360px}
 		.aq-used{font-size:11px;color:#8a919a}
+		.aq-neon-read{margin:6px 0;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+		.aq-neon-shown{background:#fff8eb;border:1px dashed #b8860b;border-radius:4px;padding:2px 6px;font-size:13px;word-break:break-all;user-select:all}
+		.aq-neon-msg{font-size:12px;color:#50575e}
 		.aq-tail{background:#f0f2f4;border-radius:4px;padding:1px 5px;font-size:12px;white-space:nowrap}
 		.aq-pill{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;padding:2px 9px;border-radius:999px;white-space:nowrap}
 		.aq-pill.ok{background:rgba(66,166,255,.14);color:#0b5cab}
