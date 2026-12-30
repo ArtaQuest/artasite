@@ -301,7 +301,7 @@ do not use the old Task pill or the `+` menu, which do not attach it. See
      entries are missing; 403, the GitHub login is not allowed or lacks write access; 429, wait an hour.
   4. **Ask Arash**, only if step 3 fails.
 
-Some agent platforms (Grok Bot, for example) hide secret values from their browser tools; a manager on such a platform can't type passwords from the env file and should hand the Google sign-in to a manager or tool that can.
+Some agent platforms (ArtaSite's current platform, for example) hide secret values from their browser tools; a manager on such a platform can't type passwords from the env file and should hand the Google sign-in to a manager or tool that can.
 
 **How to sign in**
 
@@ -335,7 +335,7 @@ attached to a message (see [docs/NEON-TEAM.md](NEON-TEAM.md)).
 
 **Why sessions drop.** On 2026-12-30 every Google session was signed out at once. Most likely,
 the box browser's egress switched between Arash's Mac (local egress) and the cloud network when his
-Mac went offline, and Google saw the IP address jump. Keep the egress stable: keep the Grok Bot app
+Mac went offline, and Google saw the IP address jump. Keep the egress stable: keep the agent desktop app
 open on the Mac, or turn the routing through the Mac off.
 
 **WordPress admin login for managers**

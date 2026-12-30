@@ -117,12 +117,12 @@ Neon C can need a 2-Step phone approval at sign-in (see
 - On the manager machine, `/workspace/artasite-mgr/clip.sh <LETTER>` (box-local script) copies the
   Neon's password without printing it: paste with Ctrl+V in the Google sign-in field, then run
   `clip.sh clear`.
-- Some agent platforms (Grok Bot, for example) hide secret values from their browser tools; a manager on such a platform can't type passwords from the env file and should hand the Google sign-in to a manager or tool that can.
+- Some agent platforms (ArtaSite's current platform, for example) hide secret values from their browser tools; a manager on such a platform can't type passwords from the env file and should hand the Google sign-in to a manager or tool that can.
 - Neon C can need Arash's 2-Step phone approval.
 
 **Why sessions drop.** On 2026-12-30 every Google session was signed out at once. Most likely,
 the box browser's egress switched between Arash's Mac (local egress) and the cloud network when his
-Mac went offline, and Google saw the IP address jump. Keep the egress stable: keep the Grok Bot app
+Mac went offline, and Google saw the IP address jump. Keep the egress stable: keep the agent desktop app
 open on the Mac, or turn the routing through the Mac off.
 
 **WordPress admin login for managers**
