@@ -2014,11 +2014,10 @@ function aq_app_route_seo( $slug ) {
 				'Your own music, videos and documents, held on this device and playable with no connection — including anything you saved out of the ' . $b . ' Library.',
 			),
 		),
-		'arta'        => array(
-			'Arta',
+		'happy'       => array(
+			'Happy leaderboard',
 			array(
-				'Meet Arta, the mascot in residence at ' . $b . ': curious, truth-seeking, and adventurous — a faceless Sagittarius who speaks through posture and timing.',
-				'Inspect Arta\'s full gesture vocabulary (Wave, Aim, Leap, Think, Read, Shrug, Travel) and the three laws that keep it a companion rather than an interruption: it never blocks, it reacts without interrupting, and it goes still when you work.',
+				'Members ranked by the happy score computed on-device from their profile picture.',
 			),
 		),
 		'user-account' => array(
@@ -2611,9 +2610,10 @@ add_action(
 		// The Foundation's books — the double-entry general ledger, the invoice register with every
 		// supporting PDF, and the year-end CRA package (React: pages/Finances.tsx, 2026-08-11).
 		aq_ensure_app_page( 'finances', 'The Foundation\'s books' );
-		// Arta's character bible — /arta/ (React: pages/ArtaProfile.tsx). Needs a real published
-		// page so /arta/ resolves 200 instead of falling into is_404() and redirect_guess_404_permalink.
-		aq_ensure_app_page( 'arta', 'Arta' );
+		// Happy leaderboard — public ranking of members by their on-device profile-picture happy
+		// score (React: pages/Happy.tsx). Needs a real published page so /happy/ and /<lang>/happy/
+		// resolve HTTP 200 with canonical, hreflang, title, and crawler body (#516).
+		aq_ensure_app_page( 'happy', 'Happy leaderboard' );
 	},
 	20
 );
