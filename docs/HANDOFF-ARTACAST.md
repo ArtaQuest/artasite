@@ -126,7 +126,7 @@ secrets live only in the encrypted vault or in env.
 
 **Titan mailboxes (artaquest.org email).** `arash@artaquest.org` (Neon A, Arta Guy) and
 `support@artaquest.org` (Neon B, Arta Mom) are Titan webmail inboxes at
-[app.titan.email](https://app.titan.email). **Both use the same password**, kept in
+[app.titan.email](https://app.titan.email). The Titan password is kept in
 `/home/box/.secrets/titan.env` (`TITAN_USER_A`, `TITAN_USER_B`, `TITAN_PASSWORD`; source the file,
 never print it). This is where sign-up and login codes for those two personas arrive (for example
 the artaquest.com email code at `/login/`). Don't ask the owner for it again, and never fetch it from
@@ -272,7 +272,7 @@ the egress network stable.
 2. Read the newest **"Log in to WordPress.com"** email from that Titan inbox over IMAP
    (`imap.titan.email:993`, SSL) and open its link in the browser. See
    [HANDOFF-MANAGER.md](HANDOFF-MANAGER.md) section 5 for access to the Titan password, and for the
-   two Titan mailboxes (`arash@` and `support@`), which use the same password.
+   two Titan mailboxes (`arash@` and `support@`).
 
 Historical Orbit v2 brand review links (Neon, one new session per round, no history):
 

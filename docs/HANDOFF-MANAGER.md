@@ -181,13 +181,10 @@ back in if sessions drop.
 3. Open the link from the newest **"Log in to WordPress.com"** email in the browser. Do not print,
    log or share the link.
 
-Both `arash@artaquest.org` and `support@artaquest.org` are Titan mailboxes and use the same password
-(webmail: `https://app.titan.email`). AQ Security stores it as `MAIL_TITAN_PASSWORD` but does not
+`arash@artaquest.org` and `support@artaquest.org` are Titan mailboxes
+(webmail: `https://app.titan.email`). AQ Security stores the Titan password as `MAIL_TITAN_PASSWORD` but does not
 reveal that row. On a fresh machine, get access in one of these ways:
 
-- As of 2026-12-30, **Neon B's stored Google password is the same as the Titan password**. A manager
-  with `gh` can fetch Neon B's password with `tools/neon-creds.sh` and use it for IMAP without
-  printing it. This stops working if either password is changed independently.
 - A manager that already has an authorized ArtaSite MCP connection can read the inboxes with
   `mail_list`, `mail_read` and `mail_codes` (mailbox `A` = arash@, `B` = support@).
 - Otherwise, use whatever secure secret mechanism your platform provides for `TITAN_PASSWORD`. The
