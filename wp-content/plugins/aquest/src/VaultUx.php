@@ -11,6 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * and NEVER renders or echoes any secret value (only set/unset status and existing last-4 tail).
  * The Neon Google password rows get Copy / Reveal buttons, which fetch the value on request from
  * the audited admin-ajax read (Vault::ajax_neon_read); the page itself still never contains it.
+ * The six paired Neon Google email addresses (not secret) are shown in full next to those buttons.
  */
 final class VaultUx {
 
@@ -468,8 +469,29 @@ final class VaultUx {
 				$search  = strtolower( implode( ' ', array_merge( $aliases, [ $m['desc'], $m['group'], $m['used_by'] ] ) ) );
 
 				$status_html = self::pill( $st['label'], $st['tone'], $st['title'] );
-				if ( $m['set'] && $m['tail'] !== '' ) {
+				$neon_row_email = Vault::is_neon_email_row( (string) $name ) ? Vault::neon_display_email( (string) $name ) : '';
+				if ( $neon_row_email !== '' ) {
+					$status_html .= ' <code class="aq-neon-email" title="Full email address">' . esc_html( $neon_row_email ) . '</code>';
+				} elseif ( $m['set'] && $m['tail'] !== '' ) {
 					$status_html .= ' <code class="aq-tail" title="Last 4 characters only">…' . esc_html( $m['tail'] ) . '</code>';
+				}
+
+				$neon_account_html = '';
+				if ( Vault::is_neon_password_row( (string) $name ) ) {
+					$neon_email  = Vault::neon_display_email( (string) $name );
+					$neon_letter = $neon_email !== '' ? Vault::neon_letter_for_email( $neon_email ) : '';
+					if ( $neon_email !== '' ) {
+						$neon_account_html = '<div class="aq-neon-account">Password for <strong class="aq-neon-email">' . esc_html( $neon_email ) . '</strong>'
+							. ( $neon_letter !== '' ? ' (Neon ' . esc_html( $neon_letter ) . ')' : '' ) . '</div>';
+					} elseif ( $m['set'] ) {
+						$neon_account_html = '<div class="aq-neon-account aq-warn">Password for an unknown account: check '
+							. esc_html( str_replace( '_PASSWORD', '_EMAIL', (string) $name ) ) . ' before using this password.</div>';
+					}
+					if ( $neon_email !== '' ) {
+						$search .= ' ' . strtolower( $neon_email ) . ( $neon_letter !== '' ? ' neon ' . strtolower( $neon_letter ) : '' );
+					}
+				} elseif ( $neon_row_email !== '' ) {
+					$search .= ' ' . strtolower( $neon_row_email );
 				}
 
 				if ( $is_flag ) {
@@ -523,8 +545,10 @@ final class VaultUx {
 				echo '</form></details>';
 
 				// Neon Google password rows only: Copy / Reveal on request (never rendered on load).
+				if ( ! $m['set'] && $neon_account_html !== '' ) { echo $neon_account_html; }
 				if ( $m['set'] && Vault::is_neon_password_row( (string) $name ) ) {
 					echo '<div class="aq-neon-read" data-name="' . esc_attr( $name ) . '">'
+						. $neon_account_html
 						. '<button type="button" class="button button-small aq-neon-copy" title="Copy the password to the clipboard without showing it">Copy</button> '
 						. '<button type="button" class="button button-small aq-neon-reveal" aria-pressed="false" title="Show the password for up to 30 seconds">Reveal</button>'
 						. '<code class="aq-neon-shown" hidden></code>'
@@ -779,6 +803,8 @@ JS;
 		.aq-neon-read{margin:6px 0;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 		.aq-neon-shown{background:#fff8eb;border:1px dashed #b8860b;border-radius:4px;padding:2px 6px;font-size:13px;word-break:break-all;user-select:all}
 		.aq-neon-msg{font-size:12px;color:#50575e}
+		.aq-neon-account{flex-basis:100%;font-size:13px;overflow-wrap:anywhere}
+		.aq-neon-email{overflow-wrap:anywhere;user-select:all}
 		.aq-tail{background:#f0f2f4;border-radius:4px;padding:1px 5px;font-size:12px;white-space:nowrap}
 		.aq-pill{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;padding:2px 9px;border-radius:999px;white-space:nowrap}
 		.aq-pill.ok{background:rgba(66,166,255,.14);color:#0b5cab}

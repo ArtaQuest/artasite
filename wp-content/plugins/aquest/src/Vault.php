@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * characters — never a full secret.
  * The one exception is the six Neon Google password rows (NEON_GOOGLE_U0..U5 _PASSWORD), which an
  * administrator can Copy or Reveal on request through the audited, rate-limited admin-ajax read
- * below; the value is still never in the page HTML. Rotation metadata (rotated-at, compromised flag) lives in
+ * below; the value is still never in the page HTML. The six paired Neon email addresses (not secret) are shown in full on that page. Rotation metadata (rotated-at, compromised flag) lives in
  * the vault file too. Age never raises a rotation-due alarm (annual T2 reminder is outside this page);
  * Watchdog::check_rotation still alarms on compromised flags and the password-login hatch.
  */
@@ -604,6 +604,33 @@ final class Vault {
 
 	const NEON_READ_ACTION = 'aq_vault_neon_read';
 	const NEON_READ_LIMIT  = 30; // reads per hour per user
+
+	/** Exact email rows NEON_GOOGLE_U0_EMAIL … NEON_GOOGLE_U5_EMAIL. */
+	public static function is_neon_email_row( $name ) {
+		return is_string( $name ) && (bool) preg_match( '/\ANEON_GOOGLE_U[0-5]_EMAIL\z/', $name );
+	}
+
+	/**
+	 * The (non-secret) Google account email paired with one Neon email or password row, for display on
+	 * the administrator-only AQ Security page. Reads ONLY the six exact email names, never a password.
+	 * Returns '' for any other row, for a missing email, or when the stored value is not an email address
+	 * (for example if a password was entered in the wrong field).
+	 */
+	public static function neon_display_email( $name ) {
+		if ( ! is_string( $name ) || ! preg_match( '/\ANEON_GOOGLE_U([0-5])_(EMAIL|PASSWORD)\z/', $name, $m ) ) { return ''; }
+		if ( function_exists( 'current_user_can' ) && ! current_user_can( 'manage_options' ) ) { return ''; }
+		$email = trim( (string) Secrets::get( 'NEON_GOOGLE_U' . $m[1] . '_EMAIL' ) );
+		if ( $email === '' || ! filter_var( $email, FILTER_VALIDATE_EMAIL ) ) { return ''; }
+		return $email;
+	}
+
+	/** Neon letter for an email (matched by email, never by the U-number), or ''. */
+	public static function neon_letter_for_email( $email ) {
+		foreach ( self::NEON_EMAILS as $letter => $known ) {
+			if ( strtolower( (string) $email ) === strtolower( $known ) ) { return (string) $letter; }
+		}
+		return '';
+	}
 
 	/** True only for NEON_GOOGLE_U0_PASSWORD … NEON_GOOGLE_U5_PASSWORD (exact, canonical names). */
 	public static function is_neon_password_row( $name ) {
