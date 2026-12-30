@@ -1061,36 +1061,72 @@ final class Rest {
 	 * expires while traffic continues.
 	 */
 	public static function throttle( $bucket, $limit = 30, $window = 60 ) {
-		$id    = self::uid() ?: ( $_SERVER['REMOTE_ADDR'] ?? '0' );
-		$w     = max( 1, (int) $window );
-		$k     = 'aq_rl_' . md5( $bucket . '|' . $id . '|' . (int) floor( time() / $w ) );
-		$limit = (int) $limit;
-		if ( wp_using_ext_object_cache() ) {
+		$r = self::throttle_detailed( $bucket, $limit, $window, null );
+		return ! empty( $r['limited'] ) || ! empty( $r['busy'] );
+	}
+
+	/**
+	 * Detailed rate limiter with optional caller-supplied identity (e.g. 'neon:A' so per-Neon
+	 * limits stay isolated across changing client IPs), real window reset time, and explicit
+	 * lock-contention reporting ('busy' => true instead of pretending the quota is exhausted).
+	 */
+	public static function throttle_detailed( $bucket, $limit = 30, $window = 60, $identity = null ) {
+		$id          = null !== $identity && '' !== (string) $identity
+			? (string) $identity
+			: (string) ( self::uid() ?: ( $_SERVER['REMOTE_ADDR'] ?? '0' ) );
+		$w           = max( 1, (int) $window );
+		$now         = time();
+		$win_idx     = (int) floor( $now / $w );
+		$reset_at    = ( $win_idx + 1 ) * $w;
+		$retry_after = max( 1, $reset_at - $now );
+		$k           = 'aq_rl_' . md5( $bucket . '|' . $id . '|' . $win_idx );
+		$limit       = max( 0, (int) $limit );
+
+		$mk = static function ( $limited, $busy, $count, $ra ) use ( $limit, $reset_at ) {
+			return [
+				'limited'     => (bool) $limited,
+				'busy'        => (bool) $busy,
+				'count'       => (int) $count,
+				'limit'       => $limit,
+				'remaining'   => max( 0, $limit - (int) $count ),
+				'reset_at'    => $reset_at,
+				'retry_after' => max( 1, (int) $ra ),
+			];
+		};
+
+		if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) {
 			$added = wp_cache_add( $k, 0, 'aq_rl', $w );
 			$n     = wp_cache_incr( $k, 1, 'aq_rl' );
-			if ( false !== $n ) { return (int) $n > $limit; }
+			if ( false !== $n ) {
+				return $mk( (int) $n > $limit, false, (int) $n, $retry_after );
+			}
 			if ( $added ) {
 				wp_cache_set( $k, 1, 'aq_rl', $w );
-				return 1 > $limit;
+				return $mk( 1 > $limit, false, 1, $retry_after );
 			}
 		}
+
 		$lock = 'rl_' . $k;
 		$got  = false;
 		for ( $i = 0; $i < 8 && ! $got; $i++ ) {
 			$got = Economy::acquire_lock( $lock, 10 );
 			if ( ! $got ) { usleep( 25000 ); }
 		}
-		if ( ! $got ) { return true; }
+		if ( ! $got ) {
+			return $mk( false, true, 0, 2 );
+		}
 		try {
 			$n = get_transient( $k );
 			if ( false === $n ) {
 				set_transient( $k, 1, $w );
-				return 1 > $limit;
+				return $mk( 1 > $limit, false, 1, $retry_after );
 			}
 			$n = (int) $n;
-			if ( $n >= $limit ) { return true; }
+			if ( $n >= $limit ) {
+				return $mk( true, false, $n, $retry_after );
+			}
 			update_option( '_transient_' . $k, $n + 1, false );
-			return false;
+			return $mk( false, false, $n + 1, $retry_after );
 		} finally {
 			Economy::release_lock( $lock );
 		}

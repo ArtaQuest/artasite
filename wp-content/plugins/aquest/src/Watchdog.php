@@ -87,11 +87,21 @@ final class Watchdog {
 
 	private static function save() {
 		$path = self::path();
-		$tmp  = $path . '.tmp.' . getmypid();
-		$body = self::GUARD . wp_json_encode( self::$state, JSON_UNESCAPED_SLASHES );
-		if ( file_put_contents( $tmp, $body, LOCK_EX ) !== false ) {
-			@chmod( $tmp, 0600 );
-			@rename( $tmp, $path );
+		$lfp  = @fopen( $path . '.lock', 'c' );
+		if ( $lfp ) { @chmod( $path . '.lock', 0600 ); }
+		if ( $lfp ) { @flock( $lfp, LOCK_EX ); }
+		try {
+			$tmp  = $path . '.tmp.' . getmypid() . '.' . mt_rand( 1000, 9999 );
+			$body = self::GUARD . wp_json_encode( self::$state, JSON_UNESCAPED_SLASHES );
+			if ( file_put_contents( $tmp, $body, LOCK_EX ) !== false ) {
+				@chmod( $tmp, 0600 );
+				@rename( $tmp, $path );
+			}
+		} finally {
+			if ( $lfp ) {
+				@flock( $lfp, LOCK_UN );
+				@fclose( $lfp );
+			}
 		}
 	}
 
@@ -173,10 +183,34 @@ final class Watchdog {
 	}
 
 	public static function note( $line ) {
-		self::state();
-		self::$state['log'][] = [ 't' => time(), 'm' => mb_substr( (string) $line, 0, 300 ) ];
-		self::$state['log'] = array_slice( self::$state['log'], -60 );
-		self::save();
+		$path = self::path();
+		$lfp  = @fopen( $path . '.lock', 'c' );
+		if ( $lfp ) { @chmod( $path . '.lock', 0600 ); }
+		if ( $lfp ) { @flock( $lfp, LOCK_EX ); }
+		try {
+			// Re-read latest on-disk state under lock so concurrent workers don't drop each other's notes.
+			$raw = @file_get_contents( $path );
+			if ( is_string( $raw ) && ( $pos = strpos( $raw, "\n" ) ) !== false ) {
+				$data = json_decode( substr( $raw, $pos + 1 ), true );
+				if ( is_array( $data ) && isset( $data['v'] ) ) {
+					self::$state = $data + [ 'v' => 1, 'traps' => [], 'baselines' => [], 'ledgers' => [], 'throttle' => [], 'log' => [], 'last_run' => 0 ];
+				}
+			}
+			self::state();
+			self::$state['log'][] = [ 't' => time(), 'm' => mb_substr( (string) $line, 0, 300 ) ];
+			self::$state['log'] = array_slice( self::$state['log'], -60 );
+			$tmp  = $path . '.tmp.' . getmypid() . '.' . mt_rand( 1000, 9999 );
+			$body = self::GUARD . wp_json_encode( self::$state, JSON_UNESCAPED_SLASHES );
+			if ( file_put_contents( $tmp, $body, LOCK_EX ) !== false ) {
+				@chmod( $tmp, 0600 );
+				@rename( $tmp, $path );
+			}
+		} finally {
+			if ( $lfp ) {
+				@flock( $lfp, LOCK_UN );
+				@fclose( $lfp );
+			}
+		}
 	}
 
 	// ── Honeytraps ───────────────────────────────────────────────────────────

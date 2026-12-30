@@ -55,15 +55,55 @@ final class Mcp {
 	const MAX_MSG_SUBJECT  = 200;
 	const MAX_MSG_BODY     = 8000;
 	const MAX_MSG_KEEP     = 2000;
-	const MSG_RATE_LIMIT   = 30;
-	const MSG_RATE_WIN     = 60;
+	const MSG_RATE_LIMIT        = 30;
+	const MSG_RATE_WIN          = 60;
+	const DEFAULT_FILE_LINES    = 400;
+	const MAX_BATCH_FILES       = 10;
+	const MAX_PATCH_ITEMS       = 20;
+	const CHECKPOINT_HINT_CALLS = 25;
+	const CHECKPOINT_WINDOW_S   = 900;
+	const GH_CACHE_TTL          = 30;
+	const GH_CACHE_MAX_BYTES    = 262144; // skip persisting GitHub GET responses whose body exceeds 256 KB
+	const GH_HEALTH_CACHE_TTL   = 60;
 
-	/** Test seams: callable( $method, $url, $args ) → [ code, body ]; fixed clock; in-memory mailbox store. */
-	public static $http    = null;
-	public static $now     = null;
-	public static $mailbox = null;
+	// Stable machine-readable error codes
+	const ERR_AUTH_INVALID        = 'MCP_AUTH_INVALID';
+	const ERR_AUTH_NOT_CONFIGURED = 'MCP_AUTH_NOT_CONFIGURED';
+	const ERR_RATE_LIMITED        = 'MCP_RATE_LIMITED';
+	const ERR_SERVER_BUSY         = 'MCP_SERVER_BUSY';
+	const ERR_GH_TOKEN_MISSING    = 'GITHUB_TOKEN_MISSING';
+	const ERR_GH_TOKEN_EXPIRED    = 'GITHUB_TOKEN_EXPIRED';
+	const ERR_GH_PERMISSION       = 'GITHUB_PERMISSION_DENIED';
+	const ERR_GH_RATE_LIMITED     = 'GITHUB_RATE_LIMITED';
+	const ERR_TOOL_LIST           = 'TOOL_LIST_UNAVAILABLE';
 
-	private static $letter = '';
+	/** Core tools that must always be present in tools/list (guards against silent empty/partial sets). */
+	const CORE_TOOLS = [
+		'neon_whoami', 'mcp_health', 'site_version', 'site_health',
+		'task_context', 'task_checkpoint',
+		'gh_get_file', 'gh_get_files', 'gh_patch_files', 'gh_commit_files',
+		'gh_tree', 'gh_search', 'gh_list_issues', 'gh_issue_get', 'gh_issue_comments', 'gh_create_issue',
+		'gh_list_prs', 'gh_get_pr', 'gh_pr_files', 'gh_pr_comments', 'gh_create_pr', 'gh_update_pr', 'gh_comment',
+		'review_submit', 'task_next', 'task_claim', 'task_report', 'gh_ci', 'gh_ci_log', 'gh_merge_pr',
+	];
+
+	/** Test seams: HTTP fake, fixed clock, in-memory mailbox, rate limiter, tool override, GH cache toggle. */
+	public static $http             = null;
+	public static $now              = null;
+	public static $mailbox          = null;
+	public static $rate_limiter     = null;
+	public static $tools_override   = null;
+	public static $gh_cache_enabled = null;
+
+	private static $letter       = '';
+	private static $request_id   = '';
+	private static $client_ip    = '';
+	private static $last_rl      = [];
+	private static $gh_cache     = [];
+	private static $gh_cache_gen = '0';
+	private static $last_gh_headers = [];
+	private static $gh_meta      = [];
+	private static $turn_calls   = [];
 
 	// ── HTTP entry points (Rest::ROUTES) ─────────────────────────────────────
 
@@ -86,28 +126,110 @@ final class Mcp {
 
 	/** Everything after the route: auth, rate limit, JSON-RPC. Pure enough to drive from tests. */
 	public static function serve( $token, $body ) {
+		self::$request_id = self::new_request_id();
+		self::$client_ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '0';
 		try {
 			return self::serve_inner( $token, $body );
 		} finally {
-			self::$letter = ''; // never leak the caller's identity into the next in-process call
+			self::$letter     = ''; // never leak the caller's identity into the next in-process call
+			self::$request_id = '';
+			self::$client_ip  = '';
+			self::$last_gh_headers = [];
 		}
 	}
 
+	private static function new_request_id() {
+		try {
+			return 'mcp-' . bin2hex( random_bytes( 6 ) );
+		} catch ( \Throwable $e ) {
+			return 'mcp-' . substr( md5( uniqid( '', true ) ), 0, 12 );
+		}
+	}
+
+	private static function request_id() {
+		if ( '' === self::$request_id ) { self::$request_id = self::new_request_id(); }
+		return self::$request_id;
+	}
+
+	private static function record_event( $event, $neon, $tool = '', $status = 'ok', $error_code = '' ) {
+		if ( class_exists( '\\AQ\\McpEvents' ) ) {
+			McpEvents::record( $event, $neon, $tool, $status, $error_code, self::request_id(), self::$client_ip );
+		}
+	}
+
+	/**
+	 * Check rate limit with optional caller identity (e.g. 'neon:A' for IP-independent per-Neon limits).
+	 * Uses Rest::throttle_detailed() in production (real reset time + lock-contention 'busy' flag),
+	 * and falls back cleanly to Rest::throttle() for minimal test stubs.
+	 */
+	private static function check_rate_limit( $bucket, $limit, $window, $identity = null ) {
+		if ( is_callable( self::$rate_limiter ) ) {
+			$r = (array) call_user_func( self::$rate_limiter, $bucket, $limit, $window, $identity );
+			return $r + [
+				'limited'     => false,
+				'busy'        => false,
+				'count'       => 0,
+				'limit'       => (int) $limit,
+				'remaining'   => (int) $limit,
+				'reset_at'    => self::now() + (int) $window,
+				'retry_after' => (int) $window,
+			];
+		}
+		if ( class_exists( '\\AQ\\Rest' ) && method_exists( '\\AQ\\Rest', 'throttle_detailed' ) ) {
+			return Rest::throttle_detailed( $bucket, $limit, $window, $identity );
+		}
+		$limited = class_exists( '\\AQ\\Rest' ) ? (bool) Rest::throttle( $bucket, $limit, $window ) : false;
+		return [
+			'limited'     => $limited,
+			'busy'        => false,
+			'count'       => $limited ? (int) $limit + 1 : 0,
+			'limit'       => (int) $limit,
+			'remaining'   => $limited ? 0 : (int) $limit,
+			'reset_at'    => self::now() + (int) $window,
+			'retry_after' => (int) $window,
+		];
+	}
+
 	private static function serve_inner( $token, $body ) {
-		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '0';
+		$ip = self::$client_ip;
 		$https = function_exists( 'is_ssl' ) && is_ssl();
 		if ( ! $https && ! ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ) {
-			return self::reply( self::rpc_error( null, -32001, 'HTTPS is required.' ), 403 );
+			return self::reply( self::rpc_error( null, -32001, 'HTTPS is required.', self::ERR_AUTH_INVALID, false ), 403 );
 		}
 		$letter = self::letter_for( $token );
 		if ( '' === $letter ) {
-			if ( Rest::throttle( 'mcp_auth', 20, 3600 ) ) { return self::reply( self::rpc_error( null, -32029, 'Too many failed logins.' ), 429, [ 'Retry-After' => '3600' ] ); }
+			$auth_rl = self::check_rate_limit( 'mcp_auth', 20, 3600, null );
+			if ( ! empty( $auth_rl['busy'] ) ) {
+				$ra = max( 1, (int) ( $auth_rl['retry_after'] ?? 2 ) );
+				self::audit( '-', 'auth', 'busy', $ip );
+				self::record_event( 'busy', '-', 'auth', 'busy', self::ERR_SERVER_BUSY );
+				return self::reply( self::rpc_error( null, -32029, 'Server busy; retry shortly.', self::ERR_SERVER_BUSY, true, $ra ), 503, [ 'Retry-After' => (string) $ra ] );
+			}
+			if ( ! empty( $auth_rl['limited'] ) ) {
+				$ra = max( 1, (int) ( $auth_rl['retry_after'] ?? 3600 ) );
+				self::record_event( 'rate', '-', 'auth', 'limited', self::ERR_RATE_LIMITED );
+				return self::reply( self::rpc_error( null, -32029, 'Too many failed logins.', self::ERR_RATE_LIMITED, true, $ra ), 429, [ 'Retry-After' => (string) $ra ] );
+			}
+			$not_cfg  = [] === self::hashes();
+			$err_code = $not_cfg ? self::ERR_AUTH_NOT_CONFIGURED : self::ERR_AUTH_INVALID;
+			$reason   = $not_cfg ? 'not-configured' : ( '' === $token ? 'no-token' : 'bad-token' );
 			self::audit( '-', 'auth', '' === $token ? 'no-token' : 'bad-token', $ip );
-			return self::reply( self::rpc_error( null, -32001, '' === $token ? 'Missing access token.' : 'Invalid access token.' ), 401, [ 'WWW-Authenticate' => 'Bearer realm="artasite-mcp"' ] );
+			self::record_event( 'auth', '-', '', $reason, $err_code );
+			return self::reply( self::rpc_error( null, -32001, '' === $token ? 'Missing access token.' : 'Invalid access token.', $err_code, false ), 401, [ 'WWW-Authenticate' => 'Bearer realm="artasite-mcp"' ] );
 		}
-		if ( Rest::throttle( 'mcp_calls_' . $letter, 600, 3600 ) ) {
+		$rl = self::check_rate_limit( 'mcp_calls_' . $letter, 600, 3600, 'neon:' . $letter );
+		self::$last_rl[ $letter ] = $rl;
+		if ( ! empty( $rl['busy'] ) ) {
+			$ra = max( 1, (int) ( $rl['retry_after'] ?? 2 ) );
+			self::audit( $letter, 'rate', 'busy', $ip );
+			self::record_event( 'busy', $letter, '', 'busy', self::ERR_SERVER_BUSY );
+			return self::reply( self::rpc_error( null, -32029, 'Rate-limit lock busy; retry shortly.', self::ERR_SERVER_BUSY, true, $ra ), 503, [ 'Retry-After' => (string) $ra ] );
+		}
+		if ( ! empty( $rl['limited'] ) ) {
+			$ra = max( 1, (int) ( $rl['retry_after'] ?? 3600 ) );
 			self::audit( $letter, 'rate', 'limited', $ip );
-			return self::reply( self::rpc_error( null, -32029, 'Rate limited (600 calls/hour).' ), 429, [ 'Retry-After' => '3600' ] );
+			self::record_event( 'rate', $letter, '', 'limited', self::ERR_RATE_LIMITED );
+			return self::reply( self::rpc_error( null, -32029, 'Rate limited (600 calls/hour).', self::ERR_RATE_LIMITED, true, $ra ), 429, [ 'Retry-After' => (string) $ra ] );
 		}
 		self::$letter = $letter;
 		$msg = json_decode( $body, true );
@@ -140,11 +262,55 @@ final class Mcp {
 
 	/** MCP_NEON_TOKEN_HASHES → [ letter => hex ]. Malformed entries are ignored. */
 	public static function hashes() {
+		return self::parse_hash_string( (string) Secrets::get( 'MCP_NEON_TOKEN_HASHES' ) );
+	}
+
+	private static function parse_hash_string( $raw ) {
 		$out = [];
-		foreach ( preg_split( '/[\s,;]+/', (string) Secrets::get( 'MCP_NEON_TOKEN_HASHES' ) ) as $pair ) {
+		foreach ( preg_split( '/[\s,;]+/', (string) $raw ) as $pair ) {
 			if ( preg_match( '/^([A-F]):([0-9a-fA-F]{64})$/', trim( $pair ), $m ) ) { $out[ $m[1] ] = strtolower( $m[2] ); }
 		}
 		return $out;
+	}
+
+	/**
+	 * Save-time validator for MCP_NEON_TOKEN_HASHES: rejects malformed entries, duplicate letters,
+	 * and partial lists that would drop any Neon letter already present in $existing_value.
+	 */
+	public static function validate_token_hashes( $new_value, $existing_value = '' ) {
+		$raw = trim( (string) $new_value );
+		if ( '' === $raw ) {
+			return [ 'ok' => false, 'code' => 'malformed_hashes', 'letters' => [], 'missing' => [], 'error' => 'MCP_NEON_TOKEN_HASHES cannot be empty' ];
+		}
+		$tokens = preg_split( '/[\s,;]+/', $raw, -1, PREG_SPLIT_NO_EMPTY );
+		$parsed = [];
+		foreach ( (array) $tokens as $pair ) {
+			if ( ! preg_match( '/^([A-F]):([0-9a-fA-F]{64})$/', $pair, $m ) ) {
+				return [ 'ok' => false, 'code' => 'malformed_hashes', 'letters' => array_keys( $parsed ), 'missing' => [], 'error' => 'invalid hash entry (expected A-F:<64-char sha256 hex>)' ];
+			}
+			if ( isset( $parsed[ $m[1] ] ) ) {
+				return [ 'ok' => false, 'code' => 'malformed_hashes', 'letters' => array_keys( $parsed ), 'missing' => [], 'error' => 'duplicate Neon letter ' . $m[1] ];
+			}
+			$parsed[ $m[1] ] = strtolower( $m[2] );
+		}
+		if ( ! $parsed ) {
+			return [ 'ok' => false, 'code' => 'malformed_hashes', 'letters' => [], 'missing' => [], 'error' => 'no valid Neon token hashes found' ];
+		}
+		$existing = self::parse_hash_string( (string) $existing_value );
+		$missing  = [];
+		foreach ( array_keys( $existing ) as $letter ) {
+			if ( ! isset( $parsed[ $letter ] ) ) { $missing[] = $letter; }
+		}
+		if ( $missing ) {
+			return [
+				'ok'      => false,
+				'code'    => 'partial_hashes',
+				'letters' => array_keys( $parsed ),
+				'missing' => $missing,
+				'error'   => 'partial hash list would drop active Neon(s): ' . implode( ', ', $missing ),
+			];
+		}
+		return [ 'ok' => true, 'code' => '', 'letters' => array_keys( $parsed ), 'missing' => [], 'error' => '' ];
 	}
 
 	/**
@@ -216,8 +382,29 @@ final class Mcp {
 
 	// ── JSON-RPC ─────────────────────────────────────────────────────────────
 
-	public static function rpc_error( $id, $code, $message ) {
-		return [ 'jsonrpc' => '2.0', 'id' => $id, 'error' => [ 'code' => $code, 'message' => $message ] ];
+	public static function rpc_error( $id, $code, $message, $error_code = '', $retryable = false, $retry_after = null ) {
+		$err = [ 'code' => $code, 'message' => $message ];
+		if ( '' !== $error_code ) {
+			$err['data'] = [
+				'error_code'  => $error_code,
+				'retryable'   => (bool) $retryable,
+				'retry_after' => null !== $retry_after ? (int) $retry_after : null,
+				'request_id'  => self::request_id(),
+			];
+		}
+		return [ 'jsonrpc' => '2.0', 'id' => $id, 'error' => $err ];
+	}
+
+	/** Structured tool error payload (backward-compatible 'error' string + stable code/retryable/retry_after/request_id). */
+	private static function tool_err( $code, $message, $retryable = false, $retry_after = null ) {
+		return [
+			'error'       => (string) $message,
+			'code'        => (string) $code,
+			'message'     => (string) $message,
+			'retryable'   => (bool) $retryable,
+			'retry_after' => null !== $retry_after ? (int) $retry_after : null,
+			'request_id'  => self::request_id(),
+		];
 	}
 
 	/** One JSON-RPC message → a response array, or null for a notification / client response. */
@@ -233,6 +420,7 @@ final class Mcp {
 		switch ( $method ) {
 			case 'initialize':
 				$want = (string) ( $p['protocolVersion'] ?? '' );
+				self::record_event( 'initialize', self::$letter, '', 'ok', '' );
 				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => [
 					'protocolVersion' => in_array( $want, self::PROTOCOLS, true ) ? $want : self::PROTOCOLS[0],
 					'capabilities'    => [
@@ -245,7 +433,17 @@ final class Mcp {
 			case 'ping':
 				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => (object) [] ];
 			case 'tools/list':
-				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => [ 'tools' => self::tool_list() ] ];
+				$vt = self::validated_tool_list();
+				if ( ! $vt['ok'] ) {
+					self::audit( self::$letter, 'tools/list', 'error:' . $vt['reason'] );
+					self::record_event( 'tool_list_error', self::$letter, '', 'error', self::ERR_TOOL_LIST );
+					if ( class_exists( '\\AQ\\Watchdog' ) && method_exists( '\\AQ\\Watchdog', 'alert' ) ) {
+						Watchdog::alert( 'mcp_tool_list_unavailable', 'ArtaSite MCP tools/list validation failed', 'Reason: ' . $vt['reason'] . ' (request_id=' . self::request_id() . ')', true );
+					}
+					return self::rpc_error( $id, -32050, 'MCP tool list unavailable: ' . $vt['reason'], self::ERR_TOOL_LIST, true, 10 );
+				}
+				self::record_event( 'tools_list', self::$letter, '', 'ok', '' );
+				return [ 'jsonrpc' => '2.0', 'id' => $id, 'result' => [ 'tools' => $vt['tools'] ] ];
 			case 'tools/call':
 				// Protocol errors (MCP tools spec): an unknown tool or a missing/ill-typed argument is -32602;
 				// failures while running a known tool are CallToolResults with isError.
@@ -273,12 +471,15 @@ final class Mcp {
 
 	private static function instructions() {
 		return 'You are a Neon working on ArtaQuest/artasite under PROTOCOL.md (actor-critic). '
-			. 'Call neon_whoami first. Read before you write (gh_get_file, gh_tree, gh_search). Work on a branch '
-			. '(gh_create_branch, gh_commit_files), never on main; open PRs as drafts (gh_create_pr) with Manager, Actor, '
-			. 'Critic, verdict and "All MUSTs fixed" in the body. The critic of an assignment must be a different Neon '
-			. 'from its actor and submits via review_submit. Merges (gh_merge_pr) need green checks and the exact head SHA '
-			. 'you reviewed. Deploy = merge to main; confirm with site_version, never from CI alone. Relay: relay_guard '
-			. 'before any power action; never stop the relay during a live episode or within T-35; the audio enhancer stays OFF.';
+			. 'Call neon_whoami first (or mcp_health if diagnosing errors). Prefer task_context and gh_get_files to save tool calls; '
+			. 'use gh_patch_files (with expected_head_sha) for targeted edits on large files. Work on a branch, never on main; '
+			. 'open PRs as drafts (gh_create_pr) with Manager, Actor, Critic, verdict and "All MUSTs fixed" in the body. '
+			. 'Around ~25 tool calls (or when _advisory appears), call task_checkpoint and end with "Continue needed — checkpoint saved." '
+			. 'so the manager sends Continue. If any call fails, report the exact error code (e.g. MCP_RATE_LIMITED, GITHUB_RATE_LIMITED, '
+			. 'MCP_SERVER_BUSY) verbatim and never describe a server error as Gemini quota. '
+			. 'The critic must be a different Neon from the actor and submits via review_submit. Merges (gh_merge_pr) need green checks '
+			. 'and the exact head SHA reviewed. Deploy = merge to main; confirm with site_version. Relay: relay_guard before power actions; '
+			. 'never stop while live or within T-35; audio enhancer stays OFF.';
 	}
 
 	// ── Prompts (served from docs/neon-prompts/*.md via GitHub API) ──────────
@@ -387,19 +588,30 @@ final class Mcp {
 		$sa = function ( $d ) { return [ 'type' => 'array', 'items' => [ 'type' => 'string' ], 'description' => $d ]; };
 		if ( ! class_exists( '\\AQ\\McpCreateIssue', false ) && is_readable( __DIR__ . '/McpCreateIssue.php' ) ) { require_once __DIR__ . '/McpCreateIssue.php'; }
 		return [
-			'neon_whoami'       => [ 'whoami', 'Your Neon identity (letter, account), team roster, and protocol rules.', [], [] ],
+			'neon_whoami'       => [ 'whoami', 'Your Neon identity, team roster, protocol rules, and cached MCP health summary.', [], [] ],
+			'mcp_health'        => [ 'mcp_health', 'MCP server health: version, tool schema hash, vault, GitHub auth, token expiry, rate limits.', [ 'refresh' => $b( 'Bypass cached GitHub rate_limit probe (default false)' ) ], [] ],
 			'neon_send'         => [ 'neon_send', 'Send a message to one Neon (A-F), a list, or "all" (excludes sender).', [ 'to' => [ 'type' => [ 'string', 'array' ], 'items' => [ 'type' => 'string' ], 'description' => 'Recipient letter A-F, list, or "all"' ], 'subject' => $s( 'Subject (<= 200 chars)' ), 'body' => $s( 'Body (<= 8000 chars)' ), 'reply_to' => $i( 'Optional message id to reply to' ) ], [ 'to', 'subject', 'body' ] ],
 			'neon_inbox'        => [ 'neon_inbox', 'Read messages addressed to you or broadcast, oldest first; marks read.', [ 'since' => $s( 'ISO-8601 timestamp or YYYY-MM-DD' ), 'unread_only' => $b( 'Only unread messages' ), 'limit' => $i( 'Max messages (default 20, max 100)' ) ], [] ],
 			'neon_reply'        => [ 'neon_reply', 'Reply to sender or thread of message id if you are a recipient.', [ 'id' => $i( 'Message id to reply to' ), 'body' => $s( 'Reply body (<= 8000 chars)' ), 'to_thread' => $b( 'Post to full thread (default false)' ) ], [ 'id', 'body' ] ],
 			'neon_sent'         => [ 'neon_sent', 'List messages you sent so you can inspect replies in context.', [ 'since' => $s( 'ISO-8601 timestamp or YYYY-MM-DD' ), 'limit' => $i( 'Max messages (default 20, max 100)' ) ], [] ],
 			'site_version'      => [ 'site_version', 'Live plugin/theme version vs AQ_VERSION on main (equal = deployed).', [], [] ],
 			'site_health'       => [ 'site_health', 'Site Health self-check: pass/warn/fail totals and non-passing checks.', [], [] ],
-			'gh_get_file'       => [ 'gh_get_file', 'Read a repo file or list a directory at a ref; optional line range.', [ 'path' => $s( 'Repo path, e.g. PROTOCOL.md' ), 'ref' => $s( 'Branch, tag or SHA (default main)' ), 'start_line' => $i( 'First line, 1-based' ), 'end_line' => $i( 'Last line' ) ], [ 'path' ] ],
+			'gh_get_file'       => [ 'gh_get_file', 'Read a repo file or list a directory at a ref; defaults to 400 lines on large files.', [ 'path' => $s( 'Repo path, e.g. PROTOCOL.md' ), 'ref' => $s( 'Branch, tag or SHA (default main)' ), 'start_line' => $i( 'First line, 1-based' ), 'end_line' => $i( 'Last line' ) ], [ 'path' ] ],
+			'gh_get_files'      => [ 'gh_get_files', 'Read up to 10 repo files (optional line ranges) in one call to save tool turns.', [
+				'files' => [ 'type' => 'array', 'description' => '1-10 file requests: { path, start_line?, end_line? }', 'items' => [ 'type' => 'object', 'properties' => [ 'path' => $s( 'Repo path' ), 'start_line' => $i( 'First line, 1-based' ), 'end_line' => $i( 'Last line' ) ], 'required' => [ 'path' ] ] ],
+				'ref'   => $s( 'Branch, tag or SHA (default main)' ),
+			], [ 'files' ] ],
 			'gh_tree'           => [ 'gh_tree', 'List repo files recursively under a path prefix at a ref.', [ 'prefix' => $s( 'Path prefix' ), 'ref' => $s( 'Default main' ) ], [] ],
 			'gh_search'         => [ 'gh_search', 'Search code in ArtaQuest/artasite on the default branch.', [ 'query' => $s( 'Search terms' ) ], [ 'query' ] ],
 			'gh_branches'       => [ 'gh_branches', 'List repository branches with their head SHA.', [], [] ],
 			'gh_compare'        => [ 'gh_compare', 'Diff two refs: commits and per-file patches.', [ 'base' => $s( 'Default main' ), 'head' => $s( 'Branch or SHA' ), 'include_generated' => $b( 'Include lockfiles, minified and generated files' ) ], [ 'head' ] ],
 			'gh_create_branch'  => [ 'gh_create_branch', 'Create a branch from a ref (default main).', [ 'branch' => $s( 'New branch name' ), 'from' => $s( 'Default main' ) ], [ 'branch' ] ],
+			'gh_patch_files'    => [ 'gh_patch_files', 'Apply targeted search/replace edits on a branch with expected_head_sha and full guards.', [
+				'branch'            => $s( 'Target branch (never main)' ),
+				'expected_head_sha' => $s( 'Expected 40-char branch head SHA (prevents clobbering)' ),
+				'message'           => $s( 'Commit message (no Co-authored-by)' ),
+				'patches'           => [ 'type' => 'array', 'description' => '1-20 edits: { path, find, replace, replace_all? }', 'items' => [ 'type' => 'object', 'properties' => [ 'path' => $s( 'Repo path' ), 'find' => $s( 'Exact substring to replace' ), 'replace' => $s( 'Replacement text' ), 'replace_all' => $b( 'Replace all matches (default false = require unique match)' ) ], 'required' => [ 'path', 'find', 'replace' ] ] ],
+			], [ 'branch', 'expected_head_sha', 'message', 'patches' ] ],
 			'gh_commit_files'   => [ 'gh_commit_files', 'Commit 1-100 file edits/deletes to a non-main branch; blocks secrets and trailers.', [ 'branch' => $s( 'Target branch' ), 'message' => $s( 'Commit message' ), 'files' => [ 'type' => 'array', 'items' => [ 'type' => 'object', 'properties' => [ 'path' => [ 'type' => 'string' ], 'content' => [ 'type' => 'string' ], 'delete' => [ 'type' => 'boolean' ], 'executable' => [ 'type' => 'boolean', 'description' => 'Set +x (default keeps current mode)' ] ], 'required' => [ 'path' ] ] ] ], [ 'branch', 'message', 'files' ] ],
 			'gh_list_issues'    => [ 'gh_list_issues', 'List repository issues compactly (excludes pull requests).', [ 'labels' => $s( 'Comma-separated label filter' ), 'state' => $s( 'open (default), closed or all' ), 'since' => $s( 'ISO-8601 timestamp or YYYY-MM-DD' ) ], [] ],
 			'gh_issue_get'      => [ 'gh_issue_get', 'Get issue title, body, state, labels, author, timestamps, and PR flag.', [ 'number' => $i( 'Issue number' ) ], [ 'number' ] ],
@@ -416,6 +628,8 @@ final class Mcp {
 			'task_next'         => [ 'task_next', 'Return the oldest open neon-task issue for the calling Neon (derived from token) or unassigned.', [ 'neon' => $s( 'Optional; must match caller Neon from token if provided' ) ], [] ],
 			'task_claim'        => [ 'task_claim', 'Claim an open neon-task issue with your Neon label and comment; refuses if claimed by another Neon.', [ 'issue' => $i( 'GitHub issue number' ) ], [ 'issue' ] ],
 			'task_report'       => [ 'task_report', 'Post a terse status comment on your claimed neon-task issue and close it on done.', [ 'issue' => $i( 'GitHub issue number' ), 'status' => [ 'type' => 'string', 'enum' => [ 'in_progress', 'blocked', 'done' ], 'description' => 'in_progress, blocked, or done' ], 'summary' => $s( 'Terse status summary' ), 'pr' => $i( 'Optional PR number' ) ], [ 'issue', 'status', 'summary' ] ],
+			'task_context'      => [ 'task_context', 'Fetch issue, recent comments, matching open PR, and optional repo file index in one call.', [ 'issue' => $i( 'Issue number' ), 'comments_limit' => $i( 'Recent comments (default 10, max 50)' ), 'path_prefix' => $s( 'Optional repo path prefix for file index' ), 'include_pr' => $b( 'Include matching open PR (default true)' ) ], [ 'issue' ] ],
+			'task_checkpoint'   => [ 'task_checkpoint', 'Save findings and next step to a GitHub issue before hitting turn limits; resets call hint.', [ 'issue' => $i( 'Issue number' ), 'summary' => $s( 'Findings / progress so far' ), 'next_step' => $s( 'Exact next step after Continue' ), 'branch' => $s( 'Optional branch name' ), 'pr' => $i( 'Optional PR number' ), 'status' => $s( 'in_progress | blocked | ready_for_review' ) ], [ 'issue', 'summary', 'next_step' ] ],
 			'gh_ci'             => [ 'gh_ci', 'Get CI check runs (status, conclusion, job id) and workflow runs for a ref.', [ 'ref' => $s( 'Branch or SHA' ) ], [ 'ref' ] ],
 			'gh_ci_log'         => [ 'gh_ci_log', 'Get the failing step tail of an Actions job log (default 8000 chars).', [ 'job_id' => $i( 'Job id from gh_ci' ), 'tail' => $i( 'Max chars from end (default 8000)' ), 'full' => $b( 'Return full log tail instead of failing step only' ) ], [ 'job_id' ] ],
 			'gh_rerun'          => [ 'gh_rerun', 'Re-run failed jobs of a GitHub Actions workflow run.', [ 'run_id' => $i( 'Workflow run id' ) ], [ 'run_id' ] ],
@@ -438,6 +652,9 @@ final class Mcp {
 	}
 
 	public static function tool_list() {
+		if ( null !== self::$tools_override ) {
+			return is_callable( self::$tools_override ) ? (array) call_user_func( self::$tools_override ) : (array) self::$tools_override;
+		}
 		$out = [];
 		foreach ( self::tools() as $name => [ , $desc, $props, $req ] ) {
 			$schema = [ 'type' => 'object', 'properties' => $props ? $props : (object) [] ];
@@ -445,6 +662,50 @@ final class Mcp {
 			$out[] = [ 'name' => $name, 'description' => $desc, 'inputSchema' => $schema ];
 		}
 		return $out;
+	}
+
+	/** Validate tool_list() so tools/list can never silently return an empty, partial, or broken set. */
+	public static function validated_tool_list() {
+		$tools = self::tool_list();
+		if ( ! is_array( $tools ) || ! $tools ) {
+			return [ 'ok' => false, 'tools' => [], 'reason' => 'tool list is empty' ];
+		}
+		$seen = [];
+		foreach ( $tools as $idx => $t ) {
+			if ( ! is_array( $t ) ) {
+				return [ 'ok' => false, 'tools' => [], 'reason' => 'tool entry #' . $idx . ' is not an object' ];
+			}
+			$name = $t['name'] ?? '';
+			$desc = $t['description'] ?? '';
+			$sch  = $t['inputSchema'] ?? null;
+			if ( ! is_string( $name ) || '' === trim( $name ) ) {
+				return [ 'ok' => false, 'tools' => [], 'reason' => 'tool entry #' . $idx . ' missing name' ];
+			}
+			if ( isset( $seen[ $name ] ) ) {
+				return [ 'ok' => false, 'tools' => [], 'reason' => 'duplicate tool ' . $name ];
+			}
+			if ( ! is_string( $desc ) || '' === trim( $desc ) || mb_strlen( $desc ) > 120 ) {
+				return [ 'ok' => false, 'tools' => [], 'reason' => 'invalid description on tool ' . $name ];
+			}
+			if ( ! is_array( $sch ) || 'object' !== ( $sch['type'] ?? '' ) || ! array_key_exists( 'properties', $sch ) ) {
+				return [ 'ok' => false, 'tools' => [], 'reason' => 'invalid inputSchema on tool ' . $name ];
+			}
+			$seen[ $name ] = true;
+		}
+		$missing = [];
+		foreach ( self::CORE_TOOLS as $req_name ) {
+			if ( ! isset( $seen[ $req_name ] ) ) { $missing[] = $req_name; }
+		}
+		if ( $missing ) {
+			return [ 'ok' => false, 'tools' => [], 'reason' => 'missing core tool(s): ' . implode( ', ', $missing ) ];
+		}
+		return [ 'ok' => true, 'tools' => $tools, 'reason' => '' ];
+	}
+
+	/** Short SHA-256 fingerprint of the canonical tool list for health & drift checks. */
+	public static function tool_schema_hash() {
+		$enc = wp_json_encode( self::tool_list(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		return substr( hash( 'sha256', (string) $enc ), 0, 16 );
 	}
 
 	/** Strict JSON-Schema type check for one tool argument; '' = ok. */
@@ -521,11 +782,65 @@ final class Mcp {
 		if ( $err || ! in_array( $tools[ $name ][0], [ 'neon_send', 'neon_reply' ], true ) ) {
 			self::audit( self::$letter, $name, $err ? 'error' : 'ok' );
 		}
+		if ( $err ) {
+			$ec = is_array( $out ) && isset( $out['code'] ) ? (string) $out['code'] : '';
+			self::record_event( 'tool_call', self::$letter, $name, 'error', $ec );
+		}
+		if ( '' !== self::$letter && 'task_checkpoint' !== $name ) {
+			$tc = self::bump_turn_calls( self::$letter );
+			if ( ! $err && is_array( $out ) && $tc >= self::CHECKPOINT_HINT_CALLS ) {
+				$out['_advisory'] = [
+					'calls_since_checkpoint' => $tc,
+					'recommended_max'        => self::CHECKPOINT_HINT_CALLS,
+					'action'                 => 'Call task_checkpoint and end with "Continue needed — checkpoint saved." so the manager can send Continue.',
+				];
+			}
+		}
 		$res = self::result( $out, $err, $name );
 		if ( class_exists( '\\AQ\\NeonActivity' ) ) {
 			NeonActivity::record( self::$letter, $name, ! $err, $args, (string) ( $res['content'][0]['text'] ?? '' ) );
 		}
 		return $res;
+	}
+
+	/** Rolling 15-minute per-Neon tool call counter since last task_checkpoint (advisory only). */
+	private static function turn_call_count( $letter ) {
+		if ( '' === $letter ) { return 0; }
+		$now = self::now();
+		if ( isset( self::$turn_calls[ $letter ] ) && ( $now - (int) self::$turn_calls[ $letter ]['since'] ) <= self::CHECKPOINT_WINDOW_S ) {
+			return (int) self::$turn_calls[ $letter ]['n'];
+		}
+		if ( function_exists( 'get_transient' ) ) {
+			$tr = get_transient( 'aq_mcp_turn_' . $letter );
+			if ( is_array( $tr ) && ( $now - (int) ( $tr['since'] ?? 0 ) ) <= self::CHECKPOINT_WINDOW_S ) {
+				self::$turn_calls[ $letter ] = [ 'n' => (int) ( $tr['n'] ?? 0 ), 'since' => (int) $tr['since'] ];
+				return self::$turn_calls[ $letter ]['n'];
+			}
+		}
+		return 0;
+	}
+
+	private static function bump_turn_calls( $letter ) {
+		$now   = self::now();
+		$cur   = self::turn_call_count( $letter );
+		$since = isset( self::$turn_calls[ $letter ]['since'] ) && $cur > 0 ? (int) self::$turn_calls[ $letter ]['since'] : $now;
+		$next  = [ 'n' => $cur + 1, 'since' => $since ];
+		self::$turn_calls[ $letter ] = $next;
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient( 'aq_mcp_turn_' . $letter, $next, self::CHECKPOINT_WINDOW_S );
+		}
+		return $next['n'];
+	}
+
+	public static function reset_turn_calls( $letter = '' ) {
+		if ( '' === $letter ) {
+			self::$turn_calls = [];
+			return;
+		}
+		unset( self::$turn_calls[ $letter ] );
+		if ( function_exists( 'delete_transient' ) ) {
+			delete_transient( 'aq_mcp_turn_' . $letter );
+		}
 	}
 
 	private static function truncation_hint( $tool ) {
@@ -682,8 +997,9 @@ final class Mcp {
 			return '';
 		}
 		if ( class_exists( '\\AQ\\Rest' ) ) {
-			// Rest::throttle keys on bucket|REMOTE_ADDR (per Neon per IP, matching mcp_calls_<letter>).
-			if ( Rest::throttle( 'mcp_msg_send_' . $letter, self::MSG_RATE_LIMIT, self::MSG_RATE_WIN ) ) {
+			// Per-Neon identity key (neon:<letter>), IP-independent like mcp_calls_<letter>.
+			$msg_rl = self::check_rate_limit( 'mcp_msg_send_' . $letter, self::MSG_RATE_LIMIT, self::MSG_RATE_WIN, 'neon:' . $letter );
+			if ( ! empty( $msg_rl['limited'] ) ) {
 				return 'rate limit exceeded (' . self::MSG_RATE_LIMIT . ' sends per ' . self::MSG_RATE_WIN . 's)';
 			}
 		}
@@ -1067,6 +1383,44 @@ final class Mcp {
 
 	// ── neon / site ──────────────────────────────────────────────────────────
 
+	private static function local_health_summary() {
+		$vt    = self::validated_tool_list();
+		$vault = class_exists( '\\AQ\\Vault' ) && method_exists( '\\AQ\\Vault', 'available' ) ? (bool) Vault::available() : true;
+		$rl    = self::$last_rl[ self::$letter ] ?? null;
+		$gh_m  = self::$gh_meta;
+		return [
+			'version'    => defined( 'AQ_VERSION' ) ? (string) AQ_VERSION : '0',
+			'tools'      => [
+				'ok'          => $vt['ok'],
+				'count'       => count( $vt['tools'] ),
+				'schema_hash' => self::tool_schema_hash(),
+			],
+			'vault'      => [
+				'readable'          => $vault,
+				'hashes_configured' => count( self::hashes() ),
+				'github_token_set'  => '' !== trim( (string) Secrets::get( 'GITHUB_MCP_TOKEN' ) ),
+			],
+			'github'     => [
+				'token_expires_at' => (string) ( $gh_m['token_expires_at'] ?? '' ),
+				'rate_limit'       => [
+					'limit'     => isset( $gh_m['limit'] ) ? (int) $gh_m['limit'] : null,
+					'remaining' => isset( $gh_m['remaining'] ) ? (int) $gh_m['remaining'] : null,
+					'reset_at'  => isset( $gh_m['reset_at'] ) ? (int) $gh_m['reset_at'] : null,
+				],
+			],
+			'neon_limit' => is_array( $rl ) ? [
+				'limit'       => (int) ( $rl['limit'] ?? 600 ),
+				'remaining'   => (int) ( $rl['remaining'] ?? 600 ),
+				'reset_at'    => (int) ( $rl['reset_at'] ?? 0 ),
+				'retry_after' => (int) ( $rl['retry_after'] ?? 0 ),
+			] : [ 'limit' => 600, 'remaining' => null, 'reset_at' => null, 'retry_after' => null ],
+			'advisory'   => [
+				'calls_since_checkpoint' => self::turn_call_count( self::$letter ),
+				'checkpoint_threshold'   => self::CHECKPOINT_HINT_CALLS,
+			],
+		];
+	}
+
 	private static function t_whoami( $a ) {
 		$team = [];
 		foreach ( self::EMAILS as $l => $e ) { $team[] = 'Neon ' . $l . ' — ' . $e; }
@@ -1074,16 +1428,79 @@ final class Mcp {
 			'you'      => 'Neon ' . self::$letter,
 			'account'  => self::EMAILS[ self::$letter ] ?? '',
 			'team'     => $team,
+			'health'   => self::local_health_summary(),
 			'protocol' => [
 				'Every assignment has an ACTOR (builds) and a CRITIC (reviews): different Neons, never the same one.',
 				'Critic: MUST and SHOULD findings with exact fixes, then a verdict (Approve, Approve with fixes, Reject) and a score out of 10.',
 				'Nothing ships until the critic approves and every MUST is fixed; the same critic re-verifies the fix round.',
 				'PR body: Manager, Actor "Neon X (Gemini)", Critic, verdict, "All MUSTs fixed: yes" — CI checks it.',
+				'Checkpoint around ~25 tool calls via task_checkpoint and end with "Continue needed — checkpoint saved." so the manager sends Continue.',
 				'Never commit secrets. Never push to main. Production enhancer stays OFF. Never stop the relay while live or within T-35.',
 				'Bump Version: and AQ_VERSION together in wp-content/plugins/aquest/aquest.php whenever plugin PHP or the web bundle changes.',
 			],
 			'docs'     => [ 'PROTOCOL.md', 'docs/NEON-TEAM.md', 'docs/MCP.md', 'DEPLOYING.md', 'CONTRIBUTING.md' ],
 		];
+	}
+
+	private static function t_mcp_health( $a ) {
+		$refresh = ! empty( $a['refresh'] );
+		$base    = self::local_health_summary();
+		$gh_ok   = false;
+		$gh_code = 0;
+		$gh_err  = '';
+		$gh_ec   = '';
+		$tok_set = ! empty( $base['vault']['github_token_set'] );
+
+		if ( ! $tok_set ) {
+			$gh_ec  = self::ERR_GH_TOKEN_MISSING;
+			$gh_err = 'GITHUB_MCP_TOKEN is not set (wp-admin → AQ Security)';
+		} else {
+			$probe = null;
+			$now   = self::now();
+			if ( ! $refresh && isset( self::$gh_meta['probe_at'] ) && ( $now - (int) self::$gh_meta['probe_at'] ) < self::GH_HEALTH_CACHE_TTL ) {
+				$probe = self::$gh_meta['probe'] ?? null;
+			}
+			if ( null === $probe ) {
+				[ $code, $j, $raw, $hdr ] = self::gh( 'GET', '/rate_limit', null, 'application/vnd.github+json', $refresh );
+				$gh_code = (int) $code;
+				$gh_ok   = 200 === $gh_code;
+				if ( $gh_ok && is_array( $j ) ) {
+					$core = is_array( $j['resources']['core'] ?? null ) ? $j['resources']['core'] : ( is_array( $j['rate'] ?? null ) ? $j['rate'] : [] );
+					if ( isset( $core['limit'] ) )     { self::$gh_meta['limit']     = (int) $core['limit']; }
+					if ( isset( $core['remaining'] ) ) { self::$gh_meta['remaining'] = (int) $core['remaining']; }
+					if ( isset( $core['reset'] ) )     { self::$gh_meta['reset_at']  = (int) $core['reset']; }
+				} elseif ( ! $gh_ok ) {
+					$e = self::gh_err( $gh_code, $j, $raw, '/rate_limit', $hdr );
+					$gh_ec  = (string) ( $e['code'] ?? '' );
+					$gh_err = (string) ( $e['error'] ?? '' );
+				}
+				$probe = [ 'ok' => $gh_ok, 'status' => $gh_code, 'error_code' => $gh_ec, 'error' => $gh_err ];
+				self::$gh_meta['probe']    = $probe;
+				self::$gh_meta['probe_at'] = $now;
+			} else {
+				$gh_ok   = ! empty( $probe['ok'] );
+				$gh_code = (int) ( $probe['status'] ?? 0 );
+				$gh_ec   = (string) ( $probe['error_code'] ?? '' );
+				$gh_err  = (string) ( $probe['error'] ?? '' );
+			}
+		}
+
+		$base['github']['ok']               = $gh_ok;
+		$base['github']['status']           = $gh_code;
+		$base['github']['token_expires_at'] = (string) ( self::$gh_meta['token_expires_at'] ?? '' );
+		$base['github']['rate_limit']       = [
+			'limit'     => isset( self::$gh_meta['limit'] ) ? (int) self::$gh_meta['limit'] : null,
+			'remaining' => isset( self::$gh_meta['remaining'] ) ? (int) self::$gh_meta['remaining'] : null,
+			'reset_at'  => isset( self::$gh_meta['reset_at'] ) ? (int) self::$gh_meta['reset_at'] : null,
+		];
+		if ( '' !== $gh_ec )  { $base['github']['error_code'] = $gh_ec; }
+		if ( '' !== $gh_err ) { $base['github']['error'] = $gh_err; }
+
+		return [
+			'ok'         => ! empty( $base['tools']['ok'] ) && ! empty( $base['vault']['readable'] ) && $gh_ok,
+			'neon'       => self::$letter,
+			'request_id' => self::request_id(),
+		] + $base;
 	}
 
 	private static function t_site_version( $a ) {
@@ -1116,11 +1533,84 @@ final class Mcp {
 
 	// ── GitHub ───────────────────────────────────────────────────────────────
 
-	/** GitHub REST on this repo only (a repo-relative path "/…", or /graphql, /search/…). → [ code, json|null, raw, headers ] */
-	private static function gh( $method, $path, $body = null, $accept = 'application/vnd.github+json' ) {
+	/** Clear the short GitHub GET cache and cached rate-limit metadata (used on writes and in tests). */
+	public static function clear_gh_cache() {
+		self::$gh_cache = [];
+		// A fresh, unique generation token on every write. The old counter started at 0 in every PHP-FPM
+		// worker, so each new worker's write rewrote aq_mcp_gh_gen to 1 and left stale entries live.
+		// A random token also cannot collide when two workers write at the same moment.
+		try {
+			$gen = bin2hex( random_bytes( 8 ) );
+		} catch ( \Throwable $e ) {
+			$gen = substr( md5( uniqid( '', true ) . mt_rand() ), 0, 16 );
+		}
+		self::$gh_cache_gen = $gen;
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient( 'aq_mcp_gh_gen', $gen, 3600 );
+		}
+	}
+
+	/** Current cache generation: the persisted token when present (shared across PHP-FPM workers), else this process's. */
+	private static function gh_cache_generation() {
+		$gen = (string) self::$gh_cache_gen;
+		if ( function_exists( 'get_transient' ) ) {
+			$tgen = get_transient( 'aq_mcp_gh_gen' );
+			if ( false !== $tgen && '' !== (string) $tgen ) { $gen = (string) $tgen; }
+		}
+		self::$gh_cache_gen = $gen;
+		return $gen;
+	}
+
+	private static function gh_cache_active() {
+		if ( null !== self::$gh_cache_enabled ) { return (bool) self::$gh_cache_enabled; }
+		return null === self::$http;
+	}
+
+	private static function capture_gh_headers( array $hdr ) {
+		if ( isset( $hdr['x-ratelimit-limit'] ) )     { self::$gh_meta['limit']     = (int) $hdr['x-ratelimit-limit']; }
+		if ( isset( $hdr['x-ratelimit-remaining'] ) ) { self::$gh_meta['remaining'] = (int) $hdr['x-ratelimit-remaining']; }
+		if ( isset( $hdr['x-ratelimit-reset'] ) )     { self::$gh_meta['reset_at']  = (int) $hdr['x-ratelimit-reset']; }
+		if ( isset( $hdr['github-authentication-token-expiration'] ) ) {
+			self::$gh_meta['token_expires_at'] = trim( (string) $hdr['github-authentication-token-expiration'] );
+		}
+	}
+
+	/** GitHub REST on this repo only (a repo-relative path "/…", or /graphql, /search/…, /rate_limit). → [ code, json|null, raw, headers ] */
+	private static function gh( $method, $path, $body = null, $accept = 'application/vnd.github+json', $bypass_cache = false ) {
+		self::$last_gh_headers = [];
 		$tok = trim( (string) Secrets::get( 'GITHUB_MCP_TOKEN' ) );
-		if ( '' === $tok ) { return [ 0, [ 'message' => 'GITHUB_MCP_TOKEN is not set (wp-admin → AQ Security)' ], '' ]; }
-		$url  = 0 === strpos( $path, '/graphql' ) || 0 === strpos( $path, '/search/' ) ? self::GH . $path : self::GH . '/repos/' . self::REPO . $path;
+		if ( '' === $tok ) { return [ 0, [ 'message' => 'GITHUB_MCP_TOKEN is not set (wp-admin → AQ Security)' ], '', [] ]; }
+		$method = strtoupper( (string) $method );
+		$is_get = 'GET' === $method;
+		$use_c  = $is_get && ! $bypass_cache && self::gh_cache_active();
+		if ( ! $is_get ) {
+			self::clear_gh_cache();
+		}
+		$ck = '';
+		if ( $use_c ) {
+			$gen = self::gh_cache_generation();
+			$ck  = 'aq_mcp_gh_' . md5( $gen ) . '_' . md5( $path . '|' . $accept );
+			$now = self::now();
+			if ( isset( self::$gh_cache[ $ck ] ) && ( $now - (int) self::$gh_cache[ $ck ]['at'] ) < self::GH_CACHE_TTL ) {
+				$hit = self::$gh_cache[ $ck ]['val'];
+				self::$last_gh_headers = is_array( $hit[3] ?? null ) ? $hit[3] : [];
+				self::capture_gh_headers( self::$last_gh_headers );
+				return $hit;
+			}
+			if ( function_exists( 'get_transient' ) ) {
+				$hit = get_transient( $ck );
+				if ( is_array( $hit ) && count( $hit ) === 4 ) {
+					self::$gh_cache[ $ck ] = [ 'at' => $now, 'val' => $hit ];
+					// Cached responses carry their headers too, so mcp_health still sees token expiry etc.
+					self::$last_gh_headers = is_array( $hit[3] ?? null ) ? $hit[3] : [];
+					self::capture_gh_headers( self::$last_gh_headers );
+					return $hit;
+				}
+			}
+		}
+		$url  = ( 0 === strpos( $path, '/graphql' ) || 0 === strpos( $path, '/search/' ) || '/rate_limit' === $path )
+			? self::GH . $path
+			: self::GH . '/repos/' . self::REPO . $path;
 		// Never follow redirects: WordPress would carry the Authorization header to wherever GitHub points
 		// (e.g. the pre-signed blob URL of an Actions log). Callers that expect a redirect read Location themselves.
 		$args = [ 'method' => $method, 'timeout' => 25, 'redirection' => 0, 'headers' => [
@@ -1131,8 +1621,19 @@ final class Mcp {
 		] ];
 		if ( null !== $body ) { $args['body'] = wp_json_encode( $body ); $args['headers']['Content-Type'] = 'application/json'; }
 		[ $code, $raw, $hdr ] = array_pad( self::http( $method, $url, $args ), 3, [] );
-		$j = json_decode( (string) $raw, true );
-		return [ (int) $code, is_array( $j ) ? $j : null, (string) $raw, is_array( $hdr ) ? $hdr : [] ];
+		$hdr = is_array( $hdr ) ? $hdr : [];
+		self::$last_gh_headers = $hdr;
+		self::capture_gh_headers( $hdr );
+		$j   = json_decode( (string) $raw, true );
+		$out = [ (int) $code, is_array( $j ) ? $j : null, (string) $raw, $hdr ];
+		if ( $use_c && 200 === (int) $code ) {
+			if ( count( self::$gh_cache ) >= 100 ) { self::$gh_cache = array_slice( self::$gh_cache, -50, null, true ); }
+			self::$gh_cache[ $ck ] = [ 'at' => self::now(), 'val' => $out ];
+			if ( function_exists( 'set_transient' ) && strlen( (string) $raw ) <= self::GH_CACHE_MAX_BYTES ) {
+				set_transient( $ck, $out, self::GH_CACHE_TTL );
+			}
+		}
+		return $out;
 	}
 
 	/** Test seams may return [ code, body ] or [ code, body, headers ]; real calls return all three. → [ code, body, headers ] */
@@ -1163,12 +1664,48 @@ final class Mcp {
 		return false;
 	}
 
-	private static function gh_err( $code, $j, $raw, $path = '' ) {
-		$msg = 'GitHub HTTP ' . $code . ': ' . mb_substr( (string) ( $j['message'] ?? $raw ), 0, 300 );
-		if ( 403 === (int) $code && '' !== $path && 1 === preg_match( '#/issues(?:/|$)#', (string) $path ) ) {
-			$msg .= ' — GITHUB_MCP_TOKEN lacks Issues: write';
+	private static function gh_err( $code, $j, $raw, $path = '', array $headers = [] ) {
+		$code     = (int) $code;
+		// Most callers unpack only [ code, json, raw ]; fall back to the headers of the latest gh() call,
+		// which is the call whose failure is being reported.
+		if ( ! $headers ) { $headers = self::$last_gh_headers; }
+		$body_msg = (string) ( $j['message'] ?? $raw );
+		$msg      = 'GitHub HTTP ' . $code . ': ' . mb_substr( $body_msg, 0, 300 );
+		$err_code    = 'GITHUB_API_ERROR';
+		$retryable   = $code >= 500 || 0 === $code;
+		$retry_after = null;
+
+		if ( 0 === $code && false !== strpos( $body_msg, 'GITHUB_MCP_TOKEN is not set' ) ) {
+			$err_code  = self::ERR_GH_TOKEN_MISSING;
+			$retryable = false;
+		} elseif ( 401 === $code ) {
+			$err_code  = self::ERR_GH_TOKEN_EXPIRED;
+			$retryable = false;
+		} elseif (
+			429 === $code
+			|| ( 403 === $code && (
+				( isset( $headers['x-ratelimit-remaining'] ) && '0' === trim( (string) $headers['x-ratelimit-remaining'] ) )
+				|| 1 === preg_match( '/rate limit|secondary rate|abuse detection/i', $body_msg )
+			) )
+		) {
+			$err_code  = self::ERR_GH_RATE_LIMITED;
+			$retryable = true;
+			if ( isset( $headers['retry-after'] ) && is_numeric( $headers['retry-after'] ) ) {
+				$retry_after = max( 1, (int) $headers['retry-after'] );
+			} elseif ( isset( $headers['x-ratelimit-reset'] ) && is_numeric( $headers['x-ratelimit-reset'] ) ) {
+				$retry_after = max( 1, (int) $headers['x-ratelimit-reset'] - self::now() );
+			} else {
+				$retry_after = 60;
+			}
+		} elseif ( 403 === $code ) {
+			$err_code  = self::ERR_GH_PERMISSION;
+			$retryable = false;
+			if ( '' !== $path && 1 === preg_match( '#/issues(?:/|$)#', (string) $path ) ) {
+				$msg .= ' — GITHUB_MCP_TOKEN lacks Issues: write';
+			}
 		}
-		return [ 'error' => $msg ];
+
+		return self::tool_err( $err_code, $msg, $retryable, $retry_after );
 	}
 
 	/** A ref argument (branch, tag or SHA), validated: '.'/'..' would climb out of the /commits/<ref> URL segment. */
@@ -1221,8 +1758,8 @@ final class Mcp {
 
 	private static function t_gh_get_file( $a ) {
 		$ref = self::ref( $a );
-		[ $code, $j, $raw ] = self::gh( 'GET', '/contents/' . self::enc_path( $a['path'] ) . '?ref=' . rawurlencode( $ref ) );
-		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
+		[ $code, $j, $raw, $hdr ] = self::gh( 'GET', '/contents/' . self::enc_path( $a['path'] ) . '?ref=' . rawurlencode( $ref ) );
+		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw, '', $hdr ); }
 		if ( isset( $j[0] ) || [] === $j ) {
 			return [ 'dir' => $a['path'], 'ref' => $ref, 'entries' => array_map( function ( $e ) { return ( 'dir' === ( $e['type'] ?? '' ) ? 'dir  ' : 'file ' ) . ( $e['path'] ?? '' ); }, (array) $j ) ];
 		}
@@ -1234,10 +1771,65 @@ final class Mcp {
 			if ( 200 !== (int) $dc ) { return [ 'error' => 'could not download ' . $a['path'] . ' (HTTP ' . (int) $dc . ')' ]; }
 			$text = (string) $db;
 		}
-		$lines = explode( "\n", (string) $text );
-		$from  = max( 1, (int) ( $a['start_line'] ?? 1 ) );
-		$to    = min( count( $lines ), (int) ( $a['end_line'] ?? count( $lines ) ) ?: count( $lines ) );
-		return [ 'path' => $a['path'], 'ref' => $ref, 'sha' => $j['sha'] ?? '', 'lines' => count( $lines ), 'from' => $from, 'to' => $to, 'content' => implode( "\n", array_slice( $lines, $from - 1, max( 0, $to - $from + 1 ) ) ) ];
+		$lines       = explode( "\n", (string) $text );
+		$total_lines = count( $lines );
+		$has_start   = isset( $a['start_line'] ) && is_numeric( $a['start_line'] );
+		$has_end     = isset( $a['end_line'] ) && is_numeric( $a['end_line'] );
+		$from        = $has_start ? max( 1, (int) $a['start_line'] ) : 1;
+		$truncated   = false;
+		if ( $has_end ) {
+			$to = min( $total_lines, (int) $a['end_line'] ?: $total_lines );
+		} elseif ( ! $has_start && $total_lines > self::DEFAULT_FILE_LINES ) {
+			$to        = self::DEFAULT_FILE_LINES;
+			$truncated = true;
+		} elseif ( $has_start && $total_lines > $from + self::DEFAULT_FILE_LINES - 1 ) {
+			// start_line without end_line: page forward in DEFAULT_FILE_LINES chunks.
+			$to        = $from + self::DEFAULT_FILE_LINES - 1;
+			$truncated = true;
+		} else {
+			$to = $total_lines;
+		}
+		$res = [
+			'path'    => $a['path'],
+			'ref'     => $ref,
+			'sha'     => $j['sha'] ?? '',
+			'lines'   => $total_lines,
+			'from'    => $from,
+			'to'      => $to,
+			'content' => implode( "\n", array_slice( $lines, $from - 1, max( 0, $to - $from + 1 ) ) ),
+		];
+		if ( $truncated ) {
+			$res['truncated']       = true;
+			$res['next_start_line'] = $to + 1;
+			$res['note']            = 'default ' . self::DEFAULT_FILE_LINES . '-line slice; pass start_line/end_line to read further';
+		}
+		return $res;
+	}
+
+	private static function t_gh_get_files( $a ) {
+		$ref   = self::ref( $a );
+		$items = is_array( $a['files'] ?? null ) ? $a['files'] : [];
+		if ( ! $items || count( $items ) > self::MAX_BATCH_FILES ) {
+			return [ 'error' => 'files: 1–' . self::MAX_BATCH_FILES . ' entries' ];
+		}
+		$out = [];
+		foreach ( $items as $it ) {
+			$p = is_array( $it ) ? self::clean_repo_path( $it['path'] ?? '' ) : '';
+			if ( '' === $p ) {
+				$out[] = [ 'path' => (string) ( $it['path'] ?? '' ), 'error' => 'bad path' ];
+				continue;
+			}
+			$sub = [ 'path' => $p, 'ref' => $ref ];
+			if ( isset( $it['start_line'] ) && is_numeric( $it['start_line'] ) ) { $sub['start_line'] = (int) $it['start_line']; }
+			if ( isset( $it['end_line'] ) && is_numeric( $it['end_line'] ) )     { $sub['end_line']   = (int) $it['end_line']; }
+			$r = self::t_gh_get_file( $sub );
+			if ( isset( $r['error'] ) ) {
+				$out[] = [ 'path' => $p, 'error' => $r['error'] ] + ( isset( $r['code'] ) ? [ 'code' => $r['code'] ] : [] );
+			} else {
+				$out[] = $r;
+			}
+		}
+		return [ 'ref' => $ref, 'count' => count( $out ), 'files' => $out ];
 	}
 
 	private static function t_gh_tree( $a ) {
@@ -1382,6 +1974,113 @@ final class Mcp {
 		return '';
 	}
 
+	private static function t_gh_patch_files( $a ) {
+		$br = trim( (string) $a['branch'] );
+		if ( self::protected_branch( $br ) ) { return [ 'error' => 'refused: never commit to main — use a branch and a PR' ]; }
+		if ( ! self::valid_branch( $br ) ) { return [ 'error' => 'bad branch name' ]; }
+		$want_sha = strtolower( trim( (string) ( $a['expected_head_sha'] ?? '' ) ) );
+		if ( ! preg_match( '/^[0-9a-f]{40}$/', $want_sha ) ) { return [ 'error' => 'expected_head_sha must be a 40-character lowercase hex SHA' ]; }
+		if ( '' !== ( $why = self::bad_message( $a['message'] ) ) ) { return [ 'error' => 'refused: ' . $why ]; }
+		if ( '' !== ( $w = self::looks_secret( $a['message'] ) ) ) { return [ 'error' => 'refused: the commit message contains what looks like ' . $w ]; }
+
+		$patches = is_array( $a['patches'] ?? null ) ? $a['patches'] : [];
+		if ( ! $patches || count( $patches ) > self::MAX_PATCH_ITEMS ) {
+			return [ 'error' => 'patches: 1–' . self::MAX_PATCH_ITEMS . ' entries' ];
+		}
+		$grouped = [];
+		foreach ( $patches as $idx => $p ) {
+			$rp = is_array( $p ) ? self::clean_repo_path( $p['path'] ?? '' ) : '';
+			if ( '' === $rp ) { return [ 'error' => 'bad path in patches[' . $idx . ']' ]; }
+			if ( preg_match( '#(^|/)(\.env($|\.)|id_rsa|id_ed25519|id_ecdsa|id_dsa)|\.(pem|key|p12|pfx)$#i', $rp ) ) {
+				return [ 'error' => 'refused: ' . $rp . ' looks like a credential file' ];
+			}
+			if ( ! array_key_exists( 'find', $p ) || ! is_string( $p['find'] ) || '' === $p['find'] ) {
+				return [ 'error' => 'patches[' . $idx . '].find must be a non-empty string' ];
+			}
+			if ( ! array_key_exists( 'replace', $p ) || ! is_string( $p['replace'] ) ) {
+				return [ 'error' => 'patches[' . $idx . '].replace must be a string' ];
+			}
+			if ( '' !== ( $w = self::looks_secret( $p['replace'] ) ) ) {
+				return [ 'error' => 'refused: patches[' . $idx . '].replace contains what looks like ' . $w ];
+			}
+			$grouped[ $rp ][] = [
+				'find'        => $p['find'],
+				'replace'     => $p['replace'],
+				'replace_all' => ! empty( $p['replace_all'] ),
+			];
+		}
+
+		[ $code, $j, $raw, $hdr ] = self::gh( 'GET', '/git/ref/heads/' . self::enc_path( $br ), null, 'application/vnd.github+json', true );
+		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw, '', $hdr ); }
+		if ( ! isset( $j['object']['sha'] ) || 'refs/heads/' . $br !== (string) ( $j['ref'] ?? '' ) ) {
+			return [ 'error' => 'branch ' . $br . ' does not exist (or the name is only a prefix of other branches)' ];
+		}
+		$parent = strtolower( (string) $j['object']['sha'] );
+		if ( $parent !== $want_sha ) {
+			return [ 'error' => 'refused: branch head SHA mismatch (expected ' . $want_sha . ', actual ' . $parent . ')' ];
+		}
+
+		[ $code, $j, $raw, $hdr ] = self::gh( 'GET', '/git/commits/' . $parent, null, 'application/vnd.github+json', true );
+		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw, '', $hdr ); }
+		$base_tree = (string) $j['tree']['sha'];
+		[ $code, $bt, $raw, $hdr ] = self::gh( 'GET', '/git/trees/' . rawurlencode( $base_tree ) . '?recursive=1', null, 'application/vnd.github+json', true );
+		if ( 200 !== $code ) { return self::gh_err( $code, $bt, $raw, '', $hdr ); }
+		$modes = [];
+		foreach ( (array) ( $bt['tree'] ?? [] ) as $e ) {
+			if ( isset( $e['path'], $e['mode'] ) ) { $modes[ (string) $e['path'] ] = (string) $e['mode']; }
+		}
+
+		$tree = [];
+		$edits_applied = 0;
+		foreach ( $grouped as $rp => $edits ) {
+			$cur_mode = $modes[ $rp ] ?? '';
+			if ( in_array( $cur_mode, [ '120000', '160000' ], true ) ) {
+				return [ 'error' => 'refused: ' . $rp . ' is a symlink or submodule' ];
+			}
+			[ $fc, $fj, $fraw, $fhdr ] = self::gh( 'GET', '/contents/' . self::enc_path( $rp ) . '?ref=' . rawurlencode( $parent ), null, 'application/vnd.github+json', true );
+			if ( 200 !== $fc || ! is_array( $fj ) || isset( $fj[0] ) ) {
+				return 200 !== $fc ? self::gh_err( $fc, $fj, $fraw, '', $fhdr ) : [ 'error' => $rp . ' is not a file' ];
+			}
+			$text = isset( $fj['content'] ) ? (string) base64_decode( (string) $fj['content'] ) : '';
+			$dl   = (string) ( $fj['download_url'] ?? '' );
+			if ( '' === $text && (int) ( $fj['size'] ?? 0 ) > 0 && 0 === strpos( $dl, 'https://raw.githubusercontent.com/' ) ) {
+				[ $dc, $db ] = self::http( 'GET', $dl, [ 'timeout' => 25, 'redirection' => 0, 'headers' => [ 'User-Agent' => 'artasite-mcp' ] ] );
+				if ( 200 !== (int) $dc ) { return [ 'error' => 'could not download ' . $rp . ' (HTTP ' . (int) $dc . ')' ]; }
+				$text = (string) $db;
+			}
+			foreach ( $edits as $e ) {
+				$hits = substr_count( $text, $e['find'] );
+				if ( 0 === $hits ) {
+					return [ 'error' => 'patch failed on ' . $rp . ': find string not found' ];
+				}
+				if ( $hits > 1 && ! $e['replace_all'] ) {
+					return [ 'error' => 'patch failed on ' . $rp . ': find string matched ' . $hits . ' times (provide more context or set replace_all: true)' ];
+				}
+				$text = str_replace( $e['find'], $e['replace'], $text );
+				$edits_applied += $e['replace_all'] ? $hits : 1;
+			}
+			if ( '' !== ( $w = self::looks_secret( $text ) ) ) {
+				return [ 'error' => 'refused: ' . $rp . ' contains what looks like ' . $w ];
+			}
+			$mode   = '100755' === $cur_mode ? '100755' : '100644';
+			$tree[] = [ 'path' => $rp, 'mode' => $mode, 'type' => 'blob', 'content' => $text ];
+		}
+
+		[ $code, $t, $raw, $hdr ] = self::gh( 'POST', '/git/trees', [ 'base_tree' => $base_tree, 'tree' => $tree ] );
+		if ( 201 !== $code ) { return self::gh_err( $code, $t, $raw, '', $hdr ); }
+		[ $code, $c, $raw, $hdr ] = self::gh( 'POST', '/git/commits', [ 'message' => (string) $a['message'], 'tree' => (string) $t['sha'], 'parents' => [ $parent ] ] );
+		if ( 201 !== $code ) { return self::gh_err( $code, $c, $raw, '', $hdr ); }
+		[ $code, $u, $raw, $hdr ] = self::gh( 'PATCH', '/git/refs/heads/' . self::enc_path( $br ), [ 'sha' => (string) $c['sha'], 'force' => false ] );
+		if ( 200 !== $code ) { return self::gh_err( $code, $u, $raw, '', $hdr ); }
+		return [
+			'branch'        => $br,
+			'commit'        => (string) $c['sha'],
+			'parent'        => $parent,
+			'files_patched' => count( $tree ),
+			'edits_applied' => $edits_applied,
+		];
+	}
+
 	private static function t_gh_commit_files( $a ) {
 		$br = trim( (string) $a['branch'] );
 		if ( self::protected_branch( $br ) ) { return [ 'error' => 'refused: never commit to main — use a branch and a PR' ]; }
@@ -1402,16 +2101,16 @@ final class Mcp {
 			}
 			$want[] = [ 'path' => $p, 'delete' => $del, 'content' => $del ? '' : $f['content'], 'exec' => array_key_exists( 'executable', $f ) ? (bool) $f['executable'] : null ];
 		}
-		[ $code, $j, $raw ] = self::gh( 'GET', '/git/ref/heads/' . self::enc_path( $br ) );
+		[ $code, $j, $raw ] = self::gh( 'GET', '/git/ref/heads/' . self::enc_path( $br ), null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		// /git/ref/heads/<x> answers with an ARRAY of prefix matches when <x> itself is not a branch.
 		if ( ! isset( $j['object']['sha'] ) || 'refs/heads/' . $br !== (string) ( $j['ref'] ?? '' ) ) { return [ 'error' => 'branch ' . $br . ' does not exist (or the name is only a prefix of other branches)' ]; }
 		$parent = (string) $j['object']['sha'];
-		[ $code, $j, $raw ] = self::gh( 'GET', '/git/commits/' . $parent );
+		[ $code, $j, $raw ] = self::gh( 'GET', '/git/commits/' . $parent, null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $j, $raw ); }
 		$base_tree = (string) $j['tree']['sha'];
 		// Keep each existing file's mode (an edit to tools/*.sh must not drop its +x); new files are 100644.
-		[ $code, $bt, $raw ] = self::gh( 'GET', '/git/trees/' . rawurlencode( $base_tree ) . '?recursive=1' );
+		[ $code, $bt, $raw ] = self::gh( 'GET', '/git/trees/' . rawurlencode( $base_tree ) . '?recursive=1', null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $bt, $raw ); }
 		$modes = [];
 		foreach ( (array) ( $bt['tree'] ?? [] ) as $e ) { if ( isset( $e['path'], $e['mode'] ) ) { $modes[ (string) $e['path'] ] = (string) $e['mode']; } }
@@ -1581,8 +2280,8 @@ final class Mcp {
 		}, (array) $j ) ];
 	}
 
-	private static function checks_for( $sha ) {
-		[ $code, $j ] = self::gh( 'GET', '/commits/' . rawurlencode( $sha ) . '/check-runs?per_page=100' );
+	private static function checks_for( $sha, $bypass_cache = false ) {
+		[ $code, $j ] = self::gh( 'GET', '/commits/' . rawurlencode( $sha ) . '/check-runs?per_page=100', null, 'application/vnd.github+json', $bypass_cache );
 		if ( 200 !== $code ) { return null; }
 		return array_map( function ( $c ) {
 			return [ 'name' => $c['name'] ?? '', 'status' => $c['status'] ?? '', 'conclusion' => $c['conclusion'] ?? null, 'job_id' => $c['id'] ?? 0 ];
@@ -1740,7 +2439,7 @@ final class Mcp {
 			$out['updated'] = array_keys( $patch );
 		}
 		if ( ! empty( $a['ready'] ) ) {
-			[ $code, $p, $raw ] = self::gh( 'GET', '/pulls/' . $n );
+			[ $code, $p, $raw ] = self::gh( 'GET', '/pulls/' . $n, null, 'application/vnd.github+json', true );
 			if ( 200 !== $code ) { return self::gh_err( $code, $p, $raw ); }
 			[ $code, $g, $raw ] = self::gh( 'POST', '/graphql', [ 'query' => 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}', 'variables' => [ 'id' => (string) $p['node_id'] ] ] );
 			if ( 200 !== $code || ! empty( $g['errors'] ) ) { return [ 'error' => 'could not mark ready: ' . mb_substr( wp_json_encode( $g['errors'] ?? $raw ), 0, 300 ) ]; }
@@ -1844,7 +2543,7 @@ final class Mcp {
 			}
 		}
 
-		[ $code, $pr, $raw ] = self::gh( 'GET', '/pulls/' . $n );
+		[ $code, $pr, $raw ] = self::gh( 'GET', '/pulls/' . $n, null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $pr, $raw ); }
 		if ( ! empty( $pr['merged'] ) ) { return [ 'error' => 'refused: PR #' . $n . ' is already merged' ]; }
 		if ( 'open' !== ( $pr['state'] ?? '' ) ) { return [ 'error' => 'refused: PR #' . $n . ' is not open (state: ' . (string) ( $pr['state'] ?? 'unknown' ) . ')' ]; }
@@ -2007,7 +2706,7 @@ final class Mcp {
 		}
 		$n = (int) ( $a['issue'] ?? 0 );
 		if ( $n <= 0 ) { return [ 'error' => 'issue must be a positive issue number' ]; }
-		[ $code, $it, $raw ] = self::gh( 'GET', '/issues/' . $n );
+		[ $code, $it, $raw ] = self::gh( 'GET', '/issues/' . $n, null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $it, $raw ); }
 		if ( ! empty( $it['pull_request'] ) ) { return [ 'error' => 'refused: #' . $n . ' is a pull request, not a task issue' ]; }
 		if ( 'open' !== ( $it['state'] ?? '' ) ) { return [ 'error' => 'refused: issue #' . $n . ' is not open (state: ' . (string) ( $it['state'] ?? 'unknown' ) . ')' ]; }
@@ -2070,7 +2769,7 @@ final class Mcp {
 			$pr = (int) $a['pr'];
 			if ( $pr <= 0 ) { return [ 'error' => 'pr must be a positive PR number' ]; }
 		}
-		[ $code, $it, $raw ] = self::gh( 'GET', '/issues/' . $n );
+		[ $code, $it, $raw ] = self::gh( 'GET', '/issues/' . $n, null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $it, $raw ); }
 		if ( ! empty( $it['pull_request'] ) ) { return [ 'error' => 'refused: #' . $n . ' is a pull request, not a task issue' ]; }
 		if ( 'open' !== ( $it['state'] ?? '' ) ) { return [ 'error' => 'refused: issue #' . $n . ' is not open (state: ' . (string) ( $it['state'] ?? 'unknown' ) . ')' ]; }
@@ -2114,14 +2813,115 @@ final class Mcp {
 		return $out;
 	}
 
+	private static function t_task_context( $a ) {
+		$n = (int) ( $a['issue'] ?? 0 );
+		if ( $n <= 0 ) { return [ 'error' => 'issue must be a positive issue number' ]; }
+		$climit     = max( 1, min( 50, (int) ( $a['comments_limit'] ?? 10 ) ) );
+		$include_pr = ! array_key_exists( 'include_pr', $a ) || (bool) $a['include_pr'];
+		$prefix     = trim( (string) ( $a['path_prefix'] ?? '' ) );
+
+		$issue = self::t_gh_issue_get( [ 'number' => $n ] );
+		if ( isset( $issue['error'] ) ) { return $issue; }
+
+		$comments_res = self::t_gh_issue_comments( [ 'number' => $n, 'limit' => $climit ] );
+		$comments     = isset( $comments_res['comments'] ) && is_array( $comments_res['comments'] ) ? $comments_res['comments'] : [];
+		$c_trunc      = ! empty( $comments_res['truncated'] );
+
+		$pr_match = null;
+		if ( $include_pr ) {
+			[ $pc, $pj ] = self::gh( 'GET', '/pulls?state=open&per_page=50' );
+			if ( 200 === $pc && is_array( $pj ) ) {
+				$re = '/#' . $n . '(?!\d)/';
+				foreach ( $pj as $p ) {
+					if ( ! is_array( $p ) ) { continue; }
+					$hay = (string) ( $p['title'] ?? '' ) . ' ' . (string) ( $p['body'] ?? '' ) . ' ' . (string) ( $p['head']['ref'] ?? '' );
+					$branch_re = '/(?<!\d)' . $n . '(?!\d)/';
+					if ( 1 === preg_match( $re, $hay ) || 1 === preg_match( $branch_re, (string) ( $p['head']['ref'] ?? '' ) ) ) {
+						$pr_match = [
+							'number'   => (int) ( $p['number'] ?? 0 ),
+							'title'    => (string) ( $p['title'] ?? '' ),
+							'draft'    => ! empty( $p['draft'] ),
+							'head'     => (string) ( $p['head']['ref'] ?? '' ),
+							'head_sha' => (string) ( $p['head']['sha'] ?? '' ),
+							'url'      => (string) ( $p['html_url'] ?? '' ),
+						];
+						break;
+					}
+				}
+			}
+		}
+
+		$files   = [];
+		$f_trunc = false;
+		if ( '' !== $prefix ) {
+			$tr = self::t_gh_tree( [ 'prefix' => $prefix ] );
+			if ( isset( $tr['files'] ) && is_array( $tr['files'] ) ) {
+				$files   = array_slice( $tr['files'], 0, 100 );
+				$f_trunc = count( $tr['files'] ) > 100 || ! empty( $tr['truncated'] );
+			}
+		}
+
+		return [
+			'issue'              => $issue,
+			'comments'           => $comments,
+			'comments_truncated' => $c_trunc,
+			'pr'                 => $pr_match,
+			'files'              => $files,
+			'files_truncated'    => $f_trunc,
+		];
+	}
+
+	private static function t_task_checkpoint( $a ) {
+		$n = (int) ( $a['issue'] ?? 0 );
+		if ( $n <= 0 ) { return [ 'error' => 'issue must be a positive issue number' ]; }
+		$summary   = self::sanitize_task_summary( (string) ( $a['summary'] ?? '' ) );
+		$next_step = self::sanitize_task_summary( (string) ( $a['next_step'] ?? '' ) );
+		if ( '' === $summary )   { return [ 'error' => 'summary must be non-empty' ]; }
+		if ( '' === $next_step ) { return [ 'error' => 'next_step must be non-empty' ]; }
+		$status = trim( (string) ( $a['status'] ?? 'in_progress' ) );
+		if ( ! in_array( $status, [ 'in_progress', 'blocked', 'ready_for_review' ], true ) ) {
+			return [ 'error' => 'status must be in_progress, blocked, or ready_for_review' ];
+		}
+		$branch = self::sanitize_task_summary( (string) ( $a['branch'] ?? '' ) );
+		if ( '' !== $branch && ! self::valid_branch( $branch ) ) { return [ 'error' => 'branch must be a plain branch name' ]; }
+		$pr     = isset( $a['pr'] ) ? (int) $a['pr'] : 0;
+
+		foreach ( [ 'summary' => $summary, 'next_step' => $next_step, 'branch' => $branch ] as $fld => $val ) {
+			if ( '' !== $val && '' !== ( $w = self::looks_secret( $val ) ) ) {
+				return [ 'error' => 'refused: ' . $fld . ' contains what looks like ' . $w ];
+			}
+		}
+
+		$lines = [
+			'<!-- neon-checkpoint -->',
+			'**Checkpoint (Neon ' . self::$letter . ', ' . $status . ')**',
+			'- **Summary:** ' . mb_substr( $summary, 0, 2000 ),
+			'- **Next step:** ' . mb_substr( $next_step, 0, 1000 ),
+		];
+		if ( '' !== $branch ) { $lines[] = '- **Branch:** ' . $branch; }
+		if ( $pr > 0 )        { $lines[] = '- **PR:** #' . $pr; }
+		$body = implode( "\n", $lines );
+
+		[ $code, $j, $raw, $hdr ] = self::gh( 'POST', '/issues/' . $n . '/comments', [ 'body' => $body ] );
+		if ( 201 !== $code ) { return self::gh_err( $code, $j, $raw, '/issues/' . $n . '/comments', $hdr ); }
+
+		self::reset_turn_calls( self::$letter );
+		return [
+			'issue'            => $n,
+			'comment_id'       => (int) ( $j['id'] ?? 0 ),
+			'status'           => $status,
+			'continue_message' => 'Continue needed — checkpoint saved.',
+		];
+	}
+
 	private static function t_gh_ci( $a ) {
 		$ref = self::ref( $a, 'ref' );
-		[ $code, $c, $raw ] = self::gh( 'GET', '/commits/' . self::enc_ref( $ref ) );
+		[ $code, $c, $raw ] = self::gh( 'GET', '/commits/' . self::enc_ref( $ref ), null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $c, $raw ); }
 		$sha = (string) $c['sha'];
-		$checks = self::checks_for( $sha );
+		$checks = self::checks_for( $sha, true );
 		[ $green, $why ] = self::checks_green( $checks );
-		[ $code, $r ] = self::gh( 'GET', '/actions/runs?per_page=10&head_sha=' . rawurlencode( $sha ) );
+		[ $code, $r ] = self::gh( 'GET', '/actions/runs?per_page=10&head_sha=' . rawurlencode( $sha ), null, 'application/vnd.github+json', true );
 		$runs = 200 === $code ? array_map( function ( $x ) { return [ 'run_id' => $x['id'] ?? 0, 'workflow' => $x['name'] ?? '', 'event' => $x['event'] ?? '', 'status' => $x['status'] ?? '', 'conclusion' => $x['conclusion'] ?? null ]; }, (array) ( $r['workflow_runs'] ?? [] ) ) : [];
 		$out = [ 'sha' => $sha, 'checks_green' => $green, 'checks' => $checks, 'runs' => $runs ];
 		if ( '' !== $why ) { $out['checks_note'] = $why; }
@@ -2217,14 +3017,14 @@ final class Mcp {
 		$body = isset( $a['body'] ) && '' !== trim( (string) $a['body'] ) ? trim( (string) $a['body'] ) : 'Reviewed and approved under PROTOCOL.md; the actor and critic record is in the pull request.';
 		if ( '' !== ( $why = self::bad_body( $body ) ) ) { return [ 'error' => 'refused: ' . $why ]; }
 		if ( '' !== ( $w = self::looks_secret( $body ) ) ) { return [ 'error' => 'refused: the merge body contains what looks like ' . $w ]; }
-		[ $code, $p, $raw ] = self::gh( 'GET', '/pulls/' . $n );
+		[ $code, $p, $raw ] = self::gh( 'GET', '/pulls/' . $n, null, 'application/vnd.github+json', true );
 		if ( 200 !== $code ) { return self::gh_err( $code, $p, $raw ); }
 		if ( 'open' !== ( $p['state'] ?? '' ) ) { return [ 'error' => 'PR #' . $n . ' is not open' ]; }
 		if ( ! empty( $p['draft'] ) ) { return [ 'error' => 'PR #' . $n . ' is a draft — mark it ready (gh_update_pr ready:true) once CI is green' ]; }
 		if ( 'main' !== ( $p['base']['ref'] ?? '' ) ) { return [ 'error' => 'PR #' . $n . ' does not target main' ]; }
 		$head = strtolower( (string) $p['head']['sha'] );
 		if ( strlen( $want ) < 7 || 0 !== strpos( $head, $want ) ) { return [ 'error' => 'refused: head is ' . $head . ', not the reviewed ' . $want ]; }
-		[ $green, $why ] = self::checks_green( self::checks_for( $head ) );
+		[ $green, $why ] = self::checks_green( self::checks_for( $head, true ) );
 		if ( ! $green ) { return [ 'error' => 'refused: ' . $why ]; }
 		$ptitle = trim( (string) $p['title'] );
 		if ( '' !== ( $why = self::bad_message( $ptitle ) ) ) { return [ 'error' => 'refused: the PR title: ' . $why ]; }

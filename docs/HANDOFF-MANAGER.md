@@ -90,6 +90,13 @@ Neon C can need a 2-Step phone approval at sign-in (see section 7.1).
 - Keep prompt files ASCII.
 - Only one browser session drives the desktop at a time.
 
+### Checkpoint workflow (long tasks)
+
+- Neons start each job with `task_context` (issue + comments + matching open PR) and prefer `gh_get_files` for batched reads and `gh_patch_files` (with `expected_head_sha`) for targeted edits.
+- About every **25 MCP tool calls** (when `_advisory` appears in a tool response), the Neon calls `task_checkpoint` to save progress on the GitHub issue and ends its reply with `Continue needed — checkpoint saved.`
+- When you see that checkpoint message in a Neon's chat, send `Continue` in the same chat so the Neon resumes cleanly without hitting Gemini's per-turn tool-call ceiling.
+- Use `mcp_health` (or `neon_whoami`) to check GitHub token expiry, rate limits, and tool schema hash when diagnosing an MCP issue.
+
 ## 4. Credentials
 
 - Get the Neon logins only through tools/neon-creds.sh, which reads them from the AQ

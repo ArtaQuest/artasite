@@ -137,10 +137,14 @@ final class Vault {
 		// empty while the admin page showed it as freshly rotated: a silent no-op that looks like a save.
 		$value = is_scalar( $value ) ? (string) $value : '';
 		if ( ! self::available() || $value === '' ) { return false; }
+		$name  = self::names( $name )[0];               // always store under the NEW name
+		if ( 'MCP_NEON_TOKEN_HASHES' === $name && class_exists( '\AQ\Mcp' ) && method_exists( '\AQ\Mcp', 'validate_token_hashes' ) ) {
+			$hv = Mcp::validate_token_hashes( $value, self::get( 'MCP_NEON_TOKEN_HASHES' ) );
+			if ( empty( $hv['ok'] ) ) { return false; }
+		}
 		$nonce = random_bytes( SODIUM_CRYPTO_SECRETBOX_NONCEBYTES );
 		$ct    = sodium_crypto_secretbox( (string) $value, $nonce, self::key() );
 		$data  = self::load();
-		$name  = self::names( $name )[0];               // always store under the NEW name
 		foreach ( array_slice( self::names( $name ), 1 ) as $old ) { unset( $data['secrets'][ $old ] ); } // superseded by this value
 		$data['secrets'][ $name ] = [
 			'ct'          => base64_encode( $nonce . $ct ),
@@ -632,6 +636,14 @@ final class Vault {
 					break;
 				}
 				$value = (string) wp_unslash( $_POST['value'] ?? '' );
+				if ( 'MCP_NEON_TOKEN_HASHES' === $name && '' !== $value && class_exists( '\AQ\Mcp' ) && method_exists( '\AQ\Mcp', 'validate_token_hashes' ) ) {
+					$hv = Mcp::validate_token_hashes( $value, Secrets::get( 'MCP_NEON_TOKEN_HASHES' ) );
+					if ( empty( $hv['ok'] ) ) {
+						$msg    = ( 'partial_hashes' === ( $hv['code'] ?? '' ) ? 'partial_hashes:' : 'invalid_hashes:' ) . $name;
+						$anchor = '#aq-row-' . $name;
+						break;
+					}
+				}
 				$msg = $value === '' ? 'empty:' . $name
 					: ( self::set( $name, $value ) ? 'rotated:' . $name : 'fail:' . $name );
 				if ( strpos( $msg, 'rotated' ) === 0 ) { Watchdog::note( "Secret {$name} rotated via wp-admin by " . wp_get_current_user()->user_login ); }
