@@ -639,8 +639,9 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
   const fieldStyle = (() => {
     if (!wide || !frame) return undefined;
     // The CONTROLS, not the zones: both zones are flex-1 and meet at the middle of the row, so
-    // clamping to their boxes squeezed the field to its 160px floor. The last child of the left zone
-    // is the lockup; the first VISIBLE child of the right zone is its innermost control.
+    // clamping to their boxes squeezed the field to its 160px floor. `startRects`/`endRects` swap
+    // physical sides under dir="rtl", and computeTopbarFieldStyle takes physical extrema across
+    // all visible children in each zone.
     const kids = (el: HTMLElement | null) => el ? ([...el.children] as HTMLElement[]).filter((k) => k.offsetParent !== null && k.getBoundingClientRect().width > 0) : [];
     const lk = kids(leftRef.current); const rk = kids(rightRef.current);
     const rtl = document.documentElement.dir === "rtl";

@@ -79,3 +79,40 @@ test("tight viewport fallback never overflows right edge of viewport", () => {
   assert.ok(style.left + style.width <= 1024 - 8);
   assert.equal(style.width, 160);
 });
+
+test("RTL 1024px: clamps physical-left edge clear of endRects controls", () => {
+  const style = computeTopbarFieldStyle({
+    frame: { left: 180, width: 570 },
+    startRects: [{ left: 849, right: 1001 }],
+    endRects: [
+      { left: 220, right: 264 },
+      { left: 16, right: 208 },
+    ],
+    viewportWidth: 1024,
+    rtl: true,
+  });
+
+  // minLeft = max(264, 208) + 8 = 272, maxRight = 849 - 8 = 841 -> [272, 750] -> width = 478
+  assert.deepEqual(style, { left: 272, width: 478 });
+});
+
+test("empty startRects/endRects fallback clamps cleanly to viewport edges", () => {
+  const ltrStyle = computeTopbarFieldStyle({
+    frame: { left: 0, width: 1024 },
+    startRects: [],
+    endRects: [],
+    viewportWidth: 1024,
+    rtl: false,
+  });
+  const rtlStyle = computeTopbarFieldStyle({
+    frame: { left: 0, width: 1024 },
+    startRects: [],
+    endRects: [],
+    viewportWidth: 1024,
+    rtl: true,
+  });
+
+  // minLeft = 0 + 8 = 8, maxRight = 1024 - 8 = 1016 -> [8, 1016] -> width = 1008
+  assert.deepEqual(ltrStyle, { left: 8, width: 1008 });
+  assert.deepEqual(rtlStyle, { left: 8, width: 1008 });
+});
