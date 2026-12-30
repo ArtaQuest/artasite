@@ -728,6 +728,36 @@ namespace {
 	$ap_stats = \AQ\Cron::stats()['aq_autopublish_tick'] ?? [];
 	$check( (int) ( $ap_stats['ok'] ?? 0 ) >= 1 && ( $ap_stats['err'] ?? 'x' ) === '', 'Cron::guard(aq_autopublish_tick) records ok stats with empty err' );
 
+	// 11. Regression test (#473 / #480): API tokens (even read-only) must NEVER pass ReleaseIngest auth.
+	require_once $src_dir . 'Api.php';
+	$tok_prop = new \ReflectionProperty( '\\AQ\\Api', 'token' );
+	$tok_prop->setAccessible( true );
+	$GLOBALS['aq_test_uid']      = 42;
+	$GLOBALS['aq_test_is_admin'] = false;
+	$check( \AQ\ReleaseIngest::session_user_ok() === true, 'session_user_ok allows signed-in browser session without API token' );
+	$tok_prop->setValue( null, [ 'id' => 7, 'user_id' => 42, 'scopes' => 'read' ] );
+	try {
+		$check( \AQ\Api::via_token() === true, 'Api::via_token is active for regression test' );
+		$check( \AQ\ReleaseIngest::session_user_ok() === false, 'session_user_ok rejects personal access tokens' );
+		$tok_ingest = \AQ\ReleaseIngest::rest_ingest( new T_Ingest_Request( [ 'title' => 'Token Upload' ], [] ) );
+		$check(
+			$tok_ingest instanceof \WP_REST_Response
+				&& $tok_ingest->get_status() === 403
+				&& ( $tok_ingest->get_data()['error'] ?? '' ) === 'session_only',
+			'rest_ingest rejects API token with 403 session_only'
+		);
+		$tok_dist = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_206 ] ) );
+		$check(
+			$tok_dist instanceof \WP_REST_Response
+				&& $tok_dist->get_status() === 403
+				&& ( $tok_dist->get_data()['error'] ?? '' ) === 'session_only',
+			'rest_distribute rejects API token with 403 session_only'
+		);
+	} finally {
+		$tok_prop->setValue( null, null );
+	}
+	$check( \AQ\ReleaseIngest::session_user_ok() === true, 'session_user_ok works again after clearing API token' );
+
 	// Cleanup temp files.
 	\AQ\ReleaseIngest::reset_seams();
 	\AQ\AutoPublishQueue::reset_seams();

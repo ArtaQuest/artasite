@@ -294,43 +294,6 @@ export const HealthApi = {
   get: () => get<HealthReport>("/health"),
 };
 
-// ── Operator ARTAAI monitor (manage_options only) — every AI system on the platform, in one place ──
-export type ArtaaiHead = { id: number; title: string; state: "queued" | "processing"; age: number | null };
-export type ArtaaiSurface = {
-  key: string; label: string; group: "chat" | "studio"; blurb: string;
-  model: string; effort: string; engine: string; launch: string;
-  pausable: boolean; paused: boolean;
-  online: boolean | null; beat_age: number | null; has_beat: boolean;
-  pending: number; busy: number; done: number; failed: number;
-  done_24h: number | null; done_label: string;
-  oldest_s: number | null; rounds_24h: number | null;
-  can_requeue: boolean; head: ArtaaiHead[];
-};
-export type ArtaaiHfAccount = { name: string; use: number; ok: number; quota: number; last: number; valid?: boolean; parked?: number; pro?: boolean; weight?: number };
-export type ArtaaiSnapshot = {
-  now: number; laptop_online: boolean; global_pause: boolean;
-  relays_alive: number; relays_total: number;
-  total_pending: number; total_busy: number; total_failed: number; rounds_24h: number;
-  park: { active: boolean; reset_in?: number; reset_at?: number };
-  usage: { tokens_24h: number; tokens_7d: number; turns_24h: number };
-  moderation: { threshold: number; default: number; queue: number; flagged: number; flagged_24h: number; processed: number };
-  surfaces: ArtaaiSurface[];
-  hf: { at: number; accounts: number; pool: ArtaaiHfAccount[] } | null;
-  system: { schema: string; aq_version: string };
-};
-export type ArtaaiConfig =
-  | { action: "pause"; surface: string; on: boolean }
-  | { action: "pause_all"; on: boolean }
-  | { action: "threshold"; value: number }
-  | { action: "park"; minutes: number }
-  | { action: "unpark" }
-  | { action: "requeue"; surface: string }
-  | { action: "moderate" };
-export const ArtaaiApi = {
-  get: () => get<ArtaaiSnapshot>("/studio/artaai"),
-  config: (b: ArtaaiConfig) => post<{ ok: boolean; [k: string]: unknown }>("/studio/artaai/config", b),
-};
-
 // ── Operator MEMBERS directory (manage_options only) ──
 export type StudioMember = {
   id: number; name: string; slug: string; email: string; points: number; tier: string;
