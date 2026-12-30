@@ -458,6 +458,7 @@ run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usa
 run_aq_php_test "VaultUx — AQ Security vault UX helpers and views"    test-vault-ux.php
 run_aq_php_test "Verify — identity, birthday fallback, and blue check" test-verify.php
 run_aq_php_test "Verify edge — advisory telemetry, server authority"  test-verify-edge.php
+run_aq_php_test "Wishlist & legacy links — single-hop /articles/ and live /works/ CTAs" test-wishlist-and-legacy-links.php
 
 # The ArtaCast live relay: its ticket opens what CastLive.php seals, the target allow-list holds,
 # and (where ffmpeg exists) WebM over the WebSocket comes out as H.264+AAC over RTMP with the
@@ -721,6 +722,12 @@ if [ -f wp-content/plugins/aquest/tools/test-cast-rest.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-cast-rest.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-cast-rest.php failed"; mark; fi
 else fail "test-cast-rest.php missing"; mark; fi
+
+step "Happy leaderboard route — page self-heal, HTTP 200, SEO meta (#516)"
+if [ -f wp-content/plugins/aquest/tools/test-happy-route.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-happy-route.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-happy-route.php failed"; mark; fi
+else fail "test-happy-route.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
