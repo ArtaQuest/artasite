@@ -603,13 +603,18 @@ final class ReleaseIngest {
 		$outbox    = AutoPublishOutbox::get( 'track', $track_id );
 		$outbox_id = is_array( $outbox ) ? (int) ( $outbox['id'] ?? 0 ) : 0;
 
-		// Determine applicable social platforms: video-bearing tracks target all video platforms + SoundCloud.
-		// (`shorts` skips cleanly at dispatch time if no dedicated `short_video` was uploaded.)
+		// Determine applicable social platforms (#416, #431, #450):
+		// - Video-bearing tracks target all social platforms (`shorts` skips cleanly if no dedicated `short_video`).
+		// - Audio-only tracks target SoundCloud plus X, Instagram, and LinkedIn (LinkedIn posts without video;
+		//   video-only X and Instagram record `skipped` with an explicit reason instead of dropping silently).
 		$target_platforms = [];
 		if ( $video_path !== '' || $short_video_path !== '' ) {
 			$target_platforms = AutoPublishQueue::TARGET_PLATFORMS;
 		} elseif ( $audio_path !== '' || ! empty( $track['audio_url'] ) ) {
-			$target_platforms = AutoPublishQueue::AUDIO_PLATFORMS;
+			$target_platforms = array_values( array_unique( array_merge(
+				AutoPublishQueue::AUDIO_PLATFORMS,
+				[ 'x', 'instagram', 'linkedin' ]
+			) ) );
 		}
 		$queued_platforms = ! empty( $target_platforms )
 			? AutoPublishQueue::expand_item( 'track', $track_id, $target_platforms )
