@@ -1,0 +1,113 @@
+{
+  "seed": 42,
+  "params": {},
+  "birth_time_mode": "civil_0900",
+  "guaranteed_lst_window": [
+    6.0,
+    18.0
+  ],
+  "phash_threshold": 6,
+  "cross_person_policy": "group_to_train",
+  "face_backend": "none",
+  "n_persons_input": 32049,
+  "n_persons_kept": 32049,
+  "n_images_input": 114536,
+  "n_images_missing": 0,
+  "n_images_kept": 114449,
+  "duplicates_removed_within_person": 87,
+  "cross_person_near_dup_groups": 349,
+  "cross_person_near_dup_persons": 4880,
+  "cross_person_duplicates_dropped": 0,
+  "face_found_count": 0,
+  "face_detection_rate": 0.0,
+  "geocode_hit_count": 31647,
+  "geocode_hit_rate": 0.987457,
+  "birth_time_counts": {
+    "civil_0900": 31647,
+    "fallback_lon0": 402
+  },
+  "clamp_rate": 0.0,
+  "fallback_rate": 0.012543,
+  "numerology_fidelity": 1.0,
+  "target_rms_radius": 0.87475472,
+  "splits": {
+    "train": {
+      "persons": 27279,
+      "images": 100161,
+      "persons_per_class": {
+        "1": 3866,
+        "2": 3466,
+        "3": 3613,
+        "4": 3084,
+        "5": 2699,
+        "6": 2640,
+        "7": 2577,
+        "8": 2637,
+        "9": 2697
+      },
+      "images_per_class": {
+        "1": 13903,
+        "2": 12725,
+        "3": 13155,
+        "4": 11396,
+        "5": 9910,
+        "6": 9533,
+        "7": 9414,
+        "8": 10002,
+        "9": 10123
+      }
+    },
+    "val": {
+      "persons": 2385,
+      "images": 7169,
+      "persons_per_class": {
+        "1": 265,
+        "2": 265,
+        "3": 265,
+        "4": 265,
+        "5": 265,
+        "6": 265,
+        "7": 265,
+        "8": 265,
+        "9": 265
+      },
+      "images_per_class": {
+        "1": 754,
+        "2": 814,
+        "3": 805,
+        "4": 796,
+        "5": 820,
+        "6": 810,
+        "7": 765,
+        "8": 836,
+        "9": 769
+      }
+    },
+    "test": {
+      "persons": 2385,
+      "images": 7119,
+      "persons_per_class": {
+        "1": 265,
+        "2": 265,
+        "3": 265,
+        "4": 265,
+        "5": 265,
+        "6": 265,
+        "7": 265,
+        "8": 265,
+        "9": 265
+      },
+      "images_per_class": {
+        "1": 753,
+        "2": 655,
+        "3": 852,
+        "4": 773,
+        "5": 824,
+        "6": 837,
+        "7": 826,
+        "8": 783,
+        "9": 816
+      }
+    }
+  }
+}

@@ -155,3 +155,16 @@ automatically.
 ```bash
 python3 -m pytest -q research/chrono-phasor/data
 ```
+
+### Real-dataset split manifest (`split_manifest.csv`, `split_summary.json`)
+
+Generated with `prepare.py --birth-time-mode civil_0900 --phash-threshold 6 --val-frac 0.10 --test-frac 0.10 --seed 42`:
+
+- **Persons:** 32,049 input / 32,049 kept
+- **Images:** 114,536 input / 0 missing / 114,449 kept (87 within-person near-duplicates removed; 349 cross-person near-duplicate groups / 4,880 persons locked to `train` so no near-duplicate crosses split boundaries)
+- **Geocoding & birth time:** 31,647 / 32,049 geocoded (**98.75%**), 402 fallback to 09:00 LST at lon 0 (**1.25%**), **0.0%** clamped, **100.0%** day-of-month numerology fidelity (32,049 / 32,049)
+- **Target RMS radius:** `0.87475472`
+- **Splits (person-grouped, uniform 9-class val & test):**
+  - `train`: 27,279 persons (100,161 images)
+  - `val`: 2,385 persons (265 per class × 9 classes; 7,169 images)
+  - `test`: 2,385 persons (265 per class × 9 classes; 7,119 images) — **frozen until final CP-4 evaluation**

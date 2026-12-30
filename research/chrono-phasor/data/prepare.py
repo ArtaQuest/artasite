@@ -55,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--val-frac", type=float, default=0.10, help="Default val fraction of smallest class.")
     p.add_argument("--test-frac", type=float, default=0.10, help="Default test fraction of smallest class.")
     p.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed.")
+    p.add_argument("--num-workers", type=int, default=1, help="Parallel workers for perceptual hashing.")
     return p
 
 
@@ -80,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         val_frac=args.val_frac,
         test_frac=args.test_frac,
         seed=args.seed,
+        num_workers=args.num_workers,
     )
     print(json.dumps(summary, indent=2))
     return 0

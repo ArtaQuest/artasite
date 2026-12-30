@@ -83,11 +83,11 @@ def test_birth_time_civil_0900_clamping_and_fallback():
     assert abs(ev_clamp["lst_hours"] - 6.0) < 1e-6
     assert ev_clamp["label"] == 6
 
-    # 3. Dateline-crossing extreme timezone: Kiritimati (lon=-157.3, Pacific/Kiritimati UTC+14)
-    #    09:00+14:00 = prev day 19:00 UTC -> clamped to 06:00 LST on dob
+    # 3. Dateline-crossing timezone: Kiritimati (lon=-157.3, Pacific/Kiritimati UTC+14)
+    #    Per CP-0 birth_time.py, solar shift wraps mod 24 into [-12, +12), so 09:00 civil is ~08:31 LST (unclamped)
     ev_kiri = cd.evaluate_person("2000-06-22", lon=-157.3, tz_name="Pacific/Kiritimati")
-    assert ev_kiri["birth_time_status"] == "clamped"
-    assert abs(ev_kiri["lst_hours"] - 6.0) < 1e-6
+    assert ev_kiri["birth_time_status"] == "civil_0900"
+    assert 8.0 <= ev_kiri["lst_hours"] <= 9.0
     assert ev_kiri["label"] == ((22 - 1) % 9) + 1
 
     # 4. Un-geocodable fallback: lon=None, tz_name=None -> 09:00 LST at lon 0 (09:00 UTC)
@@ -306,3 +306,45 @@ def test_prepare_cli_entrypoint(tmp_path: Path, capsys):
     assert (out / "persons.csv").is_file()
     assert (out / "images.csv").is_file()
     assert (out / "split_summary.json").is_file()
+
+
+def test_cp0_aligned_candidate_and_100pct_numerology_fidelity():
+    """CP-0 integration: CandidateParams(aligned_chaldean) passes guardrails and achieves 100% numerology fidelity."""
+    cp_root = str(Path(__file__).resolve().parents[2])
+    if cp_root not in sys.path:
+        sys.path.insert(0, cp_root)
+    from alignment import CandidateParams, check_alignment
+
+    cand = CandidateParams()
+    report = check_alignment(cand)
+    assert report.passed, f"Default CP-0 CandidateParams failed: {report.violations}"
+
+    rows = [
+        {"person_id": f"p{d}", "dob": f"1994-03-{d:02d}", "place_of_birth": "Istanbul, Turkey"}
+        for d in range(1, 32)
+    ]
+    ev = cd.evaluate_people(rows, params=cand, birth_time_mode="civil_0900")
+    assert len(ev["labels"]) == 31
+    assert np.all(ev["labels"] == ev["digit_roots"]), "Expected 100% numerology fidelity under CP-0 civil_0900"
+
+
+def test_idl_timezone_wrapping_matches_cp0():
+    """International Date Line timezone (Pacific/Kiritimati UTC+14) stays on true solar day."""
+    bt = cd.resolve_birth_time("1999-06-15", lon_deg=-157.38, tz_name="Pacific/Kiritimati", birth_time_mode="civil_0900")
+    assert 6.0 <= bt["lst_hours"] <= 18.0
+    assert bt["birth_time_status"] in ("civil_0900", "clamped")
+
+
+def test_split_manifest_csv_written_and_consistent(tmp_path):
+    """prepare_dataset writes split_manifest.csv matching persons.csv exactly."""
+    ds = tmp_path / "ds"
+    out = tmp_path / "out"
+    build_synthetic_dataset(ds, persons_per_class=4)
+    cd.prepare_dataset(ds, out, val_per_class=1, test_per_class=1, seed=7)
+    manifest = out / "split_manifest.csv"
+    assert manifest.is_file()
+    with open(manifest, encoding="utf-8") as f:
+        m_rows = dict(list(csv.reader(f))[1:])
+    with open(out / "persons.csv", encoding="utf-8") as f:
+        p_rows = {r["person_id"]: r["split"] for r in csv.DictReader(f)}
+    assert m_rows == p_rows

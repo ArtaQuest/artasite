@@ -399,7 +399,109 @@ OFFLINE_PLACE_LOOKUP: dict[str, tuple[float, str]] = {
     "brisbane": (153.03, "Australia/Brisbane"),
     "perth": (115.86, "Australia/Perth"),
     "new zealand": (174.76, "Pacific/Auckland"),
-    "auckland": (174.76, "Pacific/Auckland"),
+        "auckland": (174.76, "Pacific/Auckland"),
+    # US 2-letter state codes + DC (for "City, ST" and standalone "ST")
+    "al": (-86.80, "America/Chicago"),
+    "ak": (-149.90, "America/Anchorage"),
+    "az": (-112.07, "America/Phoenix"),
+    "ar": (-92.29, "America/Chicago"),
+    "ca": (-119.42, "America/Los_Angeles"),
+    "co": (-104.99, "America/Denver"),
+    "ct": (-72.69, "America/New_York"),
+    "de": (-75.53, "America/New_York"),
+    "dc": (-77.04, "America/New_York"),
+    "fl": (-81.52, "America/New_York"),
+    "ga": (-84.39, "America/New_York"),
+    "hi": (-157.86, "Pacific/Honolulu"),
+    "id": (-116.21, "America/Boise"),
+    "il": (-87.63, "America/Chicago"),
+    "in": (-86.16, "America/Indiana/Indianapolis"),
+    "ia": (-93.62, "America/Chicago"),
+    "ks": (-95.68, "America/Chicago"),
+    "ky": (-85.76, "America/New_York"),
+    "la": (-90.07, "America/Chicago"),
+    "me": (-70.26, "America/New_York"),
+    "md": (-76.61, "America/New_York"),
+    "ma": (-71.06, "America/New_York"),
+    "mi": (-83.05, "America/Detroit"),
+    "mn": (-93.27, "America/Chicago"),
+    "ms": (-90.18, "America/Chicago"),
+    "mo": (-90.20, "America/Chicago"),
+    "mt": (-112.03, "America/Denver"),
+    "ne": (-95.93, "America/Chicago"),
+    "nv": (-115.14, "America/Los_Angeles"),
+    "nh": (-71.54, "America/New_York"),
+    "nj": (-74.41, "America/New_York"),
+    "nm": (-106.65, "America/Denver"),
+    "ny": (-74.01, "America/New_York"),
+    "nc": (-78.64, "America/New_York"),
+    "nd": (-100.78, "America/Chicago"),
+    "oh": (-82.99, "America/New_York"),
+    "ok": (-97.52, "America/Chicago"),
+    "or": (-122.68, "America/Los_Angeles"),
+    "pa": (-75.17, "America/New_York"),
+    "ri": (-71.41, "America/New_York"),
+    "sc": (-81.03, "America/New_York"),
+    "sd": (-96.73, "America/Chicago"),
+    "tn": (-86.78, "America/Chicago"),
+    "tx": (-97.74, "America/Chicago"),
+    "ut": (-111.89, "America/Denver"),
+    "vt": (-72.58, "America/New_York"),
+    "va": (-77.44, "America/New_York"),
+    "wa": (-122.33, "America/Los_Angeles"),
+    "wv": (-81.63, "America/New_York"),
+    "wi": (-87.91, "America/Chicago"),
+    "wy": (-104.82, "America/Denver"),
+    # Additional countries & territories
+    "ecuador": (-78.47, "America/Guayaquil"),
+    "slovakia": (17.11, "Europe/Bratislava"),
+    "slovenia": (14.51, "Europe/Ljubljana"),
+    "kuwait": (47.98, "Asia/Kuwait"),
+    "georgia (country)": (44.79, "Asia/Tbilisi"),
+    "costa rica": (-84.09, "America/Costa_Rica"),
+    "uruguay": (-56.16, "America/Montevideo"),
+    "lithuania": (25.28, "Europe/Vilnius"),
+    "latvia": (24.11, "Europe/Riga"),
+    "estonia": (24.75, "Europe/Tallinn"),
+    "panama": (-79.52, "America/Panama"),
+    "paraguay": (-57.58, "America/Asuncion"),
+    "bolivia": (-68.15, "America/La_Paz"),
+    "guatemala": (-90.51, "America/Guatemala"),
+    "honduras": (-87.21, "America/Tegucigalpa"),
+    "el salvador": (-89.22, "America/El_Salvador"),
+    "nicaragua": (-86.25, "America/Managua"),
+    "dominican republic": (-69.93, "America/Santo_Domingo"),
+    "cuba": (-82.37, "America/Havana"),
+    "jamaica": (-76.79, "America/Jamaica"),
+    "puerto rico": (-66.11, "America/Puerto_Rico"),
+    "trinidad and tobago": (-61.52, "America/Port_of_Spain"),
+    "iceland": (-21.94, "Atlantic/Reykjavik"),
+    "luxembourg": (6.13, "Europe/Luxembourg"),
+    "malta": (14.51, "Europe/Malta"),
+    "cyprus": (33.38, "Asia/Nicosia"),
+    "bosnia and herzegovina": (18.41, "Europe/Sarajevo"),
+    "albania": (19.82, "Europe/Tirane"),
+    "north macedonia": (21.43, "Europe/Skopje"),
+    "macedonia": (21.43, "Europe/Skopje"),
+    "moldova": (28.86, "Europe/Chisinau"),
+    "belarus": (27.57, "Europe/Minsk"),
+    "armenia": (44.51, "Asia/Yerevan"),
+    "azerbaijan": (49.87, "Asia/Baku"),
+    "qatar": (51.53, "Asia/Qatar"),
+    "bahrain": (50.56, "Asia/Bahrain"),
+    "oman": (58.41, "Asia/Muscat"),
+    "jordan": (35.93, "Asia/Amman"),
+    "lebanon": (35.50, "Asia/Beirut"),
+    "syria": (36.29, "Asia/Damascus"),
+    "iraq": (44.37, "Asia/Baghdad"),
+    "algeria": (3.06, "Africa/Algiers"),
+    "tunisia": (10.18, "Africa/Tunis"),
+    "ghana": (-0.19, "Africa/Accra"),
+    "kenya": (36.82, "Africa/Nairobi"),
+    "ethiopia": (38.75, "Africa/Addis_Ababa"),
+    "sri lanka": (79.86, "Asia/Colombo"),
+    "nepal": (85.32, "Asia/Kathmandu"),
+    "hong kong": (114.17, "Asia/Hong_Kong"),
 }
 
 
@@ -479,6 +581,12 @@ def _hours_of(dt: datetime.datetime) -> float:
     return dt.hour + dt.minute / 60.0 + dt.second / 3600.0 + dt.microsecond / 3.6e9
 
 
+def _fmt_utc_iso(dt: datetime.datetime) -> str:
+    if dt.microsecond:
+        return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def resolve_birth_time(
     dob: str | datetime.date,
     lon_deg: float | None = None,
@@ -519,7 +627,7 @@ def resolve_birth_time(
             "tz_name": tz_name or "",
             "jd_utc": jd_utc,
             "jd_local": jd_local,
-            "utc_iso": dt_utc_naive.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "utc_iso": _fmt_utc_iso(dt_utc_naive),
             "lst_hours": 12.0,
             "birth_time_status": "solar_noon",
         }
@@ -552,7 +660,7 @@ def resolve_birth_time(
             "tz_name": "",
             "jd_utc": jd_utc,
             "jd_local": jd_local,
-            "utc_iso": dt_utc_naive.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "utc_iso": _fmt_utc_iso(dt_utc_naive),
             "lst_hours": lst_h,
             "birth_time_status": "fallback_lon0",
         }
@@ -562,9 +670,12 @@ def resolve_birth_time(
     min_int = int(round((civil_hour - hour_int) * 60.0))
     dt_civil = datetime.datetime(d.year, d.month, d.day, hour_int, min_int, 0, tzinfo=zi)
     dt_utc_naive = dt_civil.astimezone(datetime.timezone.utc).replace(tzinfo=None)
-    dt_lst_naive = dt_utc_naive + datetime.timedelta(hours=lon / 15.0)
-
-    lst_hours_rel = (dt_lst_naive - midnight_dob).total_seconds() / 3600.0
+    utc_off = dt_civil.utcoffset()
+    utc_off_h = (utc_off.total_seconds() / 3600.0) if utc_off is not None else 0.0
+    # Wrap (lon/15 - utc_offset) mod 24 into [-12, +12) so IDL zones (e.g. UTC+14) stay on solar day (CP-0 parity)
+    solar_shift_h = ((lon / 15.0 - utc_off_h) + 12.0) % 24.0 - 12.0
+    lst_hours_rel = float(civil_hour) + solar_shift_h
+    dt_lst_naive = midnight_dob + datetime.timedelta(hours=lst_hours_rel)
     if lst_min <= lst_hours_rel <= lst_max:
         status = "civil_0900"
         lst_final = lst_hours_rel
@@ -576,14 +687,14 @@ def resolve_birth_time(
         dt_utc_naive = dt_utc_naive + datetime.timedelta(hours=delta_h)
 
     jd_utc = (dt_utc_naive.date().toordinal() + 1721425.0) + (_hours_of(dt_utc_naive) - 12.0) / 24.0
-    jd_local = jd_utc + lon / 360.0
+    jd_local = (dt_lst_naive.date().toordinal() + 1721425.0) + (_hours_of(dt_lst_naive) - 12.0) / 24.0
     return {
         "dob": d.isoformat(),
         "lon": lon,
         "tz_name": tz_name or "",
         "jd_utc": jd_utc,
         "jd_local": jd_local,
-        "utc_iso": dt_utc_naive.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "utc_iso": _fmt_utc_iso(dt_utc_naive),
         "lst_hours": round(lst_final, 6),
         "birth_time_status": status,
     }
@@ -604,8 +715,44 @@ def _evaluate_jds(
     ``model.evaluate_with_params`` when CP-6 provides it) so that base-model
     and CP-6 variable-peak updates are automatically inherited.
     """
+    # Support CP-0 CandidateParams or dict with astro_mode="aligned_chaldean"
+    try:
+        from alignment.astro_term import CandidateParams, evaluate_candidate  # type: ignore[import-not-found]
+    except ImportError:
+        _cp_root = str(Path(__file__).resolve().parent.parent)
+        if _cp_root not in sys.path:
+            sys.path.insert(0, _cp_root)
+        try:
+            from alignment.astro_term import CandidateParams, evaluate_candidate  # type: ignore[import-not-found]
+        except ImportError:
+            CandidateParams = None  # type: ignore[assignment]
+            evaluate_candidate = None  # type: ignore[assignment]
+
+    if CandidateParams is not None and isinstance(params, CandidateParams):
+        jd_utc_arr = np.atleast_1d(np.asarray(jd_utc, dtype=np.float64))
+        jd_local_arr = np.atleast_1d(np.asarray(jd_local, dtype=np.float64))
+        res = evaluate_candidate(jd_utc_arr, jd_local_arr, params)
+        return (
+            np.asarray(res["z_tot"], dtype=np.complex128),
+            np.asarray(res["classes"], dtype=np.int64),
+            np.asarray(res["z_num"], dtype=np.complex128),
+            np.asarray(res["z_astro"], dtype=np.complex128),
+        )
+
     m = load_base_model() if model is None else model
     p = dict(params or {})
+    if CandidateParams is not None and p.get("astro_mode") == "aligned_chaldean":
+        cand_fields = {k: v for k, v in p.items() if k in CandidateParams.__dataclass_fields__}
+        cand = CandidateParams(**cand_fields)
+        jd_utc_arr = np.atleast_1d(np.asarray(jd_utc, dtype=np.float64))
+        jd_local_arr = np.atleast_1d(np.asarray(jd_local, dtype=np.float64))
+        res = evaluate_candidate(jd_utc_arr, jd_local_arr, cand)
+        return (
+            np.asarray(res["z_tot"], dtype=np.complex128),
+            np.asarray(res["classes"], dtype=np.int64),
+            np.asarray(res["z_num"], dtype=np.complex128),
+            np.asarray(res["z_astro"], dtype=np.complex128),
+        )
 
     # If CP-6 exposes a parameterised evaluator, delegate to it directly.
     if hasattr(m, "evaluate_with_params"):
@@ -677,7 +824,7 @@ def evaluate_person(
     model: Any = None,
 ) -> dict[str, Any]:
     """Evaluate a single person's continuous 2D target ``(target_x, target_y)`` and class ``1..9``."""
-    p = params or {}
+    p = params if isinstance(params, Mapping) else {}
     window = tuple(p.get("guaranteed_lst_window", DEFAULT_GUARANTEED_LST_WINDOW))
     bt = resolve_birth_time(
         dob,
@@ -762,7 +909,7 @@ def evaluate_people(
             "geocode_hits": 0,
         }
 
-    p = params or {}
+    p = params if isinstance(params, Mapping) else {}
     window = tuple(p.get("guaranteed_lst_window", DEFAULT_GUARANTEED_LST_WINDOW))
     tz_cache: dict[str, ZoneInfo | None] = {}
 
@@ -1265,6 +1412,7 @@ def prepare_dataset(
     val_frac: float = 0.10,
     test_frac: float = 0.10,
     seed: int = 42,
+    num_workers: int = 1,
 ) -> dict[str, Any]:
     """Run the full CP-1 data preparation pipeline and write outputs to ``out_dir``.
 
@@ -1314,34 +1462,45 @@ def prepare_dataset(
     # 2. Compute perceptual hashes and optional face detection per image
     raw_images: list[dict[str, Any]] = []
     missing_images = 0
-    face_cache: dict[str, Any] = {}
+    existing_items: list[tuple[dict[str, Any], str, Path]] = []
     for person in people:
-        pid = person["person_id"]
         for rel_path in person["rel_paths"]:
             abs_path = root / rel_path
             if not abs_path.is_file():
                 missing_images += 1
                 continue
-            phash = compute_phash(abs_path)
-            crop_out = (Path(crop_dir) / rel_path) if crop_dir is not None else None
-            face_info = detect_face(
-                abs_path,
-                backend=face_backend,
-                crop_out_path=crop_out,
-                detector_fn=face_detector_fn,
-                _cached_app=face_cache,
-            )
-            raw_images.append(
-                {
-                    "person_id": pid,
-                    "rel_path": rel_path,
-                    "target_x": person["target_x"],
-                    "target_y": person["target_y"],
-                    "label": person["label"],
-                    "phash": phash,
-                    "face_found": bool(face_info["face_found"]),
-                }
-            )
+            existing_items.append((person, rel_path, abs_path))
+
+    if num_workers > 1 and len(existing_items) > 100:
+        from concurrent.futures import ProcessPoolExecutor
+
+        abs_paths = [item[2] for item in existing_items]
+        with ProcessPoolExecutor(max_workers=int(num_workers)) as ex:
+            phashes = list(ex.map(compute_phash, abs_paths, chunksize=128))
+    else:
+        phashes = [compute_phash(item[2]) for item in existing_items]
+
+    face_cache: dict[str, Any] = {}
+    for (person, rel_path, abs_path), phash in zip(existing_items, phashes):
+        crop_out = (Path(crop_dir) / rel_path) if crop_dir is not None else None
+        face_info = detect_face(
+            abs_path,
+            backend=face_backend,
+            crop_out_path=crop_out,
+            detector_fn=face_detector_fn,
+            _cached_app=face_cache,
+        )
+        raw_images.append(
+            {
+                "person_id": person["person_id"],
+                "rel_path": rel_path,
+                "target_x": person["target_x"],
+                "target_y": person["target_y"],
+                "label": person["label"],
+                "phash": phash,
+                "face_found": bool(face_info["face_found"]),
+            }
+        )
 
     # 3. Dedupe exact & near-duplicate images within and across persons
     dedupe_res = dedupe_images(
@@ -1353,8 +1512,6 @@ def prepare_dataset(
     locked_train_ids = dedupe_res["locked_train_ids"]
 
     # Only keep persons that still have at least one image
-    active_person_ids = [p["person_id"] for p in people if any(im["person_id"] == p["person_id"] for im in kept_images)]
-    # Faster membership check
     kept_pid_set = {im["person_id"] for im in kept_images}
     active_people = [p for p in people if p["person_id"] in kept_pid_set]
     active_person_ids = [p["person_id"] for p in active_people]
@@ -1444,9 +1601,9 @@ def prepare_dataset(
 
     summary = {
         "seed": int(seed),
-        "params": dict(params or {}),
+        "params": dict(params) if isinstance(params, Mapping) else (params.__dict__ if params is not None else {}),
         "birth_time_mode": birth_time_mode,
-        "guaranteed_lst_window": list((params or {}).get("guaranteed_lst_window", DEFAULT_GUARANTEED_LST_WINDOW)),
+        "guaranteed_lst_window": list((params if isinstance(params, Mapping) else {}).get("guaranteed_lst_window", DEFAULT_GUARANTEED_LST_WINDOW)),
         "phash_threshold": int(phash_threshold),
         "cross_person_policy": cross_person_policy,
         "face_backend": face_backend,
@@ -1470,6 +1627,13 @@ def prepare_dataset(
         "target_rms_radius": round(rms_radius, 8),
         "splits": split_stats,
     }
+    # Write lightweight person_id -> split manifest (safe to commit to git)
+    with open(out / "split_manifest.csv", "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["person_id", "split"])
+        for p in sorted(active_people, key=lambda x: x["person_id"]):
+            w.writerow([p["person_id"], splits[p["person_id"]]])
+
     with open(out / "split_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
 
