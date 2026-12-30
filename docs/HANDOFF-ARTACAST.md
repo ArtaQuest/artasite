@@ -251,6 +251,16 @@ Google accounts, acting as actors (builders) and critics under `PROTOCOL.md`. Se
   (plus a `NEON_C_NOTE` about the 2-Step approval). Read it with the shell. **Never print, echo,
   log, commit or paste its values in chat** — not even to check them. Pass a value only to the
   browser sign-in step.
+- **AQ Security in the browser (Copy / Reveal):** after logging in to wp-admin, a manager can read the
+  Neon passwords on **AQ Security → Neon logins**. Each `NEON_GOOGLE_U*_PASSWORD` row has a **Copy**
+  button, which puts the password on the clipboard without showing it, and a **Reveal** button, which
+  shows it until you hide it or 30 seconds pass. Only these Neon password rows can be read this way;
+  every other secret stays write-only. Each read needs an administrator login and is audit-logged
+  (user, row, time, IP; never the value), with at most 30 reads per hour per user. Paste a copied
+  password only into Google's password field, and never print, log or paste it in chat. Use this or
+  `tools/neon-creds.sh`, whichever the manager's tools support. Where older text below or in
+  HANDOFF-MANAGER.md still calls the AQ Security page write-only with no reveal, this paragraph
+  supersedes it for the Neon password rows.
 - **Master copy:** artaquest.com wp-admin → **AQ Security → Neon logins** → `NEON_GOOGLE_U0` …
   `NEON_GOOGLE_U4` (each with `_EMAIL` / `_PASSWORD`). The numbering is only a slot: the server matches each pair to
   Neon A–E **by email**, so the order does not matter. The wp-admin page is **write-only, with no

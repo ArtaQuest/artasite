@@ -33,6 +33,12 @@ namespace {
 		$d  = max( 1, (int) abs( $to - $from ) );
 		return $d < 3600 ? (int) round( $d / 60 ) . ' mins' : (int) round( $d / 3600 ) . ' hours';
 	}
+	function esc_url( $s ) { return htmlspecialchars( (string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ); }
+	function admin_url( $p = '' ) { return 'https://example.test/wp-admin/' . $p; }
+	function wp_create_nonce( $a = -1 ) { return 'nonce-for-' . $a; }
+	$GLOBALS['aq_transients'] = [];
+	function get_transient( $k ) { return $GLOBALS['aq_transients'][ $k ] ?? false; }
+	function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['aq_transients'][ $k ] = $v; return true; }
 	// Simulate an untracked wp-config constant (active, not in vault).
 	define( 'ARTA_RELAY_SECRET', 'untracked-relay-secret-value-9999' );
 }
@@ -209,6 +215,75 @@ namespace AQ {
 	$ok( strpos( $html, '@media' ) !== false, 'rendered CSS includes responsive @media rules' );
 	$ok( strpos( $html, ':focus-visible' ) !== false, 'rendered CSS includes visible :focus-visible styles' );
 	$ok( strpos( $html, 'notice-error' ) !== false, 'error notice uses notice-error class' );
+
+	// ── 6. Neon Google password Copy / Reveal (admin-ajax read, Neon password rows only) ──
+	$neon_pw = 'neon-b-sentinel-pw-ZX81Q';
+	Vault::set( 'NEON_GOOGLE_U2_EMAIL', 'support@artaquest.org' );
+	Vault::set( 'NEON_GOOGLE_U2_PASSWORD', $neon_pw );
+	Vault::set( 'NEON_GOOGLE_U4_PASSWORD', 'neon-e-sentinel-pw-77' );
+	Watchdog::$log = [];
+	Vault::$neon_audit_path = WP_CONTENT_DIR . '/neon-audit-test.log';
+	$meta  = Vault::meta();
+	$tally = Vault::tally( $meta, time() );
+	ob_start();
+	VaultUx::render_page( $meta, $tally, $wd, time(), true, false );
+	$html = ob_get_clean();
+	$ok( strpos( $html, $neon_pw ) === false && strpos( $html, 'neon-e-sentinel-pw-77' ) === false, 'rendered HTML never contains a Neon password' );
+	$ok( substr_count( $html, '<div class="aq-neon-read"' ) === 2 && substr_count( $html, 'button-small aq-neon-copy"' ) === 2 && substr_count( $html, 'button-small aq-neon-reveal"' ) === 2, 'Copy and Reveal buttons render on the set Neon password rows only' );
+	$ok( strpos( $html, 'aq-neon-read" data-name="NEON_GOOGLE_U2_PASSWORD"' ) !== false && strpos( $html, 'aq-neon-read" data-name="NEON_GOOGLE_U4_PASSWORD"' ) !== false, 'buttons carry the Neon password row names' );
+	$ok( strpos( $html, 'aq-neon-read" data-name="NEON_GOOGLE_U2_EMAIL"' ) === false && strpos( $html, 'aq-neon-read" data-name="MAIL_TITAN_PASSWORD"' ) === false && strpos( $html, 'aq-neon-read" data-name="STRIPE_SECRET_KEY"' ) === false, 'no Copy/Reveal on email rows or any other secret' );
+	$ok( strpos( $html, 'aq-neon-read" data-name="NEON_GOOGLE_U0_PASSWORD"' ) === false, 'unset Neon password rows get no buttons' );
+	$ok( strpos( $html, 'id="aq-neon-read-cfg"' ) !== false && strpos( $html, 'nonce-for-aq_vault_neon_read' ) !== false, 'page carries the ajax endpoint config and nonce' );
+	$ok( strpos( $html, 'write-only</strong> here' ) !== false && strpos( $html, 'The one exception: the six Neon Google password rows' ) !== false, 'lead text explains the Neon password exception' );
+
+	$base = [ 'method' => 'POST', 'logged_in' => true, 'can_manage' => true, 'user_id' => 7, 'user_login' => 'artaceo', 'nonce' => 'good', 'nonce_ok' => true, 'name' => 'NEON_GOOGLE_U2_PASSWORD', 'purpose' => 'copy', 'ip' => '203.0.113.9' ];
+	$call = function ( array $over ) use ( $base ) { return Vault::neon_read_decide( array_merge( $base, $over ) ); };
+	$has  = function ( $body ) use ( $neon_pw ) { return strpos( json_encode( $body ), $neon_pw ) !== false; };
+
+	[ $st, $b ] = $call( [] );
+	$ok( $st === 200 && ( $b['data']['value'] ?? '' ) === $neon_pw, 'administrator with a valid nonce reads a Neon password (copy)' );
+	[ $st, $b ] = $call( [ 'purpose' => 'reveal', 'name' => 'NEON_GOOGLE_U4_PASSWORD' ] );
+	$ok( $st === 200 && ( $b['data']['value'] ?? '' ) === 'neon-e-sentinel-pw-77', 'administrator with a valid nonce reads a Neon password (reveal)' );
+
+	[ $st, $b ] = $call( [ 'can_manage' => false ] );
+	$ok( $st === 403 && ! $has( $b ), 'non-admin is refused (403) and gets no value' );
+	[ $st, $b ] = $call( [ 'logged_in' => false, 'can_manage' => false ] );
+	$ok( $st === 403 && ! $has( $b ), 'logged-out caller is refused' );
+	[ $st, $b ] = $call( [ 'nonce' => '' ] );
+	$ok( $st === 403 && ( $b['data']['error'] ?? '' ) === 'bad_nonce' && ! $has( $b ), 'missing nonce is refused' );
+	[ $st, $b ] = $call( [ 'nonce' => 'bad', 'nonce_ok' => false ] );
+	$ok( $st === 403 && ( $b['data']['error'] ?? '' ) === 'bad_nonce' && ! $has( $b ), 'invalid nonce is refused' );
+	[ $st, $b ] = $call( [ 'method' => 'GET' ] );
+	$ok( $st === 405 && ! $has( $b ), 'GET is refused (POST only)' );
+
+	foreach ( [ 'MAIL_TITAN_PASSWORD', 'STRIPE_SECRET_KEY', 'NEON_GOOGLE_U2_EMAIL', 'NEON_GOOGLE_U6_PASSWORD', 'neon_google_u2_password', 'NEON_GOOGLE_U2_PASSWORD ', 'ARTA_RELAY_SECRET' ] as $other ) {
+		[ $st, $b ] = $call( [ 'name' => $other ] );
+		$enc = json_encode( $b );
+		$ok( $st === 403 && ( $b['data']['error'] ?? '' ) === 'not_readable' && strpos( $enc, 'titan-secret' ) === false && strpos( $enc, $sentinel_secret ) === false && strpos( $enc, 'untracked-relay' ) === false && strpos( $enc, 'support@' ) === false,
+			"non-Neon-password row is not readable: " . trim( $other ) );
+	}
+	[ $st, $b ] = $call( [ 'name' => 'NEON_GOOGLE_U1_PASSWORD' ] );
+	$ok( $st === 404, 'unset Neon password row returns 404' );
+
+	$log = implode( "\n", Watchdog::$log );
+	$file_log = (string) @file_get_contents( Vault::$neon_audit_path );
+	$ok( strpos( $log, 'aq-security neon-read ok row=NEON_GOOGLE_U2_PASSWORD purpose=copy user=artaceo#7 ip=203.0.113.9' ) !== false, 'audit log records a successful read (user, row, purpose, IP)' );
+	$ok( strpos( $log, 'fail:bad-nonce' ) !== false && strpos( $log, 'fail:not-neon-password row=MAIL_TITAN_PASSWORD' ) !== false, 'audit log records refused reads' );
+	$ok( strpos( $file_log, 'admin ok row=NEON_GOOGLE_U2_PASSWORD' ) !== false, 'durable Neon audit file records the read' );
+	$ok( strpos( $log, $neon_pw ) === false && strpos( $file_log, $neon_pw ) === false && strpos( $log, 'neon-e-sentinel' ) === false && strpos( $file_log, 'neon-e-sentinel' ) === false, 'audit logs never contain a password' );
+
+	// Rate limit: 30 reads per hour per user (user 7 already made some reads above).
+	$GLOBALS['aq_transients'] = [];
+	$codes = [];
+	for ( $i = 0; $i < 31; $i++ ) { [ $st ] = $call( [] ); $codes[] = $st; }
+	$ok( array_slice( $codes, 0, 30 ) === array_fill( 0, 30, 200 ) && $codes[30] === 429, 'rate limit: 30 reads per hour per user, the 31st is 429' );
+	[ $st, $b ] = $call( [ 'user_id' => 8, 'user_login' => 'other-admin' ] );
+	$ok( $st === 200, 'rate limit is per user' );
+	$ok( strpos( implode( "\n", Watchdog::$log ), 'fail:rate' ) !== false, 'rate-limited read is audited' );
+
+	// The ajax wrapper sends no-store and the JSON status.
+	$ok( strpos( file_get_contents( __DIR__ . '/../src/Vault.php' ), "header( 'Cache-Control: no-store" ) !== false, 'ajax read sends Cache-Control: no-store' );
+	$ok( strpos( file_get_contents( __DIR__ . '/../aquest.php' ), "'wp_ajax_' . \\AQ\\Vault::NEON_READ_ACTION" ) !== false && strpos( file_get_contents( __DIR__ . '/../aquest.php' ), 'wp_ajax_nopriv_aq_vault_neon_read' ) === false, 'ajax action is registered for logged-in users only' );
 
 	// Pre-existing malformed key can still be forgotten cleanly.
 	$ok( Vault::forget( 'CAST_RELAY_OPS_AZ_CLIENT_IDCAST_RELAY_OPS_AZ_CLIENT_ID' ) === true, 'existing malformed doubled key can still be forgotten' );

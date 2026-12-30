@@ -23,7 +23,10 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * SecretRegistry (and generated into docs/SECRETS.md). This class only stores and shows them.
  *
  * The admin page is WRITE-ONLY for values: it shows existence, source, age and the last 4
- * characters — never a full secret. Rotation metadata (rotated-at, compromised flag) lives in
+ * characters — never a full secret.
+ * The one exception is the six Neon Google password rows (NEON_GOOGLE_U0..U5 _PASSWORD), which an
+ * administrator can Copy or Reveal on request through the audited, rate-limited admin-ajax read
+ * below; the value is still never in the page HTML. Rotation metadata (rotated-at, compromised flag) lives in
  * the vault file too. Age never raises a rotation-due alarm (annual T2 reminder is outside this page);
  * Watchdog::check_rotation still alarms on compromised flags and the password-login hatch.
  */
@@ -589,6 +592,109 @@ final class Vault {
 
 		$audit( 'ok n=' . count( $neons ) );
 		return $reply( [ 'neons' => $neons ], 200 );
+	}
+
+	// ── Neon password read from wp-admin (AQ Security, Neon login rows only) ──
+	//
+	// Managers (AI agents driving a browser, logged in to wp-admin as an administrator) need the Neon
+	// Google passwords to sign the Neons back in. For the six NEON_GOOGLE_U0..U5 _PASSWORD rows ONLY,
+	// the AQ Security page offers Copy and Reveal buttons that POST here (admin-ajax) and get the
+	// plaintext back in the JSON response. Every other secret stays write-only on the page. The value
+	// is never rendered into the page HTML, never put in a URL, and never written to a log.
+
+	const NEON_READ_ACTION = 'aq_vault_neon_read';
+	const NEON_READ_LIMIT  = 30; // reads per hour per user
+
+	/** True only for NEON_GOOGLE_U0_PASSWORD … NEON_GOOGLE_U5_PASSWORD (exact, canonical names). */
+	public static function is_neon_password_row( $name ) {
+		return is_string( $name ) && (bool) preg_match( '/^NEON_GOOGLE_U[0-5]_PASSWORD$/', $name );
+	}
+
+	/**
+	 * Decide one read. Pure apart from the rate-limit counter, the audit log and the vault read, so the
+	 * tests can drive it directly. $in: method, logged_in, can_manage, user_id, user_login, nonce,
+	 * nonce_ok (result of wp_verify_nonce), name, purpose (copy|reveal), ip.
+	 * Returns [ http status, body array ]. Every attempt by a logged-in administrator is audited
+	 * (user, row name, purpose, result, IP — never the value).
+	 */
+	public static function neon_read_decide( array $in ) {
+		$method = strtoupper( (string) ( $in['method'] ?? '' ) );
+		if ( 'POST' !== $method ) {
+			return [ 405, [ 'success' => false, 'data' => [ 'error' => 'method_not_allowed' ] ] ];
+		}
+		if ( empty( $in['logged_in'] ) || empty( $in['can_manage'] ) ) {
+			return [ 403, [ 'success' => false, 'data' => [ 'error' => 'forbidden' ] ] ];
+		}
+		$uid     = (int) ( $in['user_id'] ?? 0 );
+		$login   = (string) ( $in['user_login'] ?? '' );
+		$ip      = (string) ( $in['ip'] ?? '0' );
+		$raw     = is_string( $in['name'] ?? null ) ? (string) $in['name'] : '';
+		$purpose = in_array( $in['purpose'] ?? '', [ 'copy', 'reveal' ], true ) ? (string) $in['purpose'] : 'read';
+		// Audit names: keep only a short, safe form so a crafted name cannot forge log lines.
+		$safe    = substr( preg_replace( '/[^A-Za-z0-9_]/', '', $raw ), 0, 64 );
+		$audit   = function ( $result ) use ( $login, $uid, $safe, $purpose, $ip ) {
+			$row  = $safe !== '' ? $safe : '-';
+			$line = "aq-security neon-read {$result} row={$row} purpose={$purpose} user={$login}#{$uid} ip={$ip}";
+			if ( class_exists( '\\AQ\\Watchdog' ) ) { Watchdog::note( $line ); }
+			self::neon_audit_write( "admin {$result} row={$row} purpose={$purpose} user={$login}#{$uid}", $ip, '-' );
+		};
+
+		$nonce = is_string( $in['nonce'] ?? null ) ? (string) $in['nonce'] : '';
+		if ( $nonce === '' || empty( $in['nonce_ok'] ) ) {
+			$audit( 'fail:bad-nonce' );
+			return [ 403, [ 'success' => false, 'data' => [ 'error' => 'bad_nonce' ] ] ];
+		}
+		if ( ! self::is_neon_password_row( $raw ) ) {
+			$audit( 'fail:not-neon-password' );
+			return [ 403, [ 'success' => false, 'data' => [ 'error' => 'not_readable', 'message' => 'Only the Neon Google password rows can be read here.' ] ] ];
+		}
+		if ( self::neon_read_take( $uid ) ) {
+			$audit( 'fail:rate' );
+			return [ 429, [ 'success' => false, 'data' => [ 'error' => 'rate_limited', 'message' => 'Too many reads this hour.' ] ] ];
+		}
+		$value = (string) Secrets::get( $raw );
+		if ( $value === '' ) {
+			$audit( 'fail:unset' );
+			return [ 404, [ 'success' => false, 'data' => [ 'error' => 'not_found' ] ] ];
+		}
+		$audit( 'ok' );
+		return [ 200, [ 'success' => true, 'data' => [ 'name' => $raw, 'value' => $value ] ] ];
+	}
+
+	/** Count one read against the per-user hourly budget. True when the budget is already spent. */
+	private static function neon_read_take( $uid ) {
+		$w = HOUR_IN_SECONDS;
+		$k = 'aq_neon_rd_' . (int) $uid . '_' . (int) floor( time() / $w );
+		$n = get_transient( $k );
+		if ( false === $n ) { set_transient( $k, 1, $w ); return 1 > self::NEON_READ_LIMIT; }
+		$n = (int) $n;
+		if ( $n >= self::NEON_READ_LIMIT ) { return true; }
+		set_transient( $k, $n + 1, $w );
+		return false;
+	}
+
+	/** admin-ajax entry point (wp_ajax_aq_vault_neon_read; no nopriv hook, so logged-out callers get 0). */
+	public static function ajax_neon_read() {
+		if ( ! headers_sent() ) {
+			nocache_headers();
+			header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
+			header( 'Pragma: no-cache' );
+		}
+		$user  = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
+		$nonce = isset( $_POST['nonce'] ) && is_string( $_POST['nonce'] ) ? (string) wp_unslash( $_POST['nonce'] ) : '';
+		[ $status, $body ] = self::neon_read_decide( [
+			'method'     => $_SERVER['REQUEST_METHOD'] ?? '',
+			'logged_in'  => is_user_logged_in(),
+			'can_manage' => current_user_can( 'manage_options' ),
+			'user_id'    => get_current_user_id(),
+			'user_login' => $user && isset( $user->user_login ) ? (string) $user->user_login : '',
+			'nonce'      => $nonce,
+			'nonce_ok'   => $nonce !== '' && (bool) wp_verify_nonce( $nonce, self::NEON_READ_ACTION ),
+			'name'       => isset( $_POST['name'] ) && is_string( $_POST['name'] ) ? (string) wp_unslash( $_POST['name'] ) : '',
+			'purpose'    => isset( $_POST['purpose'] ) && is_string( $_POST['purpose'] ) ? (string) $_POST['purpose'] : '',
+			'ip'         => isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '0',
+		] );
+		wp_send_json( $body, $status );
 	}
 
 	// ── wp-admin page (operators only) ──────────────────────────────────────
