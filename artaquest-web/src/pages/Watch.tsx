@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath, routerPath } from "../lib/wp";
 import {
   getAnimation, generateAnimation, publishAnimation, deleteAnimation, addAnimationSource, removeAnimationSource,
   type Animation, ApiError,

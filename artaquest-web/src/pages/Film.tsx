@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath, routerPath } from "../lib/wp";
 import { getFilm, generateFilm, publishFilm, deleteFilm, type Film, ApiError } from "../lib/api";
 import { Button, Card, StatusNote, Pill, BackLink, LinkButton } from "../components/ui";
 import { SharePanel } from "../components/SharePanel";

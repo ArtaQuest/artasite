@@ -7,7 +7,7 @@ import {
   meetEnd, meetLeave, meetNow, meetOpen, meetRsvp, meetSeat, meetUninvite, meetUpdate, roomsCall,
   type Meet as MeetRow, type MeetCal, type MeetGuest, type MeetLobby, type MeetRsvp,
 } from "../lib/api";
-import { isLoggedIn, localePath } from "../lib/wp";
+import { isLoggedIn, localePath, routerPath } from "../lib/wp";
 import { nameClass } from "../lib/fmt";
 import { RoomThread } from "../components/chat/RoomThread";
 import { RoomCall } from "../components/chat/RoomCall";
@@ -231,7 +231,7 @@ function GuestList({ guests, seats, hostId, isHost, bound, busy, onRemove }: {
           <li key={g.id} className="flex items-center gap-2.5">
             {/* A name in a guest list is a person you may not know yet, and it went nowhere. It is
                 a link to their profile now — the only route this page offered to anyone in it. */}
-            <Link to={localePath(`/u/${g.slug}`)}
+            <Link to={routerPath(`/u/${g.slug}`)}
               className="group flex min-h-[40px] min-w-0 flex-1 items-center gap-2.5 outline-none">
               <Avatar src={g.avatar} name={g.name} className="h-8 w-8 shrink-0" />
               <span className="min-w-0 flex-1">
@@ -539,7 +539,7 @@ function MeetingRow({ meet, calIcs, lead }: { meet: MeetRow; calIcs: string; lea
           z-0 so everything paints above it, and the content ignores the pointer so clicks fall
           through to it — the calendar button takes its own back. Absolutely positioning that button
           over the row instead is what put it on top of the Open pill. */}
-      <Link to={localePath(`/meet/${meet.id}`)} className="absolute inset-0 z-0 rounded-card outline-none"
+      <Link to={routerPath(`/meet/${meet.id}`)} className="absolute inset-0 z-0 rounded-card outline-none"
         aria-label={meet.title} />
       <span aria-hidden
         className={cx("pointer-events-none relative z-[1] flex w-[84px] shrink-0 flex-col items-center justify-center rounded-card px-1 py-1.5 text-center sm:w-[94px]",
@@ -671,7 +671,7 @@ function MeetList({ embedded = false }: { embedded?: boolean }) {
     setStarting(true); setStartErr(null);
     try {
       const r = await meetNow({ tz: VIEWER_TZ });
-      nav(localePath(`/meet/${r.meet.id}`));
+      nav(routerPath(`/meet/${r.meet.id}`));
     } catch (e) {
       setStarting(false);
       setStartErr(errText(e, "Couldn’t start a meeting just now — try again."));
@@ -1311,7 +1311,7 @@ function MeetingPage({ id }: { id: number }) {
   }, "Couldn’t end the meeting.");
   const doLeave = () => act(async () => {
     await meetLeave(id);
-    nav(localePath("/messages/?box=meetings"));
+    nav(routerPath("/messages/?box=meetings"));
   }, "Couldn’t leave the meeting.");
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [copied, setCopied] = useState(false);

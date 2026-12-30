@@ -6,7 +6,7 @@ import {
 } from "../lib/typologies";
 import type { TypologySystem, Citation } from "../lib/typologies";
 import { useCourseExists } from "../lib/useCourseExists";
-import { localePath } from "../lib/wp";
+import { localePath, routerPath } from "../lib/wp";
 import { Avatar, Button, Card, LinkButton, EmptyState, SkeletonCard } from "../components/ui";
 import { StatusBadge, DomainGlyph, AstroSignature } from "../components/catalogue";
 

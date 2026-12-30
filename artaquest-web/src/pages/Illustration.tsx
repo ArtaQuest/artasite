@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath, routerPath } from "../lib/wp";
 import {
   getIllustration, generateIllustration, publishIllustration, deleteIllustration,
   type Illustration, type IllustrationRound, ApiError,
@@ -163,7 +163,7 @@ export default function IllustrationPage() {
         )}
       </article>
       <Improvements rounds={rounds} />
-      {art.is_owner && <OwnerStudio art={art} reload={load} onDeleted={() => nav(localePath("/illustrations/"))} />}
+      {art.is_owner && <OwnerStudio art={art} reload={load} onDeleted={() => nav(routerPath("/illustrations/"))} />}
     </div>
   );
 }
