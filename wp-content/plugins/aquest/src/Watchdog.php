@@ -88,6 +88,7 @@ final class Watchdog {
 	private static function save() {
 		$path = self::path();
 		$lfp  = @fopen( $path . '.lock', 'c' );
+		if ( $lfp ) { @chmod( $path . '.lock', 0600 ); }
 		if ( $lfp ) { @flock( $lfp, LOCK_EX ); }
 		try {
 			$tmp  = $path . '.tmp.' . getmypid() . '.' . mt_rand( 1000, 9999 );
@@ -184,6 +185,7 @@ final class Watchdog {
 	public static function note( $line ) {
 		$path = self::path();
 		$lfp  = @fopen( $path . '.lock', 'c' );
+		if ( $lfp ) { @chmod( $path . '.lock', 0600 ); }
 		if ( $lfp ) { @flock( $lfp, LOCK_EX ); }
 		try {
 			// Re-read latest on-disk state under lock so concurrent workers don't drop each other's notes.
