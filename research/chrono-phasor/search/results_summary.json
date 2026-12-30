@@ -1,0 +1,713 @@
+{
+  "seed": 42,
+  "elapsed_sec": 275.98,
+  "n_train_images": 100161,
+  "n_val_images_pool": 7169,
+  "n_trials_total": 32,
+  "n_trials_admissible": 20,
+  "n_trials_rejected": 12,
+  "best_by_backbone": {
+    "siglip2-so400m": {
+      "trial_index": 25,
+      "params": {
+        "astro_mode": "aligned_chaldean",
+        "A_astro": 0.031541541812288396,
+        "gamma": 0.3781632161042898,
+        "body_multipliers": {
+          "Sun": 1.8473270631483736,
+          "Moon": 1.8473270631483736,
+          "Jupiter": 2.2510591670455904,
+          "Uranus": 1.413368097229908,
+          "Mercury": 1.0114628567301962,
+          "Venus": 1.0114628567301962,
+          "Neptune": 1.413368097229908,
+          "Saturn": 2.2510591670455904,
+          "Mars": 1.0114628567301962,
+          "Pluto": 0.0
+        },
+        "phase_swing_deg": 10.303382701461576,
+        "dignity_strength": 0.015331485478074195,
+        "venus_radial_eps": 0.03137267207436723,
+        "pluto_mode": "zero",
+        "r6_mode": "equal_area",
+        "r6_override": null,
+        "digit_root_rule": "day_of_month",
+        "use_real_ephemeris": true,
+        "longitude_offsets_deg": null,
+        "target_angles_deg": null,
+        "sector_to_p": null
+      },
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8679012576591614,
+        "r_out": 1.0603233362432707,
+        "r6": 0.35344111208109025,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00012359557948693478,
+        "val_metrics": {
+          "r2_2d": -0.00012141002890220243,
+          "norm_euclid_error": 0.9421520618654354,
+          "mean_euclid_error": 0.8142883343969866,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -1.3286655890620835e-05,
+          "person_norm_euclid_error": 0.9430296900212833,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012564260908787261,
+          "norm_euclid_error": 0.9421524075216645,
+          "mean_euclid_error": 0.8142886331426418,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -3.951636884380605e-07,
+          "person_norm_euclid_error": 0.9430245396678568,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      },
+      "permutation_test": {
+        "n_permutations": 200,
+        "observed_r2_2d": -0.00012141002890220243,
+        "null_mean_r2_2d": -0.00012467374809411736,
+        "null_std_r2_2d": 1.1992887158319986e-05,
+        "null_max_r2_2d": -9.402111709966299e-05,
+        "p_value": 0.42786069651741293
+      },
+      "mlp": {
+        "probe": "mlp",
+        "hidden_layer_sizes": [
+          128,
+          32
+        ],
+        "pca_dim": 128,
+        "n_iter": 11,
+        "val_metrics": {
+          "r2_2d": -0.010233122565995956,
+          "norm_euclid_error": 0.9534933328522789,
+          "mean_euclid_error": 0.8240904300836811,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -0.01062039784026525,
+          "person_norm_euclid_error": 0.9546182245945473,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "dinov2-large-reg": {
+      "trial_index": 25,
+      "params": {
+        "astro_mode": "aligned_chaldean",
+        "A_astro": 0.031541541812288396,
+        "gamma": 0.3781632161042898,
+        "body_multipliers": {
+          "Sun": 1.8473270631483736,
+          "Moon": 1.8473270631483736,
+          "Jupiter": 2.2510591670455904,
+          "Uranus": 1.413368097229908,
+          "Mercury": 1.0114628567301962,
+          "Venus": 1.0114628567301962,
+          "Neptune": 1.413368097229908,
+          "Saturn": 2.2510591670455904,
+          "Mars": 1.0114628567301962,
+          "Pluto": 0.0
+        },
+        "phase_swing_deg": 10.303382701461576,
+        "dignity_strength": 0.015331485478074195,
+        "venus_radial_eps": 0.03137267207436723,
+        "pluto_mode": "zero",
+        "r6_mode": "equal_area",
+        "r6_override": null,
+        "digit_root_rule": "day_of_month",
+        "use_real_ephemeris": true,
+        "longitude_offsets_deg": null,
+        "target_angles_deg": null,
+        "sector_to_p": null
+      },
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8679012576591614,
+        "r_out": 1.0603233362432707,
+        "r6": 0.35344111208109025,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00011663440382680967,
+        "val_metrics": {
+          "r2_2d": -0.00015940222786547942,
+          "norm_euclid_error": 0.9421706096760055,
+          "mean_euclid_error": 0.8143043650000995,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -4.774002680374423e-05,
+          "person_norm_euclid_error": 0.9430523741898352,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012564260908787261,
+          "norm_euclid_error": 0.9421524075216645,
+          "mean_euclid_error": 0.8142886331426418,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -3.951636884380605e-07,
+          "person_norm_euclid_error": 0.9430245396678568,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      },
+      "permutation_test": {
+        "n_permutations": 200,
+        "observed_r2_2d": -0.00015940222786547942,
+        "null_mean_r2_2d": -0.00012725703659941524,
+        "null_std_r2_2d": 1.695335509026975e-05,
+        "null_max_r2_2d": -8.499518135063333e-05,
+        "p_value": 0.9751243781094527
+      },
+      "mlp": {
+        "probe": "mlp",
+        "hidden_layer_sizes": [
+          128,
+          32
+        ],
+        "pca_dim": 128,
+        "n_iter": 14,
+        "val_metrics": {
+          "r2_2d": -0.008923205593462935,
+          "norm_euclid_error": 0.9530217964163709,
+          "mean_euclid_error": 0.8236828879951538,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -0.0086092243962268,
+          "person_norm_euclid_error": 0.9536150601150784,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "eva02-large": {
+      "trial_index": 25,
+      "params": {
+        "astro_mode": "aligned_chaldean",
+        "A_astro": 0.031541541812288396,
+        "gamma": 0.3781632161042898,
+        "body_multipliers": {
+          "Sun": 1.8473270631483736,
+          "Moon": 1.8473270631483736,
+          "Jupiter": 2.2510591670455904,
+          "Uranus": 1.413368097229908,
+          "Mercury": 1.0114628567301962,
+          "Venus": 1.0114628567301962,
+          "Neptune": 1.413368097229908,
+          "Saturn": 2.2510591670455904,
+          "Mars": 1.0114628567301962,
+          "Pluto": 0.0
+        },
+        "phase_swing_deg": 10.303382701461576,
+        "dignity_strength": 0.015331485478074195,
+        "venus_radial_eps": 0.03137267207436723,
+        "pluto_mode": "zero",
+        "r6_mode": "equal_area",
+        "r6_override": null,
+        "digit_root_rule": "day_of_month",
+        "use_real_ephemeris": true,
+        "longitude_offsets_deg": null,
+        "target_angles_deg": null,
+        "sector_to_p": null
+      },
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8679012576591614,
+        "r_out": 1.0603233362432707,
+        "r6": 0.35344111208109025,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00012216474036752523,
+        "val_metrics": {
+          "r2_2d": -0.00013022595448286545,
+          "norm_euclid_error": 0.942157054223771,
+          "mean_euclid_error": 0.8142926492197401,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -2.0192339074576182e-05,
+          "person_norm_euclid_error": 0.9430342941371881,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012564260908787261,
+          "norm_euclid_error": 0.9421524075216645,
+          "mean_euclid_error": 0.8142886331426418,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -3.951636884380605e-07,
+          "person_norm_euclid_error": 0.9430245396678568,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      },
+      "permutation_test": {
+        "n_permutations": 200,
+        "observed_r2_2d": -0.00013022595448286545,
+        "null_mean_r2_2d": -0.00012517382847815784,
+        "null_std_r2_2d": 1.4867569057584759e-05,
+        "null_max_r2_2d": -8.225100082470682e-05,
+        "p_value": 0.6218905472636815
+      },
+      "mlp": {
+        "probe": "mlp",
+        "hidden_layer_sizes": [
+          128,
+          32
+        ],
+        "pca_dim": 128,
+        "n_iter": 11,
+        "val_metrics": {
+          "r2_2d": -0.00920428969526399,
+          "norm_euclid_error": 0.9529856792229615,
+          "mean_euclid_error": 0.8236516724297956,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -0.008867000971759742,
+          "person_norm_euclid_error": 0.9535292510894013,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "convnextv2-large": {
+      "trial_index": 25,
+      "params": {
+        "astro_mode": "aligned_chaldean",
+        "A_astro": 0.031541541812288396,
+        "gamma": 0.3781632161042898,
+        "body_multipliers": {
+          "Sun": 1.8473270631483736,
+          "Moon": 1.8473270631483736,
+          "Jupiter": 2.2510591670455904,
+          "Uranus": 1.413368097229908,
+          "Mercury": 1.0114628567301962,
+          "Venus": 1.0114628567301962,
+          "Neptune": 1.413368097229908,
+          "Saturn": 2.2510591670455904,
+          "Mars": 1.0114628567301962,
+          "Pluto": 0.0
+        },
+        "phase_swing_deg": 10.303382701461576,
+        "dignity_strength": 0.015331485478074195,
+        "venus_radial_eps": 0.03137267207436723,
+        "pluto_mode": "zero",
+        "r6_mode": "equal_area",
+        "r6_override": null,
+        "digit_root_rule": "day_of_month",
+        "use_real_ephemeris": true,
+        "longitude_offsets_deg": null,
+        "target_angles_deg": null,
+        "sector_to_p": null
+      },
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8679012576591614,
+        "r_out": 1.0603233362432707,
+        "r6": 0.35344111208109025,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00012422810772916293,
+        "val_metrics": {
+          "r2_2d": -0.00014128529043233584,
+          "norm_euclid_error": 0.9421614821517942,
+          "mean_euclid_error": 0.8142964762135776,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -3.252311688117793e-05,
+          "person_norm_euclid_error": 0.94303745270329,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012564260908787261,
+          "norm_euclid_error": 0.9421524075216645,
+          "mean_euclid_error": 0.8142886331426418,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -3.951636884380605e-07,
+          "person_norm_euclid_error": 0.9430245396678568,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      },
+      "permutation_test": {
+        "n_permutations": 200,
+        "observed_r2_2d": -0.00014128529043233584,
+        "null_mean_r2_2d": -0.00012579886555418862,
+        "null_std_r2_2d": 1.7568731122077134e-05,
+        "null_max_r2_2d": -6.83808368553418e-05,
+        "p_value": 0.7960199004975125
+      },
+      "mlp": {
+        "probe": "mlp",
+        "hidden_layer_sizes": [
+          128,
+          32
+        ],
+        "pca_dim": 128,
+        "n_iter": 11,
+        "val_metrics": {
+          "r2_2d": -0.008973428875284073,
+          "norm_euclid_error": 0.9531762909380648,
+          "mean_euclid_error": 0.823816415364923,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -0.008645911199469891,
+          "person_norm_euclid_error": 0.9538525043035023,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "concat-all-pca1024": {
+      "trial_index": 25,
+      "params": {
+        "astro_mode": "aligned_chaldean",
+        "A_astro": 0.031541541812288396,
+        "gamma": 0.3781632161042898,
+        "body_multipliers": {
+          "Sun": 1.8473270631483736,
+          "Moon": 1.8473270631483736,
+          "Jupiter": 2.2510591670455904,
+          "Uranus": 1.413368097229908,
+          "Mercury": 1.0114628567301962,
+          "Venus": 1.0114628567301962,
+          "Neptune": 1.413368097229908,
+          "Saturn": 2.2510591670455904,
+          "Mars": 1.0114628567301962,
+          "Pluto": 0.0
+        },
+        "phase_swing_deg": 10.303382701461576,
+        "dignity_strength": 0.015331485478074195,
+        "venus_radial_eps": 0.03137267207436723,
+        "pluto_mode": "zero",
+        "r6_mode": "equal_area",
+        "r6_override": null,
+        "digit_root_rule": "day_of_month",
+        "use_real_ephemeris": true,
+        "longitude_offsets_deg": null,
+        "target_angles_deg": null,
+        "sector_to_p": null
+      },
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8679012576591614,
+        "r_out": 1.0603233362432707,
+        "r6": 0.35344111208109025,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00012388119638506723,
+        "val_metrics": {
+          "r2_2d": -0.00017395898627969864,
+          "norm_euclid_error": 0.9421858889739723,
+          "mean_euclid_error": 0.814317570675272,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -0.0001074867591310813,
+          "person_norm_euclid_error": 0.9430807456892814,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012564260908787261,
+          "norm_euclid_error": 0.9421524075216645,
+          "mean_euclid_error": 0.8142886331426418,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -3.951636884380605e-07,
+          "person_norm_euclid_error": 0.9430245396678568,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      },
+      "permutation_test": {
+        "n_permutations": 200,
+        "observed_r2_2d": -0.00017395898627969864,
+        "null_mean_r2_2d": -0.0001276268498300781,
+        "null_std_r2_2d": 4.9544706052087434e-05,
+        "null_max_r2_2d": 2.3216989225360862e-05,
+        "p_value": 0.8308457711442786
+      },
+      "mlp": {
+        "probe": "mlp",
+        "hidden_layer_sizes": [
+          128,
+          32
+        ],
+        "pca_dim": 128,
+        "n_iter": 13,
+        "val_metrics": {
+          "r2_2d": -0.00937096206643373,
+          "norm_euclid_error": 0.9531945338957323,
+          "mean_euclid_error": 0.8238321824881029,
+          "target_rms_radius": 0.8642854665994338,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -0.009852050468013296,
+          "person_norm_euclid_error": 0.9540354927908176,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    }
+  },
+  "cp0_default_trial0_by_backbone": {
+    "siglip2-so400m": {
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8655256469393198,
+        "r_out": 1.1433881499224752,
+        "r6": 0.38112938330749174,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00012324421097598126,
+        "val_metrics": {
+          "r2_2d": -0.00012540676032091191,
+          "norm_euclid_error": 0.9417143384599681,
+          "mean_euclid_error": 0.8109042395712641,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -1.529518218035264e-05,
+          "person_norm_euclid_error": 0.9427020792622374,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012816155031369902,
+          "norm_euclid_error": 0.9417156395974144,
+          "mean_euclid_error": 0.8109053599724606,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -9.938575180612474e-07,
+          "person_norm_euclid_error": 0.9426962543082222,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "dinov2-large-reg": {
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8655256469393198,
+        "r_out": 1.1433881499224752,
+        "r6": 0.38112938330749174,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00011501298672511595,
+        "val_metrics": {
+          "r2_2d": -0.00016182573512768528,
+          "norm_euclid_error": 0.941730753058836,
+          "mean_euclid_error": 0.8109183740781621,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -5.0436793024966065e-05,
+          "person_norm_euclid_error": 0.9427252182628862,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012816155031369902,
+          "norm_euclid_error": 0.9417156395974144,
+          "mean_euclid_error": 0.8109053599724606,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -9.938575180612474e-07,
+          "person_norm_euclid_error": 0.9426962543082222,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "eva02-large": {
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8655256469393198,
+        "r_out": 1.1433881499224752,
+        "r6": 0.38112938330749174,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.0001222033887615659,
+        "val_metrics": {
+          "r2_2d": -0.00013325569384403657,
+          "norm_euclid_error": 0.9417188411196514,
+          "mean_euclid_error": 0.8109081167829381,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -2.2258490292692557e-05,
+          "person_norm_euclid_error": 0.9427059902911819,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012816155031369902,
+          "norm_euclid_error": 0.9417156395974144,
+          "mean_euclid_error": 0.8109053599724606,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -9.938575180612474e-07,
+          "person_norm_euclid_error": 0.9426962543082222,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "convnextv2-large": {
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8655256469393198,
+        "r_out": 1.1433881499224752,
+        "r6": 0.38112938330749174,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00012421576037935367,
+        "val_metrics": {
+          "r2_2d": -0.00014395983786830158,
+          "norm_euclid_error": 0.9417246001883195,
+          "mean_euclid_error": 0.810913075880414,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -3.4594110178476356e-05,
+          "person_norm_euclid_error": 0.9427117124209751,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012816155031369902,
+          "norm_euclid_error": 0.9417156395974144,
+          "mean_euclid_error": 0.8109053599724606,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -9.938575180612474e-07,
+          "person_norm_euclid_error": 0.9426962543082222,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    },
+    "concat-all-pca1024": {
+      "alignment": {
+        "noon_anchor_accuracy": 1.0,
+        "birth_time_fidelity": 1.0,
+        "target_rms_radius": 0.8655256469393198,
+        "r_out": 1.1433881499224752,
+        "r6": 0.38112938330749174,
+        "jpl_max_lon_err_deg": 0.07894340378771858,
+        "jpl_max_dist_rel_err": 0.0016033804139660604,
+        "venus_inward_share": 1.0
+      },
+      "ridge": {
+        "probe": "ridge",
+        "best_alpha": 100000.0,
+        "cv_r2_2d": -0.00012256351694883705,
+        "val_metrics": {
+          "r2_2d": -0.00017839744828718196,
+          "norm_euclid_error": 0.9417444779524351,
+          "mean_euclid_error": 0.8109301924969252,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -0.00011405176378920245,
+          "person_norm_euclid_error": 0.9427560990878555,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        },
+        "mean_baseline": {
+          "r2_2d": -0.00012816155031369902,
+          "norm_euclid_error": 0.9417156395974144,
+          "mean_euclid_error": 0.8109053599724606,
+          "target_rms_radius": 0.861093652770941,
+          "derived_class_acc": 0.11298646952155113,
+          "derived_balanced_acc": 0.1111111111111111,
+          "person_r2_2d": -9.938575180612474e-07,
+          "person_norm_euclid_error": 0.9426962543082222,
+          "person_derived_class_acc": 0.1111111111111111,
+          "person_derived_balanced_acc": 0.1111111111111111
+        }
+      }
+    }
+  }
+}
