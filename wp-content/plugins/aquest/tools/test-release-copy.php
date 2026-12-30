@@ -379,5 +379,173 @@ $check(
 	'X override enforces <=280 weighted chars and still builds full-lyrics reply thread'
 );
 
+// ── 9. LyricVideoPublisher Integration (YouTube, SoundCloud, X & Bluesky Threads) ──
+if ( ! defined( 'DAY_IN_SECONDS' ) ) {
+	define( 'DAY_IN_SECONDS', 86400 );
+}
+if ( ! function_exists( 'wp_json_encode' ) ) {
+	function wp_json_encode( $v, $flags = 0 ) {
+		return json_encode( $v, $flags );
+	}
+}
+if ( ! function_exists( 'wp_strip_all_tags' ) ) {
+	function wp_strip_all_tags( $text ) {
+		return trim( strip_tags( (string) $text ) );
+	}
+}
+
+require_once dirname( __DIR__ ) . '/src/CastLive.php';
+require_once dirname( __DIR__ ) . '/src/LyricVideoPublisher.php';
+
+\AQ\LyricVideoPublisher::$sleep_fn = static function () {};
+
+// 9a. YouTube sends snippet.tags (<=500 chars), categoryId="10", defaultLanguage & defaultAudioLanguage
+$yt_init_meta = null;
+\AQ\LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use ( &$yt_init_meta ) {
+	if ( strpos( $url, '/token' ) !== false ) {
+		return [ 200, json_encode( [ 'access_token' => 'yt_tok_451' ] ), [] ];
+	}
+	if ( strpos( $url, 'uploadType=resumable' ) !== false ) {
+		$yt_init_meta = json_decode( (string) ( $args['body'] ?? '' ), true );
+		return [ 200, '{}', [ 'Location' => \AQ\CastLive::UPLOAD_API . 'videos?upload_id=YT451' ] ];
+	}
+	if ( strpos( $url, 'upload_id=YT451' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'YT_VID_451' ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$yt_secrets = static function ( $k ) {
+	return [
+		'YOUTUBE_ARTAQUEST_CLIENT_ID'     => 'cid',
+		'YOUTUBE_ARTAQUEST_CLIENT_SECRET' => 'csec',
+		'YOUTUBE_ARTAQUEST_REFRESH_TOKEN' => 'rtok',
+	][ $k ] ?? '';
+};
+$yt_pub = \AQ\LyricVideoPublisher::publish(
+	'youtube',
+	$ctx_fa + [ 'video_bytes' => 'MP4DATA', 'privacy' => 'public', 'author_handle' => 'artaceo' ],
+	$yt_secrets
+);
+$check(
+	( $yt_pub['status'] ?? '' ) === 'published'
+	&& ( $yt_init_meta['snippet']['categoryId'] ?? '' ) === '10'
+	&& ( $yt_init_meta['snippet']['defaultLanguage'] ?? '' ) === 'fa'
+	&& ( $yt_init_meta['snippet']['defaultAudioLanguage'] ?? '' ) === 'fa'
+	&& is_array( $yt_init_meta['snippet']['tags'] ?? null )
+	&& ReleaseCopy::youtube_tags_total_chars( $yt_init_meta['snippet']['tags'] ) <= 500
+	&& strpos( (string) ( $yt_init_meta['snippet']['description'] ?? '' ), $fa_lyrics ) !== false,
+	'LyricVideoPublisher YouTube: sends tags <=500 chars, categoryId=10, defaultLanguage/defaultAudioLanguage=fa, full lyrics'
+);
+
+// 9b. SoundCloud sends track[genre], track[tag_list], BPM/Key/Sources, and full lyrics
+$sc_raw_body = '';
+\AQ\LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use ( &$sc_raw_body ) {
+	if ( strpos( $url, '/tracks' ) !== false ) {
+		$sc_raw_body = (string) ( $args['body'] ?? '' );
+		return [ 201, json_encode( [ 'id' => 'SC_451' ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$sc_pub = \AQ\LyricVideoPublisher::publish(
+	'soundcloud',
+	$ctx_en + [ 'audio_bytes' => 'MP3DATA', 'privacy' => 'public', 'author_handle' => 'artaceo' ],
+	static fn( $k ) => $k === 'SOUNDCLOUD_ACCESS_TOKEN' ? 'sc_tok_451' : ''
+);
+$check(
+	( $sc_pub['status'] ?? '' ) === 'published'
+	&& strpos( $sc_raw_body, 'name="track[genre]"' ) !== false
+	&& strpos( $sc_raw_body, 'Symphonic Metal' ) !== false
+	&& strpos( $sc_raw_body, 'name="track[tag_list]"' ) !== false
+	&& strpos( $sc_raw_body, 'BPM: 142' ) !== false
+	&& strpos( $sc_raw_body, $long_lyrics_en ) !== false,
+	'LyricVideoPublisher SoundCloud: populates track[genre], track[tag_list], BPM/Key/Sources, and full lyrics'
+);
+
+// 9c. X publishes root tweet + chained full-lyrics reply thread
+$x_tweets = [];
+$x_seq    = 0;
+\AQ\LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use ( &$x_tweets, &$x_seq ) {
+	if ( strpos( $url, 'media/upload/initialize' ) !== false ) {
+		return [ 202, json_encode( [ 'data' => [ 'id' => 'XM_451' ] ] ), [] ];
+	}
+	if ( strpos( $url, '/append' ) !== false ) {
+		return [ 204, '', [] ];
+	}
+	if ( strpos( $url, '/finalize' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'id' => 'XM_451' ] ] ), [] ];
+	}
+	if ( strpos( $url, '/2/tweets' ) !== false ) {
+		$x_seq++;
+		$body       = json_decode( (string) ( $args['body'] ?? '' ), true );
+		$x_tweets[] = $body;
+		return [ 201, json_encode( [ 'data' => [ 'id' => 'TWEET_' . $x_seq ] ] ), [] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$x_pub = \AQ\LyricVideoPublisher::publish(
+	'x',
+	$ctx_ja + [ 'video_bytes' => 'MP4DATA', 'author_handle' => 'artaceo' ],
+	static fn( $k ) => $k === 'X_PUBLISH_ACCESS_TOKEN' ? 'x_tok_451' : ''
+);
+$x_chain_ok = ( $x_pub['status'] ?? '' ) === 'published'
+	&& count( $x_tweets ) >= 3
+	&& ( $x_tweets[1]['reply']['in_reply_to_tweet_id'] ?? '' ) === 'TWEET_1'
+	&& ( $x_tweets[2]['reply']['in_reply_to_tweet_id'] ?? '' ) === 'TWEET_2';
+$x_reply_texts = array_map( static fn( $t ) => (string) ( $t['text'] ?? '' ), array_slice( $x_tweets, 1 ) );
+$check(
+	$x_chain_ok && str_replace( "\n", '', $reconstruct_thread( $x_reply_texts ) ) === $ja_orig,
+	'LyricVideoPublisher X: chains full-lyrics reply thread with zero CJK loss'
+);
+
+// 9d. Bluesky publishes root post with facets/langs + chained reply thread
+$bsky_records = [];
+$bsky_seq     = 0;
+\AQ\LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use ( &$bsky_records, &$bsky_seq ) {
+	if ( strpos( $url, 'createSession' ) !== false ) {
+		return [ 200, json_encode( [ 'accessJwt' => 'jwt_451', 'did' => 'did:plc:arta451', 'handle' => 'artaquest' . '.com' ] ), [] ];
+	}
+	if ( strpos( $url, 'getServiceAuth' ) !== false ) {
+		return [ 200, json_encode( [ 'token' => 'svc_451' ] ), [] ];
+	}
+	if ( strpos( $url, 'uploadVideo' ) !== false ) {
+		return [ 200, json_encode( [ 'jobStatus' => [ 'jobId' => 'J451', 'blob' => [ '$type' => 'blob', 'ref' => [ '$link' => 'bafy451' ] ] ] ] ), [] ];
+	}
+	if ( strpos( $url, 'createRecord' ) !== false ) {
+		$bsky_seq++;
+		$body           = json_decode( (string) ( $args['body'] ?? '' ), true );
+		$bsky_records[] = $body['record'] ?? [];
+		return [
+			200,
+			json_encode( [
+				'uri' => 'at://did:plc:arta451/app.bsky.feed.post/rkey' . $bsky_seq,
+				'cid' => 'cid_' . $bsky_seq,
+			] ),
+			[],
+		];
+	}
+	return [ 500, '{}', [] ];
+};
+$bsky_pub = \AQ\LyricVideoPublisher::publish(
+	'bsky',
+	$ctx_fa + [ 'video_bytes' => 'MP4DATA', 'author_handle' => 'artaceo' ],
+	static fn( $k ) => [ 'BLUESKY_HANDLE' => 'artaquest' . '.com', 'BLUESKY_APP_PASSWORD' => 'app_pw' ][ $k ] ?? ''
+);
+$bsky_chain_ok = ( $bsky_pub['status'] ?? '' ) === 'published'
+	&& count( $bsky_records ) >= 3
+	&& ! empty( $bsky_records[0]['facets'] )
+	&& ( $bsky_records[0]['langs'] ?? [] ) === [ 'fa' ]
+	&& ( $bsky_records[1]['reply']['root']['cid'] ?? '' ) === 'cid_1'
+	&& ( $bsky_records[1]['reply']['parent']['cid'] ?? '' ) === 'cid_1'
+	&& ( $bsky_records[2]['reply']['root']['cid'] ?? '' ) === 'cid_1'
+	&& ( $bsky_records[2]['reply']['parent']['cid'] ?? '' ) === 'cid_2';
+$bsky_reply_texts = array_map( static fn( $r ) => (string) ( $r['text'] ?? '' ), array_slice( $bsky_records, 1 ) );
+$check(
+	$bsky_chain_ok && $normalize_lines( $reconstruct_thread( $bsky_reply_texts ) ) === $normalize_lines( $fa_lyrics ),
+	'LyricVideoPublisher Bluesky: sends root facets/langs and chains full-lyrics reply thread with zero loss'
+);
+
+\AQ\LyricVideoPublisher::$http     = null;
+\AQ\LyricVideoPublisher::$sleep_fn = null;
+
 echo "\nTotal: $n checks, $fails failures\n";
 exit( $fails > 0 ? 1 : 0 );

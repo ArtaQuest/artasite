@@ -959,11 +959,17 @@ final class AutoPublishQueue {
 			'creator_id' => (int) ( $outbox_row['creator_id'] ?? 0 ),
 			'author_id'  => (int) ( $outbox_row['creator_id'] ?? 0 ),
 		];
-		foreach ( [ 'artist_name', 'language', 'genre' ] as $rk ) {
+		foreach ( [ 'artist_name', 'language', 'genre', 'lyrics', 'lore', 'sources', 'bpm', 'musical_key' ] as $rk ) {
 			$rv = trim( (string) ( $meta[ $rk ] ?? '' ) );
 			if ( $rv !== '' ) {
 				$media[ $rk ] = $rv;
 			}
+		}
+		if ( ! empty( $meta['tags'] ) && is_array( $meta['tags'] ) ) {
+			$media['tags'] = $meta['tags'];
+		}
+		if ( ! empty( $meta['platform_overrides'] ) && is_array( $meta['platform_overrides'] ) ) {
+			$media['platform_overrides'] = $meta['platform_overrides'];
 		}
 		if ( ! empty( $meta['notebook_id'] ) && (int) $meta['notebook_id'] > 0 ) {
 			$media['notebook_id'] = (int) $meta['notebook_id'];

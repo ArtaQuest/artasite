@@ -402,13 +402,13 @@ final class ReleaseCopy {
 		if ( isset( self::LANGUAGE_CODES[ $low ] ) ) {
 			return self::LANGUAGE_CODES[ $low ];
 		}
+		if ( preg_match( '/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i', $raw ) ) {
+			return strtolower( $raw );
+		}
 		// Match leading word (e.g. "Persian (Farsi)" -> "persian").
 		$first = preg_split( '/[\s(\/,_-]+/u', $low );
 		if ( is_array( $first ) && isset( $first[0] ) && isset( self::LANGUAGE_CODES[ $first[0] ] ) ) {
 			return self::LANGUAGE_CODES[ $first[0] ];
-		}
-		if ( preg_match( '/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i', $raw ) ) {
-			return strtolower( $raw );
 		}
 		return 'en';
 	}
@@ -1043,18 +1043,18 @@ final class ReleaseCopy {
 		$overrides  = self::normalize_platform_overrides( $ctx['platform_overrides'] ?? [] );
 		$ov         = $overrides[ $pf ] ?? [];
 
-		$title     = self::clean_inline( (string) ( $ov['title'] ?? $ctx['title'] ?? '' ), 255 );
-		$artist    = self::clean_inline( (string) ( $ctx['artist_name'] ?? '' ), 160 );
-		$language  = self::clean_inline( (string) ( $ctx['language'] ?? 'English' ), 64 ) ?: 'English';
-		$lang_code = self::language_to_bcp47( $language );
-		$loc       = self::locale_for( $language );
-		$genre     = self::clean_inline( (string) ( $ctx['genre'] ?? 'Electronic' ), 64 ) ?: 'Electronic';
-		$lore      = self::clean_multiline( (string) ( $ctx['lore'] ?? $ctx['sources'] ?? '' ), 1000 );
-		$bpm       = self::clean_inline( (string) ( $ctx['bpm'] ?? '' ), 32 );
-		$mkey      = self::clean_inline( (string) ( $ctx['musical_key'] ?? $ctx['key'] ?? '' ), 32 );
-		$url       = self::resolve_link( $ctx );
-		$lyrics    = self::extract_lyrics( $ctx );
-		$caption   = self::clean_multiline( (string) ( $ctx['caption'] ?? '' ), self::MAX_CAPTION_STORE );
+		$base_title = self::clean_inline( (string) ( $ctx['title'] ?? '' ), 255 );
+		$artist     = self::clean_inline( (string) ( $ctx['artist_name'] ?? '' ), 160 );
+		$language   = self::clean_inline( (string) ( $ctx['language'] ?? 'English' ), 64 ) ?: 'English';
+		$lang_code  = self::language_to_bcp47( $language );
+		$loc        = self::locale_for( $language );
+		$genre      = self::clean_inline( (string) ( $ctx['genre'] ?? 'Electronic' ), 64 ) ?: 'Electronic';
+		$lore       = self::clean_multiline( (string) ( $ctx['lore'] ?? $ctx['sources'] ?? '' ), 1000 );
+		$bpm        = self::clean_inline( (string) ( $ctx['bpm'] ?? '' ), 32 );
+		$mkey       = self::clean_inline( (string) ( $ctx['musical_key'] ?? $ctx['key'] ?? '' ), 32 );
+		$url        = self::resolve_link( $ctx );
+		$lyrics     = self::extract_lyrics( $ctx );
+		$caption    = self::clean_multiline( (string) ( $ctx['caption'] ?? '' ), self::MAX_CAPTION_STORE );
 
 		$ov_tags     = isset( $ov['tags'] ) && is_array( $ov['tags'] ) ? $ov['tags'] : [];
 		$ov_hashtags = isset( $ov['hashtags'] ) && is_array( $ov['hashtags'] ) ? $ov['hashtags'] : [];
@@ -1064,7 +1064,7 @@ final class ReleaseCopy {
 		$hash_line   = implode( ' ', $hashtags );
 
 		$vars = [
-			'{title}'    => $title,
+			'{title}'    => $base_title,
 			'{artist}'   => $artist,
 			'{url}'      => $url,
 			'{lyrics}'   => $lyrics,
@@ -1074,6 +1074,9 @@ final class ReleaseCopy {
 			'{lore}'     => $lore,
 		];
 
+		$title     = ! empty( $ov['title'] )
+			? self::clean_inline( strtr( (string) $ov['title'], $vars ), 255 )
+			: $base_title;
 		$out_title = $title;
 		if ( $pf === 'shorts' ) {
 			if ( stripos( $out_title, '#shorts' ) === false ) {
