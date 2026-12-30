@@ -1,0 +1,17 @@
+{
+  "id": "<KAGGLE_ACCOUNT>/<KERNEL_SLUG>",
+  "title": "Chrono Phasor Frozen Embeddings (CP-2)",
+  "code_file": "embed.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "<OPTIONAL_PRIVATE_DATASET_OWNER>/<OPTIONAL_PRIVATE_DATASET_SLUG>"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

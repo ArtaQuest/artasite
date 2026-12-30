@@ -3,15 +3,21 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { FOUNDER_SOCIALS, LEGAL, SOCIALS } from "./brand-links.ts";
 
-describe("Canonical ArtaQuest & ArtaCEO social links (#360)", () => {
-  it("exposes the four official ArtaQuest accounts in SOCIALS", () => {
-    const byKey = Object.fromEntries(SOCIALS.map((s) => [s.key, s.href]));
-    assert.deepEqual(byKey, {
-      bluesky: "https://bsky.app/profile/artaquest.com",
-      youtube: "https://www.youtube.com/@ArtaQuestOfficial",
-      facebook: "https://www.facebook.com/profile.php?id=61594732287692",
-      audiomack: "https://audiomack.com/artaquest",
-    });
+describe("Canonical ArtaQuest & ArtaCEO social links (#360, #431)", () => {
+  it("exposes all eight official ArtaQuest company accounts in canonical order", () => {
+    assert.deepEqual(
+      SOCIALS.map((s) => [s.key, s.href]),
+      [
+        ["x", "https://x.com/ArtaQuestMedia"],
+        ["instagram", "https://www.instagram.com/artaquest/"],
+        ["linkedin", "https://www.linkedin.com/company/artaquest"],
+        ["bluesky", "https://bsky.app/profile/artaquest.com"],
+        ["youtube", "https://www.youtube.com/@ArtaQuestOfficial"],
+        ["facebook", "https://www.facebook.com/profile.php?id=61594732287692"],
+        ["soundcloud", "https://soundcloud.com/artaquest"],
+        ["github", "https://github.com/ArtaQuest"],
+      ],
+    );
 
     for (const s of SOCIALS) {
       assert.ok(s.label.length > 0, `label missing for ${s.key}`);

@@ -107,16 +107,12 @@ final class ReleaseIngest {
 			$res->header( 'Cache-Control', 'private, no-store' );
 			return $res;
 		};
-		$is_logged_in = static function () {
-			return function_exists( 'is_user_logged_in' ) && is_user_logged_in();
-		};
-
 		register_rest_route(
 			'aq/v1',
 			'/releases/ingest',
 			[
 				'methods'             => 'POST',
-				'permission_callback' => $is_logged_in,
+				'permission_callback' => [ self::class, 'session_user_ok' ],
 				'callback'            => static function ( $req ) use ( $no_store ) {
 					return $no_store( self::rest_ingest( $req ) );
 				},
@@ -128,7 +124,7 @@ final class ReleaseIngest {
 			'/releases/(?P<id>[0-9]+)/distribute',
 			[
 				'methods'             => 'POST',
-				'permission_callback' => $is_logged_in,
+				'permission_callback' => [ self::class, 'session_user_ok' ],
 				'callback'            => static function ( $req ) use ( $no_store ) {
 					return $no_store( self::rest_distribute( $req ) );
 				},
@@ -137,9 +133,23 @@ final class ReleaseIngest {
 	}
 
 	/**
+	 * Session-only member gate: release uploads and distribution are never reachable
+	 * via personal access tokens (consistent with Api::TOKEN_ROUTES and AutoPublishStatus).
+	 */
+	public static function session_user_ok() {
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return false;
+		}
+		return function_exists( 'is_user_logged_in' ) && is_user_logged_in();
+	}
+
+	/**
 	 * POST /wp-json/aq/v1/releases/ingest (logged-in creator; multipart/form-data).
 	 */
 	public static function rest_ingest( $req ) {
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return Rest::err( 'session_only', 'Release ingest requires a signed-in browser session, never an API token.', 403 );
+		}
 		$uid = self::current_uid();
 		if ( $uid <= 0 ) {
 			return Rest::err( 'unauthorized', 'Sign in to ingest a release.', 401 );
@@ -162,7 +172,17 @@ final class ReleaseIngest {
 		if ( $genre === '' ) {
 			$genre = 'Electronic';
 		}
-		$caption = self::clip_textarea( (string) self::param( $req, 'caption', '' ), 2000 );
+		$max_caption        = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_CAPTION_STORE : 20000;
+		$max_lyrics         = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_LYRICS_STORE : 20000;
+		$caption            = self::clip_textarea( (string) self::param( $req, 'caption', '' ), $max_caption );
+		$lyrics             = self::clip_textarea( (string) self::param( $req, 'lyrics', '' ), $max_lyrics );
+		$lore               = self::clip_textarea( (string) ( self::param( $req, 'lore', null ) ?? self::param( $req, 'sources', '' ) ), 1000 );
+		$bpm                = self::clip_text( (string) self::param( $req, 'bpm', '' ), 32 );
+		$musical_key        = self::clip_text( (string) ( self::param( $req, 'musical_key', null ) ?? self::param( $req, 'key', '' ) ), 32 );
+		$tags_raw           = self::param( $req, 'tags', [] );
+		$tags               = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::normalize_tags( $tags_raw ) : [];
+		$overrides_raw      = self::param( $req, 'platform_overrides', [] );
+		$platform_overrides = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::normalize_platform_overrides( $overrides_raw ) : [];
 
 		$ai_param     = self::param( $req, 'ai_generated', null );
 		$ai_generated = ( null === $ai_param || $ai_param === '' ) ? true : AutoPublishOutbox::is_truthy_flag( $ai_param );
@@ -259,9 +279,9 @@ final class ReleaseIngest {
 				'kind'        => 'music',
 				'voice'       => '',
 				'seconds'     => 0,
-				'brief'       => $caption !== '' ? $caption : 'Finished release ingest',
-				'manuscript'  => '',
-				'summary'     => $caption,
+				'brief'       => $caption !== '' ? $caption : ( $lore !== '' ? $lore : 'Finished release ingest' ),
+				'manuscript'  => $lyrics,
+				'summary'     => $caption !== '' ? $caption : $lyrics,
 				'audio_url'   => '',
 				'audio_mime'  => $audio_spec['mime'],
 				'cover'       => '',
@@ -371,14 +391,20 @@ final class ReleaseIngest {
 		}
 
 		$release_meta = [
-			'track_id'         => $track_id,
-			'title'            => $title,
-			'slug'             => $slug,
-			'artist_name'      => $artist_name,
-			'language'         => $language,
-			'genre'            => $genre,
-			'caption'          => $caption,
-			'ai_generated'     => $ai_generated,
+			'track_id'           => $track_id,
+			'title'              => $title,
+			'slug'               => $slug,
+			'artist_name'        => $artist_name,
+			'language'           => $language,
+			'genre'              => $genre,
+			'caption'            => $caption,
+			'lyrics'             => $lyrics,
+			'lore'               => $lore,
+			'bpm'                => $bpm,
+			'musical_key'        => $musical_key,
+			'tags'               => $tags,
+			'platform_overrides' => $platform_overrides,
+			'ai_generated'       => $ai_generated,
 			'notebook_id'      => $notebook_id,
 			'notebook_url'     => $notebook_url,
 			'audio_path'       => $audio_path,
@@ -424,6 +450,9 @@ final class ReleaseIngest {
 	 * POST /wp-json/aq/v1/releases/{id}/distribute (logged-in track owner or admin).
 	 */
 	public static function rest_distribute( $req ) {
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return Rest::err( 'session_only', 'Release distribution requires a signed-in browser session, never an API token.', 403 );
+		}
 		$uid = self::current_uid();
 		if ( $uid <= 0 ) {
 			return Rest::err( 'unauthorized', 'Sign in to distribute a release.', 401 );
@@ -526,10 +555,36 @@ final class ReleaseIngest {
 			(string) self::param( $req, 'genre', (string) ( $stored_meta['genre'] ?? 'Electronic' ) ),
 			64
 		);
-		$caption = self::clip_textarea(
+		$max_caption = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_CAPTION_STORE : 20000;
+		$max_lyrics  = class_exists( '\\AQ\\ReleaseCopy' ) ? ReleaseCopy::MAX_LYRICS_STORE : 20000;
+		$caption     = self::clip_textarea(
 			(string) self::param( $req, 'caption', (string) ( $stored_meta['caption'] ?? $track['summary'] ?? '' ) ),
-			2000
+			$max_caption
 		);
+		$lyrics = self::clip_textarea(
+			(string) self::param( $req, 'lyrics', (string) ( $stored_meta['lyrics'] ?? $track['manuscript'] ?? '' ) ),
+			$max_lyrics
+		);
+		$lore = self::clip_textarea(
+			(string) ( self::param( $req, 'lore', null ) ?? self::param( $req, 'sources', (string) ( $stored_meta['lore'] ?? '' ) ) ),
+			1000
+		);
+		$bpm = self::clip_text(
+			(string) self::param( $req, 'bpm', (string) ( $stored_meta['bpm'] ?? '' ) ),
+			32
+		);
+		$musical_key = self::clip_text(
+			(string) ( self::param( $req, 'musical_key', null ) ?? self::param( $req, 'key', (string) ( $stored_meta['musical_key'] ?? '' ) ) ),
+			32
+		);
+		$tags_param = self::param( $req, 'tags', null );
+		$tags       = class_exists( '\\AQ\\ReleaseCopy' )
+			? ReleaseCopy::normalize_tags( null !== $tags_param ? $tags_param : ( $stored_meta['tags'] ?? [] ) )
+			: [];
+		$ov_param           = self::param( $req, 'platform_overrides', null );
+		$platform_overrides = class_exists( '\\AQ\\ReleaseCopy' )
+			? ReleaseCopy::normalize_platform_overrides( null !== $ov_param ? $ov_param : ( $stored_meta['platform_overrides'] ?? [] ) )
+			: [];
 		$notebook_id = (int) self::param( $req, 'notebook_id', (int) ( $stored_meta['notebook_id'] ?? 0 ) );
 
 		$audio_path = trim( (string) ( $stored_meta['audio_path'] ?? '' ) );
@@ -550,13 +605,19 @@ final class ReleaseIngest {
 		$thumb_mime = trim( (string) ( $stored_meta['thumb_mime'] ?? '' ) );
 
 		$merged_meta = [
-			'title'            => (string) ( $track['title'] ?? $stored_meta['title'] ?? '' ),
-			'slug'             => (string) ( $track['slug'] ?? $stored_meta['slug'] ?? '' ),
-			'artist_name'      => $artist_name,
-			'language'         => $language !== '' ? $language : 'English',
-			'genre'            => $genre !== '' ? $genre : 'Electronic',
-			'caption'          => $caption,
-			'ai_generated'     => true,
+			'title'              => (string) ( $track['title'] ?? $stored_meta['title'] ?? '' ),
+			'slug'               => (string) ( $track['slug'] ?? $stored_meta['slug'] ?? '' ),
+			'artist_name'        => $artist_name,
+			'language'           => $language !== '' ? $language : 'English',
+			'genre'              => $genre !== '' ? $genre : 'Electronic',
+			'caption'            => $caption,
+			'lyrics'             => $lyrics,
+			'lore'               => $lore,
+			'bpm'                => $bpm,
+			'musical_key'        => $musical_key,
+			'tags'               => $tags,
+			'platform_overrides' => $platform_overrides,
+			'ai_generated'       => true,
 			'notebook_id'      => $notebook_id,
 			'audio_path'       => $audio_path,
 			'audio_mime'       => $audio_mime,
@@ -590,13 +651,18 @@ final class ReleaseIngest {
 		$outbox    = AutoPublishOutbox::get( 'track', $track_id );
 		$outbox_id = is_array( $outbox ) ? (int) ( $outbox['id'] ?? 0 ) : 0;
 
-		// Determine applicable social platforms: video-bearing tracks target all video platforms + SoundCloud.
-		// (`shorts` skips cleanly at dispatch time if no dedicated `short_video` was uploaded.)
+		// Determine applicable social platforms (#416, #431, #450):
+		// - Video-bearing tracks target all social platforms (`shorts` skips cleanly if no dedicated `short_video`).
+		// - Audio-only tracks target SoundCloud plus X, Instagram, and LinkedIn (LinkedIn posts without video;
+		//   video-only X and Instagram record `skipped` with an explicit reason instead of dropping silently).
 		$target_platforms = [];
 		if ( $video_path !== '' || $short_video_path !== '' ) {
 			$target_platforms = AutoPublishQueue::TARGET_PLATFORMS;
 		} elseif ( $audio_path !== '' || ! empty( $track['audio_url'] ) ) {
-			$target_platforms = AutoPublishQueue::AUDIO_PLATFORMS;
+			$target_platforms = array_values( array_unique( array_merge(
+				AutoPublishQueue::AUDIO_PLATFORMS,
+				[ 'x', 'instagram', 'linkedin' ]
+			) ) );
 		}
 		$queued_platforms = ! empty( $target_platforms )
 			? AutoPublishQueue::expand_item( 'track', $track_id, $target_platforms )
@@ -647,6 +713,17 @@ final class ReleaseIngest {
 		}
 		if ( ! empty( $m['cover_url'] ) ) {
 			$meta['cover_url'] = (string) $m['cover_url'];
+		}
+		foreach ( [ 'lyrics', 'lore', 'bpm', 'musical_key' ] as $tk ) {
+			if ( ! empty( $m[ $tk ] ) && is_string( $m[ $tk ] ) ) {
+				$meta[ $tk ] = $m[ $tk ];
+			}
+		}
+		if ( ! empty( $m['tags'] ) && is_array( $m['tags'] ) ) {
+			$meta['tags'] = $m['tags'];
+		}
+		if ( ! empty( $m['platform_overrides'] ) && is_array( $m['platform_overrides'] ) ) {
+			$meta['platform_overrides'] = $m['platform_overrides'];
 		}
 		return $meta;
 	}

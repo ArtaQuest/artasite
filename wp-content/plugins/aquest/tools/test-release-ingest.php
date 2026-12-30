@@ -496,7 +496,8 @@ namespace {
 	$check( ( $fb_media['thumb_bytes'] ?? '' ) === $png_bytes, 'resolve_media falls back to aq_tracks.cover -> local uploads path' );
 	$check( \AQ\AutoPublishQueue::upload_url_to_path( 'https://evil.example/wp-content/uploads/aq-releases/1/audio.wav' ) === '', 'upload_url_to_path rejects foreign host URL' );
 
-	// 5. Audio-only release with publish_now=1 queues SoundCloud only (not video platforms).
+	// 5. Audio-only release with publish_now=1 queues SoundCloud + X, Instagram, and LinkedIn (#431).
+	//    LinkedIn may post without video; video-only X/Instagram record `skipped` with a clear reason.
 	$ing_audio = \AQ\ReleaseIngest::rest_ingest(
 		new T_Ingest_Request(
 			[
@@ -511,7 +512,39 @@ namespace {
 	$check( is_array( $ing_audio ) && ! empty( $ing_audio['ok'] ) && ( $ing_audio['state'] ?? '' ) === 'published', 'publish_now=1 returns state=published' );
 	$tid_a  = (int) ( $ing_audio['track_id'] ?? 0 );
 	$dist_a = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_a ] ) );
-	$check( is_array( $dist_a ) && ( $dist_a['queued_platforms'] ?? [] ) === [ 'soundcloud' ], 'audio-only track queues soundcloud only' );
+	$check(
+		is_array( $dist_a ) && ( $dist_a['queued_platforms'] ?? [] ) === [ 'instagram', 'x', 'soundcloud', 'linkedin' ],
+		'audio-only track queues instagram, x, soundcloud, and linkedin'
+	);
+	$outbox_a   = \AQ\AutoPublishOutbox::get( 'track', $tid_a );
+	$media_li_a = \AQ\AutoPublishQueue::resolve_media( $outbox_a, 'linkedin' );
+	$media_x_a  = \AQ\AutoPublishQueue::resolve_media( $outbox_a, 'x' );
+	$media_ig_a = \AQ\AutoPublishQueue::resolve_media( $outbox_a, 'instagram' );
+	$check( null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'linkedin', $media_li_a ), 'audio-only track is allowed on linkedin without video' );
+	$check( is_string( \AQ\AutoPublishQueue::media_skip_reason( 'track', 'x', $media_x_a ) ), 'audio-only track on x returns explicit video-required skip reason' );
+	$check( is_string( \AQ\AutoPublishQueue::media_skip_reason( 'track', 'instagram', $media_ig_a ) ), 'audio-only track on instagram returns explicit video-required skip reason' );
+
+	// Guard (#431): removed audio platform must never reappear in pipeline code, docs, or UI.
+	$banned_platform = 'audio' . 'mack';
+	$check( ! in_array( $banned_platform, \AQ\AutoPublishQueue::TARGET_PLATFORMS, true ), 'AutoPublishQueue::TARGET_PLATFORMS excludes removed platform' );
+	$repo_root = dirname( __DIR__, 4 );
+	$guard_files = [
+		$src_dir . 'LyricVideoPublisher.php',
+		$src_dir . 'AutoPublishQueue.php',
+		$src_dir . 'AutoPublishStatus.php',
+		$src_dir . 'AutoPublishOutbox.php',
+		$src_dir . 'ReleaseIngest.php',
+		$src_dir . 'SecretRegistry.php',
+		$repo_root . '/docs/SECRETS.md',
+		$repo_root . '/artaquest-web/src/lib/autopublish.ts',
+		$repo_root . '/artaquest-web/src/components/AutoPublishPanels.tsx',
+		$repo_root . '/tools/distrokid-worker/worker.mjs',
+	];
+	foreach ( $guard_files as $gf ) {
+		if ( is_file( $gf ) ) {
+			$check( stripos( (string) file_get_contents( $gf ), $banned_platform ) === false, 'pipeline guard: ' . basename( $gf ) . ' has no removed platform reference' );
+		}
+	}
 
 	// Admin can distribute another user's track.
 	$GLOBALS['aq_test_uid']      = 1;
@@ -727,6 +760,36 @@ namespace {
 	\AQ\Cron::guard( 'aq_autopublish_tick', static function () { \AQ\AutoPublishQueue::tick( 3 ); }, 600 );
 	$ap_stats = \AQ\Cron::stats()['aq_autopublish_tick'] ?? [];
 	$check( (int) ( $ap_stats['ok'] ?? 0 ) >= 1 && ( $ap_stats['err'] ?? 'x' ) === '', 'Cron::guard(aq_autopublish_tick) records ok stats with empty err' );
+
+	// 11. Regression test (#473 / #480): API tokens (even read-only) must NEVER pass ReleaseIngest auth.
+	require_once $src_dir . 'Api.php';
+	$tok_prop = new \ReflectionProperty( '\\AQ\\Api', 'token' );
+	$tok_prop->setAccessible( true );
+	$GLOBALS['aq_test_uid']      = 42;
+	$GLOBALS['aq_test_is_admin'] = false;
+	$check( \AQ\ReleaseIngest::session_user_ok() === true, 'session_user_ok allows signed-in browser session without API token' );
+	$tok_prop->setValue( null, [ 'id' => 7, 'user_id' => 42, 'scopes' => 'read' ] );
+	try {
+		$check( \AQ\Api::via_token() === true, 'Api::via_token is active for regression test' );
+		$check( \AQ\ReleaseIngest::session_user_ok() === false, 'session_user_ok rejects personal access tokens' );
+		$tok_ingest = \AQ\ReleaseIngest::rest_ingest( new T_Ingest_Request( [ 'title' => 'Token Upload' ], [] ) );
+		$check(
+			$tok_ingest instanceof \WP_REST_Response
+				&& $tok_ingest->get_status() === 403
+				&& ( $tok_ingest->get_data()['error'] ?? '' ) === 'session_only',
+			'rest_ingest rejects API token with 403 session_only'
+		);
+		$tok_dist = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_206 ] ) );
+		$check(
+			$tok_dist instanceof \WP_REST_Response
+				&& $tok_dist->get_status() === 403
+				&& ( $tok_dist->get_data()['error'] ?? '' ) === 'session_only',
+			'rest_distribute rejects API token with 403 session_only'
+		);
+	} finally {
+		$tok_prop->setValue( null, null );
+	}
+	$check( \AQ\ReleaseIngest::session_user_ok() === true, 'session_user_ok works again after clearing API token' );
 
 	// Cleanup temp files.
 	\AQ\ReleaseIngest::reset_seams();

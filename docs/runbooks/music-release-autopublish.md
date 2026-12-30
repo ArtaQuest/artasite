@@ -44,7 +44,7 @@ Each language releases at 09:00 in its own local time. There are six releases pe
 
 - Publish only on **ArtaQuest company channels**. The company page is `ArtaQuest`, and the company account on X is `@ArtaQuestMedia`. Do not publish releases from personal accounts.
 - Never use the `@artafather` YouTube live connection (`YOUTUBE_LIVE_*`) for releases.
-- **Audiomack and Pinterest are not part of the pipeline.** Do not publish there.
+- **Pinterest and other unlisted platforms are not part of the pipeline.** Publish only to the official channels in section 3.
 - DistroKid: artist name `ArtaQuest`, and **both AI disclosure flags = Yes** (AI-generated artwork and AI-generated song / music).
 - Mark AI-generated releases as synthetic media where the platform supports it (for example YouTube `containsSyntheticMedia`).
 - Credit the author as `@artaceo` in post text. Do not change Arash's personal bios.
