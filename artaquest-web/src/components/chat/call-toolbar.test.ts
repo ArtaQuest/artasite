@@ -591,4 +591,20 @@ describe("video conferencing UI/UX optimizations (#583)", () => {
     assert.match(recorderSrc, /min-h-\[44px\]/);
     assert.match(livePanelSrc, /min-h-\[44px\]/);
   });
+
+  it("keeps mobile filmstrip options button >= 44x44px, ensures LinkNote and LivePanel mobile touch widths, and memoizes recorder peers", () => {
+    const filmstripOptRule = mobileFilmstripCss.match(
+      /button\[aria-label\^="Options for "\]\s*\{[^}]*\}/,
+    );
+    assert.ok(filmstripOptRule, "mobile filmstrip options button CSS rule must exist");
+    assert.match(filmstripOptRule[0], /width:\s*2\.75rem;/);
+    assert.match(filmstripOptRule[0], /height:\s*2\.75rem;/);
+    assert.doesNotMatch(filmstripOptRule[0], /1\.75rem/);
+    assert.match(callPanelSrc, /min-h-\[44px\] min-w-\[44px\][\s\S]*?Hide the detail/);
+    assert.match(livePanelSrc, /min-h-\[44px\] min-w-\[44px\] items-center justify-center[\s\S]*?>Hide</);
+    assert.match(roomCallSrc, /const episodePeers = useMemo\(/);
+    assert.match(roomCallSrc, /const meetingPeers = useMemo\(/);
+    assert.match(roomCallSrc, /peers=\{episodePeers\}/);
+    assert.match(roomCallSrc, /peers=\{meetingPeers\}/);
+  });
 });
