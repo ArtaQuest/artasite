@@ -87,9 +87,11 @@ function LiveActivity() {
   if (items === null) return <p className="text-[14px] text-ink-3">Loading the studio's activity…</p>;
   if (!items.length) return <p className="text-[14px] text-ink-3">The studio is quiet — no pieces yet.</p>;
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    /* Intrinsic auto-fit tracks (17rem floor) instead of `lg:grid-cols-3`: each card spends 116px on
+       its 80px thumbnail + gap + padding, so 3 columns at 1024px (~366px `#aq-content-col`) crushed text (#570). */
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
       {items.map((i) => (
-        <a key={i.id} href={localePath(`/illustration/${i.id}/`)} className="group flex gap-3 rounded-card border border-line bg-space-2 p-3 no-underline transition hover:border-yin-ink/40">
+        <a key={i.id} href={localePath(`/illustration/${i.id}/`)} className="group flex min-w-0 gap-3 rounded-card border border-line bg-space-2 p-3 no-underline transition hover:border-yin-ink/40">
           <div className="h-20 w-20 shrink-0 overflow-hidden rounded bg-space-1">
             {i.image
               ? <img src={i.image} alt="" loading="lazy" className="h-full w-full object-cover" />
@@ -131,17 +133,17 @@ export default function ArtaIllustrationStudio() {
         />
       </div>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <Card className="p-4">
+      <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">Director & critic</p>
           <p className="mt-1 text-[15px] font-bold text-ink">{STUDIO_MODEL}</p>
           <p className="mt-0.5 text-[12.5px] text-ink-3">effort: <span className="font-semibold text-yin-ink">{STUDIO_EFFORT}</span> — the critic sees the real pixels</p>
         </Card>
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">How it judges</p>
           <p className="mt-1 text-[14px] leading-snug text-ink-2">Five weighted axes against the brief; a piece passes at <b className="text-ink">{PASS_SCORE}+</b> with no visible defects — the round cap is a ceiling, not a target.</p>
         </Card>
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">This page</p>
           <p className="mt-1 text-[14px] leading-snug text-ink-2">Shows the studio's <b className="text-ink">exact prompts</b>, its engines and rubric, and the <b className="text-ink">live queue</b> — attempts included.</p>
         </Card>
@@ -156,9 +158,10 @@ export default function ArtaIllustrationStudio() {
       {/* ── 2. HOW IT WORKS ── */}
       <div className="mt-12">
         <SectionTitle kicker="How it works">The lifecycle of an illustration</SectionTitle>
-        <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {/* Intrinsic auto-fit tracks instead of `lg:grid-cols-5` so lifecycle cards never crush inside `#aq-content-col` at 1024px-1279px (#570). */}
+        <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
           {LIFECYCLE.map((s) => (
-            <li key={s.n} className="rounded-card border border-line bg-space-2 p-4">
+            <li key={s.n} className="min-w-0 rounded-card border border-line bg-space-2 p-4">
               <div className="flex h-6 w-6 items-center justify-center rounded-full bg-yang text-[12px] font-bold text-on-accent">{s.n}</div>
               <p className="mt-2 text-[14px] font-bold text-ink">{s.title}</p>
               <p className="mt-1 text-[12.5px] leading-snug text-ink-3">{s.body}</p>
@@ -191,9 +194,9 @@ export default function ArtaIllustrationStudio() {
           Every render runs on a free community GPU (HuggingFace ZeroGPU) with open-weight models — no paid image API anywhere.
           The painters are tried in order until one succeeds; the editors apply the critic's targeted fixes to the previous render.
         </p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
           {ENGINES.map((e) => (
-            <div key={e.name} className="rounded-card border border-line bg-space-2 p-4">
+            <div key={e.name} className="min-w-0 rounded-card border border-line bg-space-2 p-4">
               <p className="text-[14.5px] font-bold text-ink">{e.name}</p>
               <p className="mt-0.5 font-mono text-[11.5px] text-ink-3">{e.space}</p>
               <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{e.role}</p>
