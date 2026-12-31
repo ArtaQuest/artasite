@@ -412,12 +412,14 @@ final class Music {
 			self::unlink_file( (string) $s['file_url'], 'music-sources' );
 		}
 		self::unlink_file( (string) $row['audio_url'], 'music' );
+		self::unlink_file( (string) ( $row['cover'] ?? '' ), 'music' );
 		self::unlink_takes( (int) $row['id'] );
+		self::unlink_release_dir( (int) $row['id'] );
 		global $wpdb;
 		$wpdb->delete( Data::t( 'aq_track_sources' ), [ 'track_id' => (int) $row['id'] ] );
 		$wpdb->delete( Data::t( 'aq_track_reviews' ), [ 'track_id' => (int) $row['id'] ] );
 		// track_state '' also cuts off a relay mid-render (heartbeat/review/complete all gate on 'processing').
-		Data::update( 'aq_tracks', [ 'status' => 'removed', 'track_state' => '', 'audio_url' => '', 'updated' => Data::now() ], [ 'id' => (int) $row['id'] ] );
+		Data::update( 'aq_tracks', [ 'status' => 'removed', 'track_state' => '', 'audio_url' => '', 'cover' => '', 'updated' => Data::now() ], [ 'id' => (int) $row['id'] ] );
 		return [ 'ok' => true ];
 	}
 
@@ -825,6 +827,40 @@ final class Music {
 		if ( strpos( $url, $up['baseurl'] . '/' . $sub . '/' ) !== 0 ) { return; }
 		$path = $up['basedir'] . '/' . $sub . '/' . basename( $url );
 		if ( is_file( $path ) ) { @unlink( $path ); }
+	}
+
+	/** Remove all uploaded release assets in wp-content/uploads/aq-releases/{track_id}/ (#630). */
+	private static function unlink_release_dir( $track_id ) {
+		$track_id = (int) $track_id;
+		if ( $track_id <= 0 ) { return; }
+		$up = wp_upload_dir();
+		if ( ! is_array( $up ) || ! empty( $up['error'] ) || empty( $up['basedir'] ) ) { return; }
+		$subdir = class_exists( '\\AQ\\ReleaseIngest' ) ? ReleaseIngest::SUBDIR : 'aq-releases';
+		$base   = rtrim( (string) $up['basedir'], '/\\' ) . DIRECTORY_SEPARATOR . $subdir;
+		$dir    = $base . DIRECTORY_SEPARATOR . $track_id;
+		if ( ! is_dir( $dir ) || is_link( $dir ) ) { return; }
+		$real_base = realpath( $base );
+		$real_dir  = realpath( $dir );
+		if ( $real_base === false || $real_dir === false || strpos( $real_dir, $real_base . DIRECTORY_SEPARATOR ) !== 0 ) {
+			return;
+		}
+		self::rmdir_tree( $real_dir );
+	}
+
+	private static function rmdir_tree( $dir ) {
+		$entries = @scandir( $dir );
+		if ( is_array( $entries ) ) {
+			foreach ( $entries as $entry ) {
+				if ( $entry === '.' || $entry === '..' ) { continue; }
+				$path = $dir . DIRECTORY_SEPARATOR . $entry;
+				if ( is_link( $path ) || is_file( $path ) ) {
+					@unlink( $path );
+				} elseif ( is_dir( $path ) ) {
+					self::rmdir_tree( $path );
+				}
+			}
+		}
+		@rmdir( $dir );
 	}
 
 	/** Seconds → m:ss. */
