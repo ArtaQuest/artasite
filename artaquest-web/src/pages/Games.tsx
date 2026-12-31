@@ -17,7 +17,7 @@ import {
   type RpsBoard, type RpsMatch, type RpsMode, type RpsPlayer, type RpsRound, type RpsGameId,
 } from "../lib/api";
 import { isLoggedIn } from "../lib/api";
-import { localePath } from "../lib/wp";
+import { localePath, routerPath } from "../lib/wp";
 import { nameClass } from "../lib/fmt";
 import { HandDefs, HandGlyph, HandLive, HandThrow } from "../components/Hand";
 import { LAWS, TOOL_KEYS, TOOL_NAME, type ToolKey } from "../lib/hands";
@@ -612,7 +612,7 @@ function FocusFrame({ embedded, focus, setFocus, children }: {
 function GameCard({ g }: { g: GameDef }) {
   const tools = GAME_TOOLS[g.id];
   return (
-    <Card as={Link} to={localePath(`/game/${g.slug}`)}
+    <Card as={Link} to={routerPath(`/game/${g.slug}`)}
       className="group flex h-full flex-col gap-3 p-4 no-underline transition-colors hover:border-yang/50 sm:p-5">
       <div className="relative mx-auto w-full max-w-[220px]">
         <WheelDial arena={tools} center={
@@ -698,7 +698,7 @@ function GameHub({ game, embedded }: { game: GameDef; embedded?: boolean }) {
       <HandDefs />
       {!embedded && (
         <p className="mb-3">
-          <Link to={localePath("/games/")} className="text-[13px] font-semibold text-ink-3 hover:text-ink"><span aria-hidden className="inline-block rtl:-scale-x-100">←</span> All games</Link>
+          <Link to={routerPath("/games/")} className="text-[13px] font-semibold text-ink-3 hover:text-ink"><span aria-hidden className="inline-block rtl:-scale-x-100">←</span> All games</Link>
         </p>
       )}
       <Masthead compact={embedded} game={game} />

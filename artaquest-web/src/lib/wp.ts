@@ -277,6 +277,34 @@ export function localePath(href: string): string {
   if ((rest.split("/")[1] || "").toLowerCase() === cur) return href;
   return origin + "/" + cur + rest;
 }
+
+/** Strip the active locale prefix (or same-origin locale URL) for React Router
+ *  <Link to> / useNavigate(), which already apply <BrowserRouter basename>. */
+export function routerPath(href: string): string {
+  if (!href) return href;
+  let rest = href;
+  if (/^https?:\/\//i.test(href)) {
+    if (typeof window === "undefined") return href;
+    try {
+      const u = new URL(href);
+      if (u.origin !== window.location.origin) return href;
+      rest = u.pathname + u.search + u.hash;
+    } catch { return href; }
+  } else if (!rest.startsWith("/") || rest.startsWith("//")) {
+    return href;
+  }
+  const cur = typeof window !== "undefined"
+    ? ((window as unknown as { AQ_I18N?: { current?: string } }).AQ_I18N?.current || "").toLowerCase().split("-")[0]
+    : "";
+  if (cur && cur !== "en") {
+    const m = rest.match(/^\/([a-z]{2,3})(?=\/|$|\?|#)(.*)$/i);
+    if (m && m[1].toLowerCase() === cur) {
+      const tail = m[2] || "/";
+      return tail.startsWith("/") ? tail : "/" + tail;
+    }
+  }
+  return rest;
+}
 export function uiLang(): string {
   const w = window as unknown as { AQ_I18N?: { current?: string } };
   return (w.AQ_I18N?.current || document.documentElement.lang || "en").toLowerCase().split("-")[0];

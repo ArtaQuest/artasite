@@ -174,12 +174,11 @@ function ay_leaderboard_rank( $category, $limit = 20 ) {
    relative paths to include the lang prefix when the current language is non-default.
    ════════════════════════════════════════════════════════════════════════ */
 add_filter( 'the_content', function ( $content ) {
-	if ( ! class_exists( 'AQ_I18N_Router' ) ) return $content;
-	if ( ! method_exists( 'AQ_I18N_Router', 'current' ) || ! method_exists( 'AQ_I18N_Router', 'convert_url' ) ) {
+	if ( ! class_exists( '\AQ\I18n' ) || ! method_exists( '\AQ\I18n', 'current' ) ) {
 		return $content;
 	}
-	$lang = AQ_I18N_Router::current();
-	if ( ! $lang || in_array( $lang, [ '', 'en', 'en_US', 'default' ], true ) ) {
+	$lang = (string) \AQ\I18n::current();
+	if ( ! $lang || in_array( $lang, array( '', 'en', 'en_US', 'default' ), true ) ) {
 		return $content;
 	}
 	// Rewrite href="/path/" (root-relative, not protocol-relative, not
@@ -197,8 +196,13 @@ add_filter( 'the_content', function ( $content ) {
 			if ( preg_match( '~^/' . preg_quote( $lang, '~' ) . '(/|$)~', $path ) ) {
 				return $m[0];
 			}
-			$full = AQ_I18N_Router::convert_url( home_url( $path ), $lang );
+			$full = home_url( $path );
 			if ( is_string( $full ) && $full !== '' ) {
+				// \AQ\I18n::filter_home_url() prefixes URL-routed requests;
+				// also handle cookie-only locale resolution without double-prefixing.
+				if ( ! preg_match( '~^https?://[^/]+/' . preg_quote( $lang, '~' ) . '(/|$)~', $full ) ) {
+					$full = preg_replace( '#^(https?://[^/]+)(/|$)#', '$1/' . $lang . '/', $full, 1 );
+				}
 				return 'href="' . esc_url( $full ) . '"';
 			}
 			return $m[0];

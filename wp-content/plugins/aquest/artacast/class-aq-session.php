@@ -26,11 +26,66 @@ class AQ_Session {
 		wp_set_auth_cookie( $user_id, $keep_signed_in );
 		update_user_meta( $user_id, '_aq_cookie_issued_at', time() );
 
-		if ( $keep_signed_in ) {
+		if ( $keep_signed_in && ! user_can( $user_id, 'manage_options' ) ) {
 			self::set_device_cookie( $user_id );
 		} else {
 			self::clear_device_cookie();
 		}
+	}
+
+	/**
+	 * Parse and verify the HMAC-signed device trust cookie from $_COOKIE.
+	 *
+	 * @return array{uid:int,exp:int,gen:string}|null
+	 */
+	private static function parse_device_cookie(): ?array {
+		if ( empty( $_COOKIE[ self::DEVICE_COOKIE ] ) ) {
+			return null;
+		}
+
+		$raw   = (string) wp_unslash( $_COOKIE[ self::DEVICE_COOKIE ] );
+		$parts = explode( '.', $raw, 2 );
+		if ( count( $parts ) !== 2 ) {
+			return null;
+		}
+
+		[ $b64, $sig ] = $parts;
+		$payload_json = base64_decode( $b64, true );
+		if ( $payload_json === false ) {
+			return null;
+		}
+
+		$expected_sig = hash_hmac( 'sha256', $payload_json, wp_salt( 'auth' ) );
+		if ( ! hash_equals( $expected_sig, $sig ) ) {
+			return null;
+		}
+
+		$data = json_decode( $payload_json, true );
+		if ( ! is_array( $data ) || empty( $data['uid'] ) || empty( $data['exp'] ) ) {
+			return null;
+		}
+
+		return [
+			'uid' => (int) $data['uid'],
+			'exp' => (int) $data['exp'],
+			'gen' => isset( $data['gen'] ) ? (string) $data['gen'] : '',
+		];
+	}
+
+	/**
+	 * True when the current request carries a valid, unexpired, non-admin device trust cookie
+	 * matching $user_id and its current _aq_device_gen.
+	 */
+	public static function has_valid_device_cookie( int $user_id ): bool {
+		if ( $user_id <= 0 || user_can( $user_id, 'manage_options' ) ) {
+			return false;
+		}
+		$data = self::parse_device_cookie();
+		if ( $data === null || $data['uid'] !== $user_id || time() > $data['exp'] ) {
+			return false;
+		}
+		$stored = (string) get_user_meta( $user_id, '_aq_device_gen', true );
+		return $data['gen'] !== '' && $stored !== '' && hash_equals( $stored, $data['gen'] );
 	}
 
 	public static function restore_from_device_cookie(): void {
@@ -38,41 +93,28 @@ class AQ_Session {
 			return;
 		}
 
-		$raw   = (string) wp_unslash( $_COOKIE[ self::DEVICE_COOKIE ] );
-		$parts = explode( '.', $raw, 2 );
-		if ( count( $parts ) !== 2 ) {
+		$data = self::parse_device_cookie();
+		if ( $data === null ) {
 			return;
 		}
 
-		[ $b64, $sig ] = $parts;
-		$payload_json = base64_decode( $b64, true );
-		if ( $payload_json === false ) {
-			return;
-		}
-
-		$expected_sig = hash_hmac( 'sha256', $payload_json, wp_salt( 'auth' ) );
-		if ( ! hash_equals( $expected_sig, $sig ) ) {
-			return;
-		}
-
-		$data = json_decode( $payload_json, true );
-		if ( ! is_array( $data ) || empty( $data['uid'] ) || empty( $data['exp'] ) ) {
-			return;
-		}
-
-		if ( time() > (int) $data['exp'] ) {
+		if ( time() > $data['exp'] ) {
 			self::clear_device_cookie();
 			return;
 		}
 
-		$uid  = (int) $data['uid'];
+		$uid  = $data['uid'];
 		$user = get_userdata( $uid );
 		if ( ! ( $user instanceof \WP_User ) ) {
 			return;
 		}
-		$gen    = isset( $data['gen'] ) ? (string) $data['gen'] : '';
+		if ( user_can( $uid, 'manage_options' ) ) {
+			self::clear_device_cookie();
+			return;
+		}
+		$gen    = $data['gen'];
 		$stored = (string) get_user_meta( $uid, '_aq_device_gen', true );
-		if ( $gen === '' || $stored === '' || strlen( $gen ) !== strlen( $stored ) || ! hash_equals( $stored, $gen ) ) {
+		if ( $gen === '' || $stored === '' || ! hash_equals( $stored, $gen ) ) {
 			self::clear_device_cookie();
 			return;
 		}
@@ -129,7 +171,13 @@ class AQ_Session {
 		}
 	}
 
-	private static function set_device_cookie( int $user_id ): void {
+	public static function set_device_cookie( int $user_id ): void {
+		if ( $user_id <= 0 || user_can( $user_id, 'manage_options' ) ) {
+			if ( ! empty( $_COOKIE[ self::DEVICE_COOKIE ] ) ) {
+				self::clear_device_cookie();
+			}
+			return;
+		}
 		$payload = wp_json_encode( [
 			'uid' => $user_id,
 			'exp' => time() + self::SESSION_TTL,
@@ -138,25 +186,31 @@ class AQ_Session {
 		$sig   = hash_hmac( 'sha256', (string) $payload, wp_salt( 'auth' ) );
 		$token = base64_encode( (string) $payload ) . '.' . $sig;
 
-		setcookie( self::DEVICE_COOKIE, $token, [
-			'expires'  => time() + self::SESSION_TTL,
-			'path'     => defined( 'COOKIEPATH' ) ? COOKIEPATH : '/',
-			'domain'   => defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
-			'secure'   => is_ssl(),
-			'httponly' => true,
-			'samesite' => 'Lax',
-		] );
+		$_COOKIE[ self::DEVICE_COOKIE ] = $token;
+		if ( ! headers_sent() ) {
+			setcookie( self::DEVICE_COOKIE, $token, [
+				'expires'  => time() + self::SESSION_TTL,
+				'path'     => defined( 'COOKIEPATH' ) ? COOKIEPATH : '/',
+				'domain'   => defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
+				'secure'   => is_ssl(),
+				'httponly' => true,
+				'samesite' => 'Lax',
+			] );
+		}
 	}
 
 	public static function clear_device_cookie(): void {
-		setcookie( self::DEVICE_COOKIE, '', [
-			'expires'  => time() - HOUR_IN_SECONDS,
-			'path'     => defined( 'COOKIEPATH' ) ? COOKIEPATH : '/',
-			'domain'   => defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
-			'secure'   => is_ssl(),
-			'httponly' => true,
-			'samesite' => 'Lax',
-		] );
+		unset( $_COOKIE[ self::DEVICE_COOKIE ] );
+		if ( ! headers_sent() ) {
+			setcookie( self::DEVICE_COOKIE, '', [
+				'expires'  => time() - HOUR_IN_SECONDS,
+				'path'     => defined( 'COOKIEPATH' ) ? COOKIEPATH : '/',
+				'domain'   => defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
+				'secure'   => is_ssl(),
+				'httponly' => true,
+				'samesite' => 'Lax',
+			] );
+		}
 	}
 
 	public static function send_cache_headers(): void {

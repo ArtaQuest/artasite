@@ -21,9 +21,9 @@ $author_bio        = get_the_author_meta( 'description' );
 		<div class="single-post-author-bio__name">
 			<?php
 			if ( ! empty( $author_first_name ) || ! empty( $author_last_name ) ) {
-				echo esc_html( $author_first_name . ' ' . $author_last_name );
+				echo esc_html( trim( $author_first_name . ' ' . $author_last_name ) );
 			} else {
-				echo esc_html( $author_name );
+				echo esc_html( $author_login );
 			}
 			?>
 		</div>
