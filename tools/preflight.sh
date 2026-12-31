@@ -577,6 +577,7 @@ run_web_unit_test "messages layout" src/pages/messages-layout.test.ts
 run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
 run_web_unit_test "my library actions" src/pages/my-library-actions.test.ts
 run_web_unit_test "chat unread"    src/lib/chat-unread.test.ts
+run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
