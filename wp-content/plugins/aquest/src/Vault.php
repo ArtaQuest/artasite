@@ -352,15 +352,46 @@ final class Vault {
 	// secret/{name} route. Instead of a token we mint, the caller proves who it is with its own GitHub
 	// token, which the server checks against the GitHub API and never stores or logs.
 
-	/** Neon letter => the Google account it signs in to. Matched by EMAIL, never by the vault's U-number. */
+	/** AQ Security key holding Neon A's replacement Google account email (paired with NEON_GOOGLE_U1_PASSWORD). */
+	const NEON_A_EMAIL_KEY = 'NEON_GOOGLE_U1_EMAIL';
+
+	/** Retired Neon A Google account (still Titan mailbox A); must never be returned or identified as Neon A. */
+	const RETIRED_NEON_A_EMAIL = 'arash@artaquest.org';
+
+	/** Fixed Neon letters (B–F) => the Google account it signs in to. Neon A is resolved from AQ Security. */
 	const NEON_EMAILS = [
-		'A' => 'arash@artaquest.org',
 		'B' => 'support@artaquest.org',
 		'C' => 'arash.ashra@gmail.com',
 		'D' => 'arash.asn94@gmail.com',
 		'E' => 'artafather@gmail.com',
 		'F' => 'arash.ashrafnejad@gmail.com',
 	];
+
+	/**
+	 * Resolve Neon A's Google account email from AQ Security (NEON_GOOGLE_U1_EMAIL), or '' when
+	 * unset, invalid, equal to the retired Neon A address, or colliding with Neons B–F.
+	 */
+	public static function neon_a_email() {
+		$raw = trim( (string) Secrets::get( self::NEON_A_EMAIL_KEY ) );
+		if ( '' === $raw || false === filter_var( $raw, FILTER_VALIDATE_EMAIL ) ) { return ''; }
+		$email = strtolower( $raw );
+		if ( $email === self::RETIRED_NEON_A_EMAIL ) { return ''; }
+		foreach ( self::NEON_EMAILS as $known ) {
+			if ( strtolower( $known ) === $email ) { return ''; }
+		}
+		return $email;
+	}
+
+	/** Active Neon letter => Google account email map (A from AQ Security when configured; B–F fixed). */
+	public static function neon_emails() {
+		$emails = [];
+		$a      = self::neon_a_email();
+		if ( '' !== $a ) { $emails['A'] = $a; }
+		foreach ( self::NEON_EMAILS as $letter => $known ) {
+			$emails[ $letter ] = $known;
+		}
+		return $emails;
+	}
 
 	/** The repository a caller must hold write (or admin) access to. */
 	const NEON_REPO = 'ArtaQuest/artasite';
@@ -575,14 +606,17 @@ final class Vault {
 		}
 
 		// The secrets themselves: match each stored pair to its Neon letter by email.
-		$byemail = array_change_key_case( array_flip( self::NEON_EMAILS ), CASE_LOWER );
+		// Neon A is resolved from NEON_GOOGLE_U1_EMAIL and stays paired with NEON_GOOGLE_U1_PASSWORD.
+		$emails  = self::neon_emails();
+		$byemail = array_change_key_case( array_flip( $emails ), CASE_LOWER );
 		$neons   = [];
 		for ( $i = 0; $i < self::NEON_SLOTS; $i++ ) {
-			$email = trim( (string) Secrets::get( "NEON_GOOGLE_U{$i}_EMAIL" ) );
-			$pass  = (string) Secrets::get( "NEON_GOOGLE_U{$i}_PASSWORD" );
+			$email  = trim( (string) Secrets::get( "NEON_GOOGLE_U{$i}_EMAIL" ) );
+			$pass   = (string) Secrets::get( "NEON_GOOGLE_U{$i}_PASSWORD" );
 			$letter = $byemail[ strtolower( $email ) ] ?? '';
 			if ( $letter === '' || $pass === '' ) { continue; }
-			$neons[ $letter ] = [ 'email' => self::NEON_EMAILS[ $letter ], 'password' => $pass ];
+			if ( $letter === 'A' && $i !== 1 ) { continue; }
+			$neons[ $letter ] = [ 'email' => $emails[ $letter ], 'password' => $pass ];
 		}
 		if ( ! $neons ) {
 			$audit( 'fail:unset' );
@@ -624,10 +658,12 @@ final class Vault {
 		return $email;
 	}
 
-	/** Neon letter for an email (matched by email, never by the U-number), or ''. */
+	/** Neon letter for an email (A from AQ Security, B–F fixed), or ''. Never matches the retired Neon A address. */
 	public static function neon_letter_for_email( $email ) {
-		foreach ( self::NEON_EMAILS as $letter => $known ) {
-			if ( strtolower( (string) $email ) === strtolower( $known ) ) { return (string) $letter; }
+		$target = strtolower( trim( (string) $email ) );
+		if ( '' === $target ) { return ''; }
+		foreach ( self::neon_emails() as $letter => $known ) {
+			if ( $target === strtolower( $known ) ) { return (string) $letter; }
 		}
 		return '';
 	}

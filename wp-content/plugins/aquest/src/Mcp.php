@@ -35,13 +35,18 @@ final class Mcp {
 	const REPO             = 'ArtaQuest/artasite';
 	const GH               = 'https://api.github.com';
 	const LETTERS          = [ 'A', 'B', 'C', 'D', 'E', 'F' ];
+	/** Fixed Neon letters (B–F) => Google account email. Neon A is resolved from AQ Security (NEON_GOOGLE_U1_EMAIL). */
 	const EMAILS           = [
-		'A' => 'arash@artaquest.org',
 		'B' => 'support@artaquest.org',
 		'C' => 'arash.ashra@gmail.com',
 		'D' => 'arash.asn94@gmail.com',
 		'E' => 'artafather@gmail.com',
 		'F' => 'arash.ashrafnejad@gmail.com',
+	];
+	/** Titan IMAP mailboxes, intentionally separate from the Neon Google account mapping. */
+	const TITAN_MAILBOXES  = [
+		'A' => 'arash@artaquest.org',
+		'B' => 'support@artaquest.org',
 	];
 	const MAX_BATCH        = 20;    // max requests in a single JSON-RPC batch
 	const MAX_TEXT         = 24000; // characters of tool output handed back in one call
@@ -1428,12 +1433,49 @@ final class Mcp {
 		];
 	}
 
+	/** Resolve Neon A's Google account email from AQ Security (NEON_GOOGLE_U1_EMAIL), or '' when unset/retired/colliding. */
+	public static function neon_a_email() {
+		if ( class_exists( '\\AQ\\Vault' ) && method_exists( '\\AQ\\Vault', 'neon_a_email' ) ) {
+			return Vault::neon_a_email();
+		}
+		$raw = trim( (string) Secrets::get( 'NEON_GOOGLE_U1_EMAIL' ) );
+		if ( '' === $raw || false === filter_var( $raw, FILTER_VALIDATE_EMAIL ) ) { return ''; }
+		$email = strtolower( $raw );
+		if ( self::TITAN_MAILBOXES['A'] === $email ) { return ''; }
+		foreach ( self::EMAILS as $known ) {
+			if ( strtolower( $known ) === $email ) { return ''; }
+		}
+		return $email;
+	}
+
+	/** Current Neon letter => Google account email map (A resolved from AQ Security; B–F fixed). */
+	public static function neon_emails() {
+		$out = [ 'A' => self::neon_a_email() ];
+		foreach ( self::EMAILS as $l => $e ) { $out[ $l ] = $e; }
+		return $out;
+	}
+
+	/** Current Google account email for one Neon letter (A–F), or ''. */
+	public static function neon_email( $letter ) {
+		$l = strtoupper( trim( (string) $letter ) );
+		if ( 'A' === $l ) { return self::neon_a_email(); }
+		return self::EMAILS[ $l ] ?? '';
+	}
+
+	/** Resolve Titan IMAP mailbox address ('A' => arash@artaquest.org, 'B' => support@artaquest.org). */
+	public static function titan_mailbox( $box = 'A' ) {
+		return 'B' === strtoupper( trim( (string) $box ) ) ? self::TITAN_MAILBOXES['B'] : self::TITAN_MAILBOXES['A'];
+	}
+
 	private static function t_whoami( $a ) {
-		$team = [];
-		foreach ( self::EMAILS as $l => $e ) { $team[] = 'Neon ' . $l . ' — ' . $e; }
+		$emails = self::neon_emails();
+		$team   = [];
+		foreach ( $emails as $l => $e ) {
+			$team[] = 'Neon ' . $l . ' — ' . ( '' !== $e ? $e : '(unconfigured)' );
+		}
 		return [
 			'you'      => 'Neon ' . self::$letter,
-			'account'  => self::EMAILS[ self::$letter ] ?? '',
+			'account'  => $emails[ self::$letter ] ?? '',
 			'team'     => $team,
 			'health'   => self::local_health_summary(),
 			'protocol' => [
@@ -2622,7 +2664,7 @@ final class Mcp {
 		$norm_actor = strtolower( (string) preg_replace( '/\s+/', ' ', trim( (string) $actor ) ) );
 		if ( $norm_actor === strtolower( 'neon ' . $letter ) ) { return true; }
 		if ( 1 === preg_match( '/\bneon\s+' . preg_quote( $letter, '/' ) . '\b/i', (string) $actor ) ) { return true; }
-		$email = self::EMAILS[ $letter ] ?? '';
+		$email = self::neon_email( $letter );
 		if ( '' !== $email && false !== stripos( (string) $actor, $email ) ) { return true; }
 		return false;
 	}
@@ -3332,7 +3374,7 @@ final class Mcp {
 		if ( ! function_exists( 'imap_open' ) ) { return [ null, 'this PHP has no imap extension, so the Titan mailboxes cannot be read here' ]; }
 		$pw = (string) Secrets::get( 'MAIL_TITAN_PASSWORD' );
 		if ( '' === $pw ) { return [ null, 'MAIL_TITAN_PASSWORD is not set' ]; }
-		$user = 'B' === strtoupper( (string) $box ) ? self::EMAILS['B'] : self::EMAILS['A'];
+		$user = self::titan_mailbox( $box );
 		$h = @imap_open( '{imap.titan.email:993/imap/ssl}INBOX', $user, $pw, OP_READONLY, 1 );
 		if ( ! $h ) {
 			$e = imap_last_error();
