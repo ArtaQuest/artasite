@@ -1493,10 +1493,16 @@ function aq_app_head_meta() {
 	$image_h     = 630;
 	$fpost_img   = false;
 	if ( $nb && ! empty( $nb->thumb ) ) {
-		$image = (string) $nb->thumb; // the work's own card
+		$raw_img = trim( (string) $nb->thumb ); // the work's own card
+		$image   = 0 === strpos( $raw_img, '//' )
+			? 'https:' . $raw_img
+			: set_url_scheme( 0 === strpos( $raw_img, '/' ) ? home_url( $raw_img ) : $raw_img, 'https' );
 		$image_w = 0; $image_h = 0; // stored thumbs vary in size — don't declare wrong dims
 	} elseif ( $track && ! empty( $track->cover ) ) {
-		$image = (string) $track->cover;
+		$raw_img = trim( (string) $track->cover );
+		$image   = 0 === strpos( $raw_img, '//' )
+			? 'https:' . $raw_img
+			: set_url_scheme( 0 === strpos( $raw_img, '/' ) ? home_url( $raw_img ) : $raw_img, 'https' );
 		$image_w = 0; $image_h = 0;
 	} elseif ( $fpost && class_exists( '\\AQ\\ShareCard' ) && '' !== ( $card = \AQ\ShareCard::url( (int) $fpost['id'], 'og' ) ) ) {
 		// The post's generated 1200×630 share card (text, author, photo, brand) — cached per content hash.
@@ -1563,8 +1569,10 @@ function aq_app_head_meta() {
 		$tags[] = sprintf( '<meta name="twitter:description" content="%s" />', esc_attr( $desc ) );
 	}
 	if ( $image !== '' ) {
-		if ( $nb ) {
+		if ( $nb && ! empty( $nb->thumb ) ) {
 			$alt = (string) $nb->title;
+		} elseif ( $track && ! empty( $track->cover ) ) {
+			$alt = (string) $track->title;
 		} elseif ( $fpost_img ) {
 			$alt = 'A post by ' . $fpost_author_name . ' on ArtaQuest';
 		} else {
@@ -2069,6 +2077,12 @@ function aq_app_route_seo( $slug ) {
 				'Inspect Arta\'s full gesture vocabulary (Wave, Aim, Leap, Think, Read, Shrug, Travel) and the three laws that keep it a companion rather than an interruption: it never blocks, it reacts without interrupting, and it goes still when you work.',
 			),
 		),
+		'topics'      => array(
+			'Topics',
+			array(
+				'The ' . $b . ' seasonal topic atlas: every OpenAlex research subfield measured as its share of citations across the scholarly record each year, modelled over its history and ranked by model fit across the twelve sidereal seasons.',
+			),
+		),
 		'user-account' => array(
 			'Your account',
 			array(
@@ -2264,6 +2278,12 @@ add_action(
 			exit;
 		}
 		if ( is_page( 'almanac' ) || is_page( 'recommendations' ) ) { // both legacy slugs are 301 anchors → Home
+			wp_safe_redirect( home_url( '/' ), 301 );
+			exit;
+		}
+		// Bare /news/ has no index of its own (App.tsx redirects to /); the WP page exists only so
+		// /news/<slug>/ detection routes do not get guess-redirected. 301 bare /news/ to Home.
+		if ( is_page( 'news' ) && ! aq_app_current_detection() ) {
 			wp_safe_redirect( home_url( '/' ), 301 );
 			exit;
 		}
@@ -2836,7 +2856,7 @@ add_filter( 'wp_sitemaps_posts_query_args', function ( $args, $post_type ) {
 		'professions', 'astro', 'lesson', 'video', 'app', 'checkout', 'checkout-3', 'my-account',
 		'wishlist', 'courses', 'research', 'explore', 'discussions', 'typologies', 'why',
 		'cycles', 'competitions', 'competition', 'artascience', 'artasound',
-		'artatranslate', 'artaillustration', 'cart', 'games',
+		'artatranslate', 'artaillustration', 'cart', 'games', 'news',
 	) as $slug ) {
 		$p = get_page_by_path( $slug );
 		if ( $p ) {

@@ -579,6 +579,7 @@ run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
 run_web_unit_test "my library actions" src/pages/my-library-actions.test.ts
 run_web_unit_test "chat unread"    src/lib/chat-unread.test.ts
 run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
+run_web_unit_test "search sheet a11y" src/components/search-sheet-a11y.test.ts
 run_web_unit_test "player dialog"  src/components/player-dialog.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
@@ -775,6 +776,17 @@ if [ -f wp-content/plugins/aquest/tools/test-chat-list-expired.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-chat-list-expired.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-list-expired.php failed"; mark; fi
 else fail "test-chat-list-expired.php missing"; mark; fi
+
+if [ -f wp-content/plugins/aquest/tools/test-seo-og-image.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-seo-og-image.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-seo-og-image.php failed"; mark; fi
+else fail "test-seo-og-image.php missing"; mark; fi
+
+step "SEO sitemap & route metadata — /news/ exclusion + 301, /topics/ & /finances/ meta (#603)"
+if [ -f wp-content/plugins/aquest/tools/test-seo-sitemap-603.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-seo-sitemap-603.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-seo-sitemap-603.php failed"; mark; fi
+else fail "test-seo-sitemap-603.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
