@@ -2229,7 +2229,7 @@ function AudioMenu({ local, list, micChoice, sinkId, edgeMode, edgeFallback, onM
       })
     : "";
   const canSink = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
-  const sel = "mt-1 h-10 w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none";
+  const sel = "mt-1 min-h-[44px] w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none sm:h-10 sm:min-h-0";
   const nameFor = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
   const micInList = !!list && curMic !== "" && list.mics.some((d) => d.deviceId === curMic);
 
@@ -2279,7 +2279,7 @@ function AudioMenu({ local, list, micChoice, sinkId, edgeMode, edgeFallback, onM
                 type="button"
                 aria-pressed={active}
                 onClick={() => onEdgeMode(opt.value)}
-                className={`h-9 rounded-xl text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                className={`min-h-[44px] rounded-xl text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-9 sm:min-h-0 ${
                   active ? "bg-yang text-on-accent" : "border border-white/15 bg-white/[0.04] text-white hover:bg-white/10"
                 }`}
               >
@@ -2315,7 +2315,7 @@ function VideoMenu({ local, list, onCam, onNote }: {
     } catch { setBlur(null); }
   }, [camTrack]);
 
-  const sel = "mt-1 h-10 w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none";
+  const sel = "mt-1 min-h-[44px] w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none sm:h-10 sm:min-h-0";
   const nameFor = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
 
   return (
@@ -2335,7 +2335,7 @@ function VideoMenu({ local, list, onCam, onNote }: {
       )}
 
       {blur !== null && camTrack && (
-        <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[12.5px] text-white">
+        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-[12.5px] text-white sm:min-h-[36px]">
           <input
             type="checkbox"
             checked={blur}
@@ -2359,17 +2359,20 @@ function VideoMenu({ local, list, onCam, onNote }: {
   );
 }
 
-/** One face tile on the stage, with bottom-left participant name tag. */
-function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff, video, note, pinned, speaking, big, cheer, cheerAt, grade, sinkId, sharing, menuOpen, onMenuToggle, onMenuClose, onToggle, onPin, onHush, onVideo }: {
+/** One face tile on the stage, with bottom-left participant name tag.
+ *  Memoized with uid-keyed stable callbacks and guarded srcObject assignment to avoid
+ *  needless React re-renders and video element churn across multi-participant calls. */
+const Tile = memo(function Tile({ uid, stream, label, muted, mirror, name, avatar, state, hand, micOff, video, note, pinned, speaking, big, cheer, cheerAt, grade, sinkId, sharing, menuOpen, onMenuToggle, onMenuClose, onToggle, onPin, onHush, onVideo }: {
+  uid: number;
   stream: MediaStream | null; label: string; muted?: boolean; mirror?: boolean;
   name?: string; avatar?: string; state?: string; hand?: boolean; micOff?: boolean;
   video?: boolean; note?: string; pinned?: boolean; speaking?: boolean; big?: boolean;
   cheer?: string; cheerAt?: number; grade?: 0 | 1 | 2 | 3; sinkId?: string; sharing?: boolean;
   menuOpen?: boolean;
-  onMenuToggle?: (trigger: HTMLButtonElement | null) => void;
-  onMenuClose?: () => void;
-  onToggle?: () => void; onPin?: () => void; onHush?: () => void;
-  onVideo?: (el: HTMLVideoElement | null) => void;
+  onMenuToggle?: (uid: number, trigger: HTMLButtonElement | null) => void;
+  onMenuClose?: (uid: number) => void;
+  onToggle?: (uid: number) => void; onPin?: (uid: number) => void; onHush?: (uid: number) => void;
+  onVideo?: (uid: number, el: HTMLVideoElement | null) => void;
 }) {
   const vid = useRef<HTMLVideoElement | null>(null);
   const aud = useRef<HTMLAudioElement | null>(null);
@@ -2378,7 +2381,7 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
   useEffect(() => {
     const el: HTMLMediaElement | null = video ? vid.current : aud.current;
     if (!el) return;
-    el.srcObject = stream;
+    if (el.srcObject !== stream) el.srcObject = stream;
     const play = () => {
       if (el.srcObject) el.play().catch(() => undefined);
     };
@@ -2395,7 +2398,7 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
       window.removeEventListener("orientationchange", play);
     };
   }, [stream, video]);
-  useEffect(() => { onVideo?.(video ? vid.current : null); return () => onVideo?.(null); }, [video, onVideo]);
+  useEffect(() => { onVideo?.(uid, video ? vid.current : null); return () => onVideo?.(uid, null); }, [uid, video, onVideo]);
   useEffect(() => {
     const el = (video ? vid.current : aud.current) as (HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> }) | null;
     if (!el || muted || typeof el.setSinkId !== "function") return;
@@ -2405,17 +2408,18 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
     if (!menuOpen) return;
     const onOutside = (e: PointerEvent) => {
       if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
-        onMenuClose?.();
+        onMenuClose?.(uid);
       }
     };
     document.addEventListener("pointerdown", onOutside);
     return () => {
       document.removeEventListener("pointerdown", onOutside);
     };
-  }, [menuOpen, onMenuClose]);
+  }, [uid, menuOpen, onMenuClose]);
   const reconnecting = state === "reconnecting" || state === "failed";
+  const gradeLabel = grade ? linkGradeLabel(grade) : "";
   const bars = grade ? (
-    <span className="absolute top-2 start-2 flex items-end gap-px rounded bg-black/60 px-1.5 py-1" aria-label={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"} title={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"}>
+    <span className="absolute top-2 start-2 flex items-end gap-px rounded bg-black/60 px-1.5 py-1" aria-label={gradeLabel} title={gradeLabel}>
       {[1, 2, 3].map((i) => <span key={i} className={`w-1 rounded-sm ${i <= grade ? (grade === 1 ? "bg-yang" : "bg-white") : "bg-white/30"}`} style={{ height: 3 + i * 3 }} />)}
     </span>
   ) : null;
@@ -2445,7 +2449,6 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
         <span key={cheerAt || 0} className="pointer-events-none absolute inset-0 grid place-items-center text-[48px] drop-shadow-lg" aria-hidden="true"
           style={{ animation: "aq-cheer 3.4s ease-out forwards" }}>{cheer}</span>
       )}
-      <style>{`@keyframes aq-cheer{0%{opacity:0;transform:translateY(20px) scale(.6)}15%{opacity:1;transform:translateY(0) scale(1.1)}70%{opacity:1;transform:translateY(-10px) scale(1)}100%{opacity:0;transform:translateY(-40px) scale(.9)}}`}</style>
       {/* Zoom-style bottom-left participant name tag */}
       <span className="absolute bottom-2 start-2 flex max-w-[82%] items-center gap-1.5 rounded-md bg-black/70 px-2.5 py-1 text-[12px] font-medium text-white shadow-sm backdrop-blur-sm" data-ay-skip="1">
         {micOff && <span aria-label="Muted" title="Muted" className="text-red-400">🔇</span>}
@@ -2454,8 +2457,8 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
       </span>
       {bars}
       {onToggle && stream && (
-        <button type="button" onClick={onToggle}
-          className="absolute bottom-1 end-1 inline-flex h-10 items-center rounded-lg bg-black/60 px-2.5 text-[11px] font-semibold text-white/90 hover:text-white">
+        <button type="button" onClick={() => onToggle(uid)}
+          className="absolute bottom-1 end-1 inline-flex min-h-[44px] items-center rounded-lg bg-black/60 px-2.5 text-[11px] font-semibold text-white/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-10 sm:min-h-0">
           {video ? (pinned ? "Close" : "Keep open") : "Show"}
         </button>
       )}
@@ -2463,15 +2466,15 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
         <div ref={menuWrapRef} className="absolute end-2 top-2 flex items-center gap-1">
           {menuOpen && (
             <span className="flex items-center gap-1 rounded-pill bg-black/75 p-0.5 backdrop-blur-sm">
-              {onPin && <button type="button" onClick={() => { onPin(); onMenuClose?.(); }} className="rounded-pill px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15">{pinned ? "Unpin" : "Pin"}</button>}
-              {onHush && <button type="button" onClick={() => { onHush(); onMenuClose?.(); }} className="rounded-pill px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15">Mute</button>}
+              {onPin && <button type="button" onClick={() => { onPin(uid); onMenuClose?.(uid); }} className="inline-flex min-h-[44px] items-center rounded-pill px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:min-h-0 sm:px-2.5">{pinned ? "Unpin" : "Pin"}</button>}
+              {onHush && <button type="button" onClick={() => { onHush(uid); onMenuClose?.(uid); }} className="inline-flex min-h-[44px] items-center rounded-pill px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:min-h-0 sm:px-2.5">Mute</button>}
             </span>
           )}
-          <button type="button" onClick={(e) => onMenuToggle?.(e.currentTarget)} aria-expanded={!!menuOpen} aria-label={`Options for ${name || label}`}
-            className={`grid h-8 w-8 place-items-center rounded-full bg-black/60 text-[14px] text-white ${menuOpen ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(pointer:coarse)]:opacity-100"}`}>⋯</button>
+          <button type="button" onClick={(e) => onMenuToggle?.(uid, e.currentTarget)} aria-expanded={!!menuOpen} aria-label={`Options for ${name || label}`}
+            className={`grid h-11 w-11 place-items-center rounded-full bg-black/60 text-[14px] text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-8 sm:w-8 ${menuOpen ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(pointer:coarse)]:opacity-100"}`}>⋯</button>
         </div>
       )}
       {hand && <span className="absolute bottom-2 end-2 rounded-full bg-yang px-2 py-0.5 text-[11px] font-semibold text-on-accent" title="Hand raised">✋</span>}
     </div>
   );
-}
+});
