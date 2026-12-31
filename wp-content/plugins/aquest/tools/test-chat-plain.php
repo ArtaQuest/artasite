@@ -248,6 +248,14 @@ namespace {
 	$send( $A, $C, [ 'v' => 2, 't' => 'text', 'body' => 'SECRET-SNIPPET' ] );
 	t_ok( 1 === count( \AQ\Notify::$log ) && false === strpos( json_encode( \AQ\Notify::$log ), 'SECRET-SNIPPET' ), 'the bell names the sender and never quotes the message' );
 	t_ok( false === strpos( json_encode( $GLOBALS['T_CRON'] ), 'SECRET-SNIPPET' ) && ! empty( $GLOBALS['T_CRON'] ), 'the away-email is still scheduled, and does not carry the message' );
+	// self-chat ("Notes to yourself") never notifies or emails the sender (#590)
+	$GLOBALS['T_TR'] = []; $GLOBALS['T_CRON'] = []; \AQ\Notify::$log = [];
+	$self1 = $send( $B, $B, [ 'v' => 2, 't' => 'text', 'body' => 'first note to self' ], [ 'notify' => 1 ] );
+	t_ok( ! empty( $self1['ok'] ) && 0 === count( \AQ\Notify::$log ), 'self-chat first message does not push a bell notification to yourself' );
+	t_ok( empty( $GLOBALS['T_CRON'] ) && ! isset( $GLOBALS['T_TR'][ 'aq_dm_mail_' . $B . '_' . $B ], $GLOBALS['T_TR'][ 'aq_dm_mail_rcpt_' . $B ], $GLOBALS['T_TR'][ 'aq_dm_mail_send_' . $B ] ), 'self-chat first message schedules no away-email and consumes no email rate-limit quota' );
+	$GLOBALS['T_TR'] = []; $GLOBALS['T_CRON'] = []; \AQ\Notify::$log = [];
+	$self2 = $send( $B, $B, [ 'v' => 2, 't' => 'text', 'body' => 'second note after presence expired' ] );
+	t_ok( ! empty( $self2['ok'] ) && 0 === count( \AQ\Notify::$log ) && empty( $GLOBALS['T_CRON'] ), 'self-chat after presence expires still pushes no bell or email notification' );
 
 	// ── 8. the key machinery is gone ──────────────────────────────────────────
 	foreach ( [ 'set_key', 'get_key', 'key_by_id', 'active_key', 'touch_key', 'key_payload', 'get_vault', 'set_vault', 'knock' ] as $fn ) {

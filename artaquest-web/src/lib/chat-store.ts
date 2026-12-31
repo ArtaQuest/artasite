@@ -22,6 +22,7 @@ import {
   type ChatBox, type ChatListPage, type ChatRing,
 } from "./api";
 import { decodePayload, type ChatPayload } from "./chatpayload";
+import { applyMarkSeen, computeInboxUnread } from "./chat-unread";
 import { isLoggedIn } from "./wp";
 
 /** How often the conversation LIST refreshes while a surface is actually showing it. */
@@ -149,9 +150,7 @@ export async function refresh(force = false): Promise<void> {
     }
     // Only the INBOX carries the badge. Summing whichever list happens to be open would make the
     // badge read 0 the moment somebody looked at their archive, and jump when they looked back.
-    const unread = box === "chats"
-      ? page.items.reduce((n, c) => n + (c.muted ? 0 : c.unread || 0), 0)
-      : state.unread;
+    const unread = computeInboxUnread(box, page.items, state.unread);
     // `ready` only becomes true once a list has actually arrived — flipping it at boot meant a
     // failed first load rendered as a confident "no conversations yet".
     set({
@@ -211,7 +210,7 @@ export function applyRelation(peerId: number, patch: Partial<ChatListPage["items
     : page.items.map((c) => (c.peer.id === peerId ? { ...c, ...patch } : c));
   set({
     page: { ...page, items },
-    unread: state.box === "chats" ? items.reduce((n, c) => n + (c.muted ? 0 : c.unread || 0), 0) : state.unread,
+    unread: computeInboxUnread(state.box, items, state.unread),
   });
 }
 
@@ -275,9 +274,9 @@ export function takeAutoAnswer(peerId: number): boolean {
 export function markSeen(chatId: number): void {
   const page = state.page;
   if (!page) return;
-  const items = page.items.map((c) => (c.id === chatId ? { ...c, unread: 0 } : c));
-  if (items.every((c, i) => c === page.items[i])) return;
-  set({ page: { ...page, items }, unread: items.reduce((n, c) => n + (c.unread || 0), 0) });
+  const next = applyMarkSeen(state.box, page.items, state.unread, chatId);
+  if (!next.changed) return;
+  set({ page: { ...page, items: next.items }, unread: next.unread });
 }
 
 // ── the shared pollers ───────────────────────────────────────────────────────
