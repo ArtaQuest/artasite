@@ -75,21 +75,34 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
   const audioDest = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mixed = useRef<Set<string>>(new Set());
   const startedAt = useRef(0);
-  const state = useRef({ names: true, seconds: 0 });
+  const state = useRef({ names: true, seconds: 0, rec: false });
   const type = useMemo(() => pickRecordingType(), []);
 
   useEffect(() => subscribeSend(() => setSend(sendName.current ? sendState(sendName.current) : undefined)), []);
   useEffect(() => { canStore().then(setDiskOk).catch(() => setDiskOk(false)); }, []);
-  useEffect(() => { state.current = { names, seconds }; }, [names, seconds]);
+  useEffect(() => { state.current = { names, seconds, rec }; }, [names, seconds, rec]);
 
   /** The host first, then everyone else in the order the room lists them. */
   const roster = useMemo<Feed[]>(() => [{ uid: me, stream: local, name: myName }, ...peers], [me, local, myName, peers]);
+
+  // Prune hidden <video> elements for peers who left the meeting so decoders are released promptly.
+  useEffect(() => {
+    const active = new Set(roster.map((f) => f.uid));
+    for (const [uid, v] of videos.current.entries()) {
+      if (!active.has(uid)) {
+        v.pause();
+        v.srcObject = null;
+        videos.current.delete(uid);
+      }
+    }
+  }, [roster]);
 
   /** A hidden, playing <video> per stream, so drawImage has frames to read. */
   const videoFor = useCallback((uid: number, s: MediaStream | null): HTMLVideoElement | null => {
     if (!s || !s.getVideoTracks().length) return null;
     let v = videos.current.get(uid);
     if (!v || v.srcObject !== s) {
+      if (v) { v.pause(); v.srcObject = null; }
       v = document.createElement("video");
       v.muted = true; v.playsInline = true; v.autoplay = true;
       v.srcObject = s;
@@ -100,7 +113,7 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
   }, []);
 
   // The draw loop runs while the panel is open, recording or not: the small live picture is how
-  // the host frames the shot before pressing Record.
+  // the host frames the shot before pressing Record. Skip idle preview redraws when tab is hidden.
   useEffect(() => {
     const c = canvas.current;
     if (!c || !open) return;
@@ -112,6 +125,7 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
     void warmFonts();
     const tick = () => {
       if (stop) return;
+      if (document.visibilityState === "hidden" && !state.current.rec) return;
       const tiles: Tile[] = roster.map((f) => ({ uid: f.uid, name: f.name, video: videoFor(f.uid, f.stream) }));
       drawMeetingFrame(ctx, tiles, { title, seconds: state.current.seconds, names: state.current.names });
     };
@@ -257,7 +271,7 @@ export function MeetingRecorder({ meetId, title, local, me, myName, peers, onRec
     if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
   }
 
-  const btn = "inline-flex h-10 shrink-0 items-center rounded-pill px-3 text-[12.5px] font-semibold";
+  const btn = "inline-flex min-h-[44px] shrink-0 items-center rounded-pill px-3 text-[12.5px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-10 sm:min-h-0";
   return (
     <section className="border-t border-line" aria-label="Meeting recorder">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
