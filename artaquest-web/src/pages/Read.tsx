@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath, routerPath } from "../lib/wp";
 import {
   getBook, generateBook, publishBook, deleteBook, addBookSource, removeBookSource,
   listIllustrations, type IllustrationCard,
@@ -89,7 +89,7 @@ function BookBody({ book }: { book: Book }) {
           </div>
           {book.author && (
             <p className="text-[14px] text-ink-3">
-              by <Link to={localePath(`/u/${book.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{book.author.name}</Link>
+              by <Link to={routerPath(`/u/${book.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{book.author.name}</Link>
               {book.status === "published" ? <> · {fmtWhen(book.created)}</> : <> · draft preview</>}
               <> · {book.pages} pages</>
             </p>
@@ -221,11 +221,11 @@ function BookArt({ bookId, isOwner }: { bookId: number; isOwner: boolean }) {
     <section aria-label="Illustrations for this book" className="flex flex-col gap-3">
       <h2 className="text-[15px] font-semibold text-ink-2">Illustrations</h2>
       {items.length === 0 ? (
-        <p className="text-[13px] text-ink-3">No published art yet — <Link className="font-semibold text-yin-ink hover:underline" to={localePath("/illustrations/")}>commission a cover or plates</Link> for this book in the art studio.</p>
+        <p className="text-[13px] text-ink-3">No published art yet — <Link className="font-semibold text-yin-ink hover:underline" to={routerPath("/illustrations/")}>commission a cover or plates</Link> for this book in the art studio.</p>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {items.map((i) => (
-            <Link key={i.id} to={localePath(`/illustration/${i.id}/`)} className="group flex flex-col overflow-hidden rounded-card border border-line bg-space-1/40 transition-colors hover:border-yin-ink/50">
+            <Link key={i.id} to={routerPath(`/illustration/${i.id}/`)} className="group flex flex-col overflow-hidden rounded-card border border-line bg-space-1/40 transition-colors hover:border-yin-ink/50">
               <span className="aspect-square w-full overflow-hidden bg-space-2"><img src={i.image} alt={i.summary || i.title} loading="lazy" className="h-full w-full object-cover" /></span>
               <span className="truncate p-2 text-[12.5px] font-medium text-ink-2 group-hover:text-ink">{i.title}</span>
             </Link>
@@ -245,7 +245,7 @@ export default function Read() {
 
   const load = useCallback(() => {
     getBook(bookId)
-      .then((b) => { if (b && (b as unknown as { status?: string }).status === "removed") { nav(localePath("/library/")); return; } setBook(b); })
+      .then((b) => { if (b && (b as unknown as { status?: string }).status === "removed") { nav(routerPath("/library/")); return; } setBook(b); })
       .catch((e) => setErr(e instanceof ApiError && e.status === 404 ? "Book not found" : "Could not load this book"));
   }, [bookId, nav]);
 
