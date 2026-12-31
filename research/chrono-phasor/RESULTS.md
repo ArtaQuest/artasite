@@ -160,3 +160,64 @@ The Track B parameter set remains the CP-0-verified phasor target: h* = 6.00 h a
 - `cp5_final_eval.py`: validation summary and the single held-out test evaluation.
 
 Large arrays (`.npy`, `.npz`, `.pt`) and raw personal data are not committed.
+
+
+## 6. Class-balanced decoding
+
+The frozen Round 3 ridge stack (SigLIP2 + DINOv2 + ConvNeXt-V2, Track B targets) has a small positive 2D R², but its predictions are shrunk toward the map centre: every derived class is 6 (2385/2385 on validation and on test). The decoder below keeps a 2D output while making the derived classes balanced.
+
+**Chosen on validation only** (5 stratified outer folds of validation; each fold is decoded as its own batch):
+
+1. Score each person for each class with a Gaussian class-conditional log density of the stack's 2D prediction. The class means and covariances come from train out-of-fold SigLIP2 ridge predictions.
+2. Assign classes with equal quotas (Hungarian assignment) inside the evaluated batch. This is transductive: a person's class depends on the other people in the batch.
+3. Place the person at the stack's regression point, projected to the nearest point inside the assigned class region. The derived class of the output then equals the assigned class for 100% of people.
+
+Validation nested-CV balanced accuracy of the alternatives: Gaussian quota 0.1149; classifier quota (C=0.03) 0.1052; regression-direction quota 0.1036; prior-corrected Gaussian 0.1107, but its class shares were not uniform (minimum share 0.010). Mapping to the class-conditional mean instead of projecting the regression gave decoded R² about −0.99, versus about −0.19 for the projection, so the projection was kept.
+
+Quota assignment makes the predicted counts exactly equal: 265 per class on the full splits, and 204–205 per class on cleaned validation and 201 per class on cleaned test. The maximum/minimum ratio is 1.00, and every class gets at least 11.1% of the predictions.
+
+Cleaned subset: `keep_final == true` in `clean_people.csv` (the shared name/face set), with the image `keep` flags in `clean_images.csv`. Kept people: validation 1838, test 1809. On validation the stack inputs were re-averaged over the kept images (45 people had a dropped image). Per-image Round 3 predictions were saved for validation only, so the cleaned test numbers use the stored person means. Those means still include the 68 flagged images of 49 kept test people. On validation, dropping those images changed raw R² only from +0.03164 to +0.0317.
+
+| split | n | balanced acc. [95% CI] | macro-F1 | decoded 2D R² [95% CI] | raw stack 2D R² [95% CI] |
+|---|---:|---|---:|---|---|
+| validation, full | 2385 | 0.1128 [0.1004, 0.1258] | 0.1128 | −0.1916 [−0.2166, −0.1685] | +0.0247 [+0.0154, +0.0323] |
+| validation, cleaned | 1838 | 0.1160 [0.1019, 0.1298] | 0.1159 | −0.1951 [−0.2249, −0.1689] | +0.0317 [+0.0208, +0.0408] |
+| test, full | 2385 | 0.1140 [0.1020, 0.1262] | 0.1140 | −0.2027 [−0.2286, −0.1776] | +0.0230 [+0.0140, +0.0311] |
+| test, cleaned | 1809 | 0.1202 [0.1061, 0.1357] | 0.1203 | −0.2084 [−0.2377, −0.1826] | +0.0189 [+0.0085, +0.0282] |
+
+The validation rows use the nested out-of-fold stack on the full split and the full-validation refit stack on the cleaned subset. The raw stack puts every person in class 6, so its balanced accuracy is 0.1111 and its macro-F1 is 0.022.
+
+Controls, decoded with the same quota rule:
+
+| split | birth-year spline classifier | birth-year regression direction | shuffled-label face classifier | face classifier (C=0.03) |
+|---|---|---|---|---|
+| validation, full | 0.1115 | 0.1044 | 0.1078 | 0.1073 |
+| validation, cleaned | 0.1136 | 0.1042 | 0.1009 | 0.1007 |
+| test, full | 0.1161 | 0.1048 | 0.1073 | 0.1203 |
+| test, cleaned | 0.1266 | 0.1101 | 0.1155 | 0.1230 |
+
+Cells are balanced accuracy. Chance is 1/9 = 0.1111. The face decoder is within its confidence interval of chance and of the birth-year control on every split. On cleaned test the birth-year spline classifier (0.1266) is slightly above the face decoder (0.1202). Balancing the classes is solved, but the balanced class predictions carry no reliable face signal beyond chance. Forcing the output out of the centre disc also turns the small positive raw 2D R² into about −0.20. The raw regression R² is therefore reported next to the decoded R².
+
+Confusion matrices (rows = true class 1–9, columns = predicted class) are in `balanced/final_balanced_eval.json`. They are close to flat.
+
+The test set had already been looked at in the earlier CP-5 evaluation, so this is a second look. The decoder itself was chosen on validation only.
+
+## 7. Jointly trained phasor and gravity phasor (validation only)
+
+Same face head for every phasor family: class-balanced weighted ridge (alpha 100) on fixed 384-d PCA features of the six frozen backbones, fitted on train. Same Gaussian-quota decoder.
+
+| phasor targets | val raw R², full | val raw R², cleaned | val balanced acc., full | target RMS |
+|---|---:|---:|---:|---:|
+| Track B fixed | +0.01943 | +0.02158 | 0.1111 | 0.8087 |
+| gravity, real masses, p=1 (potential) | −0.00378 | −0.00404 | 0.1107 | 0.8321 |
+| gravity, real masses, p=2 (force) | −0.00379 | −0.00406 | 0.1107 | 0.8323 |
+| gravity, real masses, p=3 (tidal) | −0.00382 | −0.00433 | 0.1115 | 0.8731 |
+| gravity, convex learned masses, p=1 | −0.00158 | −0.00191 | 0.1031 | 0.7506 |
+
+- **Joint free-weight training.** Earlier completed runs raised the inner train CV R² from about +0.0225 to about +0.0243, and the validation PCA-ridge R² from +0.01943 to about +0.0213. The target RMS was about 0.8047, slightly under the 0.805 floor. The reruns in this session were killed by the out-of-memory killer before saving, so the learned weights were not saved. Even the best of those runs stayed below the frozen Round 3 stack (nested validation R² +0.02471).
+- **Convex gravity (cvxpy/CLARABEL, damped sequential convex programming over the daily peaks).** For p=1 the solver returned optimal at every iteration, but the masses kept moving between iterations (last relative change 0.5–2.8), so it did not settle. Minimising the cross-fitted residual shrinks the target spread: RMS fell to about 0.750, below the 0.80 floor. With a linearised RMS floor the subproblem became infeasible. Learned masses, normalised to Sun = 1, for the p=1 solution with no prior, in body order Sun, Jupiter, Saturn, Moon, Venus, Uranus, Neptune, Mars, Mercury, Pluto: 1, 161, 246, 0.011, 396, 1367, 7908, 43, 1.3, 1887. Real masses in the same order: 1, 9.5e-4, 2.9e-4, 3.7e-8, 2.4e-6, 4.4e-5, 5.2e-5, 3.2e-7, 1.7e-7, 6.6e-9. An earlier undamped p=2 solve gave validation R² −0.00348 with RMS 0.828. p=3 and the learned-p search were not completed because of the memory kills.
+- **Degenerate optimum.** A direct constrained search that maximises train cross-fitted R², with the RMS floor and the a_max cap, drives all masses to about 0 (a_max about 0). That leaves the numerology-only target, with train CV R² +0.0171 and validation R² +0.0138. It is not a gravity model, and zero body weights fail the CP-0 own-sector checks.
+- **Real-mass gravity** passes the CP-0 audit on the 29,664 train+validation people for p = 1, 2 and 3: guaranteed half window 6.0 h, numerology fidelity 100%, RMS ≥ 0.83, and the own-sector and Venus-inward checks pass. Its effective weights are dominated by the Sun. The mean absolute contribution of the Sun is about 0.030. At p=3 the Moon contributes about 0.065, and every other body is below 0.001.
+- **Selection.** No gravity variant is within the confidence interval of Track B on validation raw R², so Track B with the frozen stack stays the canonical model. Gravity was not scored on test.
+
+Artifacts: `balanced/` (code and JSON).
