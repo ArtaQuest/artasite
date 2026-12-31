@@ -121,7 +121,8 @@ secrets live only in the encrypted vault or in env.
 | Where | What (names) |
 |---|---|
 | **AQ Security vault** (wp-admin → AQ Security; see `docs/SECRETS.md`) | `YOUTUBE_LIVE_CLIENT_ID`, `YOUTUBE_LIVE_CLIENT_SECRET`, `YOUTUBE_LIVE_REFRESH_TOKEN` (written by **Connect YouTube**, never typed), `CAST_LIVE_RELAY_URL`, `CAST_LIVE_RELAY_SECRET` (32+ chars, same value on the relay), `CAST_RELAY_AZ_TENANT`, `CAST_RELAY_AZ_CLIENT_ID`, `CAST_RELAY_AZ_CLIENT_SECRET`, `CAST_RELAY_AZ_SUBSCRIPTION`, optional `CAST_RELAY_AZ_RG` / `CAST_RELAY_AZ_VM` |
-| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `neon-google.env` (rebuilt by `tools/neon-creds.sh`, §7.1), `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast), `titan.env` (Titan mailbox login, see below) |
+| **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast), `titan.env` (Titan mailbox login, see below) |
+| **Owner Grok Bot vault** | Neon Google logins (one saved login per account, all sharing one password). See §7.1. |
 | **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
 
 **Titan mailboxes (artaquest.org email).** `arash@artaquest.org` (Neon A, Arta Guy) and
@@ -224,46 +225,32 @@ YouTube**, choose the @artafather brand account.
 
 ### 7.1 Neon team: Google sign-in (read first)
 
-Every fresh manager, on any machine, agent platform or vendor, signs in to all six Neon Google
-accounts by itself. The full procedure is in [HANDOFF-MANAGER.md](HANDOFF-MANAGER.md) sections 4
-and 5; it supersedes older account details elsewhere in this document.
+Every fresh manager signs the six Neon Google accounts into the one main box browser. The full
+procedure is in [HANDOFF-MANAGER.md](HANDOFF-MANAGER.md) sections 4 and 5; it supersedes older
+account details elsewhere in this document.
 
 Use **Chat mode** on **"Deeper analysis – Neon"** (Helium off), attach the **`@ArtaSite MCP`** chip
 to every message, and write ASCII-only prompts. See [docs/NEON-TEAM.md](NEON-TEAM.md).
 
 | Neon | Google account | Note |
 |---|---|---|
-| F | `arash.ashrafnejad@gmail.com` | |
-| A | `arash.ash@neuromatch.io` | Replaces `arash@artaquest.org`, retired as a Neon on 2026-12-30 |
-| B | `support.artaquest@gmail.com` | Alternate address `support@artaquest.org`; one account |
+| A | `asn.businesses@gmail.com` | Changed from `arash@artaquest.org` |
+| B | `support@artaquest.org` | |
+| C | `arash.ashra@gmail.com` | Needs a 2-Step phone approval: Arash taps Yes on his Galaxy Z Flip7. Do not click Try another way. |
 | D | `arash.asn94@gmail.com` | |
 | E | `artafather@gmail.com` | |
-| C | `arash.ashra@gmail.com` | May need a 2-Step approval on Arash's phone |
+| F | `arash.ashrafnejad@gmail.com` | |
 
 First check `https://gemini.google.com/app` for existing sessions. Add missing accounts to the same
 browser through `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`.
 **`/u/N` slots depend on sign-in order**: always verify each slot by the email in the account menu.
 Skip passkey and add-phone prompts with "Not now".
 
-Sign-in methods, in order of preference:
-
-1. **(a) Emailed code, no password.** Arash is setting `support@artaquest.org` as the recovery email
-   on every Neon account. On Google's password page choose **"Try another way"** and then the
-   email-code option. The first "Try another way" may fire a phone prompt. Read the newest code
-   from the `support@artaquest.org` Titan inbox over IMAP (`imap.titan.email:993`, SSL), using the
-   Titan password stored in AQ Security as `MAIL_TITAN_PASSWORD`. **Some agent platforms refuse to
-   paste passwords into Google; use (a) there.**
-2. **(b) AQ Security Copy/Reveal.** In wp-admin → AQ Security
-   (`https://artaquest.com/wp-admin/admin.php?page=aq-security`), each Neon password row shows its
-   email. **Copy** copies the password; **Reveal** shows it for up to 30 seconds. Admin-only,
-   limited to 30 reads per hour per user, and audit-logged (#542, #543).
-3. **(c) `tools/neon-creds.sh`**, on a machine where `gh` is logged in as `artafather` or `ArtaCEO`:
-   `NEON_ENV_FILE="$HOME/.config/artasite/neon-google.env" tools/neon-creds.sh`. This writes a
-   mode-600 file outside the repository; delete it when done.
-
-AQ Security is the master copy. Never print, echo, log or commit passwords, codes or login links.
-Ask Arash only if every method fails. Sessions drop when the browser's egress network changes; keep
-the egress network stable.
+Neon Google logins live only in the owner's Grok Bot vault: one saved login per account, all sharing
+one password. A manager signs them in with the vault's secure fill. If a vault login is missing, ask
+Arash to add it in the Grok Bot vault. Passwords are never stored in the repo, AQ Security, or box
+files. Never print, echo, log or commit passwords, codes or login links. Sessions drop when the
+browser's egress network changes; keep the egress network stable.
 
 **WordPress admin login for managers**
 

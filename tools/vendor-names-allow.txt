@@ -17,4 +17,11 @@ tools/aq	grep -E '\^\(tools/ticket-agent/
 # This gate and its list necessarily spell the names they look for.
 tools/vendor-names-gate.sh	.
 tools/vendor-names-allow.txt	.
+# Owner-required name of the vault that holds the Neon Google logins (not AQ Security).
+docs/SECRETS.md	Grok Bot vault
+docs/HANDOFF-MANAGER.md	Grok Bot vault
+docs/HANDOFF-ARTACAST.md	Grok Bot vault
+docs/NEON-TEAM.md	Grok Bot vault
+wp-content/plugins/aquest/tools/secrets-doc.php	Grok Bot vault
+wp-content/plugins/aquest/src/SecretRegistry.php	Grok Bot vault
 arta-brain/test/brain.test.ts	assert\.doesNotMatch\(p, /

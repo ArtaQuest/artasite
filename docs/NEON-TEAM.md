@@ -28,7 +28,7 @@ model, running on one of six Google accounts:
 
 | Worker | Google account |
 |---|---|
-| Neon A | `arash@artaquest.org` |
+| Neon A | `asn.businesses@gmail.com` |
 | Neon B | `support@artaquest.org` |
 | Neon C | `arash.ashra@gmail.com` |
 | Neon D | `arash.asn94@gmail.com` |
@@ -37,9 +37,11 @@ model, running on one of six Google accounts:
 
 The browser's `/u/N` index follows sign-in order and can change after a fresh
 sign-in, so identify an account only by the email address in the account
-switcher. See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section
-7.1 for sign-in and recovery steps. Never commit passwords, tokens or the
-contents of credential files anywhere in the repository.
+switcher. Neon A's Google account is `asn.businesses@gmail.com` (changed from
+`arash@artaquest.org`). See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md)
+section 7.1 for sign-in. Passwords live only in the owner's Grok Bot vault.
+Never commit passwords, tokens or the contents of credential files anywhere in
+the repository.
 
 Note: "Builder A" and "Critic D" (non-Neon workers used on #148, #149 and #151)
 are not "Neon A" or "Neon D".
@@ -65,9 +67,6 @@ open PR on them.
 
 ### ArtaSite lane (Neon access, ArtaChat, process docs)
 
-- `Vault.php` (the Neon route)
-- `tools/neon-creds.sh`, `tools/test-secret-neon.php`,
-  `tools/test-neon-creds.sh`
 - ArtaChat / Messages files
 - `docs/HANDOFF-ARTACAST.md` section 7.1 only
 - `docs/NEON-TEAM.md`

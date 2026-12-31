@@ -23,10 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * SecretRegistry (and generated into docs/SECRETS.md). This class only stores and shows them.
  *
  * The admin page is WRITE-ONLY for values: it shows existence, source, age and the last 4
- * characters — never a full secret.
- * The one exception is the six Neon Google password rows (NEON_GOOGLE_U0..U5 _PASSWORD), which an
- * administrator can Copy or Reveal on request through the audited, rate-limited admin-ajax read
- * below; the value is still never in the page HTML. The six paired Neon email addresses (not secret) are shown in full on that page. Rotation metadata (rotated-at, compromised flag) lives in
+ * characters — never a full secret. Rotation metadata (rotated-at, compromised flag) lives in
  * the vault file too. Age never raises a rotation-due alarm (annual T2 reminder is outside this page);
  * Watchdog::check_rotation still alarms on compromised flags and the password-login hatch.
  */
@@ -344,420 +341,59 @@ final class Vault {
 		return $reply( [ 'password' => $password ], 200 );
 	}
 
-	// ── Neon Google logins endpoint ─────────────────────────────────────────
-	//
-	// GET /wp-json/aq/v1/secret/neon — hands a GitHub-authenticated bot machine the six Neon Google
-	// logins (docs/HANDOFF-ARTACAST.md §7.1) so a fresh box can rebuild its credentials file without
-	// asking the owner. Like rest_titan this is a dedicated route: there is still NO generic
-	// secret/{name} route. Instead of a token we mint, the caller proves who it is with its own GitHub
-	// token, which the server checks against the GitHub API and never stores or logs.
-
-	/** AQ Security key holding Neon A's replacement Google account email (paired with NEON_GOOGLE_U1_PASSWORD). */
-	const NEON_A_EMAIL_KEY = 'NEON_GOOGLE_U1_EMAIL';
-
-	/** Retired Neon A Google account (still Titan mailbox A); must never be returned or identified as Neon A. */
-	const RETIRED_NEON_A_EMAIL = 'arash@artaquest.org';
-
-	/** Fixed Neon letters (B–F) => the Google account it signs in to. Neon A is resolved from AQ Security. */
-	const NEON_EMAILS = [
-		'B' => 'support@artaquest.org',
-		'C' => 'arash.ashra@gmail.com',
-		'D' => 'arash.asn94@gmail.com',
-		'E' => 'artafather@gmail.com',
-		'F' => 'arash.ashrafnejad@gmail.com',
-	];
-
 	/**
-	 * Resolve Neon A's Google account email from AQ Security (NEON_GOOGLE_U1_EMAIL), or '' when
-	 * unset, invalid, equal to the retired Neon A address, or colliding with Neons B–F.
+	 * Delete stored Neon Google login values from AQ Security. Idempotent: a second run finds
+	 * nothing and writes nothing. Logs only that values were removed, never the values.
+	 *
+	 * Secrets live in the vault file; the public database is also swept in case a leftover
+	 * option or transient still holds a NEON_GOOGLE_* name. Other vault rows are left alone.
 	 */
-	public static function neon_a_email() {
-		$raw = trim( (string) Secrets::get( self::NEON_A_EMAIL_KEY ) );
-		if ( '' === $raw || false === filter_var( $raw, FILTER_VALIDATE_EMAIL ) ) { return ''; }
-		$email = strtolower( $raw );
-		if ( $email === self::RETIRED_NEON_A_EMAIL ) { return ''; }
-		foreach ( self::NEON_EMAILS as $known ) {
-			if ( strtolower( $known ) === $email ) { return ''; }
-		}
-		return $email;
-	}
-
-	/** Active Neon letter => Google account email map (A from AQ Security when configured; B–F fixed). */
-	public static function neon_emails() {
-		$emails = [];
-		$a      = self::neon_a_email();
-		if ( '' !== $a ) { $emails['A'] = $a; }
-		foreach ( self::NEON_EMAILS as $letter => $known ) {
-			$emails[ $letter ] = $known;
-		}
-		return $emails;
-	}
-
-	/** The repository a caller must hold write (or admin) access to. */
-	const NEON_REPO = 'ArtaQuest/artasite';
-
-	/** How many vault slots (NEON_GOOGLE_U0 … U<n-1>) are scanned for a matching email. */
-	const NEON_SLOTS = 6;
-
-	/** Filename under WP_CONTENT_DIR for the durable append-only Neon audit log, and its rotation cap. */
-	const NEON_AUDIT_FILE      = 'aq-neon-audit.log.php';
-	const NEON_AUDIT_MAX_BYTES = 262144;
-
-	/** Optional override path for the durable Neon audit log (used by tests; '' disables writes). */
-	public static $neon_audit_path = null;
-
-	/** One authenticated GitHub API GET. Returns [ http status (0 = unreachable), decoded body array ]. The token is only ever put in the request header. */
-	private static function neon_github( $path, $token ) {
-		$res = wp_remote_get( 'https://api.github.com' . $path, [
-			'timeout'     => 5,
-			'redirection' => 0,
-			'headers'     => [
-				'Authorization'        => 'Bearer ' . $token,
-				'Accept'               => 'application/vnd.github+json',
-				'X-GitHub-Api-Version' => '2022-11-28',
-				'User-Agent'           => 'artaquest-vault',
-			],
-		] );
-		if ( is_wp_error( $res ) ) { return [ 0, [] ]; }
-		$body = json_decode( (string) wp_remote_retrieve_body( $res ), true );
-		return [ (int) wp_remote_retrieve_response_code( $res ), is_array( $body ) ? $body : [] ];
-	}
-
-	/** The Authorization: Bearer value ('' when absent). Only this header: no second, quieter way in. */
-	private static function neon_bearer() {
-		if ( isset( $_SERVER['HTTP_AUTHORIZATION'] ) && preg_match( '/^Bearer\s+(\S+)$/i', (string) $_SERVER['HTTP_AUTHORIZATION'], $m ) ) {
-			return $m[1];
-		}
-		return '';
-	}
-
-	/** Append one durable audit line (timestamp, result, IP, GitHub login — never tokens or passwords). Best-effort: never breaks the route. */
-	private static function neon_audit_write( $result, $ip, $login ) {
-		if ( self::$neon_audit_path === '' ) { return; }
-		$path = is_string( self::$neon_audit_path )
-			? self::$neon_audit_path
-			: ( defined( 'WP_CONTENT_DIR' ) ? rtrim( WP_CONTENT_DIR, '/\\' ) . '/' . self::NEON_AUDIT_FILE : '' );
-		if ( $path === '' ) { return; }
-		$clean = static function ( $s ) {
-			return preg_replace( '/[\x00-\x1f\x7f]+/', ' ', trim( (string) $s ) );
-		};
-		$line = gmdate( 'c' ) . ' secret/neon ' . $clean( $result ) . ' ip=' . $clean( $ip ) . ' github=' . $clean( $login ) . "\n";
-		try {
-			$fh = @fopen( $path, 'ab' );
-			if ( ! $fh ) { return; }
-			if ( @flock( $fh, LOCK_EX ) ) {
-				$st = @fstat( $fh );
-				if ( is_array( $st ) && (int) $st['size'] >= self::NEON_AUDIT_MAX_BYTES ) {
-					clearstatcache( true, $path );
-					$cur = @stat( $path );
-					$need_new = true;
-					if ( is_array( $cur ) && $cur['ino'] === $st['ino'] && $cur['dev'] === $st['dev'] ) {
-						$rotated = ( substr( $path, -4 ) === '.php' ) ? substr( $path, 0, -4 ) . '.1.php' : $path . '.1';
-						$need_new = @rename( $path, $rotated );
-					}
-					if ( $need_new ) {
-						$nfh = @fopen( $path, 'ab' );
-						if ( $nfh ) {
-							if ( @flock( $nfh, LOCK_EX ) ) {
-								$nst = @fstat( $nfh );
-								if ( is_array( $nst ) && (int) $nst['size'] === 0 ) {
-									@fwrite( $nfh, "<?php exit; ?>\n" );
-									@chmod( $path, 0600 );
-								}
-								@fwrite( $nfh, $line );
-								@flock( $nfh, LOCK_UN );
-							}
-							@fclose( $nfh );
-						}
-					} else {
-						@fwrite( $fh, $line );
-					}
-				} else {
-					if ( is_array( $st ) && (int) $st['size'] === 0 ) {
-						@fwrite( $fh, "<?php exit; ?>\n" );
-						@chmod( $path, 0600 );
-					}
-					@fwrite( $fh, $line );
+	public static function purge_neon_google() {
+		$vault_removed = 0;
+		$data = self::load();
+		if ( ! empty( $data['secrets'] ) && is_array( $data['secrets'] ) ) {
+			foreach ( array_keys( $data['secrets'] ) as $name ) {
+				if ( ! is_string( $name ) ) { continue; }
+				if ( strpos( $name, 'NEON_GOOGLE_' ) === 0 || $name === 'NEON_GITHUB_LOGINS' ) {
+					unset( $data['secrets'][ $name ] );
+					$vault_removed++;
 				}
-				@flock( $fh, LOCK_UN );
 			}
-			@fclose( $fh );
-		} catch ( \Throwable $e ) {
-			// Best-effort audit log: never break the route or alter its response.
-		}
-	}
-
-	/**
-	 * Take one slot of the overall (not per-IP) hourly budget for secret/neon. True when the budget of
-	 * $limit is already spent. Atomic as far as WordPress allows: an object-cache increment when there
-	 * is an external object cache, otherwise read-then-write under the same DB lock Rest::throttle uses.
-	 * If the lock cannot be had, refuse (fail closed).
-	 */
-	private static function neon_global_take( $limit = 20 ) {
-		$w   = HOUR_IN_SECONDS;
-		$g   = 'aq_neon_g_' . (int) floor( time() / $w );
-		$lim = (int) $limit;
-		if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) {
-			wp_cache_add( $g, 0, 'aq_rl', $w );
-			$n = wp_cache_incr( $g, 1, 'aq_rl' );
-			if ( false !== $n ) { return (int) $n > $lim; }
-		}
-		if ( ! class_exists( '\AQ\Economy' ) ) { return true; }
-		$lock = 'rl_' . $g;
-		$got  = false;
-		for ( $i = 0; $i < 8 && ! $got; $i++ ) {
-			$got = Economy::acquire_lock( $lock, 10 );
-			if ( ! $got ) { usleep( 25000 ); }
-		}
-		if ( ! $got ) { return true; }
-		try {
-			$n = get_transient( $g );
-			if ( false === $n ) { set_transient( $g, 1, $w ); return 1 > $lim; }
-			$n = (int) $n;
-			if ( $n >= $lim ) { return true; }
-			if ( function_exists( 'update_option' ) ) { update_option( '_transient_' . $g, $n + 1, false ); }
-			else { set_transient( $g, $n + 1, $w ); }
-			return false;
-		} finally {
-			Economy::release_lock( $lock );
-		}
-	}
-
-	/**
-	 * Serve ONLY the six Neon Google logins, to a caller holding a GitHub token whose user is on the
-	 * allowlist (NEON_GITHUB_LOGINS, default artafather and ArtaCEO) AND has write/admin on ArtaQuest/artasite.
-	 * HTTPS required; Cache-Control: no-store; 5 requests/hour/IP (every attempt) and 20/hour overall
-	 * (only requests carrying a shape-valid token, so token-less traffic cannot lock the owner out); every attempt is
-	 * audited (result, ip, GitHub login — never the token or a password). 401 no token, 403 bad token /
-	 * not allowed / insecure, 404 when no Neon login is stored, 429 rate limited, 503 GitHub unreachable.
-	 * Body: { neons: { A: { email, password }, … } } — only the letters whose pair is stored.
-	 */
-	public static function rest_neon( $req ) {
-		$ip    = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '0';
-		$login = '-';
-		$audit = function ( $result ) use ( $ip, &$login ) {
-			if ( class_exists( '\\AQ\\Watchdog' ) ) { Watchdog::note( "secret/neon {$result} ip={$ip} github={$login}" ); }
-			self::neon_audit_write( $result, $ip, $login );
-		};
-		$reply = function ( $body, $status ) {
-			$res = new \WP_REST_Response( $body, $status );
-			$res->header( 'Cache-Control', 'no-store' );
-			return $res;
-		};
-
-		$https = is_ssl() || ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && strtolower( (string) $_SERVER['HTTP_X_FORWARDED_PROTO'] ) === 'https' );
-		if ( ! $https ) {
-			$audit( 'fail:insecure' );
-			return $reply( [ 'error' => 'https_required', 'message' => 'HTTPS is required.' ], 403 );
+			if ( $vault_removed ) {
+				if ( ! self::persist( $data ) ) { return 0; }
+				if ( class_exists( '\\AQ\\Watchdog' ) ) {
+					Watchdog::accept_vault_change( 'Vault: removed stored Neon Google login values' );
+				}
+			}
 		}
 
-		// Per-IP limit before anything else: every attempt (good or bad) costs a slot, so one address
-		// cannot hammer the route. The overall budget is taken only AFTER the token is present and
-		// shape-valid, so requests with no or junk token cannot spend it and lock the owner out.
-		if ( Rest::throttle( 'secret_neon', 5, HOUR_IN_SECONDS ) ) {
-			$audit( 'fail:rate' );
-			return $reply( [ 'error' => 'rate_limited', 'message' => 'Too many requests.' ], 429 );
+		$db_removed = 0;
+		global $wpdb;
+		if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'get_col' ) && method_exists( $wpdb, 'prepare' ) ) {
+			$like = $wpdb->esc_like( 'NEON_GOOGLE_' ) . '%';
+			$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s", $like, '_transient_' . $like, '_transient_timeout_' . $like ) );
+			if ( is_array( $names ) ) {
+				foreach ( $names as $opt ) {
+					if ( ! is_string( $opt ) || $opt === '' ) { continue; }
+					if ( function_exists( 'delete_option' ) ) { delete_option( $opt ); }
+					elseif ( method_exists( $wpdb, 'delete' ) ) { $wpdb->delete( $wpdb->options, [ 'option_name' => $opt ] ); }
+					$db_removed++;
+				}
+			}
+			$gh = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name = %s OR option_name = %s OR option_name = %s", 'NEON_GITHUB_LOGINS', '_transient_NEON_GITHUB_LOGINS', '_transient_timeout_NEON_GITHUB_LOGINS' ) );
+			if ( is_array( $gh ) ) {
+				foreach ( $gh as $opt ) {
+					if ( ! is_string( $opt ) || $opt === '' ) { continue; }
+					if ( function_exists( 'delete_option' ) ) { delete_option( $opt ); }
+					elseif ( method_exists( $wpdb, 'delete' ) ) { $wpdb->delete( $wpdb->options, [ 'option_name' => $opt ] ); }
+					$db_removed++;
+				}
+			}
 		}
-
-		$token = self::neon_bearer();
-		if ( $token === '' ) {
-			$audit( 'fail:no-token' );
-			return $reply( [ 'error' => 'unauthorized', 'message' => 'Missing GitHub token.' ], 401 );
+		if ( $db_removed && class_exists( '\\AQ\\Watchdog' ) ) {
+			Watchdog::note( 'Removed stored Neon Google login values from the database' );
 		}
-		if ( ! preg_match( '/^[A-Za-z0-9_\-]{20,255}$/', $token ) ) { // not even shaped like a GitHub token: no outbound call
-			$audit( 'fail:bad-token' );
-			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
-		}
-
-		if ( self::neon_global_take( 20 ) ) {
-			$audit( 'fail:rate-global' );
-			return $reply( [ 'error' => 'rate_limited', 'message' => 'Too many requests.' ], 429 );
-		}
-
-		// Who does GitHub say this token belongs to?
-		[ $code, $user ] = self::neon_github( '/user', $token );
-		if ( $code === 0 ) {
-			$audit( 'fail:github-unreachable' );
-			return $reply( [ 'error' => 'github_unavailable', 'message' => 'GitHub could not be reached.' ], 503 );
-		}
-		$who = isset( $user['login'] ) && is_string( $user['login'] ) ? strtolower( $user['login'] ) : '';
-		if ( $code !== 200 || ! preg_match( '/^[a-z0-9](?:[a-z0-9-]{0,38})$/', $who ) ) {
-			$audit( 'fail:bad-token' );
-			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
-		}
-		$login = $who;
-
-		// Allowlist: NEON_GITHUB_LOGINS (comma/space separated) or, when unset, artafather and ArtaCEO.
-		$list    = (string) Secrets::get( 'NEON_GITHUB_LOGINS' );
-		$allowed = array_values( array_filter( array_map( 'strtolower', preg_split( '/[\s,]+/', $list ) ?: [] ) ) );
-		if ( ! $allowed ) { $allowed = [ 'artafather', 'artaceo' ]; }
-		if ( ! in_array( $who, $allowed, true ) ) {
-			$audit( 'fail:not-allowlisted' );
-			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
-		}
-
-		// And that user must be able to push to the repository. Decided on the legacy permission field
-		// only (it already maps maintain to write); role_name is not consulted, so no custom role can match.
-		[ $pcode, $perm ] = self::neon_github( '/repos/' . self::NEON_REPO . '/collaborators/' . rawurlencode( $who ) . '/permission', $token );
-		$level = isset( $perm['permission'] ) && is_string( $perm['permission'] ) ? $perm['permission'] : '';
-		if ( $pcode !== 200 || ! in_array( $level, [ 'admin', 'write' ], true ) ) {
-			$audit( 'fail:no-repo-access' );
-			return $reply( [ 'error' => 'forbidden', 'message' => 'Not allowed.' ], 403 );
-		}
-
-		// The secrets themselves: match each stored pair to its Neon letter by email.
-		// Neon A is resolved from NEON_GOOGLE_U1_EMAIL and stays paired with NEON_GOOGLE_U1_PASSWORD.
-		$emails  = self::neon_emails();
-		$byemail = array_change_key_case( array_flip( $emails ), CASE_LOWER );
-		$neons   = [];
-		for ( $i = 0; $i < self::NEON_SLOTS; $i++ ) {
-			$email  = trim( (string) Secrets::get( "NEON_GOOGLE_U{$i}_EMAIL" ) );
-			$pass   = (string) Secrets::get( "NEON_GOOGLE_U{$i}_PASSWORD" );
-			$letter = $byemail[ strtolower( $email ) ] ?? '';
-			if ( $letter === '' || $pass === '' ) { continue; }
-			if ( $letter === 'A' && $i !== 1 ) { continue; }
-			$neons[ $letter ] = [ 'email' => $emails[ $letter ], 'password' => $pass ];
-		}
-		if ( ! $neons ) {
-			$audit( 'fail:unset' );
-			return $reply( [ 'error' => 'not_found', 'message' => 'The Neon logins are not configured.' ], 404 );
-		}
-		ksort( $neons );
-
-		$audit( 'ok n=' . count( $neons ) );
-		return $reply( [ 'neons' => $neons ], 200 );
-	}
-
-	// ── Neon password read from wp-admin (AQ Security, Neon login rows only) ──
-	//
-	// Managers (AI agents driving a browser, logged in to wp-admin as an administrator) need the Neon
-	// Google passwords to sign the Neons back in. For the six NEON_GOOGLE_U0..U5 _PASSWORD rows ONLY,
-	// the AQ Security page offers Copy and Reveal buttons that POST here (admin-ajax) and get the
-	// plaintext back in the JSON response. Every other secret stays write-only on the page. The value
-	// is never rendered into the page HTML, never put in a URL, and never written to a log.
-
-	const NEON_READ_ACTION = 'aq_vault_neon_read';
-	const NEON_READ_LIMIT  = 30; // reads per hour per user
-
-	/** Exact email rows NEON_GOOGLE_U0_EMAIL … NEON_GOOGLE_U5_EMAIL. */
-	public static function is_neon_email_row( $name ) {
-		return is_string( $name ) && (bool) preg_match( '/\ANEON_GOOGLE_U[0-5]_EMAIL\z/', $name );
-	}
-
-	/**
-	 * The (non-secret) Google account email paired with one Neon email or password row, for display on
-	 * the administrator-only AQ Security page. Reads ONLY the six exact email names, never a password.
-	 * Returns '' for any other row, for a missing email, or when the stored value is not an email address
-	 * (for example if a password was entered in the wrong field).
-	 */
-	public static function neon_display_email( $name ) {
-		if ( ! is_string( $name ) || ! preg_match( '/\ANEON_GOOGLE_U([0-5])_(EMAIL|PASSWORD)\z/', $name, $m ) ) { return ''; }
-		if ( function_exists( 'current_user_can' ) && ! current_user_can( 'manage_options' ) ) { return ''; }
-		$email = trim( (string) Secrets::get( 'NEON_GOOGLE_U' . $m[1] . '_EMAIL' ) );
-		if ( $email === '' || ! filter_var( $email, FILTER_VALIDATE_EMAIL ) ) { return ''; }
-		return $email;
-	}
-
-	/** Neon letter for an email (A from AQ Security, B–F fixed), or ''. Never matches the retired Neon A address. */
-	public static function neon_letter_for_email( $email ) {
-		$target = strtolower( trim( (string) $email ) );
-		if ( '' === $target ) { return ''; }
-		foreach ( self::neon_emails() as $letter => $known ) {
-			if ( $target === strtolower( $known ) ) { return (string) $letter; }
-		}
-		return '';
-	}
-
-	/** True only for NEON_GOOGLE_U0_PASSWORD … NEON_GOOGLE_U5_PASSWORD (exact, canonical names). */
-	public static function is_neon_password_row( $name ) {
-		return is_string( $name ) && (bool) preg_match( '/^NEON_GOOGLE_U[0-5]_PASSWORD$/', $name );
-	}
-
-	/**
-	 * Decide one read. Pure apart from the rate-limit counter, the audit log and the vault read, so the
-	 * tests can drive it directly. $in: method, logged_in, can_manage, user_id, user_login, nonce,
-	 * nonce_ok (result of wp_verify_nonce), name, purpose (copy|reveal), ip.
-	 * Returns [ http status, body array ]. Every attempt by a logged-in administrator is audited
-	 * (user, row name, purpose, result, IP — never the value).
-	 */
-	public static function neon_read_decide( array $in ) {
-		$method = strtoupper( (string) ( $in['method'] ?? '' ) );
-		if ( 'POST' !== $method ) {
-			return [ 405, [ 'success' => false, 'data' => [ 'error' => 'method_not_allowed' ] ] ];
-		}
-		if ( empty( $in['logged_in'] ) || empty( $in['can_manage'] ) ) {
-			return [ 403, [ 'success' => false, 'data' => [ 'error' => 'forbidden' ] ] ];
-		}
-		$uid     = (int) ( $in['user_id'] ?? 0 );
-		$login   = (string) ( $in['user_login'] ?? '' );
-		$ip      = (string) ( $in['ip'] ?? '0' );
-		$raw     = is_string( $in['name'] ?? null ) ? (string) $in['name'] : '';
-		$purpose = in_array( $in['purpose'] ?? '', [ 'copy', 'reveal' ], true ) ? (string) $in['purpose'] : 'read';
-		// Audit names: keep only a short, safe form so a crafted name cannot forge log lines.
-		$safe    = substr( preg_replace( '/[^A-Za-z0-9_]/', '', $raw ), 0, 64 );
-		$audit   = function ( $result ) use ( $login, $uid, $safe, $purpose, $ip ) {
-			$row  = $safe !== '' ? $safe : '-';
-			$line = "aq-security neon-read {$result} row={$row} purpose={$purpose} user={$login}#{$uid} ip={$ip}";
-			if ( class_exists( '\\AQ\\Watchdog' ) ) { Watchdog::note( $line ); }
-			self::neon_audit_write( "admin {$result} row={$row} purpose={$purpose} user={$login}#{$uid}", $ip, '-' );
-		};
-
-		$nonce = is_string( $in['nonce'] ?? null ) ? (string) $in['nonce'] : '';
-		if ( $nonce === '' || empty( $in['nonce_ok'] ) ) {
-			$audit( 'fail:bad-nonce' );
-			return [ 403, [ 'success' => false, 'data' => [ 'error' => 'bad_nonce' ] ] ];
-		}
-		if ( ! self::is_neon_password_row( $raw ) ) {
-			$audit( 'fail:not-neon-password' );
-			return [ 403, [ 'success' => false, 'data' => [ 'error' => 'not_readable', 'message' => 'Only the Neon Google password rows can be read here.' ] ] ];
-		}
-		if ( self::neon_read_take( $uid ) ) {
-			$audit( 'fail:rate' );
-			return [ 429, [ 'success' => false, 'data' => [ 'error' => 'rate_limited', 'message' => 'Too many reads this hour.' ] ] ];
-		}
-		$value = (string) Secrets::get( $raw );
-		if ( $value === '' ) {
-			$audit( 'fail:unset' );
-			return [ 404, [ 'success' => false, 'data' => [ 'error' => 'not_found' ] ] ];
-		}
-		$audit( 'ok' );
-		return [ 200, [ 'success' => true, 'data' => [ 'name' => $raw, 'value' => $value ] ] ];
-	}
-
-	/** Count one read against the per-user hourly budget. True when the budget is already spent. */
-	private static function neon_read_take( $uid ) {
-		$w = HOUR_IN_SECONDS;
-		$k = 'aq_neon_rd_' . (int) $uid . '_' . (int) floor( time() / $w );
-		$n = get_transient( $k );
-		if ( false === $n ) { set_transient( $k, 1, $w ); return 1 > self::NEON_READ_LIMIT; }
-		$n = (int) $n;
-		if ( $n >= self::NEON_READ_LIMIT ) { return true; }
-		set_transient( $k, $n + 1, $w );
-		return false;
-	}
-
-	/** admin-ajax entry point (wp_ajax_aq_vault_neon_read; no nopriv hook, so logged-out callers get 0). */
-	public static function ajax_neon_read() {
-		if ( ! headers_sent() ) {
-			nocache_headers();
-			header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
-			header( 'Pragma: no-cache' );
-		}
-		$user  = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
-		$nonce = isset( $_POST['nonce'] ) && is_string( $_POST['nonce'] ) ? (string) wp_unslash( $_POST['nonce'] ) : '';
-		[ $status, $body ] = self::neon_read_decide( [
-			'method'     => $_SERVER['REQUEST_METHOD'] ?? '',
-			'logged_in'  => is_user_logged_in(),
-			'can_manage' => current_user_can( 'manage_options' ),
-			'user_id'    => get_current_user_id(),
-			'user_login' => $user && isset( $user->user_login ) ? (string) $user->user_login : '',
-			'nonce'      => $nonce,
-			'nonce_ok'   => $nonce !== '' && (bool) wp_verify_nonce( $nonce, self::NEON_READ_ACTION ),
-			'name'       => isset( $_POST['name'] ) && is_string( $_POST['name'] ) ? (string) wp_unslash( $_POST['name'] ) : '',
-			'purpose'    => isset( $_POST['purpose'] ) && is_string( $_POST['purpose'] ) ? (string) $_POST['purpose'] : '',
-			'ip'         => isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '0',
-		] );
-		wp_send_json( $body, $status );
+		return $vault_removed + $db_removed;
 	}
 
 	// ── wp-admin page (operators only) ──────────────────────────────────────

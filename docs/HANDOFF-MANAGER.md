@@ -1,6 +1,6 @@
 # Handoff: manager of the Neon team (ArtaQuest/artasite)
 
-Written for a new manager on **any machine and any agent platform**. Updated 2026-12-30,
+Written for a new manager on **any machine and any agent platform**. Updated 2026-12-31,
 Europe/Istanbul, by ArtaSite, the outgoing manager. The owner is Arash (GitHub `artafather`,
 time zone Europe/Istanbul). This page supersedes older account and sign-in details in other docs.
 
@@ -106,68 +106,27 @@ new reservation comment that supersedes the old one.
 
 | Neon | Google account | Note |
 |---|---|---|
-| F | `arash.ashrafnejad@gmail.com` | |
-| A | `arash.ash@neuromatch.io` | Replacement for `arash@artaquest.org`, which was **retired as a Neon on 2026-12-30**. Do not use the old account as a Neon. |
-| B | `support.artaquest@gmail.com` | Alternate sign-in address: `support@artaquest.org`. Both are **one account**; do not add it twice. |
+| A | `asn.businesses@gmail.com` | Changed from `arash@artaquest.org`. Do not use the old account as a Neon. |
+| B | `support@artaquest.org` | |
+| C | `arash.ashra@gmail.com` | Needs a 2-Step phone approval: Arash taps Yes on his Galaxy Z Flip7. Do not click Try another way. |
 | D | `arash.asn94@gmail.com` | |
 | E | `artafather@gmail.com` | |
-| C | `arash.ashra@gmail.com` | May need a 2-Step tap: ask Arash to approve on his phone and wait up to 3 minutes. |
+| F | `arash.ashrafnejad@gmail.com` | |
 
 First open `https://gemini.google.com/app` and check which accounts are already signed in. Add
-missing ones to the same browser through
+missing ones to the same main box browser through
 `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`. The table order is
 only a convention. **`/u/N` slots depend on sign-in order**: always verify each slot by the email in
 the account menu. Skip passkey and add-phone prompts with "Not now". After signing in, verify the
 Gemini settings and the MCP chip in each account.
 
-**Neon A migration.** The new account takes over Neon A's issues (#498, #511, #514, #521, #527).
-As of `main` f345505, `Vault::NEON_EMAILS` and `Mcp::EMAILS` still name the old account for A.
-Complete the migration with a reviewed Neon change that updates these mappings, and make sure Neon
-A's AQ Security row holds the new email and password. `Mcp::imap()` also uses `Mcp::EMAILS` to pick
-the Titan mailboxes, so keep those Titan addresses separate and unchanged. Connecting the MCP on the
-new account needs Arash's OK. The `arash@artaquest.org` Titan inbox is still used for wp-admin login.
+Neon Google logins live only in the owner's Grok Bot vault: one saved login per account, all sharing
+one password. A manager signs them into the one main box browser with the vault's secure fill. If a
+vault login is missing, ask Arash to add it in the Grok Bot vault. Passwords are never stored in the
+repo, AQ Security, or box files.
 
-### Sign-in methods, in order of preference
-
-**(a) Emailed code, no password.** Arash is setting `support@artaquest.org` as the recovery email on
-every Neon account. On Google's password page choose **"Try another way"**, then the option to get a
-verification code by email. The first "Try another way" may fire a phone prompt; ignore unrelated
-phone prompts and continue to the email option.
-
-- Read the newest code from the `support@artaquest.org` Titan inbox over IMAP:
-  `imap.titan.email`, port **993**, SSL. Log in with the full mailbox address and the Titan password,
-  which lives in AQ Security as **`MAIL_TITAN_PASSWORD`** (old name `TITAN_PASSWORD`). See
-  [section 5](#5-wp-admin-and-titan-access) for how to get that password.
-- Use only a code that arrived after you requested it, and enter it directly into Google.
-- Until Arash finishes setting the recovery email, some accounts may not offer this code or may offer
-  another address. Do not use a different recovery address; fall back to (b) or (c).
-- **Some agent platforms refuse to paste passwords into Google. Use (a) there.**
-
-**(b) AQ Security Copy/Reveal.** Open wp-admin → **AQ Security**
-(`https://artaquest.com/wp-admin/admin.php?page=aq-security`) → Neon logins. Each
-`NEON_GOOGLE_U*_PASSWORD` row shows its email and Neon letter; match by email, because U-numbers are
-unrelated to browser slots. **Copy** puts the password on the clipboard; **Reveal** shows it for up
-to 30 seconds. This is admin-only, rate-limited to 30 reads per hour per user, and audit-logged
-([#542](https://github.com/ArtaQuest/artasite/pull/542), plugin 1.25.257;
-[#543](https://github.com/ArtaQuest/artasite/pull/543), plugin 1.25.258). Other secrets remain
-write-only on this page.
-
-**(c) `tools/neon-creds.sh`**, for a manager whose `gh` is logged in as `artafather` or `ArtaCEO`
-(with write access to the repo). It fetches the logins from AQ Security and prints only emails and
-status. Set an output path outside the repository:
-
-```bash
-NEON_ENV_FILE="$HOME/.config/artasite/neon-google.env" tools/neon-creds.sh
-```
-
-The file is mode 600 and contains `NEON_A_EMAIL` / `NEON_A_PASSWORD` … `NEON_F_*`. Always set
-`NEON_ENV_FILE`; the script's built-in default is specific to the previous machine. Pass values
-straight to the sign-in field without printing them, and delete the file when done. If a letter is
-missing from the response, the script keeps any old value and marks it as possibly stale. The
-endpoint is audited and limited to 5 requests/hour/IP and 20/hour overall: 404 means the vault
-entries are missing, 403 means the GitHub login is not allowed, and 429 means wait.
-
-AQ Security is the master copy. When a Neon login changes, update it there.
+The `arash@artaquest.org` Titan inbox is still used for wp-admin login. Titan mailbox addresses stay
+separate from the Neon Google roster.
 
 **Why sessions drop.** Google sessions drop when the browser's egress network changes, for example
 between a local machine and a cloud network. Keep the browser on one stable egress network and sign

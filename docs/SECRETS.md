@@ -8,7 +8,7 @@ Every secret and setting that production artaquest.com reads, grouped by purpose
 
 - **Define** — `src/SecretRegistry.php`: name, group, tier, purpose, who reads it, where to get or rotate it, what breaks without it, and its old names.
 - **Resolve** — `Secrets::get('NAME')` reads the encrypted vault first, then the environment, then a `wp-config.php` constant. Asking for an old name, or storing under one, still works.
-- **Store** — `src/Vault.php`: the encrypted vault file (`wp-content/aq-vault.php`, libsodium, keyed from `AUTH_KEY`/`AUTH_SALT`) and the AQ Security page. Values are write-only: the page shows set/unset, source, age and the last 4 characters, never a value. The one exception is the six Neon Google password rows (`NEON_GOOGLE_U0_PASSWORD` to `NEON_GOOGLE_U5_PASSWORD`), which an administrator can Copy or Reveal on request; the value is fetched by an audited, rate-limited admin-ajax call and is never in the page HTML. The database is public, so a secret never goes in it.
+- **Store** — `src/Vault.php`: the encrypted vault file (`wp-content/aq-vault.php`, libsodium, keyed from `AUTH_KEY`/`AUTH_SALT`) and the AQ Security page. Values are write-only: the page shows set/unset, source, age and the last 4 characters, never a value. The database is public, so a secret never goes in it. Neon Google logins are not stored here; they live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1).
 - **Watch** — `src/Watchdog.php`: compromised flags, vault-file changes, the leak sweep of public options, honeypot traps, and the audit log (no age-based rotation-due alarms).
 
 **Adding a key:** add it to `SecretRegistry::KEYS`, read it with `Secrets::get`, run `tools/secrets-doc.php --write`. Only list a name that production code reads — a local script reads its own environment variable. No `AQ_` prefix.
@@ -126,19 +126,6 @@ Still rotate **immediately** when a value may have been exposed (use **Flag leak
 | `ARTA_TOOLS_URL_WORKFLOW` | Arta relay | none | — | optional | — |
 | `ARTA_BROKER_URL` | Arta relay | none | — | optional | `AQ_BROKER_URL` |
 | `ARTA_SHELL_URL` | Arta relay | none | — | optional | `AQ_SHELL_URL` |
-| `NEON_GOOGLE_U0_EMAIL` | Neon logins | none | — | optional | — |
-| `NEON_GOOGLE_U0_PASSWORD` | Neon logins | standard | annual | optional | — |
-| `NEON_GOOGLE_U1_EMAIL` | Neon logins | none | — | optional | — |
-| `NEON_GOOGLE_U1_PASSWORD` | Neon logins | standard | annual | optional | — |
-| `NEON_GOOGLE_U2_EMAIL` | Neon logins | none | — | optional | — |
-| `NEON_GOOGLE_U2_PASSWORD` | Neon logins | standard | annual | optional | — |
-| `NEON_GOOGLE_U3_EMAIL` | Neon logins | none | — | optional | — |
-| `NEON_GOOGLE_U3_PASSWORD` | Neon logins | standard | annual | optional | — |
-| `NEON_GOOGLE_U4_EMAIL` | Neon logins | none | — | optional | — |
-| `NEON_GOOGLE_U4_PASSWORD` | Neon logins | standard | annual | optional | — |
-| `NEON_GOOGLE_U5_EMAIL` | Neon logins | none | — | optional | — |
-| `NEON_GOOGLE_U5_PASSWORD` | Neon logins | standard | annual | optional | — |
-| `NEON_GITHUB_LOGINS` | Neon logins | none | — | optional | — |
 | `TASK_SYNC_KEY` | Encryption | none | — | optional | `AQ_TASK_SYNC_KEY` |
 | `FLAG_CASHOUT_FROZEN` | Flags | none | — | optional | `AQ_CASHOUT_FROZEN` |
 | `FLAG_ALLOW_PASSWORD_LOGIN` | Flags | none | — | optional | `AQ_ALLOW_PASSWORD_LOGIN` |
@@ -1060,127 +1047,6 @@ Where Arta turns and ArtaShell sessions are sent (endpoints, not credentials) an
 - **If missing:** ArtaShell is off.
 - **Old name (still works):** `AQ_SHELL_URL`
 
-## Neon logins
-
-The six Google accounts the Neon (Gemini) team signs in with — docs/HANDOFF-ARTACAST.md §7.1. Stored here as the master copy; a GitHub-authenticated bot machine reads them through ONE route, tools/neon-creds.sh.
-
-### `NEON_GOOGLE_U0_EMAIL`
-
-- **Purpose:** Google account email in Neon slot U0 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
-- **Rotation:** no rotation
-- **Need:** optional
-- **If missing:** That Neon login is missing from the route reply.
-
-### `NEON_GOOGLE_U0_PASSWORD`
-
-- **Purpose:** Google password for the account in NEON_GOOGLE_U0_EMAIL. Never printed, logged or committed.
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
-- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
-- **Need:** optional
-- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
-
-### `NEON_GOOGLE_U1_EMAIL`
-
-- **Purpose:** Google account email in Neon slot U1 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
-- **Rotation:** no rotation
-- **Need:** optional
-- **If missing:** That Neon login is missing from the route reply.
-
-### `NEON_GOOGLE_U1_PASSWORD`
-
-- **Purpose:** Google password for the account in NEON_GOOGLE_U1_EMAIL. Never printed, logged or committed.
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
-- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
-- **Need:** optional
-- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
-
-### `NEON_GOOGLE_U2_EMAIL`
-
-- **Purpose:** Google account email in Neon slot U2 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
-- **Rotation:** no rotation
-- **Need:** optional
-- **If missing:** That Neon login is missing from the route reply.
-
-### `NEON_GOOGLE_U2_PASSWORD`
-
-- **Purpose:** Google password for the account in NEON_GOOGLE_U2_EMAIL. Never printed, logged or committed.
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
-- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
-- **Need:** optional
-- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
-
-### `NEON_GOOGLE_U3_EMAIL`
-
-- **Purpose:** Google account email in Neon slot U3 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
-- **Rotation:** no rotation
-- **Need:** optional
-- **If missing:** That Neon login is missing from the route reply.
-
-### `NEON_GOOGLE_U3_PASSWORD`
-
-- **Purpose:** Google password for the account in NEON_GOOGLE_U3_EMAIL. Never printed, logged or committed.
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
-- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
-- **Need:** optional
-- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
-
-### `NEON_GOOGLE_U4_EMAIL`
-
-- **Purpose:** Google account email in Neon slot U4 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
-- **Rotation:** no rotation
-- **Need:** optional
-- **If missing:** That Neon login is missing from the route reply.
-
-### `NEON_GOOGLE_U4_PASSWORD`
-
-- **Purpose:** Google password for the account in NEON_GOOGLE_U4_EMAIL. Never printed, logged or committed.
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
-- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
-- **Need:** optional
-- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
-
-### `NEON_GOOGLE_U5_EMAIL`
-
-- **Purpose:** Google account email in Neon slot U5 (matched to its Neon letter by the address, not the number; the six addresses are listed in docs/HANDOFF-ARTACAST.md §7.1).
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Set it here (AQ Security → Neon logins). Slots U0–U5 may hold the accounts in any order.
-- **Rotation:** no rotation
-- **Need:** optional
-- **If missing:** That Neon login is missing from the route reply.
-
-### `NEON_GOOGLE_U5_PASSWORD`
-
-- **Purpose:** Google password for the account in NEON_GOOGLE_U5_EMAIL. Never printed, logged or committed.
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** accounts.google.com → Security → Password; then rotate it here. Neon C also needs a 2-Step phone approval.
-- **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
-- **Need:** optional
-- **If missing:** That Neon cannot be signed in on a fresh bot machine without asking the owner.
-
-### `NEON_GITHUB_LOGINS`
-
-- **Purpose:** GitHub logins allowed to read the Neon logins, comma-separated. Unset = artafather and ArtaCEO. The caller also needs write access to ArtaQuest/artasite.
-- **Used by:** Vault::rest_neon · GET /aq/v1/secret/neon · tools/neon-creds.sh
-- **Get / rotate:** Type the logins here; no secret.
-- **Rotation:** no rotation
-- **Need:** optional
-- **If missing:** Only artafather and ArtaCEO can read the route.
-
 ## Encryption
 
 Keys for data we encrypt ourselves.
@@ -1272,3 +1138,16 @@ A stored value for one of these appears under **Unused — safe to forget** on A
 | `GOOGLE_OAUTH_REFRESH_TOKEN` | No production code reads it (the Calendar/Meet integration is gone). Also revoke it at myaccount.google.com → Security → Third-party access. |
 | `HF_TOKEN` | HuggingFace was removed on 2026-08-02. Also delete the token at huggingface.co/settings/tokens. |
 | `RECAPTCHA_SECRET` | No code reads it: sign-in is email code + Google + passkeys, with no reCAPTCHA check. |
+| `NEON_GOOGLE_U0_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U0_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U1_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U1_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U2_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U2_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U3_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U3_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U4_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U4_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U5_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U5_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GITHUB_LOGINS` | The Neon Google logins route was removed. GitHub allowlist names are no longer read. |
