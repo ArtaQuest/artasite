@@ -6,7 +6,7 @@ import {
   castSchedule, castVolunteer, castWithdraw,
   type BookRule, type CastLive, type CastPage, type CastRequest, type CastSide, type CastRow,
 } from "../lib/api";
-import { isLoggedIn, localePath } from "../lib/wp";
+import { isLoggedIn, localePath, uiLocale } from "../lib/wp";
 import {
   Avatar, Button, ConfirmDialog, EmptyState, ErrorNote, Field, IconButton, Input, LinkButton, PageHero,
   Segmented, Select, Textarea, cx,
@@ -17,7 +17,7 @@ import { sendForFinishing, sendIso, sendState, storedEpisodes, subscribeSend, ty
 import { deleteRecording } from "../lib/episode-store";
 import { CheckGlyph, ChevronGlyph, DayGrid, GlobeGlyph, GridSkeleton, WeekdayStrip } from "../components/cast/grid";
 import {
-  VIEWER_TZ, addMonths, clockOnly, dayHeading, dayHeadingLong, dayKey, longInstant, minKey, monthLabel, monthOf, zoneName,
+  VIEWER_TZ, addMonths, clockOnly, dayHeading, dayHeadingLong, dayKey, longInstant, minKey, monthLabel, monthOf, weekdayNames, zoneName,
 } from "../lib/booking-time";
 import { confirmDialogCopy, hostLayout, hostRowActions, isLegacyRow } from "./artacast-host";
 
@@ -542,13 +542,13 @@ function StoredEpisodes({ iso = false }: { iso?: boolean }) {
 function minuteClock(min: number): string {
   // 1440 is a rule's "until midnight" — wrap it to 12:00 AM rather than clamping to 11:59 PM.
   const m = Math.max(0, Math.round(min)) % 1440;
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 1, 0, m)));
+  return new Intl.DateTimeFormat(uiLocale(), { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 1, 0, m)));
 }
 function DaysWords({ days }: { days: string }) {
   if (/^1{7}$/.test(days)) return <>any day</>;
   if (days === "1111100") return <>weekdays</>;
   if (days === "0000011") return <>weekends</>;
-  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const names = weekdayNames();
   return <span data-ay-skip="1">{names.filter((_, i) => days[i] === "1").join(", ")}</span>;
 }
 

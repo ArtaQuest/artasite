@@ -5,7 +5,7 @@ import {
   type CalendarCal, type CalendarItem, type CalendarKind,
 } from "../lib/api";
 import { RailPortal } from "../components/RightRail";
-import { isLoggedIn, routerPath } from "../lib/wp";
+import { isLoggedIn, routerPath, uiLocale } from "../lib/wp";
 import { Button, EmptyState, ErrorNote, PageHero, Segmented, StatusNote, Toolbar, cx } from "../components/ui";
 
 /**
@@ -51,14 +51,14 @@ const VIEWER_TZ = (() => {
 function fmt(ts: number, opts: Intl.DateTimeFormatOptions, tz?: string): string {
   const d = new Date(Number(ts) * 1000);
   if (!Number.isFinite(d.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
+  return new Intl.DateTimeFormat(uiLocale(), { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
 }
 
 /** The zone's own short name at an instant ("GMT+3", "BST"), read out of the formatter. A formatter
  *  given ONLY timeZoneName falls back to printing a date beside it, so ask for a time and keep the
  *  one part we want. */
 function zoneName(ts: number): string {
-  const parts = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
+  const parts = new Intl.DateTimeFormat(uiLocale(), { hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
     .formatToParts(new Date(Number(ts) * 1000));
   return parts.find((p) => p.type === "timeZoneName")?.value || "";
 }
@@ -87,7 +87,7 @@ function startOfToday(now: number): number {
 function fmtRelative(ts: number, now: number): string {
   const d = Number(ts) - now;
   const abs = Math.abs(d);
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(uiLocale(), { numeric: "auto" });
   if (abs < 60) return rtf.format(Math.round(d), "second");
   if (abs < 3600) return rtf.format(Math.round(d / 60), "minute");
   if (abs < 172800) return rtf.format(Math.round(d / 3600), "hour");

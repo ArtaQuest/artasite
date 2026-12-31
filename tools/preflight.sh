@@ -558,6 +558,7 @@ run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
 run_web_unit_test "neon activity"  src/lib/neon-activity-utils.test.ts
 run_web_unit_test "profile cover"  src/pages/profile-cover.test.ts
 run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
+run_web_unit_test "lyric video playback" src/features/lyric-video/playback.test.ts
 run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
@@ -585,6 +586,7 @@ run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
 run_web_unit_test "search sheet a11y" src/components/search-sheet-a11y.test.ts
 run_web_unit_test "player dialog"  src/components/player-dialog.test.ts
 run_web_unit_test "contrast a11y"  src/components/contrast-a11y.test.ts
+run_web_unit_test "booking time locale" src/lib/booking-time.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
