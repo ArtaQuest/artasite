@@ -21,7 +21,7 @@
  * The portal target and the lg media query live in `lib/rail.ts` — a component module cannot also
  * export plain functions without breaking Fast Refresh.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { setRailNode, useIsFilling, useRail, useRailFilled, useRailNode, useWide } from "../lib/rail";
 import { ChallengesCard, HappeningCard, NewsCard, TodaysNewsCard, WhoToFollowCard } from "./RailCards";
@@ -141,26 +141,90 @@ export function RailPortal({ children, mobile = "inline" }: { children: ReactNod
  * right column does not, below lg — and because the one place it must never go back to is the
  * header. Mounted once, by AppShell.
  */
+const SEARCH_SHEET_FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getDialogFocusables(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(SEARCH_SHEET_FOCUSABLE)).filter(
+    (el) => !el.hidden && !el.closest("[hidden], [inert]") && el.getAttribute("aria-hidden") !== "true" && el.offsetParent !== null,
+  );
+}
+
 export function SearchSheet() {
   const [open, setOpen] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
-    const onOpen = () => setOpen(true);
+    const onOpen = () => {
+      // Capture the triggering element before React mounts <SearchBox autoFocus />,
+      // which moves document.activeElement into the input during commit before useEffect runs.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && !dialogRef.current?.contains(active)) {
+        openerRef.current = active;
+      }
+      setOpen(true);
+    };
     window.addEventListener("aq:search", onOpen);
     return () => window.removeEventListener("aq:search", onOpen);
   }, []);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    document.addEventListener("keydown", onKey);
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      const focusables = getDialogFocusables(dialog);
+      (focusables[0] ?? dialog).focus();
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const container = dialogRef.current;
+      if (!container) return;
+      const focusables = getDialogFocusables(container);
+      if (!focusables.length) {
+        e.preventDefault();
+        container.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (active === first || active === container || !active || !container.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || active === container || !active || !container.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
     // The sheet covers the page; the page behind it must not scroll under the field.
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.body.style.overflow = prev;
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener && opener.isConnected) opener.focus();
+    };
   }, [open, close]);
   if (!open) return null;
   return (
-    <div role="dialog" aria-modal="true" aria-label="Search" className="fixed inset-0 z-[60] bg-space-1/98 backdrop-blur-md">
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search"
+      tabIndex={-1}
+      className="fixed inset-0 z-[60] bg-space-1/98 backdrop-blur-md focus:outline-none"
+    >
       <div className="flex items-center gap-2 border-b border-line px-3 py-2">
         <div className="min-w-0 flex-1"><SearchBox autoFocus /></div>
         <button type="button" onClick={close}
