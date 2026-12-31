@@ -144,33 +144,46 @@ describe("SearchBox untranslated profile and author names (#618)", () => {
     const personNameEl = makeEl(doc, "span", { "data-ay-skip": "1", dir: "ltr" }, [
       "Arash Ashrafnejad",
     ]);
+    const personHandleEl = makeEl(doc, "span", { "data-ay-skip": "1", dir: "ltr" }, [
+      "@artaceo",
+    ]);
+    const personFollowersEl = makeEl(doc, "span", {}, ["42 followers"]);
+    const personSubEl = makeEl(doc, "span", {}, [personHandleEl, " · ", personFollowersEl]);
     const postKindEl = makeEl(doc, "span", {}, ["Article"]);
     const postAuthorEl = makeEl(doc, "span", { "data-ay-skip": "1", dir: "rtl" }, [
       "آرش اشرف‌نژاد",
     ]);
     const postSubEl = makeEl(doc, "span", {}, [postKindEl, " · ", postAuthorEl]);
-    const root = makeEl(doc, "ul", { role: "listbox" }, [personAvatarWrap, personNameEl, postSubEl]);
+    const root = makeEl(doc, "ul", { role: "listbox" }, [personAvatarWrap, personNameEl, personSubEl, postSubEl]);
 
     assert.equal(skipEl(personAvatarWrap as unknown as Element), true);
     assert.equal(skipEl(personNameEl as unknown as Element), true);
+    assert.equal(skipEl(personHandleEl as unknown as Element), true);
+    assert.equal(skipEl(personFollowersEl as unknown as Element), false);
     assert.equal(skipEl(postAuthorEl as unknown as Element), true);
     assert.equal(skipEl(postKindEl as unknown as Element), false);
 
     const collected = new Set<string>();
     collect(root as unknown as Node, collected);
     assert.equal(collected.has("Article"), true, "notebook kind label should remain translatable");
+    assert.equal(collected.has("42 followers"), true, "follower count should remain translatable");
     assert.equal(collected.has("Arash Ashrafnejad"), false, "People hit name must never be collected");
+    assert.equal(collected.has("@artaceo"), false, "People hit @slug handle must never be collected");
     assert.equal(collected.has("آرش اشرف‌نژاد"), false, "Posts hit author name must never be collected");
 
     const dict = new Map<string, string>([
       ["Article", "مقاله"],
+      ["42 followers", "42 دنبال‌کننده"],
       ["Arash Ashrafnejad", "TRANSLATED_NAME"],
+      ["@artaceo", "TRANSLATED_HANDLE"],
       ["آرش اشرف‌نژاد", "TRANSLATED_AUTHOR"],
     ]);
     apply(root as unknown as Node, dict, (s) => s);
 
     assert.equal((postKindEl.children[0] as MockText).nodeValue, "مقاله");
+    assert.equal((personFollowersEl.children[0] as MockText).nodeValue, "42 دنبال‌کننده");
     assert.equal((personNameEl.children[0] as MockText).nodeValue, "Arash Ashrafnejad");
+    assert.equal((personHandleEl.children[0] as MockText).nodeValue, "@artaceo");
     assert.equal((personAvatarWrap.children[0] as MockEl).getAttribute("alt"), "Arash Ashrafnejad");
     assert.equal((postAuthorEl.children[0] as MockText).nodeValue, "آرش اشرف‌نژاد");
   });
@@ -185,6 +198,7 @@ describe("SearchBox untranslated profile and author names (#618)", () => {
     assert.equal(src.includes("profileNameDir(h.person)"), true);
     assert.match(src, /<span\s+data-ay-skip="1"[^>]*>\s*<Avatar[^>]*name=\{personName\}/);
     assert.match(src, /<span\s+data-ay-skip="1"\s+dir=\{personDir\}>\{personName\}<\/span>/);
+    assert.match(src, /<span\s+data-ay-skip="1"\s+dir="ltr">@\{h\.person\.slug\}<\/span>/);
 
     // Posts hits keep author structured, resolve profile name, and render dir + data-ay-skip.
     assert.equal(src.includes("author: nb.author"), true);

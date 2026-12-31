@@ -12,7 +12,7 @@ import { isLoggedIn } from "../lib/auth";
 import { displayMentions } from "../lib/mentions";
 import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
-type SearchHit = { url: string; title: string; sub?: string; person?: MemberCard; author?: NotebookCard["author"] };
+type SearchHit = { url: string; title?: string; sub?: string; person?: MemberCard; author?: NotebookCard["author"] };
 type SearchResults = { q: string; people: SearchHit[]; posts: SearchHit[] };
 const EMPTY: SearchResults = { q: "", people: [], posts: [] };
 
@@ -90,11 +90,16 @@ function Group({ label, hits, cursor, base }: { label: string; hits: SearchHit[]
                       {h.person.verified && <BlueCheck size={15} className="ms-1" />}
                     </span>
                   ) : (
-                    <span className="block truncate text-[14px] font-medium text-ink">{displayMentions(h.title)}</span>
+                    <span className="block truncate text-[14px] font-medium text-ink">{displayMentions(h.title || "")}</span>
                   )}
-                  {(h.sub || authorName) && (
+                  {(h.person || h.sub || authorName) && (
                     <span className={`block text-[12px] text-ink-3 ${h.person ? "break-all leading-tight" : "break-words leading-tight"}`}>
-                      {h.person ? h.sub : (
+                      {h.person ? (
+                        <>
+                          <span data-ay-skip="1" dir="ltr">@{h.person.slug}</span>
+                          {h.sub && <>{" · "}<span>{h.sub}</span></>}
+                        </>
+                      ) : (
                         <>
                           {h.sub && <span>{displayMentions(h.sub)}</span>}
                           {h.sub && authorName && " · "}
@@ -141,8 +146,7 @@ export function SearchBox({ autoFocus = false, compact = false }: { autoFocus?: 
             q: term,
             people: people.status === "fulfilled" ? people.value.items.slice(0, 6).map((m) => ({
               url: `/u/${m.slug}`,
-              title: resolveProfileName(m),
-              sub: `@${m.slug}${m.followers ? ` · ${m.followers} follower${m.followers === 1 ? "" : "s"}` : ""}`,
+              sub: m.followers ? `${m.followers} follower${m.followers === 1 ? "" : "s"}` : undefined,
               person: m,
             })) : [],
             posts: posts.status === "fulfilled" ? posts.value.items.slice(0, 8).map((nb) => ({
