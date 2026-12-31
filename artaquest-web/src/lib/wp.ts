@@ -10,6 +10,7 @@ import { aqFetch } from "./offline/fetch";
 import { ApiError } from "./api";
 import { fetchWithNonceRetry } from "./nonce";
 import { SOCIAL_FIELDS, WEBSITE_FIELD, type Social } from "./socials";
+import { localePath, routerPath, uiLang, uiLocale } from "./locale-routing";
 
 const BASE = "/wp-json";
 
@@ -259,7 +260,7 @@ export function googleClientId(): string {
   if (typeof window === "undefined") return "";
   return (window as unknown as { AQ_GOOGLE_CLIENT_ID?: string }).AQ_GOOGLE_CLIENT_ID || "";
 }
-export { localePath, routerPath, uiLang, uiLocale } from "./locale-routing";
+export { localePath, routerPath, uiLang, uiLocale };
 
 // ── Auth (passwordless) — endpoints are unchanged in the new backend ─────────
 export type AuthResult = {
