@@ -206,7 +206,7 @@ test("PlayerBar Now playing sheet has aria-modal, Escape close, focus trap, and 
   );
   assert.match(
     playerBar,
-    /<button[^>]*ref=\{openBtnRef\}[^>]*type="button"[^>]*className="aq-pl-meta"[^>]*aria-label="Open now playing"/,
+    /<button\s+ref=\{openBtnRef\}\s+type="button"\s+className="aq-pl-meta"\s+onClick=\{\(\)\s*=>\s*setBig\(true\)\}\s+aria-label="Open now playing">/,
   );
   assert.match(playerBar, /attachModalDialogBehavior\(dialog,\s*\{/);
   assert.match(playerBar, /onClose:\s*\(\)\s*=>\s*setBig\(false\)/);

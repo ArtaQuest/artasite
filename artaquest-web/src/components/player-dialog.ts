@@ -9,8 +9,8 @@ export type FocusableLike = {
   focus: () => void;
 };
 
-export type DialogContainerLike = {
-  contains: (node: unknown) => boolean;
+export type DialogContainerLike<A = unknown> = {
+  contains: (node: A) => boolean;
   focus?: () => void;
 };
 
@@ -39,12 +39,12 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
  * - Tab / Shift+Tab traps focus within the dialog's focusable descendants (or container fallback).
  * Returns true if the event was handled.
  */
-export function handleModalDialogKeyDown<T extends FocusableLike>(
+export function handleModalDialogKeyDown<T extends FocusableLike, A = unknown>(
   e: DialogKeyEventLike,
   opts: {
-    container: DialogContainerLike;
+    container: DialogContainerLike<A>;
     getFocusables: () => readonly T[];
-    activeElement: unknown;
+    activeElement: A;
     onClose: () => void;
   },
 ): boolean {
@@ -69,14 +69,15 @@ export function handleModalDialogKeyDown<T extends FocusableLike>(
   const first = focusables[0];
   const last = focusables[focusables.length - 1];
   const inside = opts.container.contains(opts.activeElement);
+  const active: unknown = opts.activeElement;
 
   if (e.shiftKey) {
-    if (opts.activeElement === first || !inside) {
+    if (active === first || !inside) {
       e.preventDefault();
       last.focus();
       return true;
     }
-  } else if (opts.activeElement === last || !inside) {
+  } else if (active === last || !inside) {
     e.preventDefault();
     first.focus();
     return true;
