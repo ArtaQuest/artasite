@@ -1,6 +1,6 @@
 # Handoff: manager of the Neon team (ArtaQuest/artasite)
 
-Written for a new manager on **any machine and any agent platform**. Updated 2026-12-31,
+Written for a new manager on **any machine and any agent platform**. Updated 2026-12-31 21:15,
 Europe/Istanbul, by ArtaSite, the outgoing manager. The owner is Arash (GitHub `artafather`,
 time zone Europe/Istanbul). This page supersedes older account and sign-in details in other docs.
 
@@ -192,14 +192,15 @@ Keep a cursor (last-run time) and a record of handled comment IDs in the job's o
 overlapping runs. Base assignments on GitHub state so a rerun is safe. Notify Arash only about
 meaningful results or blockers, and do not repeat the same blocker every hour.
 
-## 7. Current state (2026-12-30, 16:12 Europe/Istanbul)
+## 7. Current state (2026-12-31, 21:15 Europe/Istanbul)
 
-`main` was at `f345505`. Both `main` and the live site were at **plugin 1.25.260, theme 1.8.269**.
+`main` is at `7c2251d`. Both `main` and the live site are at **plugin 1.25.401, theme 1.8.307**.
+Next free versions: **plugin `1.25.402`, theme `1.8.308`**. Older reservation comments on open PRs
+are stale: every open PR must be synced with `main` and get a new reservation above it.
 
-| Version | Value |
-|---|---|
-| Reserved | Theme `1.8.270` for #535. No open plugin reservation found. |
-| **Next free** | **Plugin `1.25.261`, theme `1.8.271`** |
+**Neons are signed out.** The Gemini sessions for B-F dropped around 18:14 when the previous
+manager's browser changed egress network. Sign them back in using section 4 before anything else.
+The previous manager's 15-minute board job is paused, so it will not compete with yours.
 
 Re-check before acting:
 
@@ -212,59 +213,30 @@ curl -s "https://artaquest.com/wp-json/aq/v1/version?cb=$(date +%s)"
 
 ### Open pull requests
 
-| PR | What | Actor / Critic | State and next step |
-|---|---|---|---|
-| [#535](https://github.com/ArtaQuest/artasite/pull/535) | Fix #518: public cache headers on private/HMAC routes and genuine 404s | B / A | Draft. Critic **REQUEST CHANGES** (6/10); `verify` and `actor-critic` failing because `test-theme-cache-control.php` echoes before setting response codes. B fixes, then the Critic re-reviews. Reserved theme **`1.8.270`**. |
-| [#541](https://github.com/ArtaQuest/artasite/pull/541) | Sign-in docs | ArtaSite / pending | Superseded by the PR that introduces this handoff; close #541 once that PR merges. |
-| [#178](https://github.com/ArtaQuest/artasite/pull/178) | ArtaCast pace meter | E / A | Held |
-| [#206](https://github.com/ArtaQuest/artasite/pull/206) | Channel banner for #195 | C / D | Held |
-| [#218](https://github.com/ArtaQuest/artasite/pull/218) | Life path chart for #196 | A / B | Held |
-| [#334](https://github.com/ArtaQuest/artasite/pull/334) | Old Dec 22 manager handoff | ArtaSite / none | Ignore |
-| [#359](https://github.com/ArtaQuest/artasite/pull/359) | Restore /research as Hugging Face-backed pages | other agent / pending | Ignore |
+All five conflict with `main` (usually only version lines and test registration lists). Sync by
+merging `main` into the branch. If the sync only changes version lines or takes the union of test
+registration lines, an existing Critic APPROVE still stands; any behavioral change needs a fresh
+review by the same Critic.
 
-#535 was reviewed by the previous Neon A account. If its Critic moves to a different Neon, record that
-change on the PR first.
+| PR | Fixes | Actor / Critic | State and next step |
+|---|---|---|---|
+| [#638](https://github.com/ArtaQuest/artasite/pull/638) | [#628](https://github.com/ArtaQuest/artasite/issues/628) private or unlisted lyric videos can be posted publicly to LinkedIn | F / D | **Top priority.** `verify` green at `c07648b`. Needs Critic D review, protocol fields filled in, then sync and merge. |
+| [#621](https://github.com/ArtaQuest/artasite/pull/621) | [#616](https://github.com/ArtaQuest/artasite/issues/616) hyphenated locales truncated | E / C | Critic C approved 9.5 on an older head, but the conflict with `ui-locale.ts` (from #619) is behavioral. E reconciles, then C re-reviews. |
+| [#623](https://github.com/ArtaQuest/artasite/pull/623) | [#618](https://github.com/ArtaQuest/artasite/issues/618) SearchBox profile names | E / D | Critic D requested changes (8.5). E fixes and syncs, then D re-reviews. |
+| [#640](https://github.com/ArtaQuest/artasite/pull/640) | [#630](https://github.com/ArtaQuest/artasite/issues/630) release files not removed on takedown | B / D | `verify` green. Needs Critic D review and sync. |
+| [#641](https://github.com/ArtaQuest/artasite/pull/641) | [#631](https://github.com/ArtaQuest/artasite/issues/631) AutoPublish false missing secrets and scrubbing | D / C | `verify` green. Needs Critic C review, protocol fields and sync. |
 
 ### Open site issues
 
-| Issue | Summary | Actor / Critic |
-|---|---|---|
-| [#195](https://github.com/ArtaQuest/artasite/issues/195) | ArtaCast channel art redesign (**held**) | C / E |
-| [#196](https://github.com/ArtaQuest/artasite/issues/196) | Guest life path chart (**held**; labelled `neon:A`, PR #218 has A / B) | E / C |
-| [#479](https://github.com/ArtaQuest/artasite/issues/479) | Bug hunt: live site pages and 404/500s | C / A |
-| [#488](https://github.com/ArtaQuest/artasite/issues/488) | Bug hunt: plugin PHP | F / D |
-| [#494](https://github.com/ArtaQuest/artasite/issues/494) | Bug hunt: artaquest-web | D / B |
-| [#497](https://github.com/ArtaQuest/artasite/issues/497) | Bug hunt: theme | B / A |
-| [#498](https://github.com/ArtaQuest/artasite/issues/498) | Bug hunt: security and auth | A / F |
-| [#506](https://github.com/ArtaQuest/artasite/issues/506) | Bug hunt: mobile/responsive layout | E / D |
-| [#509](https://github.com/ArtaQuest/artasite/issues/509) | Stripe webhook checks only the first v1 signature | B / C |
-| [#511](https://github.com/ArtaQuest/artasite/issues/511) | `complete_profile()` does not enforce unique `aq_handle` | A / B |
-| [#513](https://github.com/ArtaQuest/artasite/issues/513) | Revoked sessions do not rotate device generation | F / E |
-| [#514](https://github.com/ArtaQuest/artasite/issues/514) | Auth send-code/verify-code bypass checks and rate limits | A / B |
-| [#516](https://github.com/ArtaQuest/artasite/issues/516) | [P1] `/happy/` returns 404 on direct load | C / D |
-| [#517](https://github.com/ArtaQuest/artasite/issues/517) | `/arta/` returns 404 or a wrong redirect | E / F |
-| [#518](https://github.com/ArtaQuest/artasite/issues/518) | Public cache headers on private routes and 404s (PR #535) | B / A |
-| [#519](https://github.com/ArtaQuest/artasite/issues/519) | Dead `AQ_I18N_Router` checks break locale handling | D / C |
-| [#520](https://github.com/ArtaQuest/artasite/issues/520) | Google Scholar `citation_*` meta never emitted | F / E |
-| [#521](https://github.com/ArtaQuest/artasite/issues/521) | Comment pagination links broken by `esc_url()` | A / B |
-| [#522](https://github.com/ArtaQuest/artasite/issues/522) | Undefined `$author_name`; unguarded option access in post template | C / D |
-| [#524](https://github.com/ArtaQuest/artasite/issues/524) | `/wishlist/` redirect chain; links to retired `/courses/` | B / A |
-| [#525](https://github.com/ArtaQuest/artasite/issues/525) | Localized links double-prefix non-English routes | D / C |
-| [#527](https://github.com/ArtaQuest/artasite/issues/527) | Stale `AQ_WP_NONCE` after nonce rotation | A / B |
-| [#528](https://github.com/ArtaQuest/artasite/issues/528) | `Passkey::cbor()` lacks bounds checks | C / D |
-| [#531](https://github.com/ArtaQuest/artasite/issues/531) | Mini-player covers mobile BottomTabs | B / A |
-| [#532](https://github.com/ArtaQuest/artasite/issues/532) | ArtaChat mobile pane layout broken | D / C |
-| [#533](https://github.com/ArtaQuest/artasite/issues/533) | Lyric Video Studio layout cramped at 1024-1279px | F / E |
-
-Bug hunts #479, #497 and #498 reported their findings; close them when their follow-ups are accounted
-for.
+Only the five issues above (#616, #618, #628, #630, #631), plus held items below. All Dec 31 bug
+hunts (#578-#582, #580 included) and both video conferencing issues (#583, #584) are closed.
 
 ### Pending post-merge reviews
 
 [#542](https://github.com/ArtaQuest/artasite/pull/542) and
-[#543](https://github.com/ArtaQuest/artasite/pull/543) (AQ Security Copy/Reveal and Neon emails) were
-merged without prior review under a **bootstrap exception approved by Arash**, because the Neons were
-signed out. Post-merge Neon reviews are still pending. File any fixes as normal Neon issues.
+[#543](https://github.com/ArtaQuest/artasite/pull/543) are superseded by
+[#642](https://github.com/ArtaQuest/artasite/pull/642), which removed the Neon logins from AQ
+Security. No further review is needed.
 
 ### Held and ignored items
 
