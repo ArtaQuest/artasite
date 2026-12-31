@@ -10,18 +10,24 @@ import {
   ROOM_CONTAINER_SELECTOR,
   audioButtonLabel,
   clampPipPosition,
+  detectCameraFacing,
   findRoomComposer,
+  formatCallStateLabel,
   handleCallEscape,
   inspectLocalTracks,
   isNoiseFilterActive,
   isPermissionDeniedError,
+  linkGrade,
+  linkGradeLabel,
   participantsButtonLabel,
   pickActiveSpeaker,
   pipCornerCoords,
   resolveCallLayout,
+  shouldEnableSpeakerDetection,
   shouldMirrorVideo,
   shouldShowPaceMeters,
   snapPipCorner,
+  stageMaxWidthPx,
   toggleBoardView,
   toggleCameraFacing,
   toggleMenu,
@@ -495,5 +501,94 @@ describe("call UI layout and gauge regression guards", () => {
     assert.match(mobileFilmstripCss, /\.aq-bot-panel\.aq-dock-compact:not\(:has\(\[aria-label="Incoming call"\]\)\)/);
     assert.match(mobileFilmstripCss, /@media \(max-width: 639\.98px\) and \(max-height: 700px\)/);
     assert.match(mobileFilmstripCss, /@media \(max-width: 639\.98px\) and \(max-height: 600px\)/);
+  });
+});
+
+describe("video conferencing UI/UX optimizations (#583)", () => {
+  const roomCallSrc = readFileSync(new URL("./RoomCall.tsx", import.meta.url), "utf8");
+  const callPanelSrc = readFileSync(new URL("./CallPanel.tsx", import.meta.url), "utf8");
+  const recorderSrc = readFileSync(new URL("./MeetingRecorder.tsx", import.meta.url), "utf8");
+  const livePanelSrc = readFileSync(new URL("../cast/LivePanel.tsx", import.meta.url), "utf8");
+  const mobileFilmstripCss = readFileSync(new URL("./room-call-mobile.css", import.meta.url), "utf8");
+
+  it("grades link quality and formats accessible connection labels", () => {
+    assert.equal(linkGrade(undefined), 0);
+    assert.equal(linkGrade(null), 0);
+    assert.equal(linkGrade({ lossPct: 0.5, rttMs: 80 }), 3);
+    assert.equal(linkGrade({ lossPct: 3.2, rttMs: 300 }), 2);
+    assert.equal(linkGrade({ lossPct: 8.5, rttMs: 650 }), 1);
+    assert.equal(linkGrade({ lossPct: 0.2, rttMs: 520 }), 1);
+    assert.equal(linkGradeLabel(3), "Good connection");
+    assert.equal(linkGradeLabel(2), "Fair connection");
+    assert.equal(linkGradeLabel(1), "Poor connection");
+    assert.equal(linkGradeLabel(0), "");
+  });
+
+  it("avoids negative or collapsed stage maxWidth on short landscape phone viewports", () => {
+    assert.equal(stageMaxWidthPx(0), undefined);
+    assert.equal(stageMaxWidthPx(120), undefined);
+    assert.equal(stageMaxWidthPx(180), undefined);
+    assert.equal(stageMaxWidthPx(Number.NaN), undefined);
+    assert.equal(stageMaxWidthPx(400), Math.floor(((400 - 120) * 16) / 9));
+    assert.equal(stageMaxWidthPx(720), Math.floor(((720 - 120) * 16) / 9));
+  });
+
+  it("detects front vs rear camera facing mode safely and enables speaker detection for 1+ peers", () => {
+    assert.equal(detectCameraFacing(null), "user");
+    assert.equal(detectCameraFacing({ getSettings: () => ({ facingMode: "user" }) }), "user");
+    assert.equal(detectCameraFacing({ getSettings: () => ({ facingMode: "environment" }) }), "environment");
+    assert.equal(detectCameraFacing({ getSettings: () => { throw new Error("boom"); } }), "user");
+    assert.equal(shouldEnableSpeakerDetection(0), false);
+    assert.equal(shouldEnableSpeakerDetection(1), true);
+    assert.equal(shouldEnableSpeakerDetection(5), true);
+  });
+
+  it("formats 1:1 CallPanel status labels including explicit reconnecting state", () => {
+    assert.deepEqual(formatCallStateLabel("reconnecting"), {
+      status: "Reconnecting…",
+      pill: "Reconnecting…",
+      reconnecting: true,
+    });
+    assert.deepEqual(formatCallStateLabel("live"), {
+      status: "Connected — direct, peer to peer",
+      pill: "Direct, no server in between",
+      reconnecting: false,
+    });
+    assert.deepEqual(formatCallStateLabel("calling"), {
+      status: "Ringing…",
+      pill: "Ringing…",
+      reconnecting: false,
+    });
+    assert.deepEqual(formatCallStateLabel("failed"), {
+      status: "Couldn’t connect",
+      pill: "Couldn’t connect",
+      reconnecting: false,
+    });
+  });
+
+  it("memoizes Tile & Video, guards srcObject churn, isolates CountdownPill, hoists aq-cheer keyframes, and prunes recorder videos", () => {
+    assert.match(roomCallSrc, /const Tile = memo\(function Tile/);
+    assert.match(roomCallSrc, /const CountdownPill = memo\(function CountdownPill/);
+    assert.match(roomCallSrc, /if \(el\.srcObject !== stream\) el\.srcObject = stream;/);
+    assert.doesNotMatch(roomCallSrc, /<style>\{`@keyframes aq-cheer/);
+    assert.match(mobileFilmstripCss, /@keyframes aq-cheer/);
+    assert.match(callPanelSrc, /const Video = memo\(function Video/);
+    assert.match(callPanelSrc, /if \(el\.srcObject !== stream\) el\.srcObject = stream;/);
+    assert.match(recorderSrc, /if \(!active\.has\(uid\)\)/);
+    assert.match(recorderSrc, /document\.visibilityState === "hidden" && !state\.current\.rec/);
+  });
+
+  it("surfaces persistent REC/LIVE status badges, CallPanel quality bars, alert role on errors, and 44px mobile touch targets", () => {
+    assert.match(roomCallSrc, /aria-label="Recording in progress"/);
+    assert.match(roomCallSrc, /aria-label="Live stream in progress"/);
+    assert.match(roomCallSrc, /<p role="alert" className=/);
+    assert.match(roomCallSrc, /shouldEnableSpeakerDetection\(tiles\.length\)/);
+    assert.match(roomCallSrc, /stageMaxWidthPx\(box\.h\)/);
+    assert.match(roomCallSrc, /shouldMirrorVideo\(sharing, detectCameraFacing/);
+    assert.match(callPanelSrc, /formatCallStateLabel\(state\)/);
+    assert.match(callPanelSrc, /linkGrade\(link\)/);
+    assert.match(callPanelSrc, /shouldMirrorVideo\(false, detectCameraFacing/);
+    assert.match(recorderSrc, /min-h-\[44px\]/);
+    assert.match(livePanelSrc, /min-h-\[44px\]/);
   });
 });

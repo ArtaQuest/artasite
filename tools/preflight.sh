@@ -408,6 +408,7 @@ run_aq_php_test "AutoPublishOutbox — AI flag, studio publish hooks, idempotenc
 run_aq_php_test "AutoPublishQueue — idempotent worker, leases, backoff, kill switch" test-autopublish-queue.php
 run_aq_php_test "Calendar — agenda, sorting, cal URLs, VEVENT, gcal"  test-calendar.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "Chat — gc_blobs preserves room attachments (#586)"   test-chat-gc-blobs.php
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
 run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-credits.php
 run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
@@ -575,6 +576,7 @@ run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 run_web_unit_test "messages layout" src/pages/messages-layout.test.ts
 run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
 run_web_unit_test "my library actions" src/pages/my-library-actions.test.ts
+run_web_unit_test "chat unread"    src/lib/chat-unread.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"

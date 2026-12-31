@@ -1510,6 +1510,9 @@ final class Chat {
 		}
 		if ( ! $stale ) { return 0; }
 		global $wpdb;
+		$room_tbl  = Data::t( 'aq_room_msgs' );
+		$room_like = method_exists( $wpdb, 'esc_like' ) ? $wpdb->esc_like( $room_tbl ) : $room_tbl;
+		$has_rooms = (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $room_like ) ) === $room_tbl;
 		$n = 0;
 		// Ask the DB about the stale names only, in chunks — never load every referenced blob name.
 		foreach ( array_chunk( array_keys( $stale ), 200 ) as $chunk ) {
@@ -1517,6 +1520,14 @@ final class Chat {
 			$live = (array) $wpdb->get_col( $wpdb->prepare(
 				'SELECT `blob` FROM ' . Data::t( 'aq_chat_msgs' ) . " WHERE `blob` IN ($ph)", $chunk
 			) );
+			if ( $has_rooms ) {
+				$room_live = (array) $wpdb->get_col( $wpdb->prepare(
+					"SELECT att FROM {$room_tbl} WHERE att IN ($ph)", $chunk
+				) );
+				if ( $room_live ) {
+					$live = array_merge( $live, $room_live );
+				}
+			}
 			foreach ( array_diff( $chunk, $live ) as $name ) {
 				if ( @unlink( $stale[ $name ] ) ) { $n++; }
 			}

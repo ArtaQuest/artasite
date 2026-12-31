@@ -32,6 +32,7 @@ import { QUICK_REACTIONS } from "../components/chat/emoji";
 import { MessageBody } from "../components/chat/MessageBody";
 import { insideFence } from "../components/chat/fence";
 import { knownSticker, stickerLabel, stickerUrl } from "../components/chat/stickers";
+import { hasUnreadRoom } from "../lib/chat-unread";
 import { getMessagesPaneLayout } from "./messages-layout";
 
 /** Deferred: the meetings module carries lobby polling, room binding and the call surface, none of
@@ -2110,7 +2111,7 @@ export default function Messages() {
                     side === k ? "bg-veil/[0.10] text-ink" : "text-ink-2 hover:bg-veil/[0.05] hover:text-ink"
                   }`}>
                   {label}
-                  {k === "rooms" && rooms && rooms.some((r) => r.unread > 0) && (
+                  {k === "rooms" && hasUnreadRoom(rooms) && (
                     <span className="ms-1 h-1.5 w-1.5 rounded-full bg-yang align-middle" aria-label="unread" />
                   )}
                   {k === "requests" && requests > 0 && (
