@@ -306,8 +306,8 @@ export default function Fearometer() {
               </div>
             </>
           ) : (
-            {/* Intrinsic auto-fit tracks instead of `sm:grid-cols-3 lg:grid-cols-5` so 26px stat tiles
-                never crush to ~63px inside `#aq-content-col` at 1024px-1279px (#570). */}
+            /* Intrinsic auto-fit tracks instead of `sm:grid-cols-3 lg:grid-cols-5` so 26px stat tiles
+               never crush to ~63px inside `#aq-content-col` at 1024px-1279px (#570). */
             <div className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-3">
               {[
                 { n: t.live.replies_screened.toLocaleString("en"), l: "replies screened" },
