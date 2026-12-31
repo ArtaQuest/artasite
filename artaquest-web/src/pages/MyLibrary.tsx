@@ -34,7 +34,30 @@ export default function MyLibrary() {
   const [bookBusy, setBookBusy] = useState(false);
   const [note, setNote] = useState("");
   const [drag, setDrag] = useState(false);
+  const [menuId, setMenuId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const gridRef = useRef<HTMLUListElement | null>(null);
+
+  useEffect(() => {
+    if (!menuId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && gridRef.current) {
+        const openActs = gridRef.current.querySelector<HTMLElement>('[data-menu-open="1"] .aq-lib-acts');
+        if (openActs && openActs.contains(target)) return;
+      }
+      setMenuId(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuId(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuId]);
   // Prefer the APP-WIDE player (mounted in AppShell) so playback survives leaving this page;
   // the local instance is only a fallback if the provider is ever absent.
   const localPlayer = usePlayer();
@@ -85,8 +108,7 @@ export default function MyLibrary() {
   }, [refresh]);
 
   // A device file counts as published when the shelf holds one with the same name and size.
-  const publishedKeys = useMemo(() => new Set(cloud.map((c) => `${c.name}:${c.bytes}`)), [cloud]);
-  const isPublished = useCallback((it: MediaItem) => publishedKeys.has(`${it.name}:${it.size}`), [publishedKeys]);
+  const cloudByKey = useMemo(() => new Map(cloud.map((c) => [`${c.name}:${c.bytes}`, c] as const)), [cloud]);
   const music = useMemo(() => items.filter((x) => x.kind === "music"), [items]);
   const shown = useMemo(() => {
     const base = tab === "all" ? items : items.filter((x) => x.kind === tab);
@@ -333,48 +355,72 @@ export default function MyLibrary() {
         </p>
       ) : null}
       {shown.length > 0 && (
-        <ul className="aq-lib-grid" role="list">
-          {shown.map((item) => (
-            <li key={item.id} className="aq-lib-item">
-              <button type="button" className="aq-lib-open" onClick={() => void open(item)}
-                aria-label={item.kind === "music" ? "Play this track" : item.kind === "video" ? "Play this video" : "Read this document"}>
-                <LibCover item={item} />
-                <span className="aq-lib-hover" aria-hidden>
-                  {item.kind === "doc"
-                    ? <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg>
-                    : <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>}
-                </span>
-                <span className="aq-lib-meta" data-ay-skip="1">
-                  <span className="aq-lib-title">{item.title}</span>
-                  <span className="aq-lib-sub">
-                    {item.kind === "music" ? (item.artist || "Music") : item.kind === "video" ? "Video" : "PDF"}
-                    {item.duration ? ` · ${fmtDur(item.duration)}` : ""} · {fmtSize(item.size)}
+        <ul ref={gridRef} className="aq-lib-grid" role="list">
+          {shown.map((item) => {
+            const cloudItem = cloudByKey.get(`${item.name}:${item.size}`) ?? null;
+            const menuOpen = menuId === item.id;
+            return (
+              <li key={item.id} className="aq-lib-item" data-menu-open={menuOpen ? "1" : undefined}>
+                <button type="button" className="aq-lib-open" onClick={() => void open(item)}
+                  aria-label={item.kind === "music" ? "Play this track" : item.kind === "video" ? "Play this video" : "Read this document"}>
+                  <LibCover item={item} />
+                  <span className="aq-lib-hover" aria-hidden>
+                    {item.kind === "doc"
+                      ? <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg>
+                      : <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>}
                   </span>
+                  <span className="aq-lib-meta" data-ay-skip="1">
+                    <span className="aq-lib-title">{item.title}</span>
+                    <span className="aq-lib-sub">
+                      {item.kind === "music" ? (item.artist || "Music") : item.kind === "video" ? "Video" : "PDF"}
+                      {item.duration ? ` · ${fmtDur(item.duration)}` : ""} · {fmtSize(item.size)}
+                    </span>
+                  </span>
+                </button>
+                <span className="aq-lib-acts">
+                  {pub?.id === item.id ? (
+                    <span className="aq-lib-act aq-lib-upfrac" title="Publishing">{Math.round(pub.frac * 100)}%</span>
+                  ) : cloudItem ? (
+                    <button type="button" className="aq-lib-act aq-lib-act-on" aria-label="Copy public link"
+                      title="Public — click to copy its link (or open More actions to unpublish)"
+                      onClick={(e) => { if (e.shiftKey) unpublish(cloudItem); else void copyLink(cloudItem); }}>
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97 6 6 0 0 0-11.6-1.6A4 4 0 0 0 6.5 19z" /><path d="M9 13l2 2 4-4" /></svg>
+                    </button>
+                  ) : (
+                    <button type="button" className="aq-lib-act" onClick={() => publish(item)} aria-label="Publish to your cloud shelf" title="Publish to your cloud shelf (makes it public)">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97 6 6 0 0 0-11.6-1.6A4 4 0 0 0 6.5 19z" /><path d="M12 16v-6M9.5 12.5 12 10l2.5 2.5" /></svg>
+                    </button>
+                  )}
+                  <button type="button" className="aq-lib-act" onClick={() => void share(item)} aria-label="Share this item" title="Share">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 13.5l6.9 4M15.4 6.5l-6.8 4" /></svg>
+                  </button>
+                  <button type="button" className="aq-lib-act aq-lib-act-more" aria-label="More actions" title="More actions"
+                    aria-haspopup="menu" aria-expanded={menuOpen}
+                    onClick={() => setMenuId((cur) => (cur === item.id ? null : item.id))}>
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+                  </button>
+                  {menuOpen && (
+                    <div className="aq-lib-menu" role="menu" aria-label={`Actions for ${item.title}`}>
+                      {cloudItem && (
+                        <button type="button" role="menuitem" className="aq-lib-menu-item"
+                          aria-label="Remove from your cloud shelf"
+                          onClick={() => { setMenuId(null); unpublish(cloudItem); }}>
+                          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97 6 6 0 0 0-11.6-1.6A4 4 0 0 0 6.5 19z" /><path d="M9.5 14.5l5-5M14.5 14.5l-5-5" /></svg>
+                          <span>Unpublish</span>
+                        </button>
+                      )}
+                      <button type="button" role="menuitem" className="aq-lib-menu-item aq-lib-menu-danger"
+                        aria-label="Remove from this device"
+                        onClick={() => { setMenuId(null); del(item); }}>
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" /></svg>
+                        <span>Remove from device</span>
+                      </button>
+                    </div>
+                  )}
                 </span>
-              </button>
-              <span className="aq-lib-acts">
-                {pub?.id === item.id ? (
-                  <span className="aq-lib-act aq-lib-upfrac" title="Publishing">{Math.round(pub.frac * 100)}%</span>
-                ) : isPublished(item) ? (
-                  <button type="button" className="aq-lib-act aq-lib-act-on" aria-label="Copy public link"
-                    title="Public — click to copy its link (shift-click to unpublish)"
-                    onClick={(e) => { const c = cloud.find((x) => x.name === item.name && x.bytes === item.size); if (!c) return; if (e.shiftKey) void unpublish(c); else void copyLink(c); }}>
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97 6 6 0 0 0-11.6-1.6A4 4 0 0 0 6.5 19z" /><path d="M9 13l2 2 4-4" /></svg>
-                  </button>
-                ) : (
-                  <button type="button" className="aq-lib-act" onClick={() => void publish(item)} aria-label="Publish to your cloud shelf" title="Publish to your cloud shelf (makes it public)">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97 6 6 0 0 0-11.6-1.6A4 4 0 0 0 6.5 19z" /><path d="M12 16v-6M9.5 12.5 12 10l2.5 2.5" /></svg>
-                  </button>
-                )}
-                <button type="button" className="aq-lib-act" onClick={() => void share(item)} aria-label="Share this item" title="Share">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 13.5l6.9 4M15.4 6.5l-6.8 4" /></svg>
-                </button>
-                <button type="button" className="aq-lib-act" onClick={() => void del(item)} aria-label="Remove from this device" title="Remove from this device">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" /></svg>
-                </button>
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
 
