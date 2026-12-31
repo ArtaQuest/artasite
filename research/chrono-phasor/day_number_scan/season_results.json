@@ -1,0 +1,1092 @@
+{
+ "definition": {
+  "primary": "astrological seasons from the Sun tropical ecliptic longitude at 09:00 local civil birth time (phasor ephemeris)",
+  "boundaries": "0/90/180/270 deg = exact equinoxes and solstices of each year; no hemisphere flip",
+  "season_order": [
+   "spring",
+   "summer",
+   "autumn",
+   "winter"
+  ],
+  "comparison": "meteorological seasons: Dec-Feb winter, Mar-May spring, Jun-Aug summer, Sep-Nov autumn",
+  "birth_time": {
+   "n_total": 25175,
+   "n_civil_0900": 24900,
+   "n_fallback_ungeocoded": 275
+  },
+  "counts": {
+   "astrological": {
+    "spring": 6391,
+    "summer": 6627,
+    "autumn": 6168,
+    "winter": 5989
+   },
+   "meteorological": {
+    "spring": 6320,
+    "summer": 6441,
+    "autumn": 6332,
+    "winter": 6082
+   },
+   "astrological_by_split": {
+    "train": {
+     "spring": 5463,
+     "summer": 5660,
+     "autumn": 5318,
+     "winter": 5087
+    },
+    "val": {
+     "spring": 478,
+     "summer": 464,
+     "autumn": 428,
+     "winter": 468
+    },
+    "test": {
+     "spring": 450,
+     "summer": 503,
+     "autumn": 422,
+     "winter": 434
+    }
+   }
+  },
+  "agreement_astro_vs_meteorological": 0.7710029791459782,
+  "crosstab_astro_rows_met_cols": [
+   [
+    4984,
+    1407,
+    0,
+    0
+   ],
+   [
+    0,
+    5034,
+    1593,
+    0
+   ],
+   [
+    0,
+    0,
+    4739,
+    1429
+   ],
+   [
+    1336,
+    0,
+    0,
+    4653
+   ]
+  ]
+ },
+ "settings": {
+  "seed": 20261231,
+  "n_boot": 2000,
+  "original_face": {
+   "pca_dim": 128,
+   "C_grid": [
+    0.001,
+    0.01,
+    0.1,
+    1.0,
+    10.0
+   ],
+   "n_perm": 2000,
+   "n_shuffles": 20,
+   "solver": "lbfgs",
+   "max_iter": 5000,
+   "selection": "C with best 5-fold train CV balanced accuracy; ties broken by validation"
+  },
+  "light": {
+   "C_grid": [
+    0.001,
+    0.01,
+    0.1,
+    1.0
+   ],
+   "n_perm": 1000,
+   "n_shuffles": 1,
+   "pca_dim_embeddings": 256,
+   "solver": "lbfgs",
+   "max_iter": 300,
+   "selection": "C with best balanced accuracy on the single validation split"
+  },
+  "final_fit": "refit on train+val; evaluate on test",
+  "name_features": "one-hot of the 500 most frequent first names in train, plus one column for all other names",
+  "year_features": "cubic spline basis, 6 knots, fitted on train birth years",
+  "chance": 0.25
+ },
+ "predictors_astrological": [
+  {
+   "test_balanced_accuracy": 0.2595195932246447,
+   "ci95": [
+    0.23874413641777342,
+    0.2796607426492267
+   ],
+   "test_macro_f1": 0.2584547662677977,
+   "p_perm": 0.1624,
+   "n_perm": 2000,
+   "confusion_matrix": [
+    [
+     111,
+     114,
+     109,
+     116
+    ],
+    [
+     123,
+     121,
+     123,
+     136
+    ],
+    [
+     105,
+     97,
+     108,
+     112
+    ],
+    [
+     98,
+     97,
+     111,
+     128
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.24156992813709233,
+    "summer": 0.23714759535655058,
+    "autumn": 0.24930901050304036,
+    "winter": 0.27197346600331673
+   },
+   "test_n": 1809,
+   "recovery_permutation_p1000": 0.15284715284715283,
+   "predictor": "face_buffalo_l",
+   "C": 0.001,
+   "method": "original_5fold_cv",
+   "pca_dim": 128,
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.2477,
+    "n_shuffles": 20
+   },
+   "fit_summary": {
+    "n_fits": 1,
+    "n_not_converged": 0,
+    "max_iterations": 6
+   },
+   "runtime_sec": 3.5
+  },
+  {
+   "test_balanced_accuracy": 0.2639281189559811,
+   "ci95": [
+    0.2431169846437545,
+    0.28392634809597916
+   ],
+   "test_macro_f1": 0.2617907620886642,
+   "p_perm": 0.073,
+   "n_perm": 2000,
+   "confusion_matrix": [
+    [
+     114,
+     113,
+     107,
+     116
+    ],
+    [
+     127,
+     109,
+     116,
+     151
+    ],
+    [
+     89,
+     96,
+     112,
+     125
+    ],
+    [
+     90,
+     109,
+     96,
+     139
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.23217247097844113,
+    "summer": 0.23604201216141515,
+    "autumn": 0.238253178551686,
+    "winter": 0.2935323383084577
+   },
+   "test_n": 1809,
+   "recovery_permutation_p1000": 0.058941058941058944,
+   "predictor": "face_adaface_ir101",
+   "C": 0.1,
+   "method": "original_5fold_cv",
+   "pca_dim": 128,
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.2508,
+    "n_shuffles": 20
+   },
+   "fit_summary": {
+    "n_fits": 1,
+    "n_not_converged": 0,
+    "max_iterations": 6
+   },
+   "runtime_sec": 4.4
+  },
+  {
+   "test_balanced_accuracy": 0.2595613002097973,
+   "ci95": [
+    0.23978857075790128,
+    0.2796717376589949
+   ],
+   "test_macro_f1": 0.2594459586430218,
+   "p_perm": 0.16883116883116883,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     112,
+     109,
+     102,
+     127
+    ],
+    [
+     127,
+     135,
+     111,
+     130
+    ],
+    [
+     106,
+     107,
+     109,
+     100
+    ],
+    [
+     110,
+     107,
+     103,
+     114
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.25152017689331124,
+    "summer": 0.2531785516860144,
+    "autumn": 0.23493642896627973,
+    "winter": 0.2603648424543947
+   },
+   "test_n": 1809,
+   "predictor": "image_siglip2-so400m",
+   "C": 0.001,
+   "method": "light_single_validation",
+   "pca_dim": 256,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.25902209870257054
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.253691393842577
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.2552827824632543
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.2552827824632543
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.2602250505914168,
+    "mean_test_macro_f1": 0.2598992280326403,
+    "n_shuffles": 1,
+    "C": 0.001
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 63
+   },
+   "runtime_sec": 126.8
+  },
+  {
+   "test_balanced_accuracy": 0.24198626923047103,
+   "ci95": [
+    0.22094682555446413,
+    0.2620370399399455
+   ],
+   "test_macro_f1": 0.2419569252338503,
+   "p_perm": 0.7832167832167832,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     110,
+     112,
+     101,
+     127
+    ],
+    [
+     125,
+     123,
+     114,
+     141
+    ],
+    [
+     118,
+     87,
+     101,
+     116
+    ],
+    [
+     104,
+     105,
+     121,
+     104
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.25262576008844667,
+    "summer": 0.23604201216141515,
+    "autumn": 0.24156992813709233,
+    "winter": 0.2697622996130459
+   },
+   "test_n": 1809,
+   "predictor": "image_dinov2-large-reg",
+   "C": 0.001,
+   "method": "light_single_validation",
+   "pca_dim": 256,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.25908246665328405
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.25636165963098956
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.25747338940208375
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.2574280703559993
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.2549609399704548,
+    "mean_test_macro_f1": 0.2542502422415074,
+    "n_shuffles": 1,
+    "C": 0.001
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 71
+   },
+   "runtime_sec": 180.4
+  },
+  {
+   "test_balanced_accuracy": 0.2560491412660025,
+   "ci95": [
+    0.23671030103911445,
+    0.2756859087163765
+   ],
+   "test_macro_f1": 0.25595656792947324,
+   "p_perm": 0.2777222777222777,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     132,
+     110,
+     118,
+     90
+    ],
+    [
+     120,
+     127,
+     137,
+     119
+    ],
+    [
+     132,
+     95,
+     92,
+     103
+    ],
+    [
+     97,
+     110,
+     114,
+     113
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.2658927584300719,
+    "summer": 0.2443338861249309,
+    "autumn": 0.25483692647871753,
+    "winter": 0.23493642896627973
+   },
+   "test_n": 1809,
+   "predictor": "image_eva02-large",
+   "C": 0.001,
+   "method": "light_single_validation",
+   "pca_dim": 256,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.2558489470337795
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.25523984419457924
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.2520116906431498
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.2520116906431498
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.255425407697765,
+    "mean_test_macro_f1": 0.25529090647175934,
+    "n_shuffles": 1,
+    "C": 0.1
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 34
+   },
+   "runtime_sec": 52.9
+  },
+  {
+   "test_balanced_accuracy": 0.2595362827874014,
+   "ci95": [
+    0.23906569160011476,
+    0.27981845786664733
+   ],
+   "test_macro_f1": 0.2595949424708681,
+   "p_perm": 0.16983016983016982,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     111,
+     107,
+     110,
+     122
+    ],
+    [
+     122,
+     141,
+     123,
+     117
+    ],
+    [
+     116,
+     106,
+     100,
+     100
+    ],
+    [
+     120,
+     99,
+     96,
+     119
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.25925925925925924,
+    "summer": 0.2504145936981758,
+    "autumn": 0.23714759535655058,
+    "winter": 0.2531785516860144
+   },
+   "test_n": 1809,
+   "predictor": "image_convnextv2-large",
+   "C": 0.001,
+   "method": "light_single_validation",
+   "pca_dim": 256,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.24834945623670635
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.2482791465009544
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.24828571691358092
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.24828571691358092
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.25500431655112193,
+    "mean_test_macro_f1": 0.2544285043633535,
+    "n_shuffles": 1,
+    "C": 1.0
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 44
+   },
+   "runtime_sec": 63.0
+  },
+  {
+   "test_balanced_accuracy": 0.2473833245603222,
+   "ci95": [
+    0.2269364735955088,
+    0.26860104974352556
+   ],
+   "test_macro_f1": 0.24610930274197776,
+   "p_perm": 0.6023976023976024,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     96,
+     99,
+     123,
+     132
+    ],
+    [
+     110,
+     121,
+     147,
+     125
+    ],
+    [
+     103,
+     96,
+     122,
+     101
+    ],
+    [
+     111,
+     109,
+     107,
+     107
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.23217247097844113,
+    "summer": 0.23493642896627973,
+    "autumn": 0.2758430071862908,
+    "winter": 0.2570480928689884
+   },
+   "test_n": 1809,
+   "predictor": "name_top500",
+   "C": 0.001,
+   "method": "light_single_validation",
+   "pca_dim": null,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.26479780149120674
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.2624479536595646
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.2619091605561163
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.26241639255727056
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.2521022225111099,
+    "mean_test_macro_f1": 0.2506962367919856,
+    "n_shuffles": 1,
+    "C": 0.1
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 94
+   },
+   "runtime_sec": 39.5
+  },
+  {
+   "test_balanced_accuracy": 0.24389236400864234,
+   "ci95": [
+    0.22494523827844637,
+    0.26368399059020564
+   ],
+   "test_macro_f1": 0.2410360795587425,
+   "p_perm": 0.7432567432567433,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     97,
+     96,
+     150,
+     107
+    ],
+    [
+     115,
+     117,
+     167,
+     104
+    ],
+    [
+     110,
+     99,
+     137,
+     76
+    ],
+    [
+     116,
+     98,
+     132,
+     88
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.24212271973466004,
+    "summer": 0.22664455500276395,
+    "autumn": 0.32393587617468217,
+    "winter": 0.20729684908789386
+   },
+   "test_n": 1809,
+   "predictor": "name_plus_birth_year",
+   "C": 0.01,
+   "method": "light_single_validation",
+   "pca_dim": null,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.2547884914036133
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.2656072184505493
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.26119124334992916
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.2598166949128682
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.2541931796789244,
+    "mean_test_macro_f1": 0.24960100640128294,
+    "n_shuffles": 1,
+    "C": 0.001
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 98
+   },
+   "runtime_sec": 77.7
+  },
+  {
+   "test_balanced_accuracy": 0.24143221969763862,
+   "ci95": [
+    0.22285604877805767,
+    0.2605417368967086
+   ],
+   "test_macro_f1": 0.2150814857683161,
+   "p_perm": 0.8461538461538461,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     37,
+     119,
+     242,
+     52
+    ],
+    [
+     50,
+     148,
+     241,
+     64
+    ],
+    [
+     38,
+     126,
+     202,
+     56
+    ],
+    [
+     37,
+     142,
+     207,
+     48
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.08955223880597014,
+    "summer": 0.29574350469872857,
+    "autumn": 0.4930901050304035,
+    "winter": 0.12161415146489774
+   },
+   "test_n": 1809,
+   "predictor": "birth_year",
+   "C": 1.0,
+   "method": "light_single_validation",
+   "pca_dim": null,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.24788747881462855
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.24402151407684586
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.24740350301649125
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.25070847945230884
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.2560326079670037,
+    "mean_test_macro_f1": 0.2325813928645349,
+    "n_shuffles": 1,
+    "C": 1.0
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 22
+   },
+   "runtime_sec": 0.6
+  }
+ ],
+ "meteorological_comparison_predictor": "name_plus_birth_year",
+ "meteorological_comparison_rule": "selected because it had the highest validation balanced accuracy among the lighter astrological fits",
+ "predictors_meteorological": [
+  {
+   "test_balanced_accuracy": 0.24218370946141024,
+   "ci95": [
+    0.2216075978023388,
+    0.2609459062319406
+   ],
+   "test_macro_f1": 0.24148818825259674,
+   "p_perm": 0.7912087912087912,
+   "n_perm": 1000,
+   "confusion_matrix": [
+    [
+     100,
+     118,
+     101,
+     133
+    ],
+    [
+     103,
+     145,
+     99,
+     124
+    ],
+    [
+     107,
+     127,
+     90,
+     109
+    ],
+    [
+     118,
+     128,
+     102,
+     105
+    ]
+   ],
+   "test_pred_share": {
+    "spring": 0.23659480375898287,
+    "summer": 0.28634604754007736,
+    "autumn": 0.21669430624654507,
+    "winter": 0.2603648424543947
+   },
+   "test_n": 1809,
+   "predictor": "name_plus_birth_year",
+   "C": 0.001,
+   "method": "light_single_validation",
+   "pca_dim": null,
+   "selection_table": [
+    {
+     "C": 0.001,
+     "val_balanced_accuracy": 0.25654084403642385
+    },
+    {
+     "C": 0.01,
+     "val_balanced_accuracy": 0.2485431933072045
+    },
+    {
+     "C": 0.1,
+     "val_balanced_accuracy": 0.24805188752599722
+    },
+    {
+     "C": 1.0,
+     "val_balanced_accuracy": 0.25221348112804426
+    }
+   ],
+   "shuffled_control": {
+    "mean_test_balanced_accuracy": 0.254165847482389,
+    "mean_test_macro_f1": 0.2529949724996327,
+    "n_shuffles": 1,
+    "C": 0.001
+   },
+   "fit_summary": {
+    "n_fits": 10,
+    "n_not_converged": 0,
+    "max_iterations": 96
+   },
+   "runtime_sec": 111.1
+  }
+ ],
+ "chance": 0.25,
+ "metadata_chi2": [
+  {
+   "target": "astrological",
+   "attribute": "profession",
+   "scope": "all_clean",
+   "n": 25175,
+   "categories": 60,
+   "chi2": 188.4045489813588,
+   "dof": 177,
+   "cramers_v": 0.04994595543022396,
+   "p_asym": 0.26472327943388246,
+   "p_perm": 0.24975024975024976,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "profession",
+   "scope": "train",
+   "n": 21528,
+   "categories": 60,
+   "chi2": 171.0523305746104,
+   "dof": 177,
+   "cramers_v": 0.05146382103708571,
+   "p_asym": 0.6118654014085892,
+   "p_perm": 0.5894105894105894,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "profession",
+   "scope": "val_test",
+   "n": 3647,
+   "categories": 60,
+   "chi2": 218.85405011233212,
+   "dof": 177,
+   "cramers_v": 0.1414323589467318,
+   "p_asym": 0.017655198840412775,
+   "p_perm": 0.01098901098901099,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "birth_country",
+   "scope": "all_clean",
+   "n": 25175,
+   "categories": 60,
+   "chi2": 173.08124029471048,
+   "dof": 177,
+   "cramers_v": 0.04787178621265151,
+   "p_asym": 0.5691964358886377,
+   "p_perm": 0.5514485514485514,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "birth_country",
+   "scope": "train",
+   "n": 21528,
+   "categories": 60,
+   "chi2": 163.68371548137037,
+   "dof": 177,
+   "cramers_v": 0.050343136256712634,
+   "p_asym": 0.7551084263029458,
+   "p_perm": 0.7712287712287712,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "birth_country",
+   "scope": "val_test",
+   "n": 3647,
+   "categories": 60,
+   "chi2": 189.63267489496496,
+   "dof": 177,
+   "cramers_v": 0.13165218656138197,
+   "p_asym": 0.24468346540800523,
+   "p_perm": 0.24775224775224775,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "birth_decade",
+   "scope": "all_clean",
+   "n": 25175,
+   "categories": 12,
+   "chi2": 38.69024730317658,
+   "dof": 33,
+   "cramers_v": 0.02263369117507995,
+   "p_asym": 0.22818225329704162,
+   "p_perm": 0.21178821178821178,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "birth_decade",
+   "scope": "train",
+   "n": 21528,
+   "categories": 12,
+   "chi2": 49.29509388153011,
+   "dof": 33,
+   "cramers_v": 0.027627359520554017,
+   "p_asym": 0.0339148915289334,
+   "p_perm": 0.03596403596403597,
+   "n_perm": 1000
+  },
+  {
+   "target": "astrological",
+   "attribute": "birth_decade",
+   "scope": "val_test",
+   "n": 3647,
+   "categories": 11,
+   "chi2": 31.11633108779257,
+   "dof": 30,
+   "cramers_v": 0.05332927540983737,
+   "p_asym": 0.40970414403285677,
+   "p_perm": 0.39760239760239763,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "profession",
+   "scope": "all_clean",
+   "n": 25175,
+   "categories": 60,
+   "chi2": 181.1298049733686,
+   "dof": 177,
+   "cramers_v": 0.048972197555122395,
+   "p_asym": 0.40006200560501465,
+   "p_perm": 0.3906093906093906,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "profession",
+   "scope": "train",
+   "n": 21528,
+   "categories": 60,
+   "chi2": 158.4555821382816,
+   "dof": 177,
+   "cramers_v": 0.04953262017799643,
+   "p_asym": 0.8380694446126422,
+   "p_perm": 0.8261738261738262,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "profession",
+   "scope": "val_test",
+   "n": 3647,
+   "categories": 60,
+   "chi2": 204.30467346944482,
+   "dof": 177,
+   "cramers_v": 0.13665031640146633,
+   "p_asym": 0.0781419228960158,
+   "p_perm": 0.06893106893106893,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "birth_country",
+   "scope": "all_clean",
+   "n": 25175,
+   "categories": 60,
+   "chi2": 184.7447655890361,
+   "dof": 177,
+   "cramers_v": 0.049458473058578596,
+   "p_asym": 0.32957397301570224,
+   "p_perm": 0.3196803196803197,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "birth_country",
+   "scope": "train",
+   "n": 21528,
+   "categories": 60,
+   "chi2": 171.35179270017505,
+   "dof": 177,
+   "cramers_v": 0.05150885031512126,
+   "p_asym": 0.6056177195116678,
+   "p_perm": 0.6203796203796204,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "birth_country",
+   "scope": "val_test",
+   "n": 3647,
+   "categories": 60,
+   "chi2": 180.09547786888672,
+   "dof": 177,
+   "cramers_v": 0.1282988888055552,
+   "p_asym": 0.4211452205862469,
+   "p_perm": 0.3906093906093906,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "birth_decade",
+   "scope": "all_clean",
+   "n": 25175,
+   "categories": 12,
+   "chi2": 36.48204418338119,
+   "dof": 33,
+   "cramers_v": 0.02197830599110734,
+   "p_asym": 0.3099886235894616,
+   "p_perm": 0.31868131868131866,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "birth_decade",
+   "scope": "train",
+   "n": 21528,
+   "categories": 12,
+   "chi2": 41.87047163557868,
+   "dof": 33,
+   "cramers_v": 0.02546193802381446,
+   "p_asym": 0.13841039940550875,
+   "p_perm": 0.14385614385614387,
+   "n_perm": 1000
+  },
+  {
+   "target": "meteorological",
+   "attribute": "birth_decade",
+   "scope": "val_test",
+   "n": 3647,
+   "categories": 11,
+   "chi2": 32.031783611495676,
+   "dof": 30,
+   "cramers_v": 0.054108071091417236,
+   "p_asym": 0.3660506312624754,
+   "p_perm": 0.34065934065934067,
+   "n_perm": 1000
+  }
+ ],
+ "runtime_sec": 666.5
+}
