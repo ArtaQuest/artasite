@@ -1624,7 +1624,7 @@ export type NotebookCard = {
   /** Colab's anonymous /github/ route on the public mirror (ArtaQuest/artabooks); '' until mirrored. */
   doi_link: string; colab_url: string; kaggle_url?: string; size_bytes: number;
   /** `verified` = the blue check (Verify::has_badge), shipped by Notebook::author_card. */
-  author: { id: number; name: string; slug: string; avatar: string; bot?: boolean; verified?: boolean };
+  author: { id: number; name: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; bot?: boolean; verified?: boolean };
   /** WHO WROTE THE NOTEBOOK, as Kaggle reports it. `author` above is the ArtaQuest member who
    *  SUBMITTED it — any member may submit any public kernel, so on a re-published work the two
    *  differ and both must be shown. On a self-submitted work they simply agree. */
@@ -1716,7 +1716,7 @@ export type NbPulse = {
 };
 
 /** A member as every public surface shapes them (Social::members, suggest_follow, author_card). */
-export type MemberCard = { id: number; name: string; slug: string; avatar: string; verified?: boolean; followers?: number };
+export type MemberCard = { id: number; name: string; name_ltr?: string; name_rtl?: string; slug: string; avatar: string; verified?: boolean; followers?: number };
 
 /** GET /members?q= — people search, the search field's People group. Display name + slug only:
  *  the endpoint deliberately cannot see the email-derived login (see Social::members). */
