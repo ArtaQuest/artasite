@@ -13,6 +13,7 @@
  */
 
 import { kaggleFile } from "./model-host.ts";
+import { fetchWithNonceRetry } from "./nonce.ts";
 import {
   MIN_FACE_PX,
   dataUrlToBlob,
@@ -401,11 +402,6 @@ export async function embedFace(
 
 // ── Own avatar face-print persistence helper ──────────────────────────────────
 
-function wpNonce(): string {
-  if (typeof window === "undefined") return "";
-  return (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE || "";
-}
-
 type MeFacePrintProfile = {
   avatar?: string | null;
   face_print_opt_out?: boolean | number | null;
@@ -414,11 +410,7 @@ type MeFacePrintProfile = {
 };
 
 async function fetchOwnFacePrintProfile(): Promise<MeFacePrintProfile | null> {
-  const nonce = wpNonce();
-  const res = await fetch(`${API_BASE}/me`, {
-    credentials: "include",
-    headers: nonce ? { "X-WP-Nonce": nonce } : {},
-  });
+  const res = await fetchWithNonceRetry(`${API_BASE}/me`);
   if (!res.ok) return null;
   const data = (await res.json().catch(() => null)) as
     | (MeFacePrintProfile & { user?: MeFacePrintProfile })
@@ -450,16 +442,11 @@ async function loadAvatarBlob(url: string): Promise<Blob | null> {
 }
 
 async function postFacePrintPayload(payload: FacePrintSavePayload): Promise<boolean> {
-  const nonce = wpNonce();
-  const res = await fetch(`${API_BASE}/profile/face-print`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(nonce ? { "X-WP-Nonce": nonce } : {}),
-    },
-    body: JSON.stringify(payload),
-  });
+  const res = await fetchWithNonceRetry(
+    `${API_BASE}/profile/face-print`,
+    { method: "POST", body: JSON.stringify(payload) },
+    { "Content-Type": "application/json" },
+  );
   return res.ok;
 }
 

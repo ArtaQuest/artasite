@@ -8,27 +8,23 @@ import { aqCountryId } from "./geo";
 import type { TypologyTag, Selections } from "./typology-meta";
 import { aqFetch } from "./offline/fetch";
 import { ApiError } from "./api";
+import { fetchWithNonceRetry } from "./nonce";
 import { SOCIAL_FIELDS, WEBSITE_FIELD, type Social } from "./socials";
 
 const BASE = "/wp-json";
-const NONCE =
-  (typeof window !== "undefined" && (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE) || "";
 
 async function get<T>(path: string): Promise<T> {
-  const r = await aqFetch(`${BASE}${path}`, {
-    credentials: "include",
-    headers: NONCE ? { "X-WP-Nonce": NONCE } : {},
-  });
+  const r = await fetchWithNonceRetry(`${BASE}${path}`, {}, {}, aqFetch);
   if (!r.ok) throw new Error(`WP ${path} → ${r.status}`);
   return r.json();
 }
 async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const r = await aqFetch(`${BASE}${path}`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
-    body: JSON.stringify(body),
-  });
+  const r = await fetchWithNonceRetry(
+    `${BASE}${path}`,
+    { method: "POST", body: JSON.stringify(body) },
+    { "Content-Type": "application/json" },
+    aqFetch,
+  );
   const j = await r.json().catch(() => ({}));
   // Carry the HTTP status (mirrors ./api's ApiError) so callers can tell a paywall (402) — e.g. the
   // enrol entry fee a new member can't yet cover — apart from an auth/network/server failure. The
@@ -319,9 +315,11 @@ export type AuthResult = {
 };
 async function authPost(action: string, body: Record<string, unknown>): Promise<AuthResult> {
   try {
+    // Public sign-in routes deliberately omit X-WP-Nonce (matching lib/auth.ts): a stale nonce
+    // triggers WP core's pre-dispatch 403 rest_cookie_invalid_nonce before the route runs.
     const r = await fetch(`${BASE}${AQ}/auth/${action}`, {
       method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     const j = await r.json().catch(() => ({}));

@@ -10,77 +10,16 @@
 
 import { aqFetch } from "./offline/fetch";
 import { buildQueryString, parseApiErrorBody, type QueryParams } from "./api-helpers";
+import { fetchWithNonceRetry, refreshNonce, restNonce } from "./nonce";
 
 const BASE = "/wp-json/aq/v1";
 
-/**
- * REST nonce WordPress injects on app routes (prod cookie auth). Empty in dev.
- *
- * MUTABLE, and read at SEND time — never captured into a header once at module load. A nonce lives
- * nonce_life (WP default 86400s) and this one is baked into a shell served from WP.com's edge
- * cache, so it ages with the cache entry rather than with the person: any tab left open past the
- * tick is holding a DEAD value. Core's rest_cookie_check_errors then refuses the request BEFORE
- * dispatch, for ANY route — even a public GET answers 403 {"code":"rest_cookie_invalid_nonce"}
- * (reproduced on prod 2026-07-31) — so the whole app goes read-AND-write dead until a hard reload.
- * send() below repairs that in place, once, and every later call uses the fresh value.
- */
-let nonce =
-  (typeof window !== "undefined" &&
-    (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE) ||
-  "";
+/** Re-exported from lib/nonce.ts so every module shares one live REST nonce and refresh. */
+export { restNonce, refreshNonce };
 
-/** The live REST nonce. Shared with lib/auth.ts's signOut() so the app holds exactly one. */
-export const restNonce = (): string => nonce;
-
-/** The in-flight refresh, shared so a burst of stale calls mints ONE new nonce, not one each. */
-let refreshing: Promise<string> | null = null;
-
-/**
- * Fetch a live REST nonce (core's admin-ajax `rest-nonce` — the same refresh wp-auth-check uses)
- * and adopt it for every later call. Returns '' when the refresh fails or answers something that
- * is not a nonce, so a caller gives up instead of retrying with a value that cannot work.
- * Time-bounded: a hung network must not strand the request waiting on it.
- */
-export function refreshNonce(): Promise<string> {
-  if (refreshing) return refreshing;
-  refreshing = (async () => {
-    try {
-      const r = await fetch("/wp-admin/admin-ajax.php?action=rest-nonce", {
-        credentials: "include",
-        signal: AbortSignal.timeout(8000),
-      });
-      const v = (await r.text()).trim();
-      if (!r.ok || !/^[a-f0-9]{10}$/i.test(v)) return "";
-      nonce = v;
-      return v;
-    } catch {
-      return "";
-    } finally {
-      refreshing = null;
-    }
-  })();
-  return refreshing;
-}
-
-/**
- * One API request, carrying the live nonce, with a SINGLE refresh-and-retry.
- *
- * The replay fires only on core's pre-dispatch nonce refusal — 403 whose body carries core's own
- * `code` (not our `error`) as rest_cookie_invalid_nonce. That is the one failure a replay can fix
- * and the one where replaying is provably harmless: the route handler never ran, so even a
- * non-idempotent POST has done nothing yet. Every other 403 (a real permission refusal, ours or
- * core's) is handed back untouched. Once only — never a loop.
- */
+/** One API request, carrying the live nonce, with a SINGLE refresh-and-retry on 403 invalid nonce. */
 async function send(url: string, init: RequestInit = {}, headers: Record<string, string> = {}): Promise<Response> {
-  const attempt = (n: string) =>
-    aqFetch(url, { ...init, credentials: "include", headers: n ? { ...headers, "X-WP-Nonce": n } : headers });
-  const r = await attempt(nonce);
-  if (r.status !== 403 || !nonce) return r;
-  // clone() — the caller still has to read this body when the refusal turns out not to be the nonce.
-  const j = (await r.clone().json().catch(() => null)) as { code?: string } | null;
-  if (j?.code !== "rest_cookie_invalid_nonce") return r;
-  const fresh = await refreshNonce();
-  return fresh ? attempt(fresh) : r;
+  return fetchWithNonceRetry(url, init, headers, aqFetch);
 }
 
 type Json = Record<string, unknown>;
