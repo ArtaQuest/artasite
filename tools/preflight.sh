@@ -447,6 +447,7 @@ run_aq_php_test "Seasons — birthday, cycle, shape, sigil, of_user"    test-sea
 run_aq_php_test "Titan secret route — auth, rate limit, HTTPS, audit" test-secret-titan.php
 run_aq_php_test "Secrets — resolution order, aliases, empty, source"  test-secrets.php
 run_aq_php_test "SeedProfiles — unclaimed, IG claim, DOB, KVKK purge" test-seed-profiles.php
+run_aq_php_test "SessionRevokeDevgen — revoke rotates _aq_device_gen, admin cap" test-session-revoke-devgen.php
 run_aq_php_test "ShareCard — clean, wrap, PNG render"                 test-sharecard.php
 run_aq_php_test "Social links — ArtaQuest org vs ArtaCEO founder schema & footer" test-social-links.php
 run_aq_php_test "SoundCloud OAuth — token refresh, rotation lock, scrubbing" test-soundcloud-oauth.php
@@ -455,6 +456,7 @@ run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 run_aq_php_test "Theme cache-control — private/HMAC routes & 404s"    test-theme-cache-control.php
 run_aq_php_test "Theme comments nav — wp_kses_post anchor links"      test-theme-comments-nav.php
+run_aq_php_test "ThemeI18nRouter — aq_current_locale, sanctioned, RTL logo, content hrefs" test-theme-i18n-router.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
 run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php

@@ -19,8 +19,8 @@ defined( 'ABSPATH' ) || exit;
  * Single source of truth across the currency + PPP helpers.
  */
 function aq_current_locale() {
-	if ( class_exists( 'AQ_I18N_Router' ) && method_exists( 'AQ_I18N_Router', 'current' ) ) {
-		$lang = (string) AQ_I18N_Router::current();
+	if ( class_exists( '\AQ\I18n' ) && method_exists( '\AQ\I18n', 'current' ) ) {
+		$lang = (string) \AQ\I18n::current();
 		if ( '' !== $lang ) {
 			return $lang;
 		}

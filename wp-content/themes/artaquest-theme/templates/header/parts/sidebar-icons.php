@@ -12,21 +12,10 @@ if ( ! is_user_logged_in() ) {
 	return;
 }
 
-/* Locale-aware URL helper (mirrors footer template). */
+/* Locale-aware URL helper — \AQ\I18n::filter_home_url() prepends the active
+   /{lang}/ prefix on localized requests (mirrors footer template). */
 $aq_localize_url = static function ( $path ) {
-	$url = home_url( $path );
-	if ( class_exists( 'AQ_I18N_Router' )
-		&& method_exists( 'AQ_I18N_Router', 'convert_url' )
-		&& method_exists( 'AQ_I18N_Router', 'current' ) ) {
-		$lang_now = AQ_I18N_Router::current();
-		if ( $lang_now ) {
-			$maybe = AQ_I18N_Router::convert_url( $url, $lang_now );
-			if ( is_string( $maybe ) && '' !== $maybe ) {
-				$url = $maybe;
-			}
-		}
-	}
-	return $url;
+	return home_url( $path );
 };
 
 /* Each item: label, path, inline SVG icon (24×24, stroke 2, currentColor). */
