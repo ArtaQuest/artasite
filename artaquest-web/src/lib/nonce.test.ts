@@ -187,6 +187,7 @@ describe("client modules avoid stale module-load nonces (#527)", () => {
       "./happy-api.ts",
       "./happy-score.ts",
       "./face-embed.ts",
+      "./i18n.ts",
     ]) {
       const src = read(rel);
       assert.equal(src.includes("AQ_WP_NONCE"), false, `${rel} must not read AQ_WP_NONCE directly`);
