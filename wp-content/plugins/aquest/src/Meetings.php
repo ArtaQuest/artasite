@@ -523,16 +523,18 @@ final class Meetings {
 		return [ 'ok' => true, 'user' => $target ];
 	}
 
-	private static function guest_cards( $mid, $room_id = 0, $epoch = 0 ) {
-		$out = [];
-		foreach ( self::guests_of( $mid ) as $g ) {
+	private static function guest_cards( $mid, $room_id = 0, $epoch = 0, $in_room = null, $guests = null ) {
+		$list   = is_array( $guests ) ? $guests : self::guests_of( $mid );
+		$seated = $room_id > 0 ? ( is_array( $in_room ) ? $in_room : self::room_member_ids( $room_id ) ) : [];
+		$out    = [];
+		foreach ( $list as $g ) {
 			$uid = (int) $g['user_id'];
 			$out[] = self::card( $uid ) + [
 				'role'       => (string) $g['role'],
 				'rsvp'       => (string) $g['rsvp'],
 				'seated'     => (int) $g['seated'],
 				'has_device' => self::has_device( $uid ),
-				'holds_key'  => $room_id > 0 ? self::holds_key( $room_id, $uid, $epoch ) : false,
+				'holds_key'  => $room_id > 0 && in_array( $uid, $seated, true ),
 			];
 		}
 		return $out;
@@ -1091,8 +1093,9 @@ final class Meetings {
 
 		// Self-heal on read: the last member leaving a room deletes it, and a meeting pointing at a
 		// room that no longer exists would offer a join button that can never work.
-		$rid = (int) $m['room_id'];
-		if ( $rid > 0 && ! self::room_epoch( $rid ) ) {
+		$rid   = (int) $m['room_id'];
+		$epoch = $rid > 0 ? self::room_epoch( $rid ) : 0;
+		if ( $rid > 0 && ! $epoch ) {
 			// The status is only wound back from 'live'. Writing 'scheduled' unconditionally meant any
 			// guest's read-only poll silently UN-CANCELLED a meeting the host had called off, and made
 			// it joinable again. A poll must never overturn a decision.
@@ -1101,21 +1104,22 @@ final class Meetings {
 			$heal = [ 'room_id' => 0, 'opened_ts' => 0, 'updated' => Data::now() ];
 			if ( 'live' === (string) $m['status'] ) { $heal['status'] = 'scheduled'; }
 			Data::update( 'aq_meets', $heal, [ 'id' => $mid ] );
-			$m   = self::row( $mid );
-			$rid = 0;
+			$m     = self::row( $mid );
+			$rid   = 0;
+			$epoch = 0;
 		}
 
-		$epoch   = $rid > 0 ? self::room_epoch( $rid ) : 0;
 		$in_room = $rid > 0 ? self::room_member_ids( $rid ) : [];
 		$phase   = self::phase( $m );
+		$guests  = self::guests_of( $mid );
 
 		$here = [];
 		$holders = [];
 		$unseated = [];
-		foreach ( self::guests_of( $mid ) as $g ) {
+		foreach ( $guests as $g ) {
 			$gid = (int) $g['user_id'];
 			if ( get_transient( 'aq_meet_here_' . $mid . '_' . $gid ) ) { $here[] = $gid; }
-			if ( $rid > 0 && in_array( $gid, $in_room, true ) && self::holds_key( $rid, $gid, $epoch ) ) { $holders[] = $gid; }
+			if ( $rid > 0 && in_array( $gid, $in_room, true ) ) { $holders[] = $gid; }
 			// ONLY SOMEBODY seat() COULD SEAT. A guest who declined, or who has no device key yet, is
 			// skipped by seat() every time — so naming them here made every present key-holder POST
 			// meet/seat on every poll for the whole meeting, straight into that route's throttle.
@@ -1134,7 +1138,7 @@ final class Meetings {
 			'me'        => $uid,
 			'phase'     => $phase,
 			'here'      => $here,
-			'guests'    => self::guest_cards( $mid, $rid, $epoch ),
+			'guests'    => self::guest_cards( $mid, $rid, $epoch, $in_room, $guests ),
 			'room_id'   => $rid,
 			'epoch'     => $epoch,
 			'holders'   => $holders,
@@ -1262,13 +1266,15 @@ final class Meetings {
 		] );
 	}
 
-	/** Take a member out of the meeting's room. */
+	/** Take a member out of the meeting's room and clear any live call presence beacon. */
 	private static function unseat_from_room( $rid, $target ) {
 		global $wpdb;
 		$rid    = (int) $rid;
 		$target = (int) $target;
 		if ( ! $rid || ! $target ) { return false; }
 		$wpdb->delete( Data::t( 'aq_room_members' ), [ 'room_id' => $rid, 'user_id' => $target ] );
+		delete_transient( 'aq_room_in_' . $rid . '_' . $target );
+		delete_transient( 'aq_room_seen_' . $rid . '_' . $target );
 		return ! in_array( $target, self::room_member_ids( $rid ), true );
 	}
 
@@ -1279,18 +1285,19 @@ final class Meetings {
 		$mid = Rest::pint( $req, 'id', 0 );
 		$m   = $mid ? self::row( $mid ) : null;
 		if ( ! $m || ! self::guest_row( $mid, $uid ) ) { return Rest::err( 'not_found', 'No such meeting.', 404 ); }
-		$rid = (int) $m['room_id'];
-		if ( ! $rid || ! self::room_epoch( $rid ) ) { return Rest::err( 'not_open', 'This meeting has no room yet.', 409 ); }
-		$epoch = self::room_epoch( $rid );
-		if ( ! self::holds_key( $rid, $uid, $epoch ) ) {
+		$rid   = (int) $m['room_id'];
+		$epoch = $rid ? self::room_epoch( $rid ) : 0;
+		if ( ! $rid || ! $epoch ) { return Rest::err( 'not_open', 'This meeting has no room yet.', 409 ); }
+		$in_room = self::room_member_ids( $rid );
+		if ( ! in_array( $uid, $in_room, true ) ) {
 			return Rest::err( 'no_key', 'Only someone who can already open this room can seat other people.', 403 );
 		}
 
-		$seated  = [];
-		$needs   = [];
-		$now     = Data::now();
-		$in_room = self::room_member_ids( $rid );
-		foreach ( self::guests_of( $mid ) as $g ) {
+		$seated = [];
+		$needs  = [];
+		$now    = Data::now();
+		$guests = self::guests_of( $mid );
+		foreach ( $guests as &$g ) {
 			$gid = (int) $g['user_id'];
 			// ASK THE ROOM, NOT THE FLAG. `seated` was a one-way latch, so a guest who left the call —
 			// one tap in ArtaChat's Rooms tab — was skipped by every later seat() and could never get
@@ -1300,6 +1307,7 @@ final class Meetings {
 			if ( 'no' === (string) $g['rsvp'] ) { continue; }
 			if ( in_array( $gid, $in_room, true ) ) {
 				Data::update( 'aq_meet_guests', [ 'seated' => $now ], [ 'meet_id' => $mid, 'user_id' => $gid ] );
+				$g['seated'] = $now;
 				$seated[] = $gid;
 				continue;
 			}
@@ -1308,10 +1316,12 @@ final class Meetings {
 			if ( ! self::has_device( $gid ) ) { $needs[] = $gid; continue; }
 			if ( ! self::seat_in_room( $rid, $gid ) ) { $needs[] = $gid; continue; }
 			Data::update( 'aq_meet_guests', [ 'seated' => $now ], [ 'meet_id' => $mid, 'user_id' => $gid ] );
-			$in_room[] = $gid;
-			$seated[]  = $gid;
+			$g['seated'] = $now;
+			$in_room[]   = $gid;
+			$seated[]    = $gid;
 		}
-		return [ 'ok' => true, 'seated' => $seated, 'needs_device' => $needs, 'guests' => self::guest_cards( $mid, $rid, $epoch ) ];
+		unset( $g );
+		return [ 'ok' => true, 'seated' => $seated, 'needs_device' => $needs, 'guests' => self::guest_cards( $mid, $rid, $epoch, $in_room, $guests ) ];
 	}
 
 	// ── The calendar ────────────────────────────────────────────────────────

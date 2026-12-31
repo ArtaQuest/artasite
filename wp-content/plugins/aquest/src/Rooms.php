@@ -293,7 +293,7 @@ final class Rooms {
 			'is_member'   => $me !== null,
 			'read_only'   => $me === null,
 			'last_at'     => (int) $room['last_at'],
-			'in_call'     => self::call_roster( $rid ),
+			'in_call'     => self::call_roster( $rid, null, $members ),
 			'max_call'    => self::MESH_MAX,
 			'max_members' => self::MAX_MEMBERS,
 		];
@@ -306,11 +306,12 @@ final class Rooms {
 	 * accepted for in-flight clients). Any beacon whose elapsed time exceeds its `ttl` is actively
 	 * deleted so a locked phone that stopped heartbeating never lingers as a ghost participant.
 	 */
-	public static function call_roster( $room_id, $now = null ) {
-		$rid = (int) $room_id;
-		$ts  = $now === null ? Data::now() : (int) $now;
-		$out = [];
-		foreach ( self::members_of( $rid ) as $m ) {
+	public static function call_roster( $room_id, $now = null, $members = null ) {
+		$rid  = (int) $room_id;
+		$ts   = $now === null ? Data::now() : (int) $now;
+		$list = is_array( $members ) ? $members : self::members_of( $rid );
+		$out  = [];
+		foreach ( $list as $m ) {
 			$uid = (int) $m['user_id'];
 			$key = 'aq_room_in_' . $rid . '_' . $uid;
 			$val = get_transient( $key );
@@ -520,6 +521,8 @@ final class Rooms {
 			return Rest::err( 'not_owner', 'Only the room’s owner can remove someone.', 403 );
 		}
 		$wpdb->delete( Data::t( 'aq_room_members' ), [ 'room_id' => $rid, 'user_id' => $target ] );
+		delete_transient( 'aq_room_in_' . $rid . '_' . $target );
+		delete_transient( 'aq_room_seen_' . $rid . '_' . $target );
 		$left = self::members_of( $rid );
 		if ( ! $left ) {
 			$wpdb->delete( Data::t( 'aq_room_msgs' ), [ 'room_id' => $rid ] );
@@ -668,9 +671,11 @@ final class Rooms {
 			delete_transient( 'aq_room_in_' . $rid . '_' . $uid );
 			return [ 'ok' => true, 'in_call' => self::call_roster( $rid ) ];
 		}
-		$now    = Data::now();
-		$roster = self::call_roster( $rid, $now );
-		if ( ! in_array( $uid, $roster, true ) && count( $roster ) >= self::MESH_MAX ) {
+		$now     = Data::now();
+		$members = self::members_of( $rid );
+		$roster  = self::call_roster( $rid, $now, $members );
+		$was_in  = in_array( $uid, $roster, true );
+		if ( ! $was_in && count( $roster ) >= self::MESH_MAX ) {
 			return Rest::err( 'call_full', 'This call is full — ' . self::MESH_MAX . ' people is the limit for a call with no server in the middle.', 400 );
 		}
 		$bg  = (int) Rest::p( $req, 'bg', 0 ) === 1;
@@ -679,7 +684,7 @@ final class Rooms {
 		// Tell the room somebody started a call — once per member per minute, and never the mutes.
 		if ( $act !== 'heartbeat' && count( $roster ) === 0 ) {
 			$me = get_userdata( $uid );
-			foreach ( self::members_of( $rid ) as $m ) {
+			foreach ( $members as $m ) {
 				$target = (int) $m['user_id'];
 				if ( $target === $uid || (int) $m['muted'] === 1 ) { continue; }
 				Notify::push(
@@ -688,9 +693,12 @@ final class Rooms {
 				);
 			}
 		}
+		if ( ! $was_in ) {
+			$roster[] = $uid;
+		}
 		return [
 			'ok'          => true,
-			'in_call'     => self::call_roster( $rid, $now ),
+			'in_call'     => $roster,
 			'heartbeat_s' => $bg ? self::CALL_BG_HEARTBEAT_S : self::CALL_HEARTBEAT_S,
 			'bg_grace_s'  => self::CALL_BG_GRACE_S,
 			'timeout_s'   => $ttl,
@@ -710,9 +718,12 @@ final class Rooms {
 	 * With neither, the answer is the STUN list and `relay:false`, and the call surface words a
 	 * failed connection accordingly.
 	 */
-	const TURN_TTL_S   = 43200; // minted credentials live twice as long as the cache
-	const TURN_CACHE_S = 21600;
-	public static function ice() {
+	const TURN_TTL_S        = 43200; // minted credentials live twice as long as the cache
+	const TURN_CACHE_S      = 21600;
+	/** Short negative-cache backoff (s) when Cloudflare TURN minting fails, so outages do not stall PHP workers. */
+	const TURN_FAIL_CACHE_S = 60;
+	public static function ice( $req = null ) {
+		if ( Rest::throttle( 'aq_room_ice', 30, 60 ) ) { return Rest::err( 'rate_limited', 'Slow down', 429 ); }
 		$stun = [
 			[ 'urls' => [ 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302' ] ],
 			[ 'urls' => [ 'stun:stun.cloudflare.com:3478' ] ],
@@ -732,7 +743,7 @@ final class Rooms {
 			if ( is_array( $cached ) && ! empty( $cached['urls'] ) ) {
 				$cached['urls'] = self::ensure_turn_443( (array) $cached['urls'] );
 				$turn[] = $cached;
-			} else {
+			} elseif ( ! get_transient( 'aq_turn_cf_fail' ) ) {
 				$r = wp_remote_post( 'https://rtc.live.cloudflare.com/v1/turn/keys/' . rawurlencode( $kid ) . '/credentials/generate-ice-servers', [
 					'timeout' => 8,
 					'headers' => [ 'Authorization' => 'Bearer ' . $tok, 'Content-Type' => 'application/json' ],
@@ -745,6 +756,8 @@ final class Rooms {
 					$entry = [ 'urls' => self::ensure_turn_443( (array) $first['urls'] ), 'username' => (string) $first['username'], 'credential' => (string) $first['credential'] ];
 					set_transient( 'aq_turn_cf', $entry, self::TURN_CACHE_S );
 					$turn[] = $entry;
+				} else {
+					set_transient( 'aq_turn_cf_fail', 1, self::TURN_FAIL_CACHE_S );
 				}
 			}
 		}
