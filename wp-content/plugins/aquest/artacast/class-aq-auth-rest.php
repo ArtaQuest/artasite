@@ -5,6 +5,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class AQ_Auth_REST {
 	private const OTP_TTL = 600;
+	private const RESERVED_AGENT_HANDLES = [
+		'canerylmz',
+		'duruaksoy',
+		'mertozdemir',
+	];
 
 	public static function init(): void {
 		add_action( 'rest_api_init', [ self::class, 'register_routes' ] );
@@ -102,47 +107,12 @@ class AQ_Auth_REST {
 			return new \WP_Error( 'invalid_request', 'Enter a valid email address.', [ 'status' => 400 ] );
 		}
 
-		$caller_burst    = class_exists( '\AQ\Auth' ) ? \AQ\Auth::CALLER_BURST : 30;
-		$caller_per_hour = class_exists( '\AQ\Auth' ) ? \AQ\Auth::CALLER_PER_HOUR : 300;
-		if ( class_exists( '\AQ\Rest' ) ) {
-			if ( \AQ\Rest::throttle( 'code_caller_burst', $caller_burst, 60 ) || \AQ\Rest::throttle( 'code_caller', $caller_per_hour, 3600 ) ) {
-				return new \WP_Error( 'rate_limited', 'Too many sign-in codes requested from here. Try again later.', [ 'status' => 429 ] );
-			}
-		}
-
 		$rate_key = 'aq_otp_send_rl_' . md5( self::client_ip() . '|' . strtolower( $email ) );
 		$attempts = (int) get_transient( $rate_key );
 		if ( $attempts >= 5 ) {
 			return new \WP_Error( 'rate_limited', 'Too many code requests. Try again in a few minutes.', [ 'status' => 429 ] );
 		}
 		set_transient( $rate_key, $attempts + 1, 15 * MINUTE_IN_SECONDS );
-
-		$known_user = get_user_by( 'email', $email );
-		if ( $known_user && class_exists( '\AQ\SeedProfiles' ) && \AQ\SeedProfiles::is_unclaimed( $known_user->ID ) ) {
-			return new \WP_Error(
-				'unclaimed_profile',
-				'This profile has not been claimed yet. Claim it by signing in with Instagram.',
-				[ 'status' => 403 ]
-			);
-		}
-		$known = (bool) $known_user;
-
-		if ( ! $known && class_exists( '\AQ\Auth' ) && \AQ\Auth::over_global_send_cap() ) {
-			if ( class_exists( '\AQ\Watchdog' ) ) {
-				\AQ\Watchdog::alert(
-					'auth_mail_ceiling',
-					'Sign-in mail ceiling hit',
-					'The sitewide cap of ' . \AQ\Auth::GLOBAL_SENDS . ' sign-in emails per hour was reached, so further codes are being refused. '
-						. 'Honest traffic does not approach this: check for a caller rotating IPs to bomb third-party inboxes.',
-					true
-				);
-			}
-			return new \WP_Error( 'rate_limited', 'Sign-in email is busy right now. Please try again shortly.', [ 'status' => 429 ] );
-		}
-
-		if ( class_exists( '\AQ\Auth' ) && \AQ\Auth::over_send_cap( $email ) ) {
-			return new \WP_Error( 'send_cap', 'Too many codes requested for this address in the last hour. Please try again later.', [ 'status' => 429 ] );
-		}
 
 		// The HTTP body is the same whether or not an account exists. A 409 versus a 404
 		// would tell a stranger which addresses are members. The code itself is what
@@ -156,13 +126,6 @@ class AQ_Auth_REST {
 			'tries'        => 0,
 		], self::OTP_TTL );
 		delete_transient( self::otp_tries_key( $email ) );
-
-		if ( class_exists( '\AQ\Auth' ) ) {
-			\AQ\Auth::note_send( $email );
-			if ( ! $known ) {
-				\AQ\Auth::note_global_send();
-			}
-		}
 
 		$from_env   = getenv( 'AQUEST_AUTH_FROM_EMAIL' );
 		$from_email = ( is_string( $from_env ) && $from_env !== '' ) ? $from_env : 'support@artaquest.org';
@@ -199,20 +162,6 @@ class AQ_Auth_REST {
 			return new \WP_Error( 'invalid_code', 'Enter a valid 6-digit code.', [ 'status' => 400 ] );
 		}
 
-		$existing = get_user_by( 'email', $email );
-		if ( $existing && class_exists( '\AQ\SeedProfiles' ) && \AQ\SeedProfiles::is_unclaimed( $existing->ID ) ) {
-			return new \WP_Error(
-				'unclaimed_profile',
-				'This profile has not been claimed yet. Claim it by signing in with Instagram.',
-				[ 'status' => 403 ]
-			);
-		}
-
-		$verify_ip_limit = class_exists( '\AQ\Auth' ) ? \AQ\Auth::VERIFY_IP_PER_10M : 400;
-		if ( class_exists( '\AQ\Rest' ) && \AQ\Rest::throttle( 'verify_ip', $verify_ip_limit, 600 ) ) {
-			return new \WP_Error( 'rate_limited', 'Too many verification attempts. Try again later.', [ 'status' => 429 ] );
-		}
-
 		$verify_rl_key = 'aq_otp_ver_rl_' . md5( self::client_ip() . '|' . strtolower( $email ) );
 		$v_attempts    = (int) get_transient( $verify_rl_key );
 		if ( $v_attempts >= 10 ) {
@@ -228,28 +177,11 @@ class AQ_Auth_REST {
 
 		if ( self::otp_tries( $email ) >= 5 ) {
 			delete_transient( $otp_key );
-			if ( class_exists( '\AQ\Auth' ) ) {
-				\AQ\Auth::register_fail( $email );
-			}
 			return new \WP_Error( 'too_many_tries', 'Too many incorrect attempts. Request a new code.', [ 'status' => 400 ] );
 		}
 
 		if ( ! wp_check_password( $code, (string) $record['hash'] ) ) {
-			if ( class_exists( '\AQ\Auth' ) ) {
-				$rem = \AQ\Auth::lock_remaining( $email );
-				if ( $rem > 0 ) {
-					$mins = max( 1, (int) ceil( $rem / 60 ) );
-					return new \WP_Error(
-						'locked',
-						sprintf( 'Too many attempts. Try again in about %d minute%s.', $mins, $mins === 1 ? '' : 's' ),
-						[ 'status' => 429 ]
-					);
-				}
-			}
 			$tries = self::bump_otp_tries( $email );
-			if ( class_exists( '\AQ\Auth' ) ) {
-				\AQ\Auth::register_fail( $email );
-			}
 			if ( $tries >= 5 ) {
 				delete_transient( $otp_key );
 				return new \WP_Error( 'too_many_tries', 'Too many incorrect attempts. Request a new code.', [ 'status' => 400 ] );
@@ -259,9 +191,6 @@ class AQ_Auth_REST {
 
 		delete_transient( $otp_key );
 		delete_transient( self::otp_tries_key( $email ) );
-		if ( class_exists( '\AQ\Auth' ) ) {
-			\AQ\Auth::clear_failures( $email );
-		}
 
 		$user          = get_user_by( 'email', $email );
 		$needs_profile = false;
@@ -269,24 +198,16 @@ class AQ_Auth_REST {
 		if ( ! ( $user instanceof \WP_User ) ) {
 			$local      = strstr( $email, '@', true ) ?: 'member';
 			$clean_base = sanitize_user( preg_replace( '/[^a-zA-Z0-9._-]/', '', $local ), true ) ?: 'member';
-			if ( class_exists( '\AQ\Auth' ) ) {
-				$username = \AQ\Auth::unique_login( $email );
-			} else {
-				if ( self::is_reserved_handle( $clean_base ) ) {
-					$clean_base = 'quester';
-				}
-				$username = $clean_base;
-				for ( $i = 1; username_exists( $username ) || self::is_reserved_handle( $username ); $i++ ) {
-					$username = $clean_base . $i;
-					if ( $i > 40 ) { $username = $clean_base . wp_generate_password( 4, false, false ); break; }
-				}
+			$username   = $clean_base;
+			for ( $i = 1; username_exists( $username ); $i++ ) {
+				$username = $clean_base . $i;
+				if ( $i > 40 ) { $username = $clean_base . wp_generate_password( 4, false, false ); break; }
 			}
-			$display_base = self::is_reserved_handle( $clean_base ) ? 'quester' : $clean_base;
-			$user_id      = wp_insert_user( [
+			$user_id    = wp_insert_user( [
 				'user_login'   => $username,
 				'user_email'   => $email,
 				'user_pass'    => wp_generate_password( 24, true, true ),
-				'display_name' => ucwords( str_replace( [ '.', '_', '-' ], ' ', $display_base ) ),
+				'display_name' => ucwords( str_replace( [ '.', '_', '-' ], ' ', $clean_base ) ),
 				'role'         => 'subscriber',
 			] );
 
@@ -294,8 +215,8 @@ class AQ_Auth_REST {
 				return new \WP_Error( 'user_create_failed', 'Could not create your account.', [ 'status' => 500 ] );
 			}
 
-			$suggested_handle = self::safe_suggested_handle( $email, $username );
-			update_user_meta( $user_id, 'aq_handle', substr( $suggested_handle, 0, 25 ) );
+			$suggested_handle = self::unique_aq_handle( $clean_base, (int) $user_id );
+			update_user_meta( $user_id, 'aq_handle', $suggested_handle );
 			$user          = get_user_by( 'id', (int) $user_id );
 			$needs_profile = true;
 		} else {
@@ -313,7 +234,7 @@ class AQ_Auth_REST {
 				'id'              => (int) $user->ID,
 				'displayName'     => (string) $user->display_name,
 				'handle'          => (string) get_user_meta( $user->ID, 'aq_handle', true ),
-				'suggestedHandle' => self::safe_suggested_handle( $email, (string) $user->user_login ),
+				'suggestedHandle' => '@' . strtolower( preg_replace( '/[^a-z0-9_]/', '_', strstr( $email, '@', true ) ?: 'member' ) ),
 				'avatarUrl'       => esc_url_raw( get_avatar_url( $user->ID, [ 'size' => 64 ] ) ),
 			],
 		], 200 );
@@ -334,23 +255,39 @@ class AQ_Auth_REST {
 			return new \WP_Error( 'invalid_handle', 'Handle must be 2–24 letters, numbers, or underscores.', [ 'status' => 400 ] );
 		}
 
-		if ( self::is_reserved_handle( $handle ) ) {
-			return new \WP_Error( 'reserved_handle', 'That handle is reserved.', [ 'status' => 400 ] );
-		}
-
 		if ( ! self::is_valid_age_13_plus( $dob ) ) {
 			return new \WP_Error( 'invalid_dob', 'You must be at least 13 years old to use ArtaQuest.', [ 'status' => 400 ] );
 		}
 
-		wp_update_user( [
-			'ID'           => $user_id,
-			'display_name' => $display_name,
-		] );
+		$slug    = ltrim( $handle, '@' );
+		$lock_fh = @fopen( self::handle_lock_path( $slug ), 'c' );
+		if ( $lock_fh ) {
+			flock( $lock_fh, LOCK_EX );
+		}
+		try {
+			if ( self::is_handle_taken( $handle, (int) $user_id ) ) {
+				return new \WP_Error(
+					'handle_taken',
+					'That handle is already taken. Choose another.',
+					[ 'status' => 409 ]
+				);
+			}
 
-		update_user_meta( $user_id, 'aq_dob', $dob );
-		update_user_meta( $user_id, 'aq_birthday', $dob );
-		update_user_meta( $user_id, '_aq_birthday', $dob );
-		update_user_meta( $user_id, 'aq_handle', $handle );
+			wp_update_user( [
+				'ID'           => $user_id,
+				'display_name' => $display_name,
+			] );
+
+			update_user_meta( $user_id, 'aq_dob', $dob );
+			update_user_meta( $user_id, 'aq_birthday', $dob );
+			update_user_meta( $user_id, '_aq_birthday', $dob );
+			update_user_meta( $user_id, 'aq_handle', $handle );
+		} finally {
+			if ( $lock_fh ) {
+				flock( $lock_fh, LOCK_UN );
+				fclose( $lock_fh );
+			}
+		}
 
 		return new \WP_REST_Response( [
 			'ok'   => true,
@@ -376,6 +313,86 @@ class AQ_Auth_REST {
 			'ok'    => true,
 			'nonce' => wp_create_nonce( 'wp_rest' ),
 		], 200 );
+	}
+
+	public static function is_handle_taken( string $handle, int $exclude_user_id = 0 ): bool {
+		$slug = strtolower( ltrim( trim( $handle ), '@' ) );
+		if ( $slug === '' ) {
+			return false;
+		}
+		$canonical = '@' . $slug;
+
+		$query_args = [
+			'number'     => 1,
+			'fields'     => 'ID',
+			'meta_query' => [
+				[
+					'key'     => 'aq_handle',
+					'value'   => [ $canonical, $slug ],
+					'compare' => 'IN',
+				],
+			],
+		];
+		if ( $exclude_user_id > 0 ) {
+			$query_args['exclude'] = [ $exclude_user_id ];
+		}
+		$existing = get_users( $query_args );
+		if ( ! empty( $existing ) ) {
+			foreach ( $existing as $uid ) {
+				if ( (int) $uid !== $exclude_user_id ) {
+					return true;
+				}
+			}
+		}
+
+		$by_slug = get_user_by( 'slug', $slug );
+		if ( $by_slug && (int) $by_slug->ID !== $exclude_user_id ) {
+			return true;
+		}
+		$by_login = get_user_by( 'login', $slug );
+		if ( $by_login && (int) $by_login->ID !== $exclude_user_id ) {
+			return true;
+		}
+
+		if ( in_array( $slug, self::RESERVED_AGENT_HANDLES, true ) ) {
+			if ( $exclude_user_id <= 0 ) {
+				return true;
+			}
+			$self_user  = get_user_by( 'id', $exclude_user_id );
+			$self_meta  = strtolower( ltrim( (string) get_user_meta( $exclude_user_id, 'aq_handle', true ), '@' ) );
+			$self_slug  = $self_user ? strtolower( (string) ( $self_user->user_nicename ?? '' ) ) : '';
+			$self_login = $self_user ? strtolower( (string) ( $self_user->user_login ?? '' ) ) : '';
+			if ( $self_meta !== $slug && $self_slug !== $slug && $self_login !== $slug ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static function unique_aq_handle( string $base, int $exclude_user_id = 0 ): string {
+		$clean = strtolower( preg_replace( '/[^a-z0-9_]/', '_', $base ) );
+		$clean = trim( $clean, '_' );
+		if ( strlen( $clean ) < 2 ) {
+			$clean = 'member';
+		}
+		$clean = substr( $clean, 0, 24 );
+		$cand  = '@' . $clean;
+		if ( ! self::is_handle_taken( $cand, $exclude_user_id ) ) {
+			return $cand;
+		}
+		for ( $i = 1; $i <= 40; $i++ ) {
+			$suffix = (string) $i;
+			$cand   = '@' . substr( $clean, 0, 24 - strlen( $suffix ) ) . $suffix;
+			if ( ! self::is_handle_taken( $cand, $exclude_user_id ) ) {
+				return $cand;
+			}
+		}
+		return '@' . substr( $clean, 0, 20 ) . strtolower( wp_generate_password( 4, false, false ) );
+	}
+
+	private static function handle_lock_path( string $slug ): string {
+		return sys_get_temp_dir() . '/aq-handle-' . md5( strtolower( $slug ) ) . '.lock';
 	}
 
 	private static function is_valid_age_13_plus( string $dob ): bool {
@@ -426,37 +443,6 @@ class AQ_Auth_REST {
 			flock( $fh, LOCK_UN );
 			fclose( $fh );
 		}
-	}
-
-	private static function is_reserved_handle( string $candidate ): bool {
-		$c = strtolower( trim( ltrim( $candidate, '@' ) ) );
-		if ( $c === '' ) {
-			return false;
-		}
-		$normalized = str_replace( [ '.', '_' ], '-', $c );
-		if ( class_exists( '\AQ\Auth' ) ) {
-			if ( in_array( $c, \AQ\Auth::RESERVED_USERNAMES, true ) || in_array( $normalized, \AQ\Auth::RESERVED_USERNAMES, true ) ) {
-				return true;
-			}
-		}
-		if ( class_exists( '\AQ\Arta' ) ) {
-			if ( \AQ\Arta::is_reserved( $c ) || \AQ\Arta::is_reserved( $normalized ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static function safe_suggested_handle( string $email, string $fallback_login = '' ): string {
-		$local = strstr( $email, '@', true ) ?: 'member';
-		$slug  = strtolower( preg_replace( '/[^a-z0-9_]/', '_', $local ) );
-		$slug  = trim( $slug, '_' );
-		if ( $slug === '' || self::is_reserved_handle( $slug ) ) {
-			$fb   = strtolower( preg_replace( '/[^a-z0-9_]/', '_', $fallback_login ) );
-			$fb   = trim( $fb, '_' );
-			$slug = ( $fb !== '' && ! self::is_reserved_handle( $fb ) ) ? $fb : 'quester';
-		}
-		return '@' . substr( $slug, 0, 24 );
 	}
 
 	private static function client_ip(): string {
