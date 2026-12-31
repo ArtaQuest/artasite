@@ -1,8 +1,15 @@
 <?php
-$skin = get_option( 'theme_mods_ms-lms-starter-theme' );
+$skin         = get_option( 'theme_mods_ms-lms-starter-theme' );
+$skin         = is_array( $skin ) ? $skin : array();
+$blog_skin    = ( isset( $skin['ms_lms_starter_blog_skin'] ) && is_scalar( $skin['ms_lms_starter_blog_skin'] ) && '' !== (string) $skin['ms_lms_starter_blog_skin'] )
+	? (string) $skin['ms_lms_starter_blog_skin']
+	: 'list';
+$blog_columns = ( isset( $skin['ms_lms_starter_blog_skin_columns'] ) && is_scalar( $skin['ms_lms_starter_blog_skin_columns'] ) && '' !== (string) $skin['ms_lms_starter_blog_skin_columns'] )
+	? (string) $skin['ms_lms_starter_blog_skin_columns']
+	: '1';
 
 if ( have_posts() ) : ?>
-	<div class="posts-template post-layout-<?php echo esc_attr( $skin['ms_lms_starter_blog_skin'] ); ?> post-layout-columns-<?php echo esc_attr( $skin['ms_lms_starter_blog_skin_columns'] ); ?>">
+	<div class="posts-template post-layout-<?php echo esc_attr( $blog_skin ); ?> post-layout-columns-<?php echo esc_attr( $blog_columns ); ?>">
 		<?php
 		$blog_page_id = get_option( 'page_for_posts' );
 
