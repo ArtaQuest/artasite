@@ -757,6 +757,10 @@ if [ -f tools/php-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1;
   else printf '%s\n' "$pt" | sed 's/^/    /'; fail "aquest PHP test drift guard failed"; mark; fi
 else fail "tools/php-tests-preflight-gate.mjs or node missing"; mark; fi
 
+if [ -f tools/test-locale-router-paths.sh ]; then
+  if out=$(bash tools/test-locale-router-paths.sh 2>&1); then ok "$out"
+  else printf '%s\n' "$out" | sed 's/^/    /'; fail "test-locale-router-paths.sh failed"; mark; fi
+else fail "tools/test-locale-router-paths.sh missing"; mark; fi
 # tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
 # status messages. Temp files and made-up values only.
 step "Neon credentials script — merge, token failure, bad replies"

@@ -5,7 +5,7 @@ import {
   type CalendarCal, type CalendarItem, type CalendarKind,
 } from "../lib/api";
 import { RailPortal } from "../components/RightRail";
-import { isLoggedIn, localePath } from "../lib/wp";
+import { isLoggedIn, routerPath } from "../lib/wp";
 import { Button, EmptyState, ErrorNote, PageHero, Segmented, StatusNote, Toolbar, cx } from "../components/ui";
 
 /**
@@ -159,7 +159,7 @@ function ItemActions({ it }: { it: CalendarItem }) {
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
       {it.url && it.status !== "cancelled" && (
-        <Link to={localePath(it.url)}
+        <Link to={routerPath(it.url)}
           className={cx(ACTION, "bg-yang px-4 text-on-accent transition-colors hover:bg-yin hover:text-white")}>
           {openLabel(it)}
         </Link>
@@ -217,7 +217,7 @@ function ItemRow({ it, now }: { it: CalendarItem; now: number }) {
       {/* THE WHOLE ROW IS THE LINK. It used to be the title alone — a 23px line inside a 70px
           card, so most of what looked pressable was not. A stretched <a> behind the content, with
           the content ignoring the pointer so a tap anywhere on the row lands on it. */}
-      {it.url && <Link to={localePath(it.url)} className="absolute inset-0 z-0 rounded-card outline-none" aria-label={it.title} />}
+      {it.url && <Link to={routerPath(it.url)} className="absolute inset-0 z-0 rounded-card outline-none" aria-label={it.title} />}
       {/* The time column is what makes a list of rows read as a day. The zone is NOT repeated here:
           the toolbar above says once, in words, which zone every time on the page is in, and a
           two-letter code under each clock was the same fact forty times at 11px. */}
@@ -337,7 +337,7 @@ function SourcesPanel() {
           <li key={s.href}>
             <p className="text-[13px] font-semibold text-ink">{s.label}</p>
             <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-2">{s.body}</p>
-            <Link to={localePath(s.href)} className="-mx-1 mt-0.5 inline-flex h-10 items-center px-1 text-[12.5px] font-semibold text-ink-2 hover:text-ink">
+            <Link to={routerPath(s.href)} className="-mx-1 mt-0.5 inline-flex h-10 items-center px-1 text-[12.5px] font-semibold text-ink-2 hover:text-ink">
               {s.cta} →
             </Link>
           </li>

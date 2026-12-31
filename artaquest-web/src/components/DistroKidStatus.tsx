@@ -14,7 +14,7 @@ import {
   safeDistroKidHref,
   type DistroKidStatusTone,
 } from "../lib/distrokid-status";
-import { localePath, uiLocale } from "../lib/wp";
+import { routerPath, uiLocale } from "../lib/wp";
 import { Button, Card, Pill, StatusNote, cx } from "./ui";
 
 function toneClass(tone: DistroKidStatusTone): string {
@@ -264,7 +264,7 @@ export function DistroKidQueuePanel() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Link
-                      to={localePath(`/listen/${job.track_id}/`)}
+                      to={routerPath(`/listen/${job.track_id}/`)}
                       className="truncate text-[14px] font-semibold text-ink hover:text-yin-ink"
                     >
                       {job.title || `Track #${job.track_id}`}
