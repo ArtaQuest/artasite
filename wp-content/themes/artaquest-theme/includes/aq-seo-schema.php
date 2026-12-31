@@ -455,6 +455,73 @@ function aq_seo_notebook( $n ) {
 	return $node;
 }
 
+/**
+ * Schema.org NewsArticle node for one ArtaNews detection (/news/<slug>/).
+ *
+ * @param object $det Row from aq_news_events.
+ * @return array
+ */
+function aq_seo_detection( $det ) {
+	$home = home_url( '/' );
+	$url  = function_exists( 'aq_detection_url' ) ? aq_detection_url( $det ) : $home;
+	$desc = function_exists( 'aq_detection_description' )
+		? aq_detection_description( $det )
+		: (string) ( $det->headline ?? '' );
+	$meta = json_decode( (string) ( $det->measures ?? '' ), true );
+	$meta = is_array( $meta ) ? $meta : array();
+	$node = array(
+		'@type'               => 'NewsArticle',
+		'@id'                 => $url . '#article',
+		'url'                 => $url,
+		'mainEntityOfPage'    => array(
+			'@type' => 'WebPage',
+			'@id'   => $url,
+		),
+		'headline'            => (string) ( $det->headline ?? '' ),
+		'description'         => $desc,
+		'inLanguage'          => aq_seo_bcp47(),
+		'isAccessibleForFree' => true,
+		'image'               => get_theme_file_uri( 'assets/brand/social-card-1200x630.png' ),
+		'author'              => array(
+			'@type' => array( 'Organization', 'NGO' ),
+			'name'  => 'ArtaQuest Foundation',
+			'url'   => $home,
+			'@id'   => $home . '#org',
+		),
+		'publisher'           => array(
+			'@type' => array( 'Organization', 'NGO' ),
+			'name'  => 'ArtaQuest Foundation',
+			'@id'   => $home . '#org',
+		),
+	);
+	$first = (int) ( $det->first_ts ?? 0 );
+	$last  = (int) ( $det->last_ts ?? 0 );
+	if ( $first > 0 ) {
+		$node['datePublished'] = gmdate( 'c', $first );
+	}
+	if ( $last > 0 ) {
+		$node['dateModified'] = gmdate( 'c', $last );
+	} elseif ( $first > 0 ) {
+		$node['dateModified'] = gmdate( 'c', $first );
+	}
+	$place   = trim( (string) ( $det->place ?? '' ) );
+	$country = trim( (string) ( $det->country ?? '' ) );
+	$where   = ( '' !== $place && '' !== $country && false === stripos( $place, $country ) )
+		? $place . ', ' . $country
+		: ( '' !== $place ? $place : $country );
+	if ( '' !== $where ) {
+		$node['contentLocation'] = array(
+			'@type' => 'Place',
+			'name'  => $where,
+		);
+	}
+	$src_url = trim( (string) ( $meta['source']['url'] ?? '' ) );
+	if ( '' !== $src_url && preg_match( '#^https?://#i', $src_url ) ) {
+		$node['isBasedOn'] = $src_url;
+	}
+	return $node;
+}
+
 add_action(
 	'wp_head',
 	function () {
@@ -693,6 +760,14 @@ add_action(
 			}
 		}
 
+		// ── One ArtaNews detection (/news/<slug>/) → NewsArticle ──
+		if ( function_exists( 'aq_app_current_detection' ) ) {
+			$aq_det = aq_app_current_detection();
+			if ( $aq_det ) {
+				$nodes[] = aq_seo_detection( $aq_det );
+			}
+		}
+
 		// ── Breadcrumbs on inner content (generic singular pages) ──
 		// Skip the thread pages: they're real WP pages (is_singular true) but a richer,
 		// content-aware breadcrumb is built for them below — emitting both would conflict.
@@ -729,6 +804,12 @@ add_action(
 				$crumbs[] = array( $bhubs[ $bhub ][0], $home . $bhub . '/' );
 			}
 			$crumbs[] = array( (string) $bn->title, aq_notebook_url( $bn ) );
+		} elseif ( function_exists( 'aq_app_current_detection' ) && ( $bd = aq_app_current_detection() ) ) {
+			$crumbs = array(
+				array( 'ArtaQuest', $home ),
+				array( 'The Feed', $home . 'works/' ),
+				array( (string) $bd->headline, function_exists( 'aq_detection_url' ) ? aq_detection_url( $bd ) : $home ),
+			);
 		} elseif ( function_exists( 'aq_app_current_thread' ) && ( $bt2 = aq_app_current_thread() ) ) {
 			$crumbs = array(
 				array( 'ArtaQuest', $home ),
