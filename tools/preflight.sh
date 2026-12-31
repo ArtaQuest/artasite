@@ -427,6 +427,7 @@ run_aq_php_test "LyricVideo — public generation API, STT pool, admin publish" 
 run_aq_php_test "McpCreateIssue — gh_create_issue schema, validation" test-mcp-create-issue.php
 run_aq_php_test "McpRevamp — context, patch, checkpoint, health, errors" test-mcp-revamp.php
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
+run_aq_php_test "NeonA — AQ Security resolution, retired rejection, Titan split (#576)" test-neon-a-account.php
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "FeedHide — admin hide/unhide, auth, feed filtering"  test-notebook-hide.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
