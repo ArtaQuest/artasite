@@ -1171,7 +1171,8 @@ final class Chat {
 			'SELECT COUNT(*) FROM ' . Data::t( 'aq_chat_msgs' ) . ' WHERE chat_id = %d AND sender_id = %d',
 			[ (int) $chat['id'], $uid ]
 		) === 1;
-		if ( (int) Rest::p( $req, 'notify', 1 ) === 1
+		if ( $peer !== $uid
+			&& (int) Rest::p( $req, 'notify', 1 ) === 1
 			&& ! self::in_chat( $peer, (int) $chat['id'] )
 			&& ! self::flag( $chat, $peer, 'mute' )
 			&& ( ! $is_request || $first_ask ) ) {
