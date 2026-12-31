@@ -13,6 +13,7 @@ import { useMotionOff } from "../lib/theme";
 import { isLoggedIn } from "../lib/wp";
 import { Spectrum } from "./audio-player";
 import { playerBarClassName } from "./player-layout";
+import { attachModalDialogBehavior } from "./player-dialog";
 
 export type Repeat = "off" | "all" | "one";
 
@@ -245,8 +246,11 @@ export function PlayerBar({ p }: { p: ReturnType<typeof usePlayer> }) {
   const { state } = p;
   const motionOff = useMotionOff();
   const [big, setBig] = useState(false);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const openBtnRef = useRef<HTMLButtonElement | null>(null);
   const aboveTabs = isLoggedIn();
   const item = state.current;
+  const hasItem = Boolean(item);
   // Mark the document while the bar is up so other fixed furniture (the Arta launcher, which is
   // also bottom-right at z-60) lifts clear of it — verified by hit-testing: it was swallowing the
   // Next-track click outright.
@@ -255,6 +259,15 @@ export function PlayerBar({ p }: { p: ReturnType<typeof usePlayer> }) {
     document.documentElement.setAttribute("data-aq-player", "1");
     return () => document.documentElement.removeAttribute("data-aq-player");
   }, [item]);
+  useEffect(() => {
+    if (!big || !hasItem) return;
+    const dialog = sheetRef.current;
+    if (!dialog) return;
+    return attachModalDialogBehavior(dialog, {
+      onClose: () => setBig(false),
+      restoreFocusTo: openBtnRef.current,
+    });
+  }, [big, hasItem]);
   if (!item) return null;
   const pct = state.duration ? (state.time / state.duration) * 100 : 0;
 
@@ -277,7 +290,7 @@ export function PlayerBar({ p }: { p: ReturnType<typeof usePlayer> }) {
   return (
     <>
       {big && (
-        <div className="aq-pl-sheet" role="dialog" aria-label="Now playing" onClick={() => setBig(false)}>
+        <div ref={sheetRef} tabIndex={-1} className="aq-pl-sheet" role="dialog" aria-modal="true" aria-label="Now playing" onClick={() => setBig(false)}>
           <div className="aq-pl-sheet-card" onClick={(e) => e.stopPropagation()}>
             <button type="button" className="aq-pl-btn aq-pl-close" onClick={() => setBig(false)} aria-label="Close now playing">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
@@ -310,7 +323,7 @@ export function PlayerBar({ p }: { p: ReturnType<typeof usePlayer> }) {
       )}
       <div className={playerBarClassName(aboveTabs)} role="region" aria-label="Player">
         <span className="aq-pl-prog" aria-hidden><span style={{ width: `${pct}%` }} /></span>
-        <button type="button" className="aq-pl-meta" onClick={() => setBig(true)} aria-label="Open now playing">
+        <button ref={openBtnRef} type="button" className="aq-pl-meta" onClick={() => setBig(true)} aria-label="Open now playing">
           <Cover item={item} />
           <span className="aq-pl-meta-txt" data-ay-skip="1">
             <span className="aq-pl-meta-title">{item.title}</span>
@@ -330,14 +343,19 @@ export function PlayerBar({ p }: { p: ReturnType<typeof usePlayer> }) {
 export function VideoLightbox({ item, onClose }: { item: MediaItem; onClose: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const vref = useRef<HTMLVideoElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   useEffect(() => { let ok = true; void fileUrl(item.id).then((u) => { if (ok) { setUrl(u); void notePlayed(item.id); } }); return () => { ok = false; }; }, [item.id]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    return attachModalDialogBehavior(dialog, {
+      onClose: () => onCloseRef.current(),
+    });
+  }, []);
   return (
-    <div className="aq-vl" role="dialog" aria-label="Video player" onClick={onClose}>
+    <div ref={dialogRef} tabIndex={-1} className="aq-vl" role="dialog" aria-modal="true" aria-label="Video player" onClick={onClose}>
       <div className="aq-vl-card" onClick={(e) => e.stopPropagation()}>
         <div className="aq-vl-head">
           <span className="aq-vl-title" data-ay-skip="1">{item.title}</span>
