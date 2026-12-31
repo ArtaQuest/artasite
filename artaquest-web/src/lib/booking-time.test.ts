@@ -171,7 +171,7 @@ test("booking, calendar, meet, and artacast formatters pass uiLocale() and never
     );
     assert.match(
       src,
-      /Intl\.DateTimeFormat\(\s*(?:uiLocale\(\)|locale)\b/,
+      /Intl\.DateTimeFormat\(\s*(?:uiLocale\(\)|locale\b)/,
       `${rel} must pass uiLocale() to Intl.DateTimeFormat`,
     );
   }

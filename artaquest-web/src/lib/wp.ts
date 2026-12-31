@@ -10,6 +10,7 @@ import { aqFetch } from "./offline/fetch";
 import { ApiError } from "./api";
 import { fetchWithNonceRetry } from "./nonce";
 import { SOCIAL_FIELDS, WEBSITE_FIELD, type Social } from "./socials";
+import { uiLang, uiLocale } from "./ui-locale";
 
 const BASE = "/wp-json";
 
@@ -305,7 +306,7 @@ export function routerPath(href: string): string {
   }
   return rest;
 }
-export { uiLang, uiLocale } from "./ui-locale";
+export { uiLang, uiLocale };
 
 // ── Auth (passwordless) — endpoints are unchanged in the new backend ─────────
 export type AuthResult = {
