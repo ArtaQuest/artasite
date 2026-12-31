@@ -1,0 +1,914 @@
+name,n_people,n_removed_as_male,n_male_by_name,n_male_by_face,removal,name_class,basis
+Ben,386,386,386,363,male_name,male,name list male share 0.99
+Lee,342,234,0,234,male_face_only,unisex,male-leaning/unisex (share 0.79); decided per person by face
+Luis,212,212,212,203,male_name,male,name list male share 0.99
+Alan,204,204,204,194,male_name,male,name list male share 1.00
+Evan,151,151,151,131,male_name,male,name list male share 0.98
+Ivan,145,145,145,139,male_name,male,name list male share 1.00
+Kim,348,118,0,118,male_face_only,female,female or unisex
+Devin,95,95,95,79,male_name,male,name list male share 0.90
+Terry,95,95,95,84,male_name,male,male-leaning name (share 0.81); 87% of bearers have male faces
+Erik,94,94,94,86,male_name,male,name list male share 1.00
+Al,89,89,89,84,male_name,male,name list male share 0.99
+Jean,125,88,0,88,male_face_only,female,female or unisex
+Pete,82,82,82,81,male_name,male,name list male share 1.00
+Jan,96,79,0,79,male_face_only,female,female or unisex
+Kurt,63,63,63,58,male_name,male,name list male share 1.00
+Mohamed,62,62,62,61,male_name,male,name list male share 1.00
+Eli,61,61,61,47,male_name,male,sources conflict (0.99 vs 0.37); 76% of bearers have male faces
+Andrea,247,51,0,51,male_face_only,female,female or unisex
+Rene,51,51,51,44,male_name,male,male-leaning name (share 0.70); 85% of bearers have male faces
+Denis,45,45,45,43,male_name,male,name list male share 0.96
+Levi,45,45,45,40,male_name,male,name list male share 0.99
+Nigel,44,44,44,43,male_name,male,name list male share 0.99
+Jalen,43,43,43,35,male_name,male,name list male share 0.96
+Mary,223,42,0,42,male_face_only,female,female or unisex
+Ari,40,40,40,23,male_name,male,name list male share 0.90
+Viktor,39,39,39,37,male_name,male,name list male share 1.00
+Emil,38,38,38,34,male_name,male,name list male share 1.00
+Claude,37,37,37,36,male_name,male,name list male share 0.99
+Sami,34,34,34,25,male_name,male,name list male share 0.99
+Dane,30,30,30,29,male_name,male,name list male share 0.99
+Alvin,29,29,29,27,male_name,male,name list male share 0.99
+Ariel,60,24,0,24,male_face_only,female,female or unisex
+Joan,70,24,0,24,male_face_only,female,female or unisex
+Simone,68,24,0,24,male_face_only,female,female or unisex
+Alice,144,23,0,23,male_face_only,female,female or unisex
+Anna,340,23,0,23,male_face_only,female,female or unisex
+Karan,24,23,0,23,male_face_only,female,female or unisex
+Reza,23,23,23,23,male_name,male,name list male share 1.00
+Dana,83,22,0,22,male_face_only,female,female or unisex
+Milan,31,22,0,22,male_face_only,unisex,male-leaning/unisex (share 0.62); decided per person by face
+Ezra,21,21,21,18,male_name,male,name list male share 0.96
+Ilya,21,21,21,18,male_name,male,male-leaning name (share 0.84); 85% of bearers have male faces
+Kaden,21,21,21,14,male_name,male,name list male share 0.98
+Sandy,39,21,0,21,male_face_only,female,female or unisex
+Sarah,364,21,0,21,male_face_only,female,female or unisex
+Kane,20,20,20,18,male_name,male,name list male share 1.00
+Van,19,19,19,16,male_name,male,name list male share 0.94
+Anne,115,18,0,18,male_face_only,female,female or unisex
+Elizabeth,194,18,0,18,male_face_only,female,female or unisex
+Elvis,18,18,18,17,male_name,male,name list male share 0.99
+Mat,18,18,18,18,male_name,male,name list male share 1.00
+Milo,18,18,18,12,male_name,male,name list male share 0.99
+Sara,214,18,0,18,male_face_only,female,female or unisex
+Asa,17,17,17,11,male_name,male,sources conflict (0.92 vs 0.01); 66% of bearers have male faces
+Dorothy,48,17,0,17,male_face_only,female,female or unisex
+Gunnar,17,17,17,17,male_name,male,sources conflict (1.00 vs 0.01); 98% of bearers have male faces
+Ira,17,17,17,13,male_name,male,name list male share 0.90
+Umar,17,17,17,17,male_name,male,name list male share 1.00
+Sage,29,16,0,16,male_face_only,female,female or unisex
+Sophie,218,16,0,16,male_face_only,female,female or unisex
+Tate,16,16,16,11,male_name,male,name list male share 0.95
+Emily,355,15,0,15,male_face_only,female,female or unisex
+Emma,290,15,0,15,male_face_only,female,female or unisex
+Helen,90,15,0,15,male_face_only,female,female or unisex
+Luiz,15,15,15,14,male_name,male,name list male share 1.00
+Nicola,43,15,0,15,male_face_only,female,female or unisex
+Ayden,14,14,14,8,male_name,male,sources conflict (0.97 vs 0.04); 66% of bearers have male faces
+Imran,14,14,14,14,male_name,male,sources conflict (1.00 vs 0.21); 99% of bearers have male faces
+Maria,247,14,0,14,male_face_only,female,female or unisex
+Nino,14,14,14,14,male_name,male,name list male share 0.99
+Rafa,20,14,0,14,male_face_only,female,female or unisex
+Renan,14,14,14,14,male_name,male,sources conflict (1.00 vs 0.40); 98% of bearers have male faces
+Tracy,56,14,0,14,male_face_only,female,female or unisex
+Emile,13,13,13,13,male_name,male,name list male share 0.93
+Frances,41,13,0,13,male_face_only,female,female or unisex
+Margaret,62,13,0,13,male_face_only,female,female or unisex
+Agus,12,12,12,7,male_name,male,name list male share 0.85
+Ale,30,12,0,12,male_face_only,female,female or unisex
+Carmen,76,12,0,12,male_face_only,female,female or unisex
+Eva,131,12,0,12,male_face_only,female,female or unisex
+Ike,12,12,12,11,male_name,male,name list male share 1.00
+Jane,109,12,0,12,male_face_only,female,female or unisex
+Julia,262,12,0,12,male_face_only,female,female or unisex
+Laura,301,12,0,12,male_face_only,female,female or unisex
+Lucy,131,12,0,12,male_face_only,female,female or unisex
+Nabil,12,12,12,12,male_name,male,name list male share 0.97
+Susan,104,12,0,12,male_face_only,female,female or unisex
+Anas,11,11,11,10,male_name,male,name list male share 1.00
+Arman,11,11,11,11,male_name,male,name list male share 1.00
+Charlotte,129,11,0,11,male_face_only,female,female or unisex
+Edith,25,11,0,11,male_face_only,female,female or unisex
+Ellen,65,11,0,11,male_face_only,female,female or unisex
+Fede,11,11,11,10,male_name,male,no name list; >=80% of bearers have male faces
+Gabriele,14,11,0,11,male_face_only,female,female or unisex
+Grace,168,11,0,11,male_face_only,female,female or unisex
+Olga,60,11,0,11,male_face_only,female,female or unisex
+Paris,55,11,0,11,male_face_only,female,female or unisex
+Ruth,55,11,0,11,male_face_only,female,female or unisex
+Aman,10,10,10,8,male_name,male,name list male share 0.93
+Cale,10,10,10,9,male_name,male,name list male share 0.99
+Caroline,143,10,0,10,male_face_only,female,female or unisex
+Ehsan,10,10,10,10,male_name,male,name list male share 1.00
+El,10,10,10,9,male_name,male,name list male share 0.86
+Elvin,10,10,10,10,male_name,male,sources conflict (0.99 vs 0.02); 99% of bearers have male faces
+Han,29,10,0,10,male_face_only,male_list_overridden_by_faces,"name list male share 0.85; overridden: bearers mostly female faces, decided per person"
+Louise,74,10,0,10,male_face_only,female,female or unisex
+Nicole,273,10,0,10,male_face_only,female,female or unisex
+Payton,34,10,0,10,male_face_only,female,female or unisex
+Sahil,10,10,10,10,male_name,male,name list male share 1.00
+Anita,52,9,0,9,male_face_only,female,female or unisex
+Armin,9,9,9,8,male_name,male,name list male share 1.00
+Can,9,9,9,9,male_name,male,name list male share 1.00
+Catherine,93,9,0,9,male_face_only,female,female or unisex
+Dudu,9,9,0,9,male_face_only,female,female or unisex
+Emir,9,9,9,8,male_name,male,sources conflict (1.00 vs 0.39); 92% of bearers have male faces
+Kade,9,9,9,9,male_name,male,name list male share 0.99
+Karen,133,9,0,9,male_face_only,unisex,male-leaning/unisex (share 0.65); decided per person by face
+Kate,209,9,0,9,male_face_only,female,female or unisex
+Kay,52,9,0,9,male_face_only,female,female or unisex
+Kofi,9,9,9,9,male_name,male,name list male share 1.00
+Lydia,63,9,0,9,male_face_only,female,female or unisex
+Mani,9,9,9,7,male_name,male,sources conflict (0.95 vs 0.06); 74% of bearers have male faces
+Marie,66,9,0,9,male_face_only,female,female or unisex
+Nancy,80,9,0,9,male_face_only,female,female or unisex
+Per,9,9,9,8,male_name,male,name list male share 1.00
+Yasin,9,9,9,8,male_name,male,name list male share 1.00
+Ade,8,8,8,7,male_name,male,name list male share 0.94
+Amine,8,8,8,8,male_name,male,sources conflict (0.97 vs 0.00); 100% of bearers have male faces
+Amy,254,8,0,8,male_face_only,female,female or unisex
+Anil,8,8,8,8,male_name,male,name list male share 1.00
+Baris,8,8,8,7,male_name,male,name list male share 0.99
+Danielle,173,8,0,8,male_face_only,female,female or unisex
+Erin,152,8,0,8,male_face_only,female,female or unisex
+Florence,29,8,0,8,male_face_only,female,female or unisex
+Joanna,75,8,0,8,male_face_only,female,female or unisex
+Karel,8,8,0,8,male_face_only,female,female or unisex
+Lisa,233,8,0,8,male_face_only,female,female or unisex
+Michele,46,8,0,8,male_face_only,female,female or unisex
+Michelle,238,8,0,8,male_face_only,female,female or unisex
+Niki,27,8,0,8,male_face_only,female,female or unisex
+Remi,13,8,0,8,male_face_only,female,female or unisex
+Rita,41,8,0,8,male_face_only,female,female or unisex
+Son,16,8,0,8,male_face_only,male_list_overridden_by_faces,"name list male share 1.00; overridden: bearers mostly female faces, decided per person"
+Virginia,42,8,0,8,male_face_only,female,female or unisex
+Ann,82,7,0,7,male_face_only,female,female or unisex
+Ant,7,7,7,7,male_name,male,name list male share 0.98
+Arda,7,7,7,7,male_name,male,name list male share 0.94
+Arne,7,7,7,7,male_name,male,sources conflict (1.00 vs 0.00); 100% of bearers have male faces
+Ayman,7,7,7,7,male_name,male,name list male share 0.98
+Aymen,7,7,7,6,male_name,male,name list male share 0.96
+Bader,7,7,7,7,male_name,male,name list male share 1.00
+Betty,51,7,0,7,male_face_only,female,female or unisex
+Claire,87,7,0,7,male_face_only,female,female or unisex
+Eleanor,26,7,0,7,male_face_only,female,female or unisex
+Elena,94,7,0,7,male_face_only,female,female or unisex
+Ella,133,7,0,7,male_face_only,female,female or unisex
+Eren,7,7,7,7,male_name,male,name list male share 0.93
+Ida,27,7,0,7,male_face_only,female,female or unisex
+Irene,45,7,0,7,male_face_only,female,female or unisex
+Jessica,374,7,0,7,male_face_only,female,female or unisex
+Lalo,7,7,7,6,male_name,male,name list male share 1.00
+Lynn,38,7,0,7,male_face_only,female,female or unisex
+Marian,23,7,0,7,male_face_only,female,female or unisex
+Martha,54,7,0,7,male_face_only,female,female or unisex
+Maya,123,7,0,7,male_face_only,female,female or unisex
+Ola,13,7,0,7,male_face_only,female,female or unisex
+Shirley,37,7,0,7,male_face_only,female,female or unisex
+Tobi,9,7,0,7,male_face_only,female,female or unisex
+Vanessa,173,7,0,7,male_face_only,female,female or unisex
+Victoria,207,7,0,7,male_face_only,female,female or unisex
+Zoran,7,7,7,7,male_name,male,name list male share 1.00
+Adel,9,6,0,6,male_face_only,female,female or unisex
+Ana,188,6,0,6,male_face_only,female,female or unisex
+Annie,86,6,0,6,male_face_only,female,female or unisex
+Arya,7,6,0,6,male_face_only,female,female or unisex
+Barbara,115,6,0,6,male_face_only,female,female or unisex
+Bebe,14,6,0,6,male_face_only,female,female or unisex
+Carla,86,6,0,6,male_face_only,female,female or unisex
+Cristina,69,6,0,6,male_face_only,female,female or unisex
+Del,6,6,6,6,male_name,male,name list male share 0.86
+Deniz,15,6,0,6,male_face_only,female,female or unisex
+Ervin,6,6,6,6,male_name,male,name list male share 1.00
+Ferran,6,6,6,5,male_name,male,male-leaning name (share 0.76); 83% of bearers have male faces
+Fidel,6,6,6,6,male_name,male,name list male share 1.00
+Gail,26,6,0,6,male_face_only,female,female or unisex
+Gertrude,11,6,0,6,male_face_only,female,female or unisex
+Hazel,26,6,0,6,male_face_only,female,female or unisex
+Ilan,6,6,6,6,male_name,male,name list male share 0.98
+Ingrid,44,6,0,6,male_face_only,female,female or unisex
+Janet,54,6,0,6,male_face_only,female,female or unisex
+Jennifer,240,6,0,6,male_face_only,female,female or unisex
+June,28,6,0,6,male_face_only,female,female or unisex
+Kiran,17,6,0,6,male_face_only,female,female or unisex
+Melissa,206,6,0,6,male_face_only,female,female or unisex
+Nour,14,6,0,6,male_face_only,female,female or unisex
+Oz,6,6,6,6,male_name,male,name list male share 1.00
+Papa,6,6,6,5,male_name,male,name list male share 1.00
+Pato,6,6,6,6,male_name,male,no name list; >=80% of bearers have male faces
+Paula,117,6,0,6,male_face_only,female,female or unisex
+Rachel,274,6,0,6,male_face_only,female,female or unisex
+Rose,53,6,0,6,male_face_only,female,female or unisex
+Sander,6,6,6,6,male_name,male,name list male share 0.95
+Stephanie,183,6,0,6,male_face_only,female,female or unisex
+Tan,6,6,6,4,male_name,male,name list male share 0.98
+Vivian,49,6,0,6,male_face_only,female,female or unisex
+Adi,15,5,0,5,male_face_only,female,female or unisex
+Agnes,19,5,0,5,male_face_only,female,female or unisex
+Amelia,47,5,0,5,male_face_only,female,female or unisex
+Ami,19,5,0,5,male_face_only,female,female or unisex
+Angela,126,5,0,5,male_face_only,female,female or unisex
+Christine,102,5,0,5,male_face_only,female,female or unisex
+Clara,64,5,0,5,male_face_only,female,female or unisex
+Darin,5,5,5,5,male_name,male,name list male share 0.99
+Diana,146,5,0,5,male_face_only,female,female or unisex
+Dora,12,5,0,5,male_face_only,female,female or unisex
+Fatima,35,5,0,5,male_face_only,female,female or unisex
+Fer,19,5,0,5,male_face_only,female,female or unisex
+Gale,11,5,0,5,male_face_only,female,female or unisex
+Gunner,5,5,5,5,male_name,male,name list male share 1.00
+Ha,9,5,0,5,male_face_only,female,female or unisex
+Irfan,5,5,5,5,male_name,male,name list male share 1.00
+Isabella,120,5,0,5,male_face_only,female,female or unisex
+Linda,112,5,0,5,male_face_only,female,female or unisex
+Loris,5,5,0,5,male_face_only,female,female or unisex
+Mahdi,5,5,5,5,male_name,male,name list male share 1.00
+Marion,27,5,0,5,male_face_only,female,female or unisex
+Nana,29,5,0,5,male_face_only,female,female or unisex
+Natalie,189,5,0,5,male_face_only,female,female or unisex
+Nina,113,5,0,5,male_face_only,female,female or unisex
+Olivia,276,5,0,5,male_face_only,female,female or unisex
+Pauline,31,5,0,5,male_face_only,female,female or unisex
+Raza,5,5,5,4,male_name,male,name list male share 1.00
+Rosa,26,5,0,5,male_face_only,female,female or unisex
+Sina,11,5,0,5,male_face_only,unisex,male-leaning/unisex (share 0.76); decided per person by face
+Sol,19,5,0,5,male_face_only,unisex,male-leaning/unisex (share 0.75); decided per person by face
+Sultan,5,5,5,5,male_name,male,sources conflict (1.00 vs 0.02); 100% of bearers have male faces
+Sun,6,5,0,5,male_face_only,female,female or unisex
+Surya,7,5,0,5,male_face_only,unisex,male-leaning/unisex (share 0.77); decided per person by face
+Toru,5,5,5,4,male_name,male,name list male share 1.00
+Yordan,5,5,5,4,male_name,male,name list male share 1.00
+Adin,4,4,4,3,male_name,male,name list male share 0.97
+Ak,4,4,0,4,male_face_only,unisex,male-leaning/unisex (share 0.66); decided per person by face
+Alexandra,164,4,0,4,male_face_only,female,female or unisex
+Alma,17,4,0,4,male_face_only,female,female or unisex
+Amanda,291,4,0,4,male_face_only,female,female or unisex
+Aras,4,4,4,4,male_name,male,name list male share 1.00
+Armen,4,4,4,3,male_name,male,name list male share 1.00
+Audrey,73,4,0,4,male_face_only,female,female or unisex
+Beatrice,24,4,0,4,male_face_only,female,female or unisex
+Benson,4,4,4,3,male_name,male,name list male share 1.00
+Claudia,96,4,0,4,male_face_only,female,female or unisex
+Dag,4,4,4,4,male_name,male,name list male share 1.00
+Daley,4,4,0,4,male_face_only,female,female or unisex
+Dami,7,4,0,4,male_face_only,unknown,no name list
+Denise,54,4,0,4,male_face_only,female,female or unisex
+Diane,45,4,0,4,male_face_only,female,female or unisex
+Edi,4,4,4,3,male_name,male,name list male share 0.94
+Eliza,32,4,0,4,male_face_only,female,female or unisex
+Engin,4,4,4,4,male_name,male,name list male share 0.97
+Eno,4,4,4,2,male_name,male,sources conflict (0.92 vs 0.12); 67% of bearers have male faces
+Erika,97,4,0,4,male_face_only,female,female or unisex
+Esther,51,4,0,4,male_face_only,female,female or unisex
+Fat,5,4,0,4,male_face_only,female,female or unisex
+Gabriela,66,4,0,4,male_face_only,female,female or unisex
+Gemma,44,4,0,4,male_face_only,female,female or unisex
+Gladys,18,4,0,4,male_face_only,female,female or unisex
+Gloria,55,4,0,4,male_face_only,female,female or unisex
+Hari,4,4,4,2,male_name,male,name list male share 1.00
+Humayun,4,4,0,4,male_face_only,female,female or unisex
+Iman,20,4,0,4,male_face_only,female,female or unisex
+Imre,4,4,4,4,male_name,male,sources conflict (1.00 vs 0.23); 100% of bearers have male faces
+Jeanne,21,4,0,4,male_face_only,female,female or unisex
+Joy,41,4,0,4,male_face_only,female,female or unisex
+Judith,39,4,0,4,male_face_only,female,female or unisex
+Kale,4,4,4,3,male_name,male,name list male share 0.97
+Kamar,4,4,4,4,male_name,male,name list male share 0.97
+Kari,17,4,0,4,male_face_only,female,female or unisex
+Lesley,19,4,0,4,male_face_only,female,female or unisex
+Luna,37,4,0,4,male_face_only,female,female or unisex
+Mabel,14,4,0,4,male_face_only,female,female or unisex
+Marguerite,7,4,0,4,male_face_only,female,female or unisex
+Marta,57,4,0,4,male_face_only,female,female or unisex
+Marti,7,4,0,4,male_face_only,female,female or unisex
+Mercedes,35,4,0,4,male_face_only,female,female or unisex
+Mile,4,4,4,4,male_name,male,no name list; >=80% of bearers have male faces
+Miriam,45,4,0,4,male_face_only,female,female or unisex
+Monica,93,4,0,4,male_face_only,female,female or unisex
+Nil,8,4,0,4,male_face_only,female,female or unisex
+Nile,4,4,4,4,male_name,male,name list male share 0.91
+Onur,4,4,4,4,male_name,male,name list male share 0.98
+Ozgur,4,4,4,3,male_name,male,name list male share 0.92
+Patricia,103,4,0,4,male_face_only,female,female or unisex
+Rabah,4,4,4,4,male_name,male,no name list; >=80% of bearers have male faces
+San,4,4,4,4,male_name,male,sources conflict (0.86 vs 0.25); 100% of bearers have male faces
+Sasa,4,4,0,4,male_face_only,female,female or unisex
+Sofia,141,4,0,4,male_face_only,female,female or unisex
+Sylvia,37,4,0,4,male_face_only,female,female or unisex
+Taylan,4,4,4,3,male_name,male,name list male share 0.97
+Umit,4,4,4,4,male_name,male,name list male share 0.90
+Umut,4,4,4,4,male_name,male,name list male share 0.94
+Yael,17,4,0,4,male_face_only,female,female or unisex
+Yul,4,4,4,4,male_name,male,name list male share 1.00
+Zade,4,4,4,3,male_name,male,sources conflict (0.98 vs 0.07); 85% of bearers have male faces
+Affan,3,3,3,3,male_name,male,name list male share 1.00
+Agnieszka,13,3,0,3,male_face_only,female,female or unisex
+Aki,9,3,0,3,male_face_only,female,female or unisex
+Aksel,3,3,3,2,male_name,male,sources conflict (1.00 vs 0.47); 67% of bearers have male faces
+Alaa,8,3,0,3,male_face_only,female,female or unisex
+Anastasia,47,3,0,3,male_face_only,female,female or unisex
+Anis,5,3,0,3,male_face_only,unisex,male-leaning/unisex (share 0.82); decided per person by face
+Annette,19,3,0,3,male_face_only,female,female or unisex
+Aric,3,3,3,3,male_name,male,name list male share 1.00
+Arin,8,3,0,3,male_face_only,female,female or unisex
+Arsen,3,3,3,3,male_name,male,name list male share 1.00
+Arslan,3,3,3,3,male_name,male,name list male share 1.00
+Ayaz,3,3,0,3,male_face_only,unisex,male-leaning/unisex (share 0.85); decided per person by face
+Aydin,3,3,3,3,male_name,male,name list male share 0.99
+Belle,17,3,0,3,male_face_only,female,female or unisex
+Berat,3,3,0,3,male_face_only,unisex,male-leaning/unisex (share 0.75); decided per person by face
+Bianca,96,3,0,3,male_face_only,female,female or unisex
+Caglar,3,3,3,3,male_name,male,name list male share 0.93
+Carol,64,3,0,3,male_face_only,female,female or unisex
+Carolina,99,3,0,3,male_face_only,female,female or unisex
+Cecilia,29,3,0,3,male_face_only,female,female or unisex
+Christina,118,3,0,3,male_face_only,female,female or unisex
+Deborah,44,3,0,3,male_face_only,female,female or unisex
+Didi,10,3,0,3,male_face_only,female,female or unisex
+Dima,9,3,0,3,male_face_only,female,female or unisex
+Edna,9,3,0,3,male_face_only,female,female or unisex
+Ekin,4,3,0,3,male_face_only,female,female or unisex
+Esa,3,3,3,3,male_name,male,name list male share 0.86
+Fadi,3,3,3,3,male_name,male,sources conflict (1.00 vs 0.07); 96% of bearers have male faces
+Fermin,3,3,3,3,male_name,male,name list male share 1.00
+Georgia,76,3,0,3,male_face_only,female,female or unisex
+Germaine,4,3,0,3,male_face_only,female,female or unisex
+Gillian,27,3,0,3,male_face_only,female,female or unisex
+Gunter,3,3,3,3,male_name,male,name list male share 1.00
+Haile,6,3,0,3,male_face_only,female,female or unisex
+Hani,5,3,0,3,male_face_only,unisex,male-leaning/unisex (share 0.84); decided per person by face
+Hanif,3,3,3,3,male_name,male,sources conflict (1.00 vs 0.49); 92% of bearers have male faces
+Hedi,3,3,0,3,male_face_only,female,female or unisex
+Helena,30,3,0,3,male_face_only,female,female or unisex
+Helene,19,3,0,3,male_face_only,female,female or unisex
+Ilhan,3,3,3,2,male_name,male,sources conflict (0.91 vs 0.23); 67% of bearers have male faces
+Jacqueline,44,3,0,3,male_face_only,female,female or unisex
+Jenny,105,3,0,3,male_face_only,female,female or unisex
+Josephine,27,3,0,3,male_face_only,female,female or unisex
+Joyce,27,3,0,3,male_face_only,female,female or unisex
+Kadin,3,3,3,3,male_name,male,sources conflict (0.96 vs 0.00); 100% of bearers have male faces
+Kamran,3,3,3,2,male_name,male,name list male share 1.00
+Katerina,19,3,0,3,male_face_only,female,female or unisex
+Kathleen,49,3,0,3,male_face_only,female,female or unisex
+Kino,3,3,3,3,male_name,male,name list male share 1.00
+Kodi,4,3,0,3,male_face_only,female,female or unisex
+Lena,42,3,0,3,male_face_only,female,female or unisex
+Levin,3,3,3,3,male_name,male,sources conflict (1.00 vs 0.08); 100% of bearers have male faces
+Mariana,79,3,0,3,male_face_only,female,female or unisex
+Marianne,25,3,0,3,male_face_only,female,female or unisex
+Marina,90,3,0,3,male_face_only,female,female or unisex
+Matan,3,3,3,3,male_name,male,name list male share 1.00
+Melanie,81,3,0,3,male_face_only,female,female or unisex
+Mina,26,3,0,3,male_face_only,female,female or unisex
+Mir,3,3,3,3,male_name,male,name list male share 1.00
+Miro,3,3,3,2,male_name,male,name list male share 0.86
+Nadia,75,3,0,3,male_face_only,female,female or unisex
+Nam,10,3,0,3,male_face_only,male_list_overridden_by_faces,"name list male share 1.00; overridden: bearers mostly female faces, decided per person"
+Natalia,131,3,0,3,male_face_only,female,female or unisex
+Nuri,3,3,3,2,male_name,male,sources conflict (0.97 vs 0.35); 67% of bearers have male faces
+Oren,3,3,3,3,male_name,male,name list male share 1.00
+Ozan,3,3,3,3,male_name,male,name list male share 1.00
+Pamela,67,3,0,3,male_face_only,female,female or unisex
+Paola,64,3,0,3,male_face_only,female,female or unisex
+Phyllis,15,3,0,3,male_face_only,female,female or unisex
+Razi,3,3,0,3,male_face_only,unisex,male-leaning/unisex (share 0.80); decided per person by face
+Rebecca,150,3,0,3,male_face_only,female,female or unisex
+Rece,3,3,3,3,male_name,male,name list male share 0.99
+Sabrina,88,3,0,3,male_face_only,female,female or unisex
+Saki,3,3,3,2,male_name,male,sources conflict (0.92 vs 0.03); 67% of bearers have male faces
+Samo,3,3,0,3,male_face_only,unisex,male-leaning/unisex (share 0.74); decided per person by face
+Sandra,99,3,0,3,male_face_only,female,female or unisex
+Seba,4,3,0,3,male_face_only,female,female or unisex
+Selcuk,3,3,3,3,male_name,male,name list male share 1.00
+Sharon,56,3,0,3,male_face_only,female,female or unisex
+Sim,3,3,3,2,male_name,male,name list male share 1.00
+Sora,5,3,0,3,male_face_only,female,female or unisex
+Svetlana,20,3,0,3,male_face_only,female,female or unisex
+Tamas,3,3,3,3,male_name,male,sources conflict (1.00 vs 0.20); 100% of bearers have male faces
+Tanel,3,3,3,3,male_name,male,name list male share 0.87
+Tania,32,3,0,3,male_face_only,female,female or unisex
+Tatiana,54,3,0,3,male_face_only,female,female or unisex
+Terri,22,3,0,3,male_face_only,female,female or unisex
+Tina,86,3,0,3,male_face_only,female,female or unisex
+Tori,58,3,0,3,male_face_only,female,female or unisex
+Toto,3,3,0,3,male_face_only,female,female or unisex
+Turk,3,3,3,3,male_name,male,name list male share 0.92
+Ugur,3,3,3,3,male_name,male,name list male share 0.98
+Vera,32,3,0,3,male_face_only,female,female or unisex
+Veronica,80,3,0,3,male_face_only,female,female or unisex
+Violet,19,3,0,3,male_face_only,female,female or unisex
+Vita,7,3,0,3,male_face_only,female,female or unisex
+Wanda,18,3,0,3,male_face_only,female,female or unisex
+Wendy,65,3,0,3,male_face_only,female,female or unisex
+Yvonne,30,3,0,3,male_face_only,female,female or unisex
+Zeno,3,3,3,3,male_name,male,name list male share 1.00
+Ado,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.78); decided per person by face
+Ahsan,2,2,2,2,male_name,male,name list male share 1.00
+Aida,18,2,0,2,male_face_only,female,female or unisex
+Akin,2,2,2,2,male_name,male,name list male share 1.00
+Akram,2,2,2,2,male_name,male,name list male share 1.00
+Ala,3,2,0,2,male_face_only,female,female or unisex
+Alif,2,2,2,2,male_name,male,name list male share 1.00
+Alim,2,2,2,0,male_name,male,name list male share 1.00
+Aline,20,2,0,2,male_face_only,female,female or unisex
+Alize,6,2,0,2,male_face_only,female,female or unisex
+Amber,156,2,0,2,male_face_only,female,female or unisex
+An,5,2,0,2,male_face_only,female,female or unisex
+Anar,2,2,2,2,male_name,male,sources conflict (1.00 vs 0.31); 100% of bearers have male faces
+Ansel,2,2,2,2,male_name,male,name list male share 1.00
+Antonia,25,2,0,2,male_face_only,female,female or unisex
+Antonina,4,2,0,2,male_face_only,female,female or unisex
+Aran,2,2,2,0,male_name,male,name list male share 0.97
+Arden,9,2,0,2,male_face_only,female,female or unisex
+Arik,2,2,2,1,male_name,male,name list male share 1.00
+Aris,3,2,0,2,male_face_only,female,female or unisex
+Astrid,17,2,0,2,male_face_only,female,female or unisex
+Augusta,5,2,0,2,male_face_only,female,female or unisex
+Aurelia,4,2,0,2,male_face_only,female,female or unisex
+Ava,121,2,0,2,male_face_only,female,female or unisex
+Aya,19,2,0,2,male_face_only,female,female or unisex
+Aye,4,2,0,2,male_face_only,female,female or unisex
+Aytac,2,2,2,2,male_name,male,name list male share 0.85
+Bala,2,2,0,2,male_face_only,female,female or unisex
+Bali,2,2,2,1,male_name,male,name list male share 0.94
+Belen,13,2,0,2,male_face_only,female,female or unisex
+Birgit,6,2,0,2,male_face_only,female,female or unisex
+Bulent,2,2,2,2,male_name,male,name list male share 1.00
+Camila,84,2,0,2,male_face_only,female,female or unisex
+Cecile,10,2,0,2,male_face_only,female,female or unisex
+Constance,16,2,0,2,male_face_only,female,female or unisex
+Cynthia,51,2,0,2,male_face_only,female,female or unisex
+Dali,3,2,0,2,male_face_only,female,female or unisex
+Danis,2,2,2,2,male_name,male,name list male share 0.95
+Dolores,14,2,0,2,male_face_only,female,female or unisex
+Doni,3,2,0,2,male_face_only,female,female or unisex
+Doris,20,2,0,2,male_face_only,female,female or unisex
+Edo,2,2,2,1,male_name,male,name list male share 1.00
+Eileen,25,2,0,2,male_face_only,female,female or unisex
+Eka,2,2,0,2,male_face_only,unknown,no name list
+Eleni,7,2,0,2,male_face_only,female,female or unisex
+Eleonora,14,2,0,2,male_face_only,female,female or unisex
+Elis,2,2,0,2,male_face_only,female,female or unisex
+Elisabeth,27,2,0,2,male_face_only,female,female or unisex
+Ema,10,2,0,2,male_face_only,female,female or unisex
+Eman,8,2,0,2,male_face_only,female,female or unisex
+Emilie,21,2,0,2,male_face_only,female,female or unisex
+Enis,2,2,2,2,male_name,male,sources conflict (0.98 vs 0.48); 100% of bearers have male faces
+Erdem,2,2,2,2,male_name,male,name list male share 0.96
+Ester,11,2,0,2,male_face_only,female,female or unisex
+Ethel,7,2,0,2,male_face_only,female,female or unisex
+Evelyn,56,2,0,2,male_face_only,female,female or unisex
+Fatin,2,2,2,2,male_name,male,name list male share 0.94
+Fero,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.62); decided per person by face
+Firas,2,2,2,2,male_name,male,name list male share 1.00
+Frida,20,2,0,2,male_face_only,female,female or unisex
+Gabrielle,61,2,0,2,male_face_only,female,female or unisex
+Gay,5,2,0,2,male_face_only,female,female or unisex
+Gerda,5,2,0,2,male_face_only,female,female or unisex
+Gilda,4,2,0,2,male_face_only,female,female or unisex
+Gina,75,2,0,2,male_face_only,female,female or unisex
+Golden,5,2,0,2,male_face_only,female,female or unisex
+Guri,2,2,2,2,male_name,male,name list male share 0.98
+Haden,2,2,2,2,male_name,male,name list male share 0.96
+Hale,2,2,2,2,male_name,male,sources conflict (0.99 vs 0.00); 100% of bearers have male faces
+Hanna,30,2,0,2,male_face_only,conflict_female,sources conflict; bearers mostly female faces
+Hanni,3,2,0,2,male_face_only,female,female or unisex
+Hansi,2,2,0,2,male_face_only,female,female or unisex
+Hazem,2,2,2,1,male_name,male,name list male share 1.00
+Heather,124,2,0,2,male_face_only,female,female or unisex
+Heidi,37,2,0,2,male_face_only,female,female or unisex
+Hilda,8,2,0,2,male_face_only,female,female or unisex
+Hogan,2,2,2,2,male_name,male,name list male share 1.00
+Ilana,5,2,0,2,male_face_only,female,female or unisex
+Ilkay,2,2,0,2,male_face_only,female,female or unisex
+Iris,34,2,0,2,male_face_only,female,female or unisex
+Isabel,84,2,0,2,male_face_only,female,female or unisex
+Isan,3,2,0,2,male_face_only,female,female or unisex
+Jamila,11,2,0,2,male_face_only,female,female or unisex
+Jana,25,2,0,2,male_face_only,female,female or unisex
+Joanne,27,2,0,2,male_face_only,female,female or unisex
+Johanna,25,2,0,2,male_face_only,female,female or unisex
+Julie,143,2,0,2,male_face_only,female,female or unisex
+Kader,2,2,0,2,male_face_only,female,female or unisex
+Kamala,3,2,0,2,male_face_only,female,female or unisex
+Karin,16,2,0,2,male_face_only,female,female or unisex
+Karolina,26,2,0,2,male_face_only,female,female or unisex
+Kathryn,54,2,0,2,male_face_only,female,female or unisex
+Kaya,13,2,0,2,male_face_only,conflict_female,sources conflict; bearers mostly female faces
+Laila,33,2,0,2,male_face_only,female,female or unisex
+Laure,6,2,0,2,male_face_only,female,female or unisex
+Lea,31,2,0,2,male_face_only,female,female or unisex
+Lili,24,2,0,2,male_face_only,female,female or unisex
+Lilyan,3,2,0,2,male_face_only,female,female or unisex
+Lima,2,2,0,2,male_face_only,female,female or unisex
+Liz,67,2,0,2,male_face_only,female,female or unisex
+Louisa,21,2,0,2,male_face_only,female,female or unisex
+Lulu,13,2,0,2,male_face_only,female,female or unisex
+Mane,3,2,0,2,male_face_only,female,female or unisex
+Manuela,32,2,0,2,male_face_only,female,female or unisex
+Mariam,32,2,0,2,male_face_only,female,female or unisex
+Marika,11,2,0,2,male_face_only,female,female or unisex
+Marin,8,2,0,2,male_face_only,female,female or unisex
+Mathilde,8,2,0,2,male_face_only,female,female or unisex
+Mati,3,2,0,2,male_face_only,female,female or unisex
+May,22,2,0,2,male_face_only,female,female or unisex
+Mazen,2,2,2,2,male_name,male,name list male share 1.00
+Mazi,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.69); decided per person by face
+Melo,2,2,2,2,male_name,male,sources conflict (1.00 vs 0.05); 100% of bearers have male faces
+Merlin,2,2,2,2,male_name,male,name list male share 0.95
+Mesut,2,2,2,2,male_name,male,name list male share 1.00
+Mini,5,2,0,2,male_face_only,female,female or unisex
+Mino,2,2,0,2,male_face_only,female,female or unisex
+Miranda,53,2,0,2,male_face_only,female,female or unisex
+Nani,4,2,0,2,male_face_only,female,female or unisex
+Nano,2,2,0,2,male_face_only,female,female or unisex
+Naz,6,2,0,2,male_face_only,female,female or unisex
+Naza,3,2,0,2,male_face_only,female,female or unisex
+Nelly,15,2,0,2,male_face_only,female,female or unisex
+Nene,3,2,0,2,male_face_only,female,female or unisex
+Nevin,2,2,2,2,male_name,male,sources conflict (0.99 vs 0.00); 100% of bearers have male faces
+Nidal,2,2,2,1,male_name,male,name list male share 1.00
+Oner,2,2,2,2,male_name,male,name list male share 0.99
+Petra,20,2,0,2,male_face_only,female,female or unisex
+Priscilla,42,2,0,2,male_face_only,female,female or unisex
+Rafe,2,2,2,2,male_name,male,name list male share 1.00
+Ramona,13,2,0,2,male_face_only,female,female or unisex
+Rana,12,2,0,2,male_face_only,female,female or unisex
+Ras,2,2,2,2,male_name,male,name list male share 1.00
+Rashan,2,2,2,1,male_name,male,name list male share 0.93
+Raz,3,2,0,2,male_face_only,female,female or unisex
+Reda,2,2,0,2,male_face_only,female,female or unisex
+Renata,31,2,0,2,male_face_only,female,female or unisex
+Renee,50,2,0,2,male_face_only,female,female or unisex
+Roberta,23,2,0,2,male_face_only,female,female or unisex
+Ronit,3,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.61); decided per person by face
+Rosina,5,2,0,2,male_face_only,female,female or unisex
+Sagi,2,2,0,2,male_face_only,female,female or unisex
+Sali,2,2,2,1,male_name,male,name list male share 0.93
+Salva,2,2,0,2,male_face_only,unknown,no name list
+Sama,5,2,0,2,male_face_only,female,female or unisex
+Saman,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.71); decided per person by face
+Samer,2,2,2,2,male_name,male,name list male share 1.00
+Samira,15,2,0,2,male_face_only,female,female or unisex
+Sanam,5,2,0,2,male_face_only,female,female or unisex
+Selma,9,2,0,2,male_face_only,female,female or unisex
+Semi,2,2,0,2,male_face_only,female,female or unisex
+Serena,36,2,0,2,male_face_only,female,female or unisex
+Sheila,34,2,0,2,male_face_only,female,female or unisex
+Silva,3,2,0,2,male_face_only,female,female or unisex
+Silver,4,2,0,2,male_face_only,female,female or unisex
+Simo,2,2,2,2,male_name,male,name list male share 0.95
+Sire,2,2,2,1,male_name,male,name list male share 1.00
+Sivan,4,2,0,2,male_face_only,female,female or unisex
+Sonia,46,2,0,2,male_face_only,female,female or unisex
+Sonja,10,2,0,2,male_face_only,female,female or unisex
+Sunday,3,2,0,2,male_face_only,female,female or unisex
+Suzanne,23,2,0,2,male_face_only,female,female or unisex
+Talia,32,2,0,2,male_face_only,female,female or unisex
+Tamara,45,2,0,2,male_face_only,female,female or unisex
+Tara,76,2,0,2,male_face_only,female,female or unisex
+Teresa,44,2,0,2,male_face_only,female,female or unisex
+Teri,9,2,0,2,male_face_only,female,female or unisex
+Tero,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.76); decided per person by face
+Thea,8,2,0,2,male_face_only,female,female or unisex
+Therese,10,2,0,2,male_face_only,female,female or unisex
+Tobe,2,2,2,2,male_name,male,name list male share 0.97
+Tolu,3,2,0,2,male_face_only,female,female or unisex
+Tuna,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.66); decided per person by face
+Turki,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.73); decided per person by face
+Ufuk,2,2,2,2,male_name,male,name list male share 0.94
+Valerie,60,2,0,2,male_face_only,female,female or unisex
+Violeta,10,2,0,2,male_face_only,female,female or unisex
+Yana,16,2,0,2,male_face_only,female,female or unisex
+Yaser,2,2,2,2,male_name,male,name list male share 1.00
+Yelena,9,2,0,2,male_face_only,female,female or unisex
+Yilmaz,2,2,2,2,male_name,male,name list male share 1.00
+Zaire,2,2,0,2,male_face_only,unisex,male-leaning/unisex (share 0.82); decided per person by face
+Zozo,2,2,0,2,male_face_only,unknown,no name list
+Abir,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.83); decided per person by face
+Abra,1,1,0,1,male_face_only,female,female or unisex
+Adela,8,1,0,1,male_face_only,female,female or unisex
+Adele,17,1,0,1,male_face_only,female,female or unisex
+Adelina,8,1,0,1,male_face_only,female,female or unisex
+Adriana,69,1,0,1,male_face_only,female,female or unisex
+Ajla,2,1,0,1,male_face_only,female,female or unisex
+Aka,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.76); decided per person by face
+Alda,1,1,0,1,male_face_only,female,female or unisex
+Alef,1,1,0,1,male_face_only,unknown,no name list
+Aleksandra,12,1,0,1,male_face_only,female,female or unisex
+Alena,13,1,0,1,male_face_only,female,female or unisex
+Aliki,2,1,0,1,male_face_only,female,female or unisex
+Alin,2,1,0,1,male_face_only,female,female or unisex
+Alla,6,1,0,1,male_face_only,female,female or unisex
+Alli,10,1,0,1,male_face_only,female,female or unisex
+Altin,1,1,0,1,male_face_only,female,female or unisex
+Amalia,10,1,0,1,male_face_only,female,female or unisex
+Amara,12,1,0,1,male_face_only,female,female or unisex
+Amel,5,1,0,1,male_face_only,female,female or unisex
+Amra,5,1,0,1,male_face_only,female,female or unisex
+Anastasiya,5,1,0,1,male_face_only,female,female or unisex
+Angelica,41,1,0,1,male_face_only,female,female or unisex
+Angelina,49,1,0,1,male_face_only,female,female or unisex
+Ani,10,1,0,1,male_face_only,female,female or unisex
+Anika,10,1,0,1,male_face_only,female,female or unisex
+Anneli,2,1,0,1,male_face_only,female,female or unisex
+Anu,5,1,0,1,male_face_only,female,female or unisex
+Anya,31,1,0,1,male_face_only,female,female or unisex
+Ar,1,1,0,1,male_face_only,unknown,no name list
+Arlin,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.84); decided per person by face
+Arna,2,1,0,1,male_face_only,female,female or unisex
+Asia,31,1,0,1,male_face_only,female,female or unisex
+Ayan,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.79); decided per person by face
+Ayat,3,1,0,1,male_face_only,female,female or unisex
+Aydan,1,1,1,1,male_name,male,sources conflict (0.93 vs 0.05); 90% of bearers have male faces
+Ayhan,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.85); decided per person by face
+Aykut,1,1,1,1,male_name,male,name list male share 0.99
+Aylin,7,1,0,1,male_face_only,female,female or unisex
+Banu,3,1,0,1,male_face_only,female,female or unisex
+Baraa,3,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.79); decided per person by face
+Barkin,1,1,1,1,male_name,male,name list male share 0.96
+Beatrix,6,1,0,1,male_face_only,female,female or unisex
+Beka,1,1,1,0,male_name,male,name list male share 1.00
+Belinda,13,1,0,1,male_face_only,female,female or unisex
+Bella,118,1,0,1,male_face_only,female,female or unisex
+Berke,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.85); decided per person by face
+Bernadette,12,1,0,1,male_face_only,female,female or unisex
+Bianka,5,1,0,1,male_face_only,female,female or unisex
+Brenda,46,1,0,1,male_face_only,female,female or unisex
+Brigitte,12,1,0,1,male_face_only,female,female or unisex
+Cansu,7,1,0,1,male_face_only,female,female or unisex
+Carolyn,22,1,0,1,male_face_only,female,female or unisex
+Catalina,29,1,0,1,male_face_only,female,female or unisex
+Celine,22,1,0,1,male_face_only,female,female or unisex
+Cemre,2,1,0,1,male_face_only,female,female or unisex
+Ceyhun,1,1,1,1,male_name,male,name list male share 0.96
+Christa,10,1,0,1,male_face_only,female,female or unisex
+Christel,3,1,0,1,male_face_only,female,female or unisex
+Cigdem,1,1,0,1,male_face_only,female,female or unisex
+Clare,30,1,0,1,male_face_only,female,female or unisex
+Claudette,4,1,0,1,male_face_only,female,female or unisex
+Corinne,17,1,0,1,male_face_only,female,female or unisex
+Daniela,128,1,0,1,male_face_only,female,female or unisex
+Dawn,29,1,0,1,male_face_only,female,female or unisex
+Debora,17,1,0,1,male_face_only,female,female or unisex
+Despina,2,1,0,1,male_face_only,female,female or unisex
+Deva,4,1,0,1,male_face_only,female,female or unisex
+Dilan,4,1,0,1,male_face_only,conflict_female,sources conflict; bearers mostly female faces
+Donna,42,1,0,1,male_face_only,female,female or unisex
+Dori,1,1,0,1,male_face_only,female,female or unisex
+Dorothea,5,1,0,1,male_face_only,female,female or unisex
+Dua,2,1,0,1,male_face_only,female,female or unisex
+Ebrar,2,1,0,1,male_face_only,female,female or unisex
+Ebru,5,1,0,1,male_face_only,female,female or unisex
+Ece,4,1,0,1,male_face_only,female,female or unisex
+Ege,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.64); decided per person by face
+Ekaterina,13,1,0,1,male_face_only,female,female or unisex
+Ela,3,1,0,1,male_face_only,female,female or unisex
+Elaine,31,1,0,1,male_face_only,female,female or unisex
+Elgin,1,1,1,0,male_name,male,name list male share 0.99
+Elin,6,1,0,1,male_face_only,female,female or unisex
+Eline,5,1,0,1,male_face_only,female,female or unisex
+Elisa,40,1,0,1,male_face_only,female,female or unisex
+Elisabet,2,1,0,1,male_face_only,female,female or unisex
+Elise,36,1,0,1,male_face_only,female,female or unisex
+Elsa,21,1,0,1,male_face_only,female,female or unisex
+Elza,4,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.73); decided per person by face
+Emanuela,3,1,0,1,male_face_only,female,female or unisex
+Eme,1,1,0,1,male_face_only,female,female or unisex
+Emi,6,1,0,1,male_face_only,female,female or unisex
+Emilia,31,1,0,1,male_face_only,female,female or unisex
+Emirhan,1,1,1,1,male_name,male,name list male share 0.95
+Emmi,6,1,0,1,male_face_only,female,female or unisex
+Emo,1,1,0,1,male_face_only,female,female or unisex
+Enda,1,1,0,1,male_face_only,female,female or unisex
+Ender,1,1,1,1,male_name,male,name list male share 1.00
+Eray,1,1,1,1,male_name,male,name list male share 0.96
+Ernestine,2,1,0,1,male_face_only,female,female or unisex
+Erza,1,1,0,1,male_face_only,female,female or unisex
+Eser,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.63); decided per person by face
+Eugenia,14,1,0,1,male_face_only,female,female or unisex
+Fara,2,1,0,1,male_face_only,female,female or unisex
+Farida,2,1,0,1,male_face_only,female,female or unisex
+Flor,8,1,0,1,male_face_only,female,female or unisex
+Franziska,6,1,0,1,male_face_only,female,female or unisex
+Gazi,1,1,1,0,male_name,male,name list male share 0.98
+Geri,4,1,0,1,male_face_only,female,female or unisex
+Ghada,4,1,0,1,male_face_only,female,female or unisex
+Gisele,9,1,0,1,male_face_only,female,female or unisex
+Gohar,2,1,0,1,male_face_only,female,female or unisex
+Gokce,3,1,0,1,male_face_only,female,female or unisex
+Gudrun,3,1,0,1,male_face_only,female,female or unisex
+Gugu,2,1,0,1,male_face_only,female,female or unisex
+Gunay,3,1,0,1,male_face_only,female,female or unisex
+Habibi,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.65); decided per person by face
+Hala,8,1,0,1,male_face_only,female,female or unisex
+Halo,2,1,0,1,male_face_only,female,female or unisex
+Ham,1,1,1,0,male_name,male,name list male share 1.00
+Hamsa,3,1,0,1,male_face_only,female,female or unisex
+Hana,31,1,0,1,male_face_only,female,female or unisex
+Hatem,1,1,0,1,male_face_only,female,female or unisex
+Helga,6,1,0,1,male_face_only,female,female or unisex
+Ilay,2,1,0,1,male_face_only,female,female or unisex
+Ilham,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.72); decided per person by face
+Ima,2,1,0,1,male_face_only,female,female or unisex
+Imani,10,1,0,1,male_face_only,female,female or unisex
+Ina,10,1,0,1,male_face_only,female,female or unisex
+Indira,8,1,0,1,male_face_only,female,female or unisex
+Ines,29,1,0,1,male_face_only,female,female or unisex
+Inessa,2,1,0,1,male_face_only,female,female or unisex
+Inez,5,1,0,1,male_face_only,female,female or unisex
+Inge,3,1,0,1,male_face_only,female,female or unisex
+Iran,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.76); decided per person by face
+Irena,5,1,0,1,male_face_only,female,female or unisex
+Iryna,9,1,0,1,male_face_only,female,female or unisex
+Iva,11,1,0,1,male_face_only,female,female or unisex
+Jasmin,33,1,0,1,male_face_only,female,female or unisex
+Josefina,4,1,0,1,male_face_only,female,female or unisex
+Josette,8,1,0,1,male_face_only,female,female or unisex
+Jule,2,1,0,1,male_face_only,female,female or unisex
+Juliana,46,1,0,1,male_face_only,female,female or unisex
+Juliette,19,1,0,1,male_face_only,female,female or unisex
+Kaine,1,1,1,1,male_name,male,name list male share 1.00
+Kala,2,1,0,1,male_face_only,female,female or unisex
+Kami,6,1,0,1,male_face_only,female,female or unisex
+Kamila,6,1,0,1,male_face_only,female,female or unisex
+Kana,2,1,0,1,male_face_only,female,female or unisex
+Kanu,1,1,0,1,male_face_only,female,female or unisex
+Kara,44,1,0,1,male_face_only,conflict_female,sources conflict; bearers mostly female faces
+Karina,57,1,0,1,male_face_only,female,female or unisex
+Karla,48,1,0,1,male_face_only,female,female or unisex
+Karli,5,1,0,1,male_face_only,female,female or unisex
+Karmen,3,1,0,1,male_face_only,female,female or unisex
+Katharina,5,1,0,1,male_face_only,female,female or unisex
+Kathe,2,1,0,1,male_face_only,female,female or unisex
+Katina,2,1,0,1,male_face_only,female,female or unisex
+Katya,18,1,0,1,male_face_only,female,female or unisex
+Kendal,4,1,0,1,male_face_only,female,female or unisex
+Keri,7,1,0,1,male_face_only,female,female or unisex
+Kivanc,1,1,1,1,male_name,male,name list male share 0.93
+Klara,8,1,0,1,male_face_only,female,female or unisex
+Koki,1,1,1,1,male_name,male,name list male share 1.00
+Kristin,41,1,0,1,male_face_only,female,female or unisex
+Kristina,73,1,0,1,male_face_only,female,female or unisex
+Lara,66,1,0,1,male_face_only,female,female or unisex
+Leonora,2,1,0,1,male_face_only,female,female or unisex
+Lia,26,1,0,1,male_face_only,female,female or unisex
+Lilian,8,1,0,1,male_face_only,female,female or unisex
+Lina,38,1,0,1,male_face_only,female,female or unisex
+Linet,2,1,0,1,male_face_only,female,female or unisex
+Livia,15,1,0,1,male_face_only,female,female or unisex
+Liza,31,1,0,1,male_face_only,female,female or unisex
+Lori,28,1,0,1,male_face_only,female,female or unisex
+Lorin,3,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.64); decided per person by face
+Lorraine,17,1,0,1,male_face_only,female,female or unisex
+Luisa,31,1,0,1,male_face_only,female,female or unisex
+Lyudmila,2,1,0,1,male_face_only,female,female or unisex
+Magdalena,14,1,0,1,male_face_only,female,female or unisex
+Maha,4,1,0,1,male_face_only,female,female or unisex
+Mahi,4,1,0,1,male_face_only,female,female or unisex
+Mai,23,1,0,1,male_face_only,female,female or unisex
+Maia,15,1,0,1,male_face_only,female,female or unisex
+Maki,4,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.72); decided per person by face
+Malin,9,1,0,1,male_face_only,female,female or unisex
+Malvina,2,1,0,1,male_face_only,female,female or unisex
+Mami,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.63); decided per person by face
+Mana,2,1,0,1,male_face_only,female,female or unisex
+Manos,1,1,0,1,male_face_only,female,female or unisex
+Mara,24,1,0,1,male_face_only,female,female or unisex
+Margarita,20,1,0,1,male_face_only,female,female or unisex
+Margot,12,1,0,1,male_face_only,female,female or unisex
+Mari,39,1,0,1,male_face_only,female,female or unisex
+Mariama,1,1,0,1,male_face_only,female,female or unisex
+Marianna,9,1,0,1,male_face_only,female,female or unisex
+Maribel,4,1,0,1,male_face_only,female,female or unisex
+Marine,8,1,0,1,male_face_only,female,female or unisex
+Marlene,13,1,0,1,male_face_only,female,female or unisex
+Maro,1,1,1,1,male_name,male,name list male share 1.00
+Martina,51,1,0,1,male_face_only,female,female or unisex
+Marya,2,1,0,1,male_face_only,female,female or unisex
+Matia,2,1,0,1,male_face_only,female,female or unisex
+Maud,7,1,0,1,male_face_only,female,female or unisex
+Maureen,15,1,0,1,male_face_only,female,female or unisex
+Mavis,4,1,0,1,male_face_only,female,female or unisex
+Medina,2,1,0,1,male_face_only,female,female or unisex
+Melina,27,1,0,1,male_face_only,female,female or unisex
+Melinda,17,1,0,1,male_face_only,female,female or unisex
+Melisa,9,1,0,1,male_face_only,female,female or unisex
+Mervin,1,1,1,1,male_name,male,name list male share 1.00
+Mihir,1,1,1,1,male_name,male,name list male share 1.00
+Milena,22,1,0,1,male_face_only,female,female or unisex
+Milli,2,1,0,1,male_face_only,female,female or unisex
+Mira,19,1,0,1,male_face_only,female,female or unisex
+Miri,6,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.80); decided per person by face
+Mishal,2,1,0,1,male_face_only,female,female or unisex
+Mitra,3,1,0,1,male_face_only,female,female or unisex
+Monika,24,1,0,1,male_face_only,female,female or unisex
+Mori,1,1,0,1,male_face_only,female,female or unisex
+Muriel,8,1,0,1,male_face_only,female,female or unisex
+Nadezhda,4,1,0,1,male_face_only,female,female or unisex
+Nadine,33,1,0,1,male_face_only,female,female or unisex
+Naima,4,1,0,1,male_face_only,female,female or unisex
+Nara,5,1,0,1,male_face_only,female,female or unisex
+Nariman,2,1,0,1,male_face_only,female,female or unisex
+Natasa,7,1,0,1,male_face_only,female,female or unisex
+Nermin,1,1,0,1,male_face_only,female,female or unisex
+Nevena,2,1,0,1,male_face_only,female,female or unisex
+Nigar,3,1,0,1,male_face_only,female,female or unisex
+Nihal,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.78); decided per person by face
+Nilay,1,1,1,1,male_name,male,sources conflict (0.98 vs 0.00); 100% of bearers have male faces
+Nini,5,1,0,1,male_face_only,female,female or unisex
+Noura,4,1,0,1,male_face_only,female,female or unisex
+Nur,6,1,0,1,male_face_only,female,female or unisex
+Nurul,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.64); decided per person by face
+Olcay,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.63); decided per person by face
+Ozcan,1,1,1,1,male_name,male,name list male share 0.90
+Pape,1,1,1,1,male_name,male,sources conflict (1.00 vs 0.00); 100% of bearers have male faces
+Paulette,3,1,0,1,male_face_only,female,female or unisex
+Pere,1,1,0,1,male_face_only,unknown,no name list
+Pia,24,1,0,1,male_face_only,female,female or unisex
+Pili,4,1,0,1,male_face_only,unknown,no name list
+Pola,4,1,0,1,male_face_only,female,female or unisex
+Polina,25,1,0,1,male_face_only,female,female or unisex
+Raisa,4,1,0,1,male_face_only,female,female or unisex
+Rani,8,1,0,1,male_face_only,female,female or unisex
+Rebeka,3,1,0,1,male_face_only,female,female or unisex
+Regina,36,1,0,1,male_face_only,female,female or unisex
+Rehan,1,1,1,1,male_name,male,sources conflict (0.99 vs 0.05); 100% of bearers have male faces
+Reyna,7,1,0,1,male_face_only,female,female or unisex
+Rica,4,1,0,1,male_face_only,female,female or unisex
+Rina,10,1,0,1,male_face_only,female,female or unisex
+Riva,2,1,0,1,male_face_only,female,female or unisex
+Romina,15,1,0,1,male_face_only,female,female or unisex
+Rona,4,1,0,1,male_face_only,female,female or unisex
+Rosemary,11,1,0,1,male_face_only,female,female or unisex
+Roz,3,1,0,1,male_face_only,female,female or unisex
+Saba,8,1,0,1,male_face_only,female,female or unisex
+Sabiha,1,1,0,1,male_face_only,female,female or unisex
+Sabine,8,1,0,1,male_face_only,female,female or unisex
+Sabir,1,1,1,1,male_name,male,sources conflict (1.00 vs 0.35); 100% of bearers have male faces
+Safak,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.65); decided per person by face
+Sally,52,1,0,1,male_face_only,female,female or unisex
+Samet,1,1,1,1,male_name,male,name list male share 1.00
+Samia,11,1,0,1,male_face_only,female,female or unisex
+Sari,4,1,0,1,male_face_only,female,female or unisex
+Sava,1,1,1,0,male_name,male,name list male share 0.97
+Seda,3,1,0,1,male_face_only,female,female or unisex
+Sefa,1,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.80); decided per person by face
+Sem,1,1,1,1,male_name,male,name list male share 1.00
+Sen,2,1,0,1,male_face_only,female,female or unisex
+Sena,3,1,0,1,male_face_only,female,female or unisex
+Seven,2,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.71); decided per person by face
+Sila,5,1,0,1,male_face_only,female,female or unisex
+Silvana,14,1,0,1,male_face_only,female,female or unisex
+Silvia,30,1,0,1,male_face_only,female,female or unisex
+Sime,1,1,0,1,male_face_only,female,female or unisex
+Simen,1,1,0,1,male_face_only,female,female or unisex
+Simi,4,1,0,1,male_face_only,female,female or unisex
+Simona,13,1,0,1,male_face_only,female,female or unisex
+Sine,2,1,0,1,male_face_only,female,female or unisex
+Siva,1,1,1,1,male_name,male,sources conflict (1.00 vs 0.00); 100% of bearers have male faces
+Sole,6,1,0,1,male_face_only,female,female or unisex
+Sona,6,1,0,1,male_face_only,female,female or unisex
+Sonal,7,1,0,1,male_face_only,female,female or unisex
+Stefania,14,1,0,1,male_face_only,female,female or unisex
+Stefanie,31,1,0,1,male_face_only,female,female or unisex
+Stella,49,1,0,1,male_face_only,female,female or unisex
+Su,3,1,0,1,male_face_only,female,female or unisex
+Subha,1,1,0,1,male_face_only,unknown,no name list
+Suman,2,1,0,1,male_face_only,female,female or unisex
+Super,2,1,0,1,male_face_only,unknown,no name list
+Suriya,2,1,0,1,male_face_only,female,female or unisex
+Susanna,13,1,0,1,male_face_only,female,female or unisex
+Susanne,7,1,0,1,male_face_only,female,female or unisex
+Tali,5,1,0,1,male_face_only,female,female or unisex
+Talin,3,1,0,1,male_face_only,unisex,male-leaning/unisex (share 0.64); decided per person by face
+Tama,1,1,0,1,male_face_only,female,female or unisex
+Tamar,4,1,0,1,male_face_only,female,female or unisex
+Tine,5,1,0,1,male_face_only,female,female or unisex
+Topaz,2,1,0,1,male_face_only,female,female or unisex
+Tuki,1,1,0,1,male_face_only,unknown,no name list
+Tumi,2,1,0,1,male_face_only,female,female or unisex
+Ulas,1,1,1,1,male_name,male,name list male share 0.99
+Ulla,3,1,0,1,male_face_only,female,female or unisex
+Ursula,9,1,0,1,male_face_only,female,female or unisex
+Valentina,86,1,0,1,male_face_only,female,female or unisex
+Valeria,85,1,0,1,male_face_only,female,female or unisex
+Varvara,2,1,0,1,male_face_only,female,female or unisex
+Vida,4,1,0,1,male_face_only,female,female or unisex
+Viktoria,15,1,0,1,male_face_only,female,female or unisex
+Vivi,13,1,0,1,male_face_only,female,female or unisex
+Winifred,2,1,0,1,male_face_only,female,female or unisex
+Yasmina,4,1,0,1,male_face_only,female,female or unisex
+Yaz,2,1,0,1,male_face_only,female,female or unisex
+Yemi,2,1,0,1,male_face_only,unknown,no name list
+Yevgeniya,2,1,0,1,male_face_only,female,female or unisex
+Yildiz,2,1,0,1,male_face_only,female,female or unisex
+Yolanda,21,1,0,1,male_face_only,female,female or unisex
+Yulia,14,1,0,1,male_face_only,female,female or unisex
+Yvette,18,1,0,1,male_face_only,female,female or unisex
+Zainab,9,1,0,1,male_face_only,female,female or unisex
+Zero,2,1,0,1,male_face_only,female,female or unisex
+Zlatka,1,1,0,1,male_face_only,unknown,no name list
+Zora,5,1,0,1,male_face_only,female,female or unisex
+Zuri,5,1,0,1,male_face_only,female,female or unisex
