@@ -629,7 +629,8 @@ namespace {
 	$ok(
 		false === strpos( $aq_app_src, "esc_html( \$author->display_name ) . '</p>'" )
 			&& false === strpos( $aq_app_src, "esc_html( \$ca->display_name )" )
-			&& false !== strpos( $aq_app_src, '$saname  = $sauthor ? aq_profile_name( $sauthor ) : \'\';' ),
+			&& false !== strpos( $aq_app_src, '$saname = aq_notebook_citation_author( $nb );' )
+			&& false !== strpos( $aq_app_src, 'function_exists( \'aq_profile_name\' ) ? trim( (string) aq_profile_name( $sauthor ) ) : \'\'' ),
 		'theme crawler thread authors, replies and citation_author use aq_profile_name()'
 	);
 	$ok(
