@@ -408,6 +408,7 @@ run_aq_php_test "AutoPublishOutbox — AI flag, studio publish hooks, idempotenc
 run_aq_php_test "AutoPublishQueue — idempotent worker, leases, backoff, kill switch" test-autopublish-queue.php
 run_aq_php_test "Calendar — agenda, sorting, cal URLs, VEVENT, gcal"  test-calendar.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
+run_aq_php_test "Chat — gc_blobs preserves room attachments (#586)"   test-chat-gc-blobs.php
 run_aq_php_test "Cities — fold accents, punctuation, gazetteer"       test-cities.php
 run_aq_php_test "Credits — buckets, cents_for, donor name, bands"     test-credits.php
 run_aq_php_test "Cron — overlap lock, error isolation, job stats"     test-cron.php
@@ -753,6 +754,12 @@ if [ -f wp-content/plugins/aquest/tools/test-auth-rest-guards.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-auth-rest-guards.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-auth-rest-guards.php failed"; mark; fi
 else fail "test-auth-rest-guards.php missing"; mark; fi
+
+step "ArtaChat purge_member — backticked blob SQL and attachment unlink (#587)"
+if [ -f wp-content/plugins/aquest/tools/test-chat-purge-blob.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-chat-purge-blob.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-purge-blob.php failed"; mark; fi
+else fail "test-chat-purge-blob.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
