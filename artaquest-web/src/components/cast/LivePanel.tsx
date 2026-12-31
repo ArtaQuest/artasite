@@ -330,8 +330,8 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, me, onOnAi
                     ? <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-pill bg-yang px-3 py-1 text-[11.5px] font-bold text-on-accent sm:min-h-0 sm:px-2" onClick={() => void mod(q, "onair")}>Ask now</button>
                     : <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-pill border border-line px-3 py-1 text-[11.5px] font-semibold text-ink sm:min-h-0 sm:px-2" onClick={() => void mod(q, "answered")}>Done</button>}
                   <div className="flex gap-2 sm:gap-1">
-                    {q.state !== "onair" && <button type="button" className="inline-flex min-h-[44px] items-center px-1 text-[11px] text-ink-2 underline sm:min-h-0 sm:px-0" onClick={() => void mod(q, "answered")}>Answered</button>}
-                    <button type="button" className="inline-flex min-h-[44px] items-center px-1 text-[11px] text-ink-2 underline sm:min-h-0 sm:px-0" onClick={() => void mod(q, "hide")}>Hide</button>
+                    {q.state !== "onair" && <button type="button" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-1 text-[11px] text-ink-2 underline sm:min-h-0 sm:min-w-0 sm:px-0" onClick={() => void mod(q, "answered")}>Answered</button>}
+                    <button type="button" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-1 text-[11px] text-ink-2 underline sm:min-h-0 sm:min-w-0 sm:px-0" onClick={() => void mod(q, "hide")}>Hide</button>
                   </div>
                 </div>
               </li>

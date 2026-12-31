@@ -105,15 +105,17 @@
     backdrop-filter: none;
   }
 
-  /* Compact top-right "⋯" menu button inside the video area. */
+  /* Keep top-right "⋯" menu button inside the video area at >= 44x44px touch target (#583). */
   section[aria-label="Room call"] [aria-label="Other participants"] > div > .group > div:has(> button[aria-label^="Options for "]) {
     top: 0.25rem;
     inset-inline-end: 0.25rem;
   }
 
   section[aria-label="Room call"] [aria-label="Other participants"] > div > .group button[aria-label^="Options for "] {
-    width: 1.75rem;
-    height: 1.75rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    width: 2.75rem;
+    height: 2.75rem;
     font-size: 13px;
   }
 
