@@ -1,0 +1,380 @@
+{
+  "protocol": {
+    "selection_split": "val",
+    "frozen_winner": "ridge_stack_r3_siglip2_dinov2_convnextv2",
+    "frozen_at": "2026-12-31T04:20:00+03:00",
+    "winning_phasor_params_sha256": "ca946636efa2402ff3a37dc20c42cc7ca8388f8c0c9d70015f96bd3dce9c26a1",
+    "test_people": 2385,
+    "test_label_counts": [
+      0,
+      265,
+      265,
+      265,
+      265,
+      265,
+      265,
+      265,
+      265,
+      265
+    ],
+    "residualization": "Targets residualized by class-balanced cubic spline (10 knots) fit on train only. Prediction covariate component removed by Ridge(alpha=10) projection: validation uses 5-fold CV within validation; test projection is fit on validation predictions and applied to test. This is the prediction-residualization used for end-to-end models that have no train OOF predictions. It is not the refit-on-residual-targets procedure used for the frozen Ridge models in the Track B tuning report.",
+    "estimated_age_test_missing_before_impute": 10,
+    "estimated_age_val_reconstruction_mae": 0.0007642150534602485,
+    "stack_val_full_refit_r2": 0.028457522499177546,
+    "stack_val_nested_oof_r2": 0.024710682333646594
+  },
+  "validation": [
+    {
+      "model": "Track B class-balanced SigLIP2 Ridge",
+      "n": 2385,
+      "val_r2": 0.02170697173050029,
+      "ci95": [
+        0.012905978057875706,
+        0.02955425996827432
+      ],
+      "by_resid_val_r2": -0.005012993082047501,
+      "ea_resid_val_r2": 0.013834403276552165,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.10058543343018295,
+        0.06949697049644217
+      ]
+    },
+    {
+      "model": "Track B 6-backbone LearnedPhasorEmbedder direct head",
+      "n": 2385,
+      "val_r2": 0.01547235573556438,
+      "ci95": [
+        0.0037661803867720723,
+        0.02599607124651696
+      ],
+      "by_resid_val_r2": -0.01573195351309442,
+      "ea_resid_val_r2": 0.008677715956292742,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.1292931740627081,
+        0.09617011342360597
+      ]
+    },
+    {
+      "model": "Round 3 SigLIP2 end-to-end 128-d",
+      "n": 2385,
+      "val_r2": 0.02214947262378486,
+      "ci95": [
+        0.012100721675724846,
+        0.03066087025401826
+      ],
+      "by_resid_val_r2": -0.004246482515925187,
+      "ea_resid_val_r2": 0.0171420293640413,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.09296912332754476,
+        0.08214234297632464
+      ]
+    },
+    {
+      "model": "Round 3 DINOv2 end-to-end 128-d",
+      "n": 2385,
+      "val_r2": 0.008551588443974412,
+      "ci95": [
+        0.0024811485376011718,
+        0.013552942747154018
+      ],
+      "by_resid_val_r2": -0.0031182857225857674,
+      "ea_resid_val_r2": 0.005648933018470692,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.06706093762412618,
+        0.022174651266261655
+      ]
+    },
+    {
+      "model": "Round 3 ConvNeXt-V2 end-to-end 128-d",
+      "n": 2385,
+      "val_r2": 0.009210724879829213,
+      "ci95": [
+        0.00300459405279854,
+        0.0142055606806518
+      ],
+      "by_resid_val_r2": -0.002633003209089546,
+      "ea_resid_val_r2": 0.00598966678512225,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.06688339073627562,
+        0.02211559628539506
+      ]
+    },
+    {
+      "model": "Frozen ridge stack of Round 3 trio (full-val refit)",
+      "n": 2385,
+      "val_r2": 0.028457522499177546,
+      "ci95": [
+        0.019226029666103907,
+        0.036257020175280326
+      ],
+      "by_resid_val_r2": 2.5105673326475397e-05,
+      "ea_resid_val_r2": 0.01929397969136304,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.08213395302975018,
+        0.0960799520307194
+      ]
+    },
+    {
+      "model": "Frozen ridge stack of Round 3 trio (nested OOF)",
+      "n": 2385,
+      "val_r2": 0.024710682333646594,
+      "ci95": [
+        0.015457514752065036,
+        0.03252327167330004
+      ],
+      "by_resid_val_r2": -0.003966130596741779,
+      "ea_resid_val_r2": 0.015061378023912497,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.08177754973754044,
+        0.09505835203643938
+      ]
+    },
+    {
+      "model": "Birth-year ceiling (spline, train-fit)",
+      "val_r2": 0.023348586728545118,
+      "ci95": [
+        0.013585912470582776,
+        0.031513077821596056
+      ],
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 4
+    }
+  ],
+  "test": {
+    "winner": {
+      "model": "Frozen ridge stack of Round 3 SigLIP2 + DINOv2 + ConvNeXt-V2 128-d predictions",
+      "n": 2385,
+      "test_r2": 0.022953448222394646,
+      "ci95": [
+        0.01390160334109507,
+        0.031548632806615344
+      ],
+      "by_resid_test_r2": -0.007259516394273691,
+      "ea_resid_test_r2": 0.015908466932853194,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "pred_std": [
+        0.0829895849528119,
+        0.09544734241610425
+      ],
+      "label_counts": [
+        0,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265
+      ]
+    },
+    "birth_year_ceiling": {
+      "model": "Birth-year-only ceiling (spline, train-fit)",
+      "n": 2385,
+      "test_r2": 0.025380942754222424,
+      "ci95": [
+        0.016091278756486815,
+        0.03403451478630335
+      ],
+      "by_resid_test_r2": -1.3668009819500782e-05,
+      "ea_resid_test_r2": 0.019454808983353056,
+      "acc_9way": 0.11153039832285115,
+      "bal_acc_9way": 0.11153039832285115,
+      "unique_pred_classes": 3,
+      "pred_class_counts": {
+        "2": 5,
+        "4": 5,
+        "6": 2375
+      },
+      "pred_std": [
+        0.10458578020013015,
+        0.07535881506767848
+      ],
+      "label_counts": [
+        0,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265,
+        265
+      ]
+    },
+    "shuffled_label_control": {
+      "model": "Shuffled-label control (winner predictions vs permuted test targets, seed 42)",
+      "n": 2385,
+      "test_r2": -0.021783941057609058,
+      "ci95": [
+        -0.03113967978763315,
+        -0.012672579987137007
+      ],
+      "by_resid_test_r2": -0.014948696375509218,
+      "ea_resid_test_r2": -0.015277133778875296,
+      "acc_9way": 0.1111111111111111,
+      "bal_acc_9way": 0.1111111111111111,
+      "unique_pred_classes": 1,
+      "pred_class_counts": {
+        "6": 2385
+      },
+      "permutation_null_mean_r2": -0.024953490231077825,
+      "permutation_null_ci95": [
+        -0.03379413079544414,
+        -0.016202844504930272
+      ],
+      "permutation_p_value": 0.0004997501249375312
+    },
+    "components_not_used_for_selection": {
+      "r3_siglip2": {
+        "model": "r3_siglip2",
+        "n": 2385,
+        "test_r2": 0.020486552411069225,
+        "ci95": [
+          0.01066138420390042,
+          0.029320234456894176
+        ],
+        "by_resid_test_r2": -0.00844989702962562,
+        "ea_resid_test_r2": 0.017585679055392323,
+        "acc_9way": 0.1111111111111111,
+        "bal_acc_9way": 0.1111111111111111,
+        "unique_pred_classes": 1,
+        "pred_class_counts": {
+          "6": 2385
+        },
+        "pred_std": [
+          0.0943415369454806,
+          0.08194880909856254
+        ],
+        "label_counts": [
+          0,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265
+        ]
+      },
+      "r3_dinov2": {
+        "model": "r3_dinov2",
+        "n": 2385,
+        "test_r2": 0.009817234011841314,
+        "ci95": [
+          0.0035264089331320304,
+          0.01503790213479651
+        ],
+        "by_resid_test_r2": -0.00324684932643593,
+        "ea_resid_test_r2": 0.0077574095885253325,
+        "acc_9way": 0.1111111111111111,
+        "bal_acc_9way": 0.1111111111111111,
+        "unique_pred_classes": 1,
+        "pred_class_counts": {
+          "6": 2385
+        },
+        "pred_std": [
+          0.06725407905916021,
+          0.022300546707978805
+        ],
+        "label_counts": [
+          0,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265
+        ]
+      },
+      "r3_convnextv2": {
+        "model": "r3_convnextv2",
+        "n": 2385,
+        "test_r2": 0.007085235086688013,
+        "ci95": [
+          0.0009807888580576768,
+          0.01174294599791366
+        ],
+        "by_resid_test_r2": -0.0055851773457900045,
+        "ea_resid_test_r2": 0.0046187770192256394,
+        "acc_9way": 0.1111111111111111,
+        "bal_acc_9way": 0.1111111111111111,
+        "unique_pred_classes": 1,
+        "pred_class_counts": {
+          "6": 2385
+        },
+        "pred_std": [
+          0.06613769167232314,
+          0.022240127502024195
+        ],
+        "label_counts": [
+          0,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265,
+          265
+        ]
+      }
+    }
+  }
+}

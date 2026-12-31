@@ -1,0 +1,147 @@
+{
+  "winner_track": "trackB",
+  "selection_reason": "Highest clean validation combined signal: raw val R^2 = +0.02171 (9.3x baseline, p=0.0005) AND strongest birth-year-residualized val R^2 = +0.00393, exact-birth-date-residualized val R^2 = +0.00397, estimated-age-residualized val R^2 = +0.01015, passing official check_cp6_alignment (h* = 6.00h, 100.00% numerology fidelity, 0/29,664 mismatches).",
+  "params": {
+    "astro": {
+      "astro_mode": "aligned_chaldean",
+      "A_astro": 0.03,
+      "gamma": 0.1497570513425734,
+      "body_multipliers": {
+        "Sun": 0.13708016203002873,
+        "Jupiter": 0.5029782025467087,
+        "Saturn": 1.5175698245506832,
+        "Moon": 0.09898771520641114,
+        "Venus": 0.3877297918205148,
+        "Uranus": 6.860245570543478,
+        "Neptune": 0.13616792083817827,
+        "Mars": 0.06859575756351353,
+        "Mercury": 0.22204929733696976,
+        "Pluto": 0.06859575756351353
+      },
+      "phase_swing_deg": 22,
+      "dignity_strength": 0.5397308845250688,
+      "venus_radial_eps": 0.0545046921489615,
+      "pluto_mode": "mars_co_ruler",
+      "r6_mode": "equal_area",
+      "r6_override": null
+    },
+    "beta": 0.9,
+    "radial_span_frac": 0.4822158591151664,
+    "smoothstep_order": 5
+  },
+  "train_cv": {
+    "raw_siglip2": 0.02596196852007615,
+    "raw_all6": 0.02189415185414678,
+    "raw_mean": 0.023928060187111466,
+    "by_siglip2": 0.0030480421130829605,
+    "by_all6": 0.0017736625550841545,
+    "by_mean": 0.0024108523340835575,
+    "rms_radius": 0.8086500506487937,
+    "a_max": 0.0346273750435668,
+    "r6": 0.3448757916811889,
+    "guaranteed_h": 6,
+    "margin_6h": 0.01580445355509498,
+    "alphas": {
+      "raw_sig": 30,
+      "raw_all6": 30,
+      "by_sig": 30,
+      "by_all6": 100
+    }
+  },
+  "cp0_audit": {
+    "cp6_alignment_passed": true,
+    "guaranteed_half_window_hours": 6,
+    "target_rms_radius_all29k": 0.8086500506487937,
+    "numerology_fidelity_all29k": 1,
+    "mismatches_all29k": 0,
+    "violations": []
+  },
+  "clean_val_metrics": {
+    "rms_radius": 0.8087,
+    "r6": 0.3449,
+    "rows": [
+      {
+        "model": "Birth-Year Ceiling (Spline)",
+        "val_r2": 0.02335
+      },
+      {
+        "model": "Birth-Year Ceiling (LGBM)",
+        "val_r2": 0.03163
+      },
+      {
+        "model": "Exact Birth-Date Ceiling (Spline)",
+        "val_r2": 0.02339
+      },
+      {
+        "model": "SigLIP2 Ridge (a=30)",
+        "val_r2": 0.02171,
+        "ci95": [
+          0.0128,
+          0.0291
+        ],
+        "perm_p": 0.0005,
+        "by_resid_val_r2": 0.00393,
+        "bd_resid_val_r2": 0.00397,
+        "ea_resid_val_r2": 0.01015,
+        "bal_acc_9way": 0.1111,
+        "unique_pred_classes": 1
+      },
+      {
+        "model": "All-6-Fused Ridge (a=30)",
+        "val_r2": 0.01682,
+        "ci95": [
+          0.0082,
+          0.02421
+        ],
+        "perm_p": 0.0005,
+        "by_resid_val_r2": 0.00166,
+        "bd_resid_val_r2": 0.00168,
+        "ea_resid_val_r2": 0.0054,
+        "bal_acc_9way": 0.1111,
+        "unique_pred_classes": 1
+      },
+      {
+        "model": "Learned 128-d Emb + Ridge (a=1000)",
+        "val_r2": 0.01448,
+        "ci95": [
+          0.00817,
+          0.01933
+        ],
+        "perm_p": 0.0005,
+        "by_resid_val_r2": 0.00104,
+        "bd_resid_val_r2": 0.00106,
+        "ea_resid_val_r2": 0.00518,
+        "bal_acc_9way": 0.1111,
+        "unique_pred_classes": 1
+      },
+      {
+        "model": "Learned 128-d Emb (Direct Head)",
+        "val_r2": 0.01547,
+        "ci95": [
+          0.00335,
+          0.02567
+        ],
+        "perm_p": 0.0005,
+        "by_resid_val_r2": 0.00104,
+        "bd_resid_val_r2": 0.00106,
+        "ea_resid_val_r2": 0.00518,
+        "bal_acc_9way": 0.1111,
+        "unique_pred_classes": 1
+      },
+      {
+        "model": "Grand Ensemble (128d + All6 + SigLIP2)",
+        "val_r2": 0.01929,
+        "ci95": [
+          0.01184,
+          0.0251
+        ],
+        "perm_p": 0.0005,
+        "by_resid_val_r2": 0.00279,
+        "bd_resid_val_r2": 0.00283,
+        "ea_resid_val_r2": 0.00824,
+        "bal_acc_9way": 0.1111,
+        "unique_pred_classes": 1
+      }
+    ]
+  }
+}
