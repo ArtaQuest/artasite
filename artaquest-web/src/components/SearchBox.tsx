@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { localePath } from "../lib/wp";
-import { listNotebooks, normalizeNbKind, searchMembers, type MemberCard } from "../lib/api";
+import { listNotebooks, normalizeNbKind, searchMembers, type MemberCard, type NotebookCard } from "../lib/api";
 import { NB_KIND_META } from "./nb-kind-meta";
 import { Avatar } from "./ui";
 import { happyProps } from "./happy-ring";
@@ -10,8 +10,9 @@ import { BlueCheck } from "./BlueCheck";
 import { nameClass } from "../lib/fmt";
 import { isLoggedIn } from "../lib/auth";
 import { displayMentions } from "../lib/mentions";
+import { profileNameDir, resolveProfileName } from "../lib/profile-names";
 
-type SearchHit = { url: string; title: string; sub?: string; person?: MemberCard };
+type SearchHit = { url: string; title?: string; sub?: string; person?: MemberCard; author?: NotebookCard["author"] };
 type SearchResults = { q: string; people: SearchHit[]; posts: SearchHit[] };
 const EMPTY: SearchResults = { q: "", people: [], posts: [] };
 
@@ -57,6 +58,10 @@ function Group({ label, hits, cursor, base }: { label: string; hits: SearchHit[]
       <ul role="none">
         {hits.map((h, i) => {
           const on = base + i === cursor;
+          const personName = h.person ? resolveProfileName(h.person) : "";
+          const personDir = h.person ? profileNameDir(h.person) : undefined;
+          const authorName = h.author ? resolveProfileName(h.author) : "";
+          const authorDir = h.author ? profileNameDir(h.author) : undefined;
           return (
             <li key={h.url} role="none">
               <a
@@ -69,16 +74,40 @@ function Group({ label, hits, cursor, base }: { label: string; hits: SearchHit[]
                 {/* A person is a face first — the same avatar the feed and the rail show, so one
                     member is recognisable in every list on the platform. */}
                 {h.person ? (
-                  <Avatar src={h.person.avatar} name={h.person.name} {...happyProps(h.person)}
-                    className="h-8 w-8 shrink-0 text-[12px] text-ink ring-1 ring-yin-ink/40" />
+                  <span data-ay-skip="1" className="inline-flex shrink-0">
+                    <Avatar src={h.person.avatar} name={personName} {...happyProps(h.person)}
+                      className="h-8 w-8 shrink-0 text-[12px] text-ink ring-1 ring-yin-ink/40" />
+                  </span>
                 ) : null}
                 <span className="min-w-0 flex-1">
                   {/* A PERSON'S NAME IS NEVER SHORTENED (operator 2026-08-16): it wraps and the
                       type steps down. A post's TITLE still truncates — a title is a sentence whose
                       first line identifies it; half a name identifies nobody. A post's sub-line
                       carries the work's AUTHOR name ("Article · <author>"), so it wraps too. */}
-                  <span className={`block font-medium text-ink ${h.person ? nameClass(h.title) : "truncate text-[14px]"}`}>{h.person ? h.title : displayMentions(h.title)}{h.person?.verified && <BlueCheck size={15} className="ms-1" />}</span>
-                  {h.sub && <span className={`block text-[12px] text-ink-3 ${h.person ? "break-all leading-tight" : "break-words leading-tight"}`}>{h.person ? h.sub : displayMentions(h.sub)}</span>}
+                  {h.person ? (
+                    <span className={`block font-medium text-ink ${nameClass(personName)}`}>
+                      <span data-ay-skip="1" dir={personDir}>{personName}</span>
+                      {h.person.verified && <BlueCheck size={15} className="ms-1" />}
+                    </span>
+                  ) : (
+                    <span className="block truncate text-[14px] font-medium text-ink">{displayMentions(h.title || "")}</span>
+                  )}
+                  {(h.person || h.sub || authorName) && (
+                    <span className={`block text-[12px] text-ink-3 ${h.person ? "break-all leading-tight" : "break-words leading-tight"}`}>
+                      {h.person ? (
+                        <>
+                          <span data-ay-skip="1" dir="ltr">@{h.person.slug}</span>
+                          {h.sub && <>{" · "}<span>{h.sub}</span></>}
+                        </>
+                      ) : (
+                        <>
+                          {h.sub && <span>{displayMentions(h.sub)}</span>}
+                          {h.sub && authorName && " · "}
+                          {authorName && <span data-ay-skip="1" dir={authorDir}>{authorName}</span>}
+                        </>
+                      )}
+                    </span>
+                  )}
                 </span>
               </a>
             </li>
@@ -117,14 +146,14 @@ export function SearchBox({ autoFocus = false, compact = false }: { autoFocus?: 
             q: term,
             people: people.status === "fulfilled" ? people.value.items.slice(0, 6).map((m) => ({
               url: `/u/${m.slug}`,
-              title: m.name,
-              sub: `@${m.slug}${m.followers ? ` · ${m.followers} follower${m.followers === 1 ? "" : "s"}` : ""}`,
+              sub: m.followers ? `${m.followers} follower${m.followers === 1 ? "" : "s"}` : undefined,
               person: m,
             })) : [],
             posts: posts.status === "fulfilled" ? posts.value.items.slice(0, 8).map((nb) => ({
               url: `/nb/${nb.id}/${nb.slug}`,
               title: nb.title,
-              sub: `${NB_KIND_META[normalizeNbKind(nb.kind)]?.label || nb.kind} · ${nb.author.name}`,
+              sub: NB_KIND_META[normalizeNbKind(nb.kind)]?.label || nb.kind,
+              author: nb.author,
             })) : [],
           });
           setLoading(false);
