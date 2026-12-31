@@ -225,7 +225,7 @@ namespace {
 
 	// Configure LinkedIn organization secrets and capture any outgoing HTTP calls.
 	$http_calls = [];
-	\AQ\AutoPublishQueue::$secret_getter = static function ( $name ) {
+	\AQ\AutoPublishQueue::$secret_resolver = static function ( $name ) {
 		if ( $name === 'LINKEDIN_PUBLISH_ACCESS_TOKEN' ) { return 'li_test_token_628'; }
 		if ( $name === 'LINKEDIN_ORG_URN' ) { return 'urn:li:organization:123456'; }
 		return '';
@@ -283,8 +283,8 @@ namespace {
 	$ok( is_array( $row_pub ) && $row_pub['status'] === \AQ\AutoPublishOutbox::STATUS_DIRECT, 'public direct lyric-video publish records status=direct' );
 	$ok( ! empty( $meta_pub['direct_publish'] ) && ( $meta_pub['privacy'] ?? '' ) === 'public', 'public direct lyric-video outbox meta records direct_publish and privacy=public' );
 
-	$tick1 = \AQ\AutoPublishQueue::tick( 20, 'test628' );
-	$ok( (int) ( $tick1['expanded']['jobs_created'] ?? -1 ) === 0, 'tick() creates 0 jobs for private/unlisted/direct lyric-video publishes' );
+	$tick1 = \AQ\AutoPublishQueue::tick( 20 );
+	$ok( (int) ( $tick1['expanded'] ?? -1 ) === 0, 'tick() creates 0 jobs for private/unlisted/direct lyric-video publishes' );
 	$ok( count( $http_calls ) === 0, 'tick() makes 0 LinkedIn HTTP calls for direct lyric-video publishes' );
 
 	// 4. Legacy pending lyric_video outbox row (pre-fix row without video_path) -> LinkedIn job is skipped, never posted.
@@ -310,7 +310,7 @@ namespace {
 			'updated'      => $now,
 		]
 	);
-	\AQ\AutoPublishQueue::tick( 20, 'test628' );
+	\AQ\AutoPublishQueue::tick( 20 );
 	$li_job = \AQ\AutoPublishQueue::get_job_by_key( 'lyric_video', 205, 'linkedin' );
 	$ok( is_array( $li_job ) && $li_job['status'] === \AQ\AutoPublishQueue::STATUS_SKIPPED, 'legacy pending lyric_video without video bytes is skipped on LinkedIn' );
 	$ok( count( $http_calls ) === 0, 'legacy pending lyric_video without video bytes makes 0 LinkedIn HTTP calls' );
@@ -336,7 +336,7 @@ namespace {
 			'updated'      => $now,
 		]
 	);
-	\AQ\AutoPublishQueue::tick( 20, 'test628' );
+	\AQ\AutoPublishQueue::tick( 20 );
 	$ok( \AQ\AutoPublishQueue::get_job_by_key( 'film', 301, 'linkedin' ) === null, 'expand_outbox skips pending row with non-public privacy' );
 	$ok( \AQ\AutoPublishQueue::media_skip_reason( 'film', 'linkedin', [ 'title' => 'Private Film', 'privacy' => 'private' ] ) !== null, 'media_skip_reason rejects non-public privacy' );
 
@@ -350,7 +350,7 @@ namespace {
 		'public notebook text/link post to LinkedIn remains allowed'
 	);
 
-	\AQ\AutoPublishQueue::$secret_getter = null;
+	\AQ\AutoPublishQueue::$secret_resolver = null;
 	\AQ\LyricVideoPublisher::$http       = null;
 
 	$total = $pass + $fail;
