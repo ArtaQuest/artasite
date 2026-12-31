@@ -96,7 +96,7 @@ const STEPS = [
 
 function Stat({ value, label }: { value: string; label: string }) {
   return (
-    <div className="rounded-card border border-line bg-space-2 px-4 py-5 text-center">
+    <div className="min-w-0 rounded-card border border-line bg-space-2 px-4 py-5 text-center">
       <div className="text-[clamp(1.6rem,4vw,2.2rem)] font-extrabold tabular-nums aq-grad">{value}</div>
       <div className="mt-1 text-[13px] leading-snug text-ink-2">{label}</div>
     </div>
@@ -306,7 +306,9 @@ export default function Fearometer() {
               </div>
             </>
           ) : (
-            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            {/* Intrinsic auto-fit tracks instead of `sm:grid-cols-3 lg:grid-cols-5` so 26px stat tiles
+                never crush to ~63px inside `#aq-content-col` at 1024px-1279px (#570). */}
+            <div className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-3">
               {[
                 { n: t.live.replies_screened.toLocaleString("en"), l: "replies screened" },
                 { n: queued.toLocaleString("en"), l: "waiting to be screened" },
@@ -314,7 +316,7 @@ export default function Fearometer() {
                 { n: t.live.appeals.toLocaleString("en"), l: "appeals filed" },
                 { n: t.live.appeals_granted.toLocaleString("en"), l: "appeals granted" },
               ].map((s) => (
-                <div key={s.l} className="rounded-card border border-line bg-space-2 p-4">
+                <div key={s.l} className="min-w-0 rounded-card border border-line bg-space-2 p-4">
                   <p className="text-[26px] font-extrabold tabular-nums text-ink">{s.n}</p>
                   <p className="mt-1 text-[12.5px] text-ink-3">{s.l}</p>
                 </div>
@@ -346,7 +348,8 @@ export default function Fearometer() {
           </p>
         </div>
 
-        <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        {/* Intrinsic auto-fit tracks instead of `sm:grid-cols-4` so study-set stat tiles stay readable inside `#aq-content-col` (#570). */}
+        <div className="mt-8 grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-4">
           <Stat value={String(cases)} label="hand-labelled example comments in the study set" />
           <Stat value={String(langs)} label="languages — hate hides in every tongue, so we test in many" />
           <Stat value={String(cats)} label="kinds of tricky case, from coded hate to dark humour" />
