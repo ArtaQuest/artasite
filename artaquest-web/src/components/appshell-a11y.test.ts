@@ -22,7 +22,7 @@ test("AccountRow renders profile link and Account options button as siblings and
 
   // Profile link must not wrap a nested <button>.
   const profileLinkMatch = accountRow.match(
-    /<a\s+href=\{href\}[\s\S]*?aria-label=\{\`\$\{me\.name\} — your profile\`\}[\s\S]*?<\/a>/,
+    /<a\s+href=\{href\}[\s\S]*?aria-label=\{`\$\{me\.name\} — your profile`\}[\s\S]*?<\/a>/,
   );
   assert.ok(profileLinkMatch, "expected profile <a href={href}> in AccountRow");
   assert.doesNotMatch(
