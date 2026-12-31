@@ -454,6 +454,7 @@ run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
 run_aq_php_test "Theme cache-control — private/HMAC routes & 404s"    test-theme-cache-control.php
 run_aq_php_test "Theme comments nav — wp_kses_post anchor links"      test-theme-comments-nav.php
+run_aq_php_test "ThemeI18nRouter — aq_current_locale, sanctioned, RTL logo, content hrefs" test-theme-i18n-router.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
 run_aq_php_test "Usage — tier, azure_usd, usd_to_coins, meter"        test-usage.php

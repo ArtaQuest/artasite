@@ -75,23 +75,11 @@ $footer_columns = array(
 	),
 );
 
-/* Locale-aware URL conversion — bare paths drop the visitor out of their
-   language (Layla CRITICAL 2026-05-20). Route through home_url() +
-   AQ_I18N_Router::convert_url(). */
+/* Locale-aware URL helper — \AQ\I18n::filter_home_url() prepends the active
+   /{lang}/ prefix on localized requests, so home_url() keeps visitors in
+   their language. */
 $aq_localize_url = static function ( $path ) {
-	$url = home_url( $path );
-	if ( class_exists( 'AQ_I18N_Router' )
-		&& method_exists( 'AQ_I18N_Router', 'convert_url' )
-		&& method_exists( 'AQ_I18N_Router', 'current' ) ) {
-		$lang_now = AQ_I18N_Router::current();
-		if ( $lang_now ) {
-			$maybe = AQ_I18N_Router::convert_url( $url, $lang_now );
-			if ( is_string( $maybe ) && '' !== $maybe ) {
-				$url = $maybe;
-			}
-		}
-	}
-	return $url;
+	return home_url( $path );
 };
 ?>
 <footer class="footer ay-footer" role="contentinfo">

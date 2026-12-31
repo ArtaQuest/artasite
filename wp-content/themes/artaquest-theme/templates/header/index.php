@@ -10,18 +10,8 @@
    For logged-in, the lang switcher is at the BOTTOM of the sidebar.
    Search bar takes ALL the available horizontal space, not a compact pill. */
 
+// \AQ\I18n::filter_home_url() prepends the active /{lang}/ prefix on localized requests.
 $aq_search_url = home_url( '/?s=' );
-if ( class_exists( 'AQ_I18N_Router' )
-	&& method_exists( 'AQ_I18N_Router', 'convert_url' )
-	&& method_exists( 'AQ_I18N_Router', 'current' ) ) {
-	$lang_now = AQ_I18N_Router::current();
-	if ( $lang_now ) {
-		$maybe = AQ_I18N_Router::convert_url( $aq_search_url, $lang_now );
-		if ( is_string( $maybe ) && '' !== $maybe ) {
-			$aq_search_url = $maybe;
-		}
-	}
-}
 
 $aq_user_logged_in = is_user_logged_in();
 ?>
