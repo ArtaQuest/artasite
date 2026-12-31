@@ -105,7 +105,7 @@ namespace AQ {
 	$PW    = [ 'A' => 'pw-A-DO-NOT-LEAK-1', 'B' => 'pw-B-DO-NOT-LEAK-2', 'C' => 'pw-C-DO-NOT-LEAK-3', 'D' => 'pw-D-DO-NOT-LEAK-4', 'E' => 'pw-E-DO-NOT-LEAK-5', 'F' => 'pw-F-DO-NOT-LEAK-6' ];
 	$VAULT = [   // vault slots deliberately NOT in letter order: the route must map by email
 		'NEON_GOOGLE_U0_EMAIL' => 'support@artaquest.org',         'NEON_GOOGLE_U0_PASSWORD' => $PW['B'],
-		'NEON_GOOGLE_U1_EMAIL' => 'Arash@ArtaQuest.org',           'NEON_GOOGLE_U1_PASSWORD' => $PW['A'],
+		'NEON_GOOGLE_U1_EMAIL' => 'NeonA.Replacement@Example.Test', 'NEON_GOOGLE_U1_PASSWORD' => $PW['A'],
 		'NEON_GOOGLE_U2_EMAIL' => 'artafather@gmail.com',          'NEON_GOOGLE_U2_PASSWORD' => $PW['E'],
 		'NEON_GOOGLE_U3_EMAIL' => 'arash.ashra@gmail.com',         'NEON_GOOGLE_U3_PASSWORD' => $PW['C'],
 		'NEON_GOOGLE_U4_EMAIL' => 'arash.asn94@gmail.com',         'NEON_GOOGLE_U4_PASSWORD' => $PW['D'],
@@ -260,7 +260,7 @@ namespace AQ {
 	$ok( $r->get_status() === 200, 'good caller → 200', 'got ' . $r->get_status() );
 	$ok( array_keys( $d['neons'] ?? [] ) === [ 'A', 'B', 'C', 'D', 'E', 'F' ], 'six letters A–F in order', json_encode( array_keys( $d['neons'] ?? [] ) ) );
 	$good = true;
-	foreach ( Vault::NEON_EMAILS as $L => $email ) {
+	foreach ( Vault::neon_emails() as $L => $email ) {
 		$good = $good && ( $d['neons'][ $L ]['email'] ?? '' ) === $email && ( $d['neons'][ $L ]['password'] ?? '' ) === $PW[ $L ] && count( $d['neons'][ $L ] ) === 2;
 	}
 	$ok( $good, 'each letter carries its own email + password, mapped by email not by slot' );
@@ -446,8 +446,8 @@ namespace AQ {
 		public static function get( $k ) {
 			$map = [
 				'NEON_GITHUB_LOGINS'      => 'artafather',
-				'NEON_GOOGLE_U0_EMAIL'    => 'arash@artaquest.org',
-				'NEON_GOOGLE_U0_PASSWORD' => 'fake-neon-pass-never-log',
+				'NEON_GOOGLE_U1_EMAIL'    => 'neon-a-test@example.test',
+				'NEON_GOOGLE_U1_PASSWORD' => 'fake-neon-pass-never-log',
 			];
 			return $map[ $k ] ?? '';
 		}

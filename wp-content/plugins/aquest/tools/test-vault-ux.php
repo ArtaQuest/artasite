@@ -284,11 +284,11 @@ namespace AQ {
 	$ok( strpos( implode( "\n", Watchdog::$log ), 'fail:rate' ) !== false, 'rate-limited read is audited' );
 
 	// ── 7. Neon account emails shown next to the matching password rows ──
-	$pair_letters = [ 0 => 'F', 1 => 'D', 2 => 'B', 3 => 'A', 4 => 'C', 5 => 'E' ];
+	$pair_letters = [ 0 => 'F', 1 => 'A', 2 => 'B', 3 => 'D', 4 => 'C', 5 => 'E' ];
 	$pair_emails = [];
 	$pair_passwords = [];
 	foreach ( $pair_letters as $i => $letter ) {
-		$pair_emails[ $i ]    = Vault::NEON_EMAILS[ $letter ];
+		$pair_emails[ $i ]    = $letter === 'A' ? 'neon-a-replacement@example.test' : Vault::NEON_EMAILS[ $letter ];
 		$pair_passwords[ $i ] = 'neon-pair-sentinel-password-' . $i . '-Q' . $i . 'Z' . $i;
 		Vault::set( "NEON_GOOGLE_U{$i}_EMAIL", $pair_emails[ $i ] );
 		Vault::set( "NEON_GOOGLE_U{$i}_PASSWORD", $pair_passwords[ $i ] );
@@ -347,7 +347,7 @@ namespace AQ {
 	Vault::forget( 'NEON_GOOGLE_U1_EMAIL' );
 	putenv( 'NEON_GOOGLE_U1_EMAIL=env-account@example.test' );
 	$page = $render_now();
-	$ok( strpos( $row_of( $page, 'NEON_GOOGLE_U1_PASSWORD' ), 'Password for <strong class="aq-neon-email">env-account@example.test</strong></div>' ) !== false
+	$ok( strpos( $row_of( $page, 'NEON_GOOGLE_U1_PASSWORD' ), 'Password for <strong class="aq-neon-email">env-account@example.test</strong> (Neon A)</div>' ) !== false
 			&& strpos( $row_of( $page, 'NEON_GOOGLE_U1_EMAIL' ), 'env-account@example.test' ) !== false,
 		'an email resolved from the environment is shown in full' );
 	putenv( 'NEON_GOOGLE_U1_EMAIL' );
