@@ -537,7 +537,7 @@ select option, select optgroup { color: #111; background: #fff; }
 .aq-prose h3.aq-md-h { font-size: 1.05em; }
 .aq-prose strong { color: var(--color-ink); font-weight: 700; }
 .aq-prose em { font-style: italic; }
-.aq-prose a { color: var(--color-yang); text-decoration: underline; text-underline-offset: 2px; }
+.aq-prose a { color: var(--color-yang-ink); text-decoration: underline; text-underline-offset: 2px; }
 .aq-prose .aq-md-ul, .aq-prose .aq-md-ol { margin: 0 0 0.9em; padding-inline-start: 1.4em; }
 .aq-prose .aq-md-ul { list-style: disc; }
 .aq-prose .aq-md-ol { list-style: decimal; }

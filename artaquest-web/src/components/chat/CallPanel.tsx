@@ -87,7 +87,7 @@ export function LinkNote({ link, mode, className }: {
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-relaxed text-ink-2">
         <span aria-live="polite">{head}</span>
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
-          className="shrink-0 font-semibold text-ink-3 underline underline-offset-2 hover:text-ink">
+          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center px-1 font-semibold text-ink-3 underline underline-offset-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:min-h-0 sm:min-w-0 sm:px-0">
           {open ? "Hide the detail" : "Why"}
         </button>
       </p>

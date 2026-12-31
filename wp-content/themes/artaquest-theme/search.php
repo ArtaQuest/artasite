@@ -1,9 +1,9 @@
 <?php get_header(); ?>
 
 <div id="wrapper" class="wrapper">
-	<div class="container">
+	<main id="main" class="container" tabindex="-1">
 		<?php get_template_part( 'templates/content/content', 'search' ); ?>
-	</div>
+	</main>
 </div>
 
 <?php

@@ -416,6 +416,7 @@ run_aq_php_test "DistroKid — music auto-publish queue, worker API, 2FA pause" 
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "ExternalRevenue — tier splits, FX, idempotency, REST auth" test-external-revenue.php
 run_aq_php_test "FacePrint — storage, similar search, opt-out, stale, dupes" test-face-print.php
+run_aq_php_test "FAQ JSON-LD — aq_faq_items() / FaqContact.tsx sync & single FAQPage (#608)" test-faq-jsonld-sync.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
 run_aq_php_test "HappyScore — storage, profile API, leaderboard, stale, purge" test-happy-score.php
@@ -460,6 +461,7 @@ run_aq_php_test "Theme cache-control — private/HMAC routes & 404s"    test-the
 run_aq_php_test "Theme comments nav — wp_kses_post anchor links"      test-theme-comments-nav.php
 run_aq_php_test "ThemeI18nRouter — aq_current_locale, sanctioned, RTL logo, content hrefs" test-theme-i18n-router.php
 run_aq_php_test "Theme post templates — author fallback and option guards" test-theme-post-templates.php
+run_aq_php_test "NewsDetectionSEO — /news/<slug>/ crawler HTML, NewsArticle JSON-LD, aqnews sitemap (#604)" test-news-detection-seo.php
 run_aq_php_test "Scholar citation meta — article kind and Kaggle author (#520)" test-scholar-citation-meta.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
@@ -581,6 +583,8 @@ run_web_unit_test "my library actions" src/pages/my-library-actions.test.ts
 run_web_unit_test "chat unread"    src/lib/chat-unread.test.ts
 run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
 run_web_unit_test "search sheet a11y" src/components/search-sheet-a11y.test.ts
+run_web_unit_test "player dialog"  src/components/player-dialog.test.ts
+run_web_unit_test "contrast a11y"  src/components/contrast-a11y.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
@@ -782,6 +786,12 @@ if [ -f wp-content/plugins/aquest/tools/test-seo-og-image.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-seo-og-image.php failed"; mark; fi
 else fail "test-seo-og-image.php missing"; mark; fi
 
+step "SEO sitemap & route metadata — /news/ exclusion + 301, /topics/ & /finances/ meta (#603)"
+if [ -f wp-content/plugins/aquest/tools/test-seo-sitemap-603.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-seo-sitemap-603.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-seo-sitemap-603.php failed"; mark; fi
+else fail "test-seo-sitemap-603.php missing"; mark; fi
+
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
 # shellcheck disable=SC2034
@@ -806,6 +816,12 @@ if [ -f tools/test-locale-router-paths.sh ]; then
   if out=$(bash tools/test-locale-router-paths.sh 2>&1); then ok "$out"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "test-locale-router-paths.sh failed"; mark; fi
 else fail "tools/test-locale-router-paths.sh missing"; mark; fi
+
+step "Classic theme skip-link and single <main id=\"main\"> landmark (#599)"
+if [ -f tools/test-classic-theme-main-landmark.php ]; then
+  if out=$("$PHP" tools/test-classic-theme-main-landmark.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-classic-theme-main-landmark.php failed"; mark; fi
+else fail "tools/test-classic-theme-main-landmark.php missing"; mark; fi
 # tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
 # status messages. Temp files and made-up values only.
 step "Neon credentials script — merge, token failure, bad replies"

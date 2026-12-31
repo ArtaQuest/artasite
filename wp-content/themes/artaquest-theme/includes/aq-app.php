@@ -972,6 +972,57 @@ function aq_app_seo_html() {
 		$html .= '<p><a href="' . esc_url( home_url( '/music/' ) ) . '">More music on ArtaQuest</a> · <a href="' . esc_url( home_url( '/works/' ) ) . '">The Feed</a></p>';
 		return $html;
 	}
+	$det = aq_app_current_detection();
+	if ( $det ) {
+		$meta     = json_decode( (string) ( $det->measures ?? '' ), true );
+		$meta     = is_array( $meta ) ? $meta : array();
+		$src      = is_array( $meta['source'] ?? null ) ? $meta['source'] : array();
+		$inst     = trim( (string) ( $src['name'] ?? '' ) );
+		$src_url  = trim( (string) ( $src['url'] ?? '' ) );
+		$place    = trim( (string) ( $det->place ?? '' ) );
+		$country  = trim( (string) ( $det->country ?? '' ) );
+		$location = ( '' !== $place && '' !== $country && false === stripos( $place, $country ) )
+			? $place . ', ' . $country
+			: ( '' !== $place ? $place : $country );
+		$html  = '<h1>' . esc_html( (string) $det->headline ) . '</h1>';
+		$html .= '<p>' . esc_html( aq_detection_description( $det ) ) . '</p>';
+		$facts = array();
+		if ( ! empty( $det->first_ts ) ) {
+			$facts[] = array( 'Observed', gmdate( 'j F Y, H:i', (int) $det->first_ts ) . ' UTC' );
+		}
+		if ( '' !== $location ) {
+			$facts[] = array( 'Where', $location );
+		}
+		if ( '' !== $inst ) {
+			$facts[] = array( 'Source', $inst, preg_match( '#^https?://#i', $src_url ) ? $src_url : '' );
+		}
+		if ( $facts ) {
+			$html .= '<dl>';
+			foreach ( $facts as $f ) {
+				$html .= '<dt>' . esc_html( $f[0] ) . '</dt><dd>';
+				if ( ! empty( $f[2] ) ) {
+					$html .= '<a href="' . esc_url( $f[2] ) . '" rel="nofollow noopener noreferrer">' . esc_html( $f[1] ) . '</a>';
+				} else {
+					$html .= esc_html( $f[1] );
+				}
+				$html .= '</dd>';
+			}
+			$html .= '</dl>';
+		}
+		$readings = is_array( $meta['measures'] ?? null ) ? $meta['measures'] : array();
+		$items    = array();
+		foreach ( $readings as $k => $v ) {
+			if ( is_scalar( $v ) && '' !== trim( (string) $v ) ) {
+				$items[] = '<li><strong>' . esc_html( (string) $k ) . ':</strong> ' . esc_html( (string) $v ) . '</li>';
+			}
+		}
+		if ( $items ) {
+			$html .= '<ul>' . implode( '', $items ) . '</ul>';
+		}
+		$html .= '<p>These figures describe what an instrument measured. They do not establish the cause of the event, who was involved, or any consequence on the ground.</p>';
+		$html .= '<p><a href="' . esc_url( home_url( '/works/' ) ) . '">' . esc_html( aq_seo_tr( 'The Feed' ) ) . '</a></p>';
+		return $html;
+	}
 	// The Feed hub (/works/) + the eleven kind hubs: the route summary + every published notebook
 	// (of that kind) as a crawlable link, so search engines discover works from the hubs (the React
 	// grids are JS-only). Guarded — the aq_notebooks table may not exist yet on a cold site.
@@ -1341,29 +1392,7 @@ function aq_app_head_meta() {
 		}
 		$type = 'music.song';
 	} elseif ( $det ) {
-		// Describe it the way the page does: an instrument measured something, at a place, at a
-		// time. No interpretation — the detector's own words are all this is allowed to claim.
-		// The headline usually ALREADY carries the place ("Internet connectivity loss, Hong Kong"),
-		// so appending it unconditionally produced "…, Hong Kong, Hong Kong". Append only when the
-		// headline does not already say it.
-		$where = trim( (string) ( $det->place ?: $det->country ) );
-		if ( '' !== $where && false !== stripos( (string) $det->headline, $where ) ) {
-			$where = '';
-		}
-		$meta  = json_decode( (string) ( $det->measures ?? '' ), true );
-		$inst  = trim( (string) ( $meta['source']['name'] ?? '' ) );
-		$desc  = '' !== $inst
-			? sprintf(
-				'%s%s — measured by %s. The reading, its full provenance and what it does not establish.',
-				(string) $det->headline,
-				'' !== $where ? ', ' . $where : '',
-				$inst
-			)
-			: sprintf(
-				'%s%s. The reading, its full provenance and what it does not establish.',
-				(string) $det->headline,
-				'' !== $where ? ', ' . $where : ''
-			);
+		$desc = aq_detection_description( $det );
 		$type = 'article';
 	} elseif ( $thread ) {
 		$desc = (string) $thread->body;
@@ -1453,6 +1482,8 @@ function aq_app_head_meta() {
 		$url = aq_notebook_url( $nb ); // self-canonical: each published notebook is its own indexable page
 	} elseif ( $track ) {
 		$url = home_url( '/listen/' . (int) $track->id . '/' );
+	} elseif ( $det ) {
+		$url = aq_detection_url( $det );
 	} elseif ( $fpost ) {
 		$url = home_url( '/works/?post=' . (int) $fpost['id'] );
 	} elseif ( $thread ) {
@@ -2077,6 +2108,12 @@ function aq_app_route_seo( $slug ) {
 				'Inspect Arta\'s full gesture vocabulary (Wave, Aim, Leap, Think, Read, Shrug, Travel) and the three laws that keep it a companion rather than an interruption: it never blocks, it reacts without interrupting, and it goes still when you work.',
 			),
 		),
+		'topics'      => array(
+			'Topics',
+			array(
+				'The ' . $b . ' seasonal topic atlas: every OpenAlex research subfield measured as its share of citations across the scholarly record each year, modelled over its history and ranked by model fit across the twelve sidereal seasons.',
+			),
+		),
 		'user-account' => array(
 			'Your account',
 			array(
@@ -2116,28 +2153,30 @@ add_filter( 'pre_option_blogdescription', function () {
  */
 function aq_faq_items() {
 	return array(
-		array( 'What is ArtaQuest?', 'A social feed of citable, reproducible work. Every submission — survey, dataset, model, article, 2D or 3D illustration, 2D or 3D animation, 2D or 3D game, or music — is a public Kaggle notebook that has been run. The author pastes the URL of the notebook\'s output page, picks which of its output files to publish, and an exhaustive reproducibility checklist runs against Kaggle\'s public API before the author publishes the work from their own inbox. Published files land in the Library, where any member can attach them to their posts. Reading everything is free, no account needed.' ),
-		array( 'How do I publish a work?', 'Paste a Kaggle notebook URL, pick the files to publish, read the checklist, request publication, then confirm from your inbox. That is the whole flow. The checklist\'s blocking checks all have to pass; then a single-use secret goes to your own registered email, and your click plus your device passkey signature is what publishes the work and mints its permanent DOI short link. Every step is free.' ),
-		array( 'How is a work checked?', "It is checked, not judged — nothing here is scored, ranked or graded. A reproducibility checklist runs about twenty deterministic checks in four groups: can anyone open it, can anyone re-run it, did that run produce these files, how repeatable is the result. Every check names the exact evidence it read from Kaggle's public API. Blocking checks must all pass; warnings are shown loudly and never block. Because the Kaggle pages the checklist reads answer without a login, the whole checklist is a public assertion anyone can re-run and contradict." ),
-		array( 'Why must every work be a public Kaggle notebook?', 'Because that is what makes it checkable by a stranger. Reproducible here means anyone can hit Copy & Edit then Run All on Kaggle, from public inputs, and get this — weaker than a byte-for-byte guarantee, stronger than taking our word for a run on our own machine. Kaggle runs the notebook and enforces the internet switch; we read and report what its record says. The Kaggle kernel is the provenance, and the DOI short link (artaquest.com/d/n<id>) is the citation of record, because a kernel is owner-editable and deletable and a DOI is not.' ),
-		array( 'Do I need an account?', 'You can read, play and listen to everything without one — and re-run any work yourself on Kaggle. A free account is needed to post, heart, publish and enter challenges. Signing up takes under a minute and needs only an email address; there are no passwords, ever.' ),
+		array( 'What is ArtaQuest?', 'A social feed of citable, reproducible work. Every submission is a public Kaggle notebook that has been run: you paste the link to its output page, pick which of its output files to publish, and a reproducibility checklist runs against Kaggle\'s public API before anything goes out. Published files land in the Library, where any member can attach them to their posts. Reading, playing and running everything is free, no account needed.' ),
+		array( 'How do I publish?', 'Paste the link to your notebook\'s output page on Kaggle, pick the files you want to publish, read the checklist, then request publication. Requesting is not publishing: a single-use secret goes to your own registered email address, and your click on it, signed by your device passkey, is what publishes the work and mints its permanent citation link. No token, no agent, no relay and no operator can take that step for you.' ),
+		array( 'What does reproducible mean here?', 'That anyone can press Copy and Edit, then Run All, on your public Kaggle notebook, from public inputs, and get this. That is weaker than a promise of identical bytes, and much stronger than asking the world to trust a run on somebody\'s laptop. We do not execute anything ourselves. Kaggle does, and we read its public record.' ),
+		array( 'What does the checklist actually check?', 'About twenty deterministic checks in four groups: can anyone open it, can anyone re-run it, did that run produce these files, and how repeatable is the result. Every check names the exact evidence it read, so you can go and read it yourself. The blocking checks must all pass; warnings are shown loudly and never block. Nothing is scored, ranked, graded or judged.' ),
+		array( 'Was the internet switched off during the run?', 'The checklist reports what Kaggle\'s own record says. Kaggle enforces that switch, not us — so a work either ran with the internet switched off, on Kaggle\'s own record, or the page says plainly that it did not. Either way you are told, and you can check the same record we did.' ),
+		array( 'Why a Kaggle notebook and a DOI as well?', 'The Kaggle notebook is the provenance: public code, public inputs, and a public run anyone can repeat without asking us for anything. The DOI — a permanent citation link — is the citation of record, because a notebook belongs to its owner and can be edited or deleted at any time, and a DOI cannot.' ),
+		array( 'Do I need an account?', 'You can read, play and run everything without one. A free account is needed to post, heart, publish and enter challenges. Signing up takes under a minute and needs only an email address; there are no passwords, ever.' ),
 		array( 'Can I join if I am under 18?', 'Members aged 13 and over may register with parental or guardian consent. Buying Arta Coins, or any other payment, requires the account holder to be 18 or older, or a parent or guardian to complete the transaction.' ),
-		array( 'How do challenges work?', 'A challenge is founded by a member: pick a kind, a sitewide topic and a full-moon deadline, set the entry fee, and open it with your own notebook — the founder pays in like everyone else. Every entrant\'s fee goes straight into the pool, and at the full moon the most-hearted entry takes the whole pool; an exact tie splits it evenly. The Foundation never takes a cut.' ),
-		array( 'How do I enter a challenge?', "With your own work of the challenge's kind — a public Kaggle notebook that has cleared the checklist and that you have published from your own inbox. Pay the entry fee — all of it goes into the pool — one entry per member per challenge. At the deadline only the hearts decide." ),
-		array( 'Why hearts instead of up and down votes?', "Because taste needs no negative. You heart what you love — one heart per member per reply or work, never your own — and the counts rank the boards. There is nothing to downvote: content that trades in hate or fear is handled by ArtaMod, not by pile-ons, and everything else deserves to stand on the love it earns. Every heart is public in the Data explorer." ),
-		array( "What's the difference between coins and points?", "Two different things. Arta Coins are money — gold-backed, spendable, cashable; you win them by taking a challenge pool. Points are standing — a lifetime tally of what you've contributed that sets your rank (Quester to Legend). You earn points by creating (publishing works), engaging (a point for each reply you post), donating (a point per coin given), and volunteering (resolved contributions, shares, referrals). Spending coins never lowers your points." ),
+		array( 'How do challenges work?', 'A challenge is founded by a member: pick a sitewide topic and a full-moon deadline, set the entry fee, and open it with your own published work — the founder pays in like everyone else. Every entrant\'s fee goes straight into the pool, and at the full moon the most-hearted entry takes the whole pool; an exact tie splits it evenly. The Foundation never takes a cut.' ),
+		array( 'How do I enter a challenge?', 'With work of your own that is already published: a public Kaggle notebook that has passed the checklist and been confirmed from your inbox. Pay the entry fee — all of it goes into the pool — one entry per member per challenge. At the deadline only the hearts decide.' ),
+		array( 'Why hearts instead of up and down votes?', 'Because taste needs no negative. You heart what you love — one heart per member per reply or work, never your own — and the counts rank the boards. There is nothing to downvote: content that trades in hate or fear is handled by ArtaMod, not by pile-ons, and everything else deserves to stand on the love it earns. Every heart is public in the Data explorer.' ),
+		array( 'What\'s the difference between coins and points?', 'Two different things. Arta Coins are money — gold-backed, spendable, cashable; you win them by taking a challenge pool. Points are standing — a lifetime tally of what you\'ve contributed that sets your rank (Quester to Legend). You earn points by creating (publishing works), engaging (a point for each reply you post), donating (a point per coin given), and volunteering (resolved contributions, shares, referrals). Spending coins never lowers your points.' ),
 		array( 'How do I donate?', 'Go to the Donate page, pick or enter an amount, and continue to checkout. Pay by Interac e-Transfer or card; you will see payment instructions immediately. We confirm receipt within 1–2 business days.' ),
-		array( 'What is Arta Coin (₳)?', "Arta Coin (₳) is ArtaQuest's currency. Each coin is a claim on one milligram of real gold, and the Reserve page publishes the live ratio of gold held to coins issued — so you can check the backing yourself instead of taking our word for it. A coin is worth the same in every country. You win coins by taking challenge pools, and you can buy or cash them out at the live gold rate from your Wallet." ),
+		array( 'What is Arta Coin (₳)?', 'Arta Coin (₳) is ArtaQuest\'s currency. Each coin is a claim on one milligram of real gold, and the Reserve page publishes the live ratio of gold held to coins issued — so you can check the backing yourself instead of taking our word for it. A coin is worth the same in every country. You win coins by taking challenge pools, and you can buy or cash them out at the live gold rate from your Wallet.' ),
 		array( 'Why is the donation in CAD?', 'The foundation banks in Canada, so checkout is denominated in Canadian dollars. Card payments convert your local currency automatically; Interac is for Canadian bank accounts.' ),
 		array( 'What can I do with Arta Coins?', 'Found or enter challenges, donate them to the member fund (which also earns you donor points), or cash them out for ordinary money at the live gold rate from your Wallet. Every coin is a claim on one milligram of gold; the live backing ratio is on the Reserve page.' ),
-		array( 'Can I get a tax receipt?', 'Not an official one, and we would rather say so plainly than leave you to find out at tax time. ArtaQuest Foundation is a Canadian non-profit corporation, not a registered charity, and CRA does not permit a non-profit to issue official donation receipts — so a gift to us is not tax-deductible. Every donation does trigger an email confirmation you can keep as a record, and every cent of it appears in the Foundation’s published books, on the Finances page.' ),
+		array( 'Can I get a tax receipt?', 'Not an official one, and we would rather say so plainly than leave you to find out at tax time. ArtaQuest Foundation is a Canadian non-profit corporation, not a registered charity, and CRA does not permit a non-profit to issue official donation receipts — so a gift to us is not tax-deductible. Every donation does trigger an email confirmation you can keep as a record, and every cent of it appears in the Foundation\'s published books, on the Finances page.' ),
 		array( 'Can I get my donation back?', 'Donations are non-refundable in general (see the Refund Policy), except for duplicate or unauthorised payments. Coins minted for a refunded donation are reversed.' ),
 		array( 'What is a bursary for?', 'So that cost never decides who takes part. Through the Sponsors programme, donors earmark Arta Coins to a community, and bursaries draw on that fund. Where it stands today: the bursary form still covers the retired course fee, not a challenge entry, so it cannot pay a challenge fee yet — we would rather say so than send you to a form that cannot help. Every coin in the fund is public in the ledgers meanwhile.' ),
 		array( 'What proof of income do I need for a bursary?', 'One document is enough: a CRA Notice of Assessment, a government benefit letter (AISH, Alberta Works, Income Support, or equivalent), a credit rating report classifying your income as Low, or another means-tested document.' ),
 		array( 'Is ArtaQuest a registered organisation?', 'Yes. ArtaQuest Foundation is a registered Canadian non-profit. It operates exclusively for educational purposes and distributes no profit to members. The non-profit structure is deliberate — it protects the platform\'s independence from being acquired, monetised, or quietly steered off its mission.' ),
-		array( "What is ArtaQuest's position on AI?", 'An AI is trained to give you its single most likely answer — to collapse a world of possibilities into one. As a tool, that is powerful. As a substitute for thinking, it quietly narrows what people believe is possible, and rewards accepting the average answer over working one out. It also burns a great deal of energy. ArtaQuest was built in response — not against the technology, but for the human faculty it cannot replace: the ability to think for yourself, and to widen a question the machine has narrowed.' ),
+		array( 'What is ArtaQuest\'s position on AI?', 'An AI is trained to give you its single most likely answer — to collapse a world of possibilities into one. As a tool, that is powerful. As a substitute for thinking, it quietly narrows what people believe is possible, and rewards accepting the average answer over working one out. It also burns a great deal of energy. ArtaQuest was built in response — not against the technology, but for the human faculty it cannot replace: the ability to think for yourself, and to widen a question the machine has narrowed.' ),
 		array( 'Does ArtaQuest promote a particular ideology or worldview?', 'No. We do not advocate for any tradition, denomination, or political position, and we accept no funding that would pull us toward one. We bring you the best free knowledge we can find, present the strongest honest case for competing positions, and let you reach your own conclusion rather than handing you one. No fear-mongering, no hate speech, no propaganda.' ),
-		array( "Where does ArtaQuest's funding come from?", 'Donations. Submitting, checking and publishing are all free, and challenge pools are never touched: 100% of entry fees returns to the winning entrants. Every gift, every coin and every gold figure is in the open ledgers — see the live Reserve and the Data explorer.' ),
+		array( 'Where does ArtaQuest\'s funding come from?', 'Donations. Submitting, checking and publishing are all free, and challenge pools are never touched: 100% of entry fees returns to the winning entrants. Every gift, every coin and every gold figure is in the open ledgers — see the live Reserve and the Data explorer.' ),
 		array( 'Does ArtaQuest have charitable status for tax receipts?', 'No. We are incorporated as a Canadian non-profit and rely on the paragraph 149(1)(l) income-tax exemption; we have not obtained charitable registration from the Canada Revenue Agency, and until we do we cannot issue official donation receipts. If that ever changes, this page will say so first.' ),
 	);
 }
@@ -2272,6 +2311,12 @@ add_action(
 			exit;
 		}
 		if ( is_page( 'almanac' ) || is_page( 'recommendations' ) ) { // both legacy slugs are 301 anchors → Home
+			wp_safe_redirect( home_url( '/' ), 301 );
+			exit;
+		}
+		// Bare /news/ has no index of its own (App.tsx redirects to /); the WP page exists only so
+		// /news/<slug>/ detection routes do not get guess-redirected. 301 bare /news/ to Home.
+		if ( is_page( 'news' ) && ! aq_app_current_detection() ) {
 			wp_safe_redirect( home_url( '/' ), 301 );
 			exit;
 		}
@@ -2464,14 +2509,70 @@ add_action( 'template_redirect', function () {
  * a URL that is already published; the fallback to `ekey` covers rows published before that scheme.
  * Memoised, and safe on a cold site where the table does not exist yet.
  */
+/**
+ * Canonical URL for an ArtaNews detection row: /news/<slug>-e<id>/ (matching AQ\News::event_slug()).
+ *
+ * @param object $det Row from aq_news_events with id and headline.
+ * @return string
+ */
+function aq_detection_url( $det ) {
+	if ( class_exists( '\\AQ\\News' ) && method_exists( '\\AQ\\News', 'event_slug' ) ) {
+		$slug = \AQ\News::event_slug(
+			array(
+				'id'       => (int) ( $det->id ?? 0 ),
+				'headline' => (string) ( $det->headline ?? '' ),
+			)
+		);
+	} else {
+		$raw = (string) ( $det->headline ?? '' );
+		if ( function_exists( 'remove_accents' ) ) {
+			$raw = remove_accents( $raw );
+		}
+		$b    = sanitize_title( $raw );
+		$b    = trim( (string) preg_replace( '/-+/', '-', preg_replace( '/[^a-z0-9]+/', '-', strtolower( rawurldecode( $b ) ) ) ), '-' );
+		$slug = mb_substr( '' !== $b ? $b : 'detection', 0, 90 ) . '-e' . (int) ( $det->id ?? 0 );
+	}
+	return home_url( '/news/' . $slug . '/' );
+}
+
+/**
+ * Honest measurement-only description for an ArtaNews detection, shared by head meta, crawler HTML,
+ * and NewsArticle JSON-LD so all three SEO layers stay aligned.
+ *
+ * @param object $det Row from aq_news_events.
+ * @return string
+ */
+function aq_detection_description( $det ) {
+	$where = trim( (string) ( ( $det->place ?? '' ) ?: ( $det->country ?? '' ) ) );
+	if ( '' !== $where && false !== stripos( (string) ( $det->headline ?? '' ), $where ) ) {
+		$where = '';
+	}
+	$meta = json_decode( (string) ( $det->measures ?? '' ), true );
+	$inst = is_array( $meta ) ? trim( (string) ( $meta['source']['name'] ?? '' ) ) : '';
+	return '' !== $inst
+		? sprintf(
+			'%s%s — measured by %s. The reading, its full provenance and what it does not establish.',
+			(string) $det->headline,
+			'' !== $where ? ', ' . $where : '',
+			$inst
+		)
+		: sprintf(
+			'%s%s. The reading, its full provenance and what it does not establish.',
+			(string) $det->headline,
+			'' !== $where ? ', ' . $where : ''
+		);
+}
+
 function aq_app_current_detection() {
-	static $cache = false;
-	if ( false !== $cache ) {
+	static $cached_path = null;
+	static $cache       = null;
+	$raw_path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	if ( $cached_path === $raw_path ) {
 		return $cache;
 	}
-	$cache = null;
-	$path  = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
-	$path  = preg_replace( '#^[a-z]{2}/#', '', $path ); // strip a locale prefix, as the guess-map does
+	$cached_path = $raw_path;
+	$cache       = null;
+	$path        = preg_replace( '#^[a-z]{2}/#', '', $raw_path ); // strip a locale prefix, as the guess-map does
 	if ( ! preg_match( '#^news/([a-z0-9-]+)$#', $path, $m ) ) {
 		return $cache;
 	}
@@ -2844,7 +2945,7 @@ add_filter( 'wp_sitemaps_posts_query_args', function ( $args, $post_type ) {
 		'professions', 'astro', 'lesson', 'video', 'app', 'checkout', 'checkout-3', 'my-account',
 		'wishlist', 'courses', 'research', 'explore', 'discussions', 'typologies', 'why',
 		'cycles', 'competitions', 'competition', 'artascience', 'artasound',
-		'artatranslate', 'artaillustration', 'cart', 'games',
+		'artatranslate', 'artaillustration', 'cart', 'games', 'news',
 	) as $slug ) {
 		$p = get_page_by_path( $slug );
 		if ( $p ) {
@@ -2941,9 +3042,57 @@ if ( class_exists( 'WP_Sitemaps_Provider' ) ) {
 			return (int) ceil( $total / wp_sitemaps_get_max_urls( $this->object_type ) );
 		}
 	}
+	// ArtaNews detections → wp-sitemap-aqnews-*.xml. Guarded like AQ_Sitemap_Notebooks so a cold
+	// site without aq_news_events reports 0 pages instead of failing SQL.
+	class AQ_Sitemap_News extends WP_Sitemaps_Provider {
+		private $table_ok = null;
+		public function __construct() {
+			$this->name        = 'aqnews';
+			$this->object_type = 'aqnews';
+		}
+		private function table() {
+			global $wpdb;
+			$t = $wpdb->prefix . 'aq_news_events';
+			if ( null === $this->table_ok ) {
+				$this->table_ok = ( (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) ) === $t );
+			}
+			return $this->table_ok ? $t : '';
+		}
+		public function get_url_list( $page_num, $object_subtype = '' ) {
+			$t = $this->table();
+			if ( '' === $t ) {
+				return array();
+			}
+			global $wpdb;
+			$per  = wp_sitemaps_get_max_urls( $this->object_type );
+			$rows = $wpdb->get_results( $wpdb->prepare(
+				"SELECT id, headline, first_ts, last_ts FROM {$t} WHERE headline <> '' ORDER BY id ASC LIMIT %d OFFSET %d",
+				$per,
+				( $page_num - 1 ) * $per
+			) );
+			return array_map( function ( $r ) {
+				$e  = array( 'loc' => aq_detection_url( $r ) );
+				$ts = (int) ( ( $r->last_ts ?? 0 ) ?: ( $r->first_ts ?? 0 ) );
+				if ( $ts > 0 ) {
+					$e['lastmod'] = gmdate( 'c', $ts );
+				}
+				return $e;
+			}, $rows ?: array() );
+		}
+		public function get_max_num_pages( $object_subtype = '' ) {
+			$t = $this->table();
+			if ( '' === $t ) {
+				return 0;
+			}
+			global $wpdb;
+			$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE headline <> ''" ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name from a fixed prefix, no user input
+			return (int) ceil( $total / wp_sitemaps_get_max_urls( $this->object_type ) );
+		}
+	}
 	add_action( 'init', function () {
 		wp_register_sitemap_provider( 'aqhubs', new AQ_Sitemap_Hubs() );
 		wp_register_sitemap_provider( 'aqnotebooks', new AQ_Sitemap_Notebooks() );
+		wp_register_sitemap_provider( 'aqnews', new AQ_Sitemap_News() );
 	} );
 
 	/**
