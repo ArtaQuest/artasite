@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect } from "react";
 import { Button, Card } from "../components/ui";
 import { localePath } from "../lib/wp";
 
@@ -81,28 +81,10 @@ function FaqItem({ q, a, id }: QA & { id: string }) {
 }
 
 export default function FaqContact() {
-  // Emit FAQPage structured data (eligible for FAQ rich results) built from the RENDERED Q&A —
-  // a single source that can't drift from the visible content and handles answers containing links.
-  // Google's renderer reads React-injected JSON-LD; the node is removed on unmount.
-  const faqRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const root = faqRef.current;
-    if (!root) return;
-    const qa = [...root.querySelectorAll("details")]
-      .map((d) => ({ q: d.querySelector("summary")?.textContent?.trim() || "", a: d.querySelector("div")?.textContent?.trim() || "" }))
-      .filter((x) => x.q && x.a);
-    if (!qa.length) return;
-    const el = document.createElement("script");
-    el.type = "application/ld+json";
-    el.id = "aq-faq-schema";
-    el.textContent = JSON.stringify({
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      mainEntity: qa.map((x) => ({ "@type": "Question", name: x.q, acceptedAnswer: { "@type": "Answer", text: x.a } })),
-    });
-    document.head.appendChild(el);
-    return () => { el.remove(); };
-  }, []);
+  // FAQPage JSON-LD is emitted server-side in <head> @graph by aq-seo-schema.php from
+  // aq_faq_items() (kept in exact lockstep with SECTIONS above by test-faq-jsonld-sync.php).
+  // Do NOT inject a second client-side FAQPage script here — Google forbids duplicate FAQPage
+  // entities on one URL (#608).
 
   // Deep-link to a specific question: a shared URL ending in #<question-slug> (e.g. from support)
   // opens that <details> and scrolls to it. Runs on mount and on in-page hash changes.
@@ -152,7 +134,7 @@ export default function FaqContact() {
           stays because it spends no horizontal room and is simply inert while the card is the last line. */}
       <div className="flex flex-wrap items-start gap-10">
         {/* FAQ accordion */}
-        <div ref={faqRef} className="flex min-w-0 flex-[1_1_28rem] flex-col gap-9">
+        <div className="flex min-w-0 flex-[1_1_28rem] flex-col gap-9">
           {SECTIONS.map((s) => (
             // tabIndex=-1 so a quick-jump anchor moves keyboard FOCUS to the section (not just the scroll)
             // — otherwise the next Tab resumes from the nav link, not where the user jumped (WCAG 2.4.3).

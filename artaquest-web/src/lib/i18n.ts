@@ -21,6 +21,8 @@
  * (string × language) is translated exactly once, ever — by its first visitor.
  */
 
+import { fetchWithNonceRetry } from "./nonce.ts";
+
 export type LangMeta = { code: string; native: string; name: string; dir: "ltr" | "rtl" };
 export type I18nConfig = {
   current: string;
@@ -35,7 +37,6 @@ export type I18nConfig = {
 };
 
 const REST = "/wp-json/aq/v1/i18n";
-const NONCE = (typeof window !== "undefined" && (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE) || "";
 
 // Google code overrides where the routable code differs from Google's.
 const G_CODE: Record<string, string> = { zh: "zh-CN", "zh-tw": "zh-TW", he: "iw", jv: "jw" };
@@ -246,12 +247,15 @@ function swapAttrs(el: HTMLElement, dict: Map<string, string>, loc: (s: string) 
 
 async function post(path: string, body: unknown): Promise<Record<string, unknown> | null> {
   try {
-    const r = await fetch(`${REST}${path}`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
-      body: JSON.stringify(body),
-    });
+    const r = await fetchWithNonceRetry(
+      `${REST}${path}`,
+      {
+        method: "POST",
+        credentials: "include",
+        body: JSON.stringify(body),
+      },
+      { "Content-Type": "application/json" },
+    );
     if (!r.ok) return null;
     return (await r.json().catch(() => null)) as Record<string, unknown> | null;
   } catch {
@@ -316,7 +320,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
 
 type Listener = (busy: boolean) => void;
 
-class Engine {
+export class Engine {
   private cfg: I18nConfig;
   private loc: (s: string) => string;
   private mem = new Map<string, string>();
@@ -330,9 +334,6 @@ class Engine {
   // IS Google, just same-origin) and skip the doomed direct attempt. The direct
   // code path is kept for environments where a CORS-friendly endpoint exists.
   private directBlocked = true;
-  /** Strings the server had no outbound budget for this pass — re-queued, never cached as English. */
-  private deferred: string[] = [];
-  private deferredRounds = 0;
   private dirty: { s: string; t: string }[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private passTimer: ReturnType<typeof setTimeout> | undefined;
@@ -448,27 +449,37 @@ class Engine {
     if (!initial) this.setBusy(true);
     try {
       // Stream each batch into the page as it lands.
-      const got = await this.translate(unknown, (partial) => this.absorb(partial));
-      // Seed identity ONLY for strings the server actually put to Google and Google declined — that
-      // is a real answer and must not be retried in a loop. A string the server DEFERRED for budget
-      // was never asked about, so caching it as its own translation is simply wrong: it pinned
-      // roughly four strings in five permanently in English (mem is written straight to localStorage
-      // by scheduleFlush, and pass() filters on mem.has, so nothing ever revisited it).
-      const wasDeferred = new Set(this.deferred);
-      for (const s of unknown) if (!got[s] && !wasDeferred.has(s) && !this.mem.has(s)) this.mem.set(s, s);
-      // Re-queue what was deferred: the rows this pass created are cache HITS next time (hits are
-      // unbudgeted), so a few rounds converge instead of stalling. Bounded by round count.
-      if (this.deferred.length && this.deferredRounds < MAX_DEFERRED_ROUNDS) {
-        this.deferredRounds++;
-        const again = this.deferred.slice();
-        this.deferred = [];
-        setTimeout(() => void this.retryDeferred(again), 400 * this.deferredRounds);
-      }
-      this.applyAll();
-      this.scheduleFlush();
+      const { hits: got, deferred } = await this.translate(unknown, (partial) => this.absorb(partial));
+      this.finalizeBatch(unknown, got, deferred, 0);
     } finally {
       unknown.forEach((s) => this.inflight.delete(s));
       if (!initial && this.inflight.size === 0) this.setBusy(false);
+    }
+  }
+
+  /**
+   * Seed identity ONLY for strings the server actually put to Google and Google declined — that
+   * is a real answer and must not be retried in a loop. A string the server DEFERRED for budget
+   * (or a transient network/REST error) was never asked about, so caching it as its own
+   * translation is simply wrong: it would pin it permanently in English in `this.mem` and
+   * `localStorage`. Instead, re-queue deferred strings for bounded retry.
+   */
+  private finalizeBatch(
+    batch: string[],
+    got: Record<string, string>,
+    deferred: string[],
+    round = 0,
+  ): void {
+    const wasDeferred = new Set(deferred);
+    for (const s of batch) if (!got[s] && !wasDeferred.has(s) && !this.mem.has(s)) this.mem.set(s, s);
+    this.applyAll();
+    this.scheduleFlush();
+    // Re-queue what was deferred: the rows this pass created are cache HITS next time (hits are
+    // unbudgeted), so a few rounds converge instead of stalling. Bounded by round count.
+    if (wasDeferred.size && round < MAX_DEFERRED_ROUNDS) {
+      const nextRound = round + 1;
+      const again = [...wasDeferred];
+      setTimeout(() => void this.retryDeferred(again, nextRound), 400 * nextRound);
     }
   }
 
@@ -480,20 +491,13 @@ class Engine {
    * instead of stalling. Silent — it never touches `busy`, so a member sees strings arrive in place
    * rather than a loader reappearing after first paint.
    */
-  private async retryDeferred(list: string[]): Promise<void> {
+  private async retryDeferred(list: string[], round = 1): Promise<void> {
     const todo = list.filter((s) => !this.mem.has(s) && !this.inflight.has(s));
     if (!todo.length) return;
     todo.forEach((s) => this.inflight.add(s));
     try {
-      await this.translate(todo, (partial) => this.absorb(partial));
-      this.applyAll();
-      this.scheduleFlush();
-      if (this.deferred.length && this.deferredRounds < MAX_DEFERRED_ROUNDS) {
-        this.deferredRounds++;
-        const again = this.deferred.slice();
-        this.deferred = [];
-        setTimeout(() => void this.retryDeferred(again), 400 * this.deferredRounds);
-      }
+      const { hits: got, deferred } = await this.translate(todo, (partial) => this.absorb(partial));
+      this.finalizeBatch(todo, got, deferred, round);
     } finally {
       todo.forEach((s) => this.inflight.delete(s));
     }
@@ -522,7 +526,10 @@ class Engine {
    * waiting for the whole list (matters when the first-paint gate times out and
    * the rest keeps filling in behind the revealed page).
    */
-  private async translate(list: string[], onBatch?: (partial: Record<string, string>) => void): Promise<Record<string, string>> {
+  private async translate(
+    list: string[],
+    onBatch?: (partial: Record<string, string>) => void,
+  ): Promise<{ hits: Record<string, string>; deferred: string[] }> {
     const out: Record<string, string> = {};
     const missing: string[] = [];
 
@@ -533,7 +540,7 @@ class Engine {
       missing.push(...miss);
       if (onBatch && Object.keys(hits).length) onBatch(hits);
     }
-    if (missing.length === 0) return out;
+    if (missing.length === 0) return { hits: out, deferred: [] };
 
     // 2. Direct from the browser (distributes the work), unless known-blocked.
     let stillMissing = missing;
@@ -559,8 +566,7 @@ class Engine {
       if (srv.deferred.length) deferred.push(...srv.deferred);
       if (onBatch && Object.keys(srv.hits).length) onBatch(srv.hits);
     });
-    this.deferred = deferred;
-    return out;
+    return { hits: out, deferred };
   }
 
   private async googleDirect(list: string[]): Promise<Record<string, string>> {
@@ -602,7 +608,7 @@ class Engine {
 
     const need = [rawDesc, rawOgT, rawOgD].filter((s) => s && !this.mem.has(s));
     if (need.length) {
-      const got = await this.translate([...new Set(need)]);
+      const { hits: got } = await this.translate([...new Set(need)]);
       for (const s in got) {
         this.mem.set(s, got[s]);
         this.dirty.push({ s, t: got[s] });
@@ -719,10 +725,8 @@ class Engine {
       batch.forEach((s) => this.inflight.add(s));
       this.setBusy(true);
       try {
-        const got = await this.translate(batch, (partial) => this.absorb(partial));
-        for (const s of batch) if (!got[s] && !this.mem.has(s)) this.mem.set(s, s);
-        this.applyAll();
-        this.scheduleFlush();
+        const { hits: got, deferred } = await this.translate(batch, (partial) => this.absorb(partial));
+        this.finalizeBatch(batch, got, deferred, 0);
         if (!SOURCE) void this.saveSeo();
       } finally {
         batch.forEach((s) => this.inflight.delete(s));
@@ -834,4 +838,4 @@ export function seedTranslations(lang: string, dict: Record<string, string>, epo
   if (engine && cfg && cfg.current === lang) engine.seed(dict);
 }
 
-export type { Engine };
+
