@@ -32,6 +32,7 @@ import { QUICK_REACTIONS } from "../components/chat/emoji";
 import { MessageBody } from "../components/chat/MessageBody";
 import { insideFence } from "../components/chat/fence";
 import { knownSticker, stickerLabel, stickerUrl } from "../components/chat/stickers";
+import { getMessagesPaneLayout } from "./messages-layout";
 
 /** Deferred: the meetings module carries lobby polling, room binding and the call surface, none of
  *  which a member reading their messages needs loaded. */
@@ -2038,6 +2039,8 @@ export default function Messages() {
     );
   }
 
+  const paneLayout = getMessagesPaneLayout({ side, hasPeer: Boolean(peer), roomId });
+
   return (
     <div className="flex flex-col gap-5 pb-12">
       {/* ONE sentence. The old lede was four, and said three times over what this says once — on a
@@ -2050,7 +2053,7 @@ export default function Messages() {
           you are in a conversation it is just something in the way. Desktop keeps it: there is room. */}
       {/* The hero shares the row's measure. At full container width it began 75px to the start of
           the columns beneath it, so the page had two different left edges. */}
-      <div className={`mx-auto w-full max-w-[1076px] ${peer ? "hidden md:block" : ""}`}>
+      <div className={`mx-auto w-full max-w-[1076px] ${paneLayout.heroClass}`}>
         <PageHero eyebrow="Community" title="ArtaChat"
           lede="Conversations, rooms and meetings in one place. ArtaQuest is radically transparent, so messages here are not encrypted." />
       </div>
@@ -2069,13 +2072,13 @@ export default function Messages() {
              grey seam above the header and below the composer — 28px of nothing, twice, on the
              screen with the least room. Cancel it for the pane only; the LIST keeps its padding,
              because there it is ordinary page rhythm rather than a gap in a surface. */
-          peer ? "max-md:-my-7" : ""}`}>
+          paneLayout.rowClass}`}>
           {/* THE LIST IS THE RIGHT-HAND RAIL, exactly where the feed keeps its news column (operator
               2026-08-09). `order` rather than moving the markup: the conversation stays FIRST in the
               document, which is what a screen reader and a phone should meet first — on a phone this
               is one pane at a time anyway, and the rail is a rail only from `md` up.
               Hidden on phones while a thread is open (single-pane). */}
-          <aside className={`w-full flex-col gap-3 md:order-2 md:flex md:w-[300px] md:shrink-0 md:min-h-0 md:overflow-y-auto lg:w-[330px] ${peer || roomId > 0 ? "hidden" : "flex"}`} aria-label="Conversations">
+          <aside className={`w-full flex-col gap-3 md:order-2 md:flex md:w-[300px] md:shrink-0 md:min-h-0 md:overflow-y-auto lg:w-[330px] ${paneLayout.asideVisibilityClass}`} aria-label="Conversations">
             {/* Site search heads this column too — ArtaChat had none anywhere on the page once the
                 header lost its field (operator 2026-08-16: "or this (missing)"). The box below it is
                 a different thing: it filters THIS list / starts a chat by @username. */}
@@ -2119,6 +2122,10 @@ export default function Messages() {
                 </button>
               ))}
             </div>
+            {/* On phones, the Meetings tab renders <Meetings /> in the main pane below the tab strip;
+                hiding the sidebar body below the tab strip keeps tabs reachable without stacking the
+                Chats list + NewsCards above Meetings (#532). Desktop (md+) keeps the rail body. */}
+            <div className={paneLayout.sidebarBodyClass}>
             {/* ONE field. It filters what is on screen, and when nothing matches it offers to open a
                 conversation with that handle — so "search" and "start a new chat" stopped being two
                 identical-looking inputs stacked on top of each other. */}
@@ -2363,6 +2370,7 @@ export default function Messages() {
             </details>
           {/* THE NEWS, HERE TOO. This pane has no shell column, and the rule is every page without exception. */}
           <NewsCards className="flex shrink-0 flex-col gap-3" />
+            </div>
           </aside>
           {side === "meetings" ? (
             /* The diary, in the main pane. It is full-width content rather than a conversation, so
