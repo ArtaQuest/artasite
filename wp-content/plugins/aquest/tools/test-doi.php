@@ -15,10 +15,14 @@ namespace AQ {
 		/** @var array<int, string> Captured AQ\header() calls */
 		public static $headers = [];
 
+		/** @var array<int, array{tag: string, cb: mixed}> Captured add_filter() calls */
+		public static $filters = [];
+
 		public static function reset() {
 			self::$queries = [];
 			self::$rows    = [];
 			self::$headers = [];
+			self::$filters = [];
 		}
 
 		public static function t( $name ) {
@@ -83,6 +87,13 @@ namespace {
 		throw new DoiRedirectIntercepted( 'wp_safe_redirect', $location, (int) $status );
 	}
 
+	function add_filter( $tag, $cb, $prio = 10, $args = 1 ) {
+		\AQ\Data::$filters[] = [
+			'tag' => (string) $tag,
+			'cb'  => $cb,
+		];
+	}
+
 	require_once dirname( __DIR__ ) . '/src/Doi.php';
 
 	$passes = 0;
@@ -143,7 +154,7 @@ namespace {
 	foreach ( $non_matching as $desc => $uri ) {
 		$res = $run_redirect( $uri, [ 'aq_submissions:1' => [ 'doi' => '10.5281/zenodo.1' ] ] );
 		$ok(
-			$res === null && count( \AQ\Data::$queries ) === 0 && \AQ\Data::$headers === [],
+			$res === null && count( \AQ\Data::$queries ) === 0 && \AQ\Data::$headers === [] && \AQ\Data::$filters === [],
 			"maybe_redirect() ignores non-matching path ($desc)"
 		);
 	}
@@ -232,41 +243,52 @@ namespace {
 		'per-segment rawurlencode preserves multiple slashes and encodes #, ?, +'
 	);
 
-	// ── 4. Missing or empty DOI falls back with 302 to /research/ ─────────────
+	// ── 4. Missing or empty DOI falls through to WordPress 404 (no redirect) ──
+	$expected_no_guess = [
+		[
+			'tag' => 'do_redirect_guess_404_permalink',
+			'cb'  => '__return_false',
+		],
+	];
+
 	$res_miss_p = $run_redirect( '/d/p404', [] );
 	$ok(
-		$res_miss_p instanceof \DoiRedirectIntercepted
-		&& $res_miss_p->kind === 'wp_safe_redirect'
-		&& $res_miss_p->status === 302
-		&& $res_miss_p->location === 'https://artaquest.test/research/'
+		$res_miss_p === null
 		&& \AQ\Data::$headers === []
+		&& \AQ\Data::$filters === $expected_no_guess
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_submissions ' ) !== false,
-		'missing paper row falls back with 302 via wp_safe_redirect to /research/ without Cache-Control'
+		'missing paper row falls through to 404 (no redirect, no Cache-Control, disables 404 permalink guess)'
 	);
 
 	$res_empty_a = $run_redirect( '/d/a8', [ 'aq_demo_subs:8' => [ 'doi' => '' ] ] );
 	$ok(
-		$res_empty_a instanceof \DoiRedirectIntercepted
-		&& $res_empty_a->kind === 'wp_safe_redirect'
-		&& $res_empty_a->status === 302
-		&& $res_empty_a->location === 'https://artaquest.test/research/'
+		$res_empty_a === null
 		&& \AQ\Data::$headers === []
+		&& \AQ\Data::$filters === $expected_no_guess
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_demo_subs ' ) !== false,
-		'empty demo DOI falls back with 302 via wp_safe_redirect to /research/ without Cache-Control'
+		'empty demo DOI falls through to 404 (no redirect, no Cache-Control, disables 404 permalink guess)'
+	);
+
+	$res_ws_p = $run_redirect( '/d/p9', [ 'aq_submissions:9' => [ 'doi' => '   ' ] ] );
+	$ok(
+		$res_ws_p === null
+		&& \AQ\Data::$headers === []
+		&& \AQ\Data::$filters === $expected_no_guess
+		&& count( \AQ\Data::$queries ) === 1
+		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_submissions ' ) !== false,
+		'whitespace-only paper DOI falls through to 404 (no redirect, no Cache-Control, disables 404 permalink guess)'
 	);
 
 	$res_miss_n = $run_redirect( '/d/n404', [] );
 	$ok(
-		$res_miss_n instanceof \DoiRedirectIntercepted
-		&& $res_miss_n->kind === 'wp_safe_redirect'
-		&& $res_miss_n->status === 302
-		&& $res_miss_n->location === 'https://artaquest.test/research/'
+		$res_miss_n === null
 		&& \AQ\Data::$headers === []
+		&& \AQ\Data::$filters === $expected_no_guess
 		&& count( \AQ\Data::$queries ) === 1
 		&& strpos( \AQ\Data::$queries[0]['sql'], 'FROM wp_aq_notebooks ' ) !== false,
-		'missing notebook row falls back with 302 via wp_safe_redirect to /research/ without Cache-Control'
+		'missing notebook row falls through to 404 (no redirect, no Cache-Control, disables 404 permalink guess)'
 	);
 
 	echo "\n" . ( $fails ? "FAIL ($fails)" : 'ALL PASS' ) . "  $passes/" . ( $passes + $fails ) . " assertions\n";
