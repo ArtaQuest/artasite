@@ -21,13 +21,13 @@ function get_post_type() {
 	return $GLOBALS['T_POST_TYPE'];
 }
 function have_posts() {
+	return $GLOBALS['T_POSTS_LEFT'] > 0;
+}
+function the_post() {
 	if ( $GLOBALS['T_POSTS_LEFT'] > 0 ) {
 		--$GLOBALS['T_POSTS_LEFT'];
-		return true;
 	}
-	return false;
 }
-function the_post() {}
 function the_content() {
 	echo '<p>Stub content</p>';
 }
@@ -162,8 +162,17 @@ foreach ( $it as $file_info ) {
 	++$partials_checked;
 	$rel = str_replace( $theme_dir . '/', '', $file_info->getPathname() );
 	$src = (string) file_get_contents( $file_info->getPathname() );
+	// Strip PHP comments (T_COMMENT / T_DOC_COMMENT) so prose comments mentioning "<main>" do not false-positive,
+	// while still checking both inline HTML and PHP string literals.
+	$code_only = '';
+	foreach ( token_get_all( $src ) as $tok ) {
+		if ( is_array( $tok ) && in_array( $tok[0], array( T_COMMENT, T_DOC_COMMENT ), true ) ) {
+			continue;
+		}
+		$code_only .= is_array( $tok ) ? $tok[1] : $tok;
+	}
 	t_assert(
-		0 === preg_match( '/<main[\s>]/i', $src ),
+		0 === preg_match( '/<main[\s>]/i', $code_only ),
 		"Template partial {$rel} must not emit a <main> landmark"
 	);
 }
