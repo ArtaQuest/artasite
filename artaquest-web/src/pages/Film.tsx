@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath, routerPath } from "../lib/wp";
 import { getFilm, generateFilm, publishFilm, deleteFilm, type Film, ApiError } from "../lib/api";
 import { Button, Card, StatusNote, Pill, BackLink, LinkButton } from "../components/ui";
 import { SharePanel } from "../components/SharePanel";
@@ -61,7 +61,7 @@ export default function FilmPage() {
   const [film, setFilm] = useState<Film | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(() => {
-    getFilm(filmId).then((f) => { if ((f as unknown as { status?: string }).status === "removed") { nav(localePath("/films/")); return; } setFilm(f); })
+    getFilm(filmId).then((f) => { if ((f as unknown as { status?: string }).status === "removed") { nav(routerPath("/films/")); return; } setFilm(f); })
       .catch((e) => setErr(e instanceof ApiError && e.status === 404 ? "Film not found" : "Could not load this film"));
   }, [filmId, nav]);
   useEffect(() => { if (filmId) load(); }, [filmId, load]);
@@ -83,7 +83,7 @@ export default function FilmPage() {
             <h1 className="text-[28px] font-bold leading-tight tracking-tight text-ink">{film.title}</h1>
             {film.status === "published" && <WorkHeart kind="film" id={Number(film.id)} authorSlug={film.author?.slug} />}
           </div>
-          {film.author && <p className="text-[14px] text-ink-3">by <Link to={localePath(`/u/${film.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{film.author.name}</Link> · {film.length}{film.status === "published" ? <> · {fmtWhen(film.created)}</> : <> · draft preview</>}</p>}
+          {film.author && <p className="text-[14px] text-ink-3">by <Link to={routerPath(`/u/${film.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{film.author.name}</Link> · {film.length}{film.status === "published" ? <> · {fmtWhen(film.created)}</> : <> · draft preview</>}</p>}
         </header>
         {film.summary && <p className="text-[15px] leading-relaxed text-ink-2">{film.summary}</p>}
         {film.video_url

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { isLoggedIn, localePath } from "../lib/wp";
+import { isLoggedIn, localePath, routerPath } from "../lib/wp";
 import { Shop as ShopApi, Economy, ApiError, type ShopProduct, type ShopQuote, type ShopOrder } from "../lib/api";
 import {
   Button, Card, PageHero, EmptyState, StatusNote, SkeletonGrid, LoadMoreButton,
@@ -42,12 +42,12 @@ const basketSpec = (b: BasketLine[]) => b.map((l) => `${l.id}:${l.qty}`).join(",
 function ProductCard({ p, onAdd }: { p: ShopProduct; onAdd: (p: ShopProduct) => void }) {
   return (
     <Card className="flex h-full flex-col overflow-hidden p-0">
-      <Link to={localePath(`/shop/${p.id}/`)} className="block aspect-square w-full overflow-hidden bg-space-2 no-underline">
+      <Link to={routerPath(`/shop/${p.id}/`)} className="block aspect-square w-full overflow-hidden bg-space-2 no-underline">
         <CoverArt title={p.title} src={p.image} />
       </Link>
       <div className="flex grow flex-col gap-1.5 p-3">
         {!p.available && <span className="flex"><Pill className="text-red-400">Sold out</Pill></span>}
-        <Link to={localePath(`/shop/${p.id}/`)} className="font-semibold tracking-tight text-ink no-underline hover:underline">{p.title}</Link>
+        <Link to={routerPath(`/shop/${p.id}/`)} className="font-semibold tracking-tight text-ink no-underline hover:underline">{p.title}</Link>
         <div className="mt-auto flex items-center justify-between gap-2 pt-2">
           <span className="text-[15px] font-bold text-ink">₳{p.price_coins}</span>
           <Button size="sm" variant="outline" onClick={() => onAdd(p)} disabled={!p.available}>Add to basket</Button>
@@ -258,7 +258,7 @@ function ProductDetail({ id, onAdd }: { id: number; onAdd: (p: ShopProduct) => v
     return () => { live = false; };
   }, [id]);
   useEffect(() => { if (p) document.title = `${p.title} – ArtaQuest Store`; }, [p]);
-  if (missing) return <EmptyState title="This product is no longer in the Store" body={<Link className="font-semibold text-yin-ink hover:underline" to={localePath("/shop/")}>Back to the Store <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></Link>} />;
+  if (missing) return <EmptyState title="This product is no longer in the Store" body={<Link className="font-semibold text-yin-ink hover:underline" to={routerPath("/shop/")}>Back to the Store <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></Link>} />;
   if (!p) return <SkeletonGrid count={2} />;
   const sourceHref = p.source_type === "document" ? `/read/${p.source_id}/` : p.source_type === "illustration" ? `/illustration/${p.source_id}/` : "";
   return (
@@ -275,7 +275,7 @@ function ProductDetail({ id, onAdd }: { id: number; onAdd: (p: ShopProduct) => v
         {sourceHref && (
           <p className="text-[13px] text-ink-3">
             This is the hard copy of a work published on ArtaQuest —{" "}
-            <Link className="font-semibold text-yin-ink hover:underline" to={localePath(sourceHref)}>see the digital original (free) <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></Link>
+            <Link className="font-semibold text-yin-ink hover:underline" to={routerPath(sourceHref)}>see the digital original (free) <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></Link>
           </p>
         )}
         <div className="mt-auto flex items-center gap-4 pt-3">

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { seasonByN, seasonForDate } from "../lib/seasons";
 import { CATEGORY_GROUPS } from "../lib/typology-meta";
-import { uiLocale, localePath, isLoggedIn, currentUser } from "../lib/wp";
+import { uiLocale, localePath, routerPath, isLoggedIn, currentUser } from "../lib/wp";
 import {
   createBook, createTrack, createAnimation, createFilm, createIllustration, myBooks,
   getStudioPulse, type StudioPulse, Challenges as ChallengesApi,
@@ -181,7 +181,7 @@ export function CoverArt({ title, src, className }: { title: string; src?: strin
 /** ONE card for every kind — cover (kind-appropriate aspect), title, author, one meta line. */
 export function WorkCard({ w }: { w: WorkItem }) {
   return (
-    <Card as={Link} to={localePath(w.to)} className="group flex flex-col overflow-hidden no-underline transition hover:border-yin-ink/40">
+    <Card as={Link} to={routerPath(w.to)} className="group flex flex-col overflow-hidden no-underline transition hover:border-yin-ink/40">
       <div className={cx("relative w-full overflow-hidden bg-space-2", w.aspect)}>
         <CoverArt title={w.title} src={w.image} />
         {(w.kind === "animation" || w.kind === "film" || w.kind === "course") && (
@@ -248,7 +248,7 @@ export function ChallengeStrip({ kind }: { kind: MakeKind }) {
       <span className="font-bold text-yang">₳{c.pool} pool</span>
       <span>· {c.entries} {c.entries === 1 ? "entry" : "entries"} · closes in {c.closes}</span>
       <span>· publishing enters your work</span>
-      <Link to={localePath(`/challenges/${kind}/`)} className="ms-auto font-semibold text-yin-ink no-underline hover:underline">Board <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></Link>
+      <Link to={routerPath(`/challenges/${kind}/`)} className="ms-auto font-semibold text-yin-ink no-underline hover:underline">Board <span aria-hidden className="inline-block rtl:-scale-x-100">→</span></Link>
     </p>
   );
 }
@@ -327,7 +327,7 @@ export function StudioPulseStrip({ kind }: { kind: MakeKind }) {
       ))}
       <span className="text-[12.5px] text-ink-3">{pulse.model} · +{pulse.points_per_coin} points per ₳1 published</span>
       {record && (
-        <Link to={localePath(record)} className="ml-auto text-[12.5px] font-semibold text-yin-ink no-underline hover:underline">
+        <Link to={routerPath(record)} className="ml-auto text-[12.5px] font-semibold text-yin-ink no-underline hover:underline">
           Full studio record <span aria-hidden className="inline-block rtl:-scale-x-100">→</span>
         </Link>
       )}
@@ -466,7 +466,7 @@ export function CreateWork({ initialKind = "book", onDone }: { initialKind?: Mak
       else if (kind === "film") { const w = await createFilm({ title: t, brief: b, seconds, rights_ok: true, generate: true }); to = `/film/${w.id}/`; }
       else { const w = await createIllustration({ title: t, brief: b, style: style.trim() || undefined, kind: artKind, ...(artKind !== "art" ? { book_id: bookId } : {}), aspect: artKind === "cover" ? "2:3" : aspect, rights_ok: true, generate: true }); to = `/illustration/${w.id}/`; }
       onDone();
-      nav(localePath(to));
+      nav(routerPath(to));
     } catch (e) { setErr(e instanceof ApiError ? e.message : "Could not start the project"); setBusy(false); }
   }
 
