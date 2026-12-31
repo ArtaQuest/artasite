@@ -557,6 +557,7 @@ run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
 run_web_unit_test "neon activity"  src/lib/neon-activity-utils.test.ts
 run_web_unit_test "profile cover"  src/pages/profile-cover.test.ts
 run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
+run_web_unit_test "lyric video playback" src/features/lyric-video/playback.test.ts
 run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts

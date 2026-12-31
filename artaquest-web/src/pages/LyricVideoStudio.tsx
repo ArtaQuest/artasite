@@ -41,6 +41,13 @@ import {
   parseLyricsInput,
   type LyricCue,
 } from "../features/lyric-video/lyrics";
+import {
+  clampFrameDeltaSec,
+  clampTimelineTime,
+  getStartTimeForPlay,
+  resolvePlaybackTime,
+  stepSyntheticPlayback,
+} from "../features/lyric-video/playback";
 import { renderLyricFrame } from "../features/lyric-video/renderer";
 
 type Step = 1 | 2 | 3;
@@ -111,6 +118,7 @@ export default function LyricVideoStudio() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const currentTimeRef = useRef<number>(0);
   const bgImgRef = useRef<HTMLImageElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -165,6 +173,37 @@ export default function LyricVideoStudio() {
     };
   }, []);
 
+  // Synthetic timeline clock when playing preview/recording without an uploaded audio file (#626).
+  useEffect(() => {
+    if (!isPlaying || audioUrl) return;
+    let raf = 0;
+    let lastNowMs: number | null = null;
+    let lastUiSyncMs = 0;
+    const tick = (nowMs: number) => {
+      if (lastNowMs !== null) {
+        const { nextTime, ended } = stepSyntheticPlayback({
+          currentTime: currentTimeRef.current,
+          duration,
+          deltaSec: clampFrameDeltaSec(nowMs - lastNowMs),
+        });
+        currentTimeRef.current = nextTime;
+        if (ended) {
+          setCurrentTime(nextTime);
+          setIsPlaying(false);
+          return;
+        }
+        if (nowMs - lastUiSyncMs >= 50) {
+          lastUiSyncMs = nowMs;
+          setCurrentTime(nextTime);
+        }
+      }
+      lastNowMs = nowMs;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [isPlaying, audioUrl, duration]);
+
   // Continuous canvas render loop.
   useEffect(() => {
     let raf = 0;
@@ -178,7 +217,7 @@ export default function LyricVideoStudio() {
           canvas.height = H;
         }
         let bass = 0;
-        if (analyserRef.current && freqDataRef.current && isPlaying) {
+        if (audioUrl && analyserRef.current && freqDataRef.current && isPlaying) {
           analyserRef.current.getByteFrequencyData(freqDataRef.current);
           let sum = 0;
           for (let i = 0; i < 12; i++) sum += freqDataRef.current[i];
@@ -186,7 +225,11 @@ export default function LyricVideoStudio() {
         } else if (isPlaying) {
           bass = 0.25 + 0.2 * Math.abs(Math.sin(nowMs / 260));
         }
-        const t = audioRef.current ? audioRef.current.currentTime : currentTime;
+        const t = resolvePlaybackTime({
+          hasAudio: Boolean(audioUrl && audioRef.current),
+          audioCurrentTime: audioRef.current?.currentTime,
+          fallbackTime: currentTimeRef.current,
+        });
         renderLyricFrame(ctx, W, H, {
           trackId,
           currentTime: t,
@@ -201,7 +244,7 @@ export default function LyricVideoStudio() {
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [aspect, resolution, isPlaying, currentTime, trackId, lyrics, lyricY]);
+  }, [aspect, resolution, isPlaying, audioUrl, trackId, lyrics, lyricY]);
 
   const ensureAudioGraph = useCallback((el: HTMLAudioElement) => {
     if (typeof AudioContext === "undefined") return;
@@ -232,6 +275,10 @@ export default function LyricVideoStudio() {
   const onAudioUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    audioRef.current?.pause();
+    setIsPlaying(false);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     const url = URL.createObjectURL(file);
     setAudioFile(file);
@@ -339,7 +386,16 @@ export default function LyricVideoStudio() {
   const togglePlay = async () => {
     const el = audioRef.current;
     if (!el || !audioUrl) {
-      setIsPlaying((p) => !p);
+      if (isPlaying) {
+        setIsPlaying(false);
+      } else {
+        const start = getStartTimeForPlay(currentTimeRef.current, duration);
+        if (start !== currentTimeRef.current) {
+          currentTimeRef.current = start;
+          setCurrentTime(start);
+        }
+        setIsPlaying(true);
+      }
       return;
     }
     if (el.paused) {
@@ -577,7 +633,11 @@ export default function LyricVideoStudio() {
             ref={audioRef}
             src={audioUrl || undefined}
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 36)}
-            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+            onTimeUpdate={(e) => {
+              const t = e.currentTarget.currentTime;
+              currentTimeRef.current = t;
+              setCurrentTime(t);
+            }}
             onEnded={() => setIsPlaying(false)}
           />
 
@@ -597,9 +657,10 @@ export default function LyricVideoStudio() {
               step={0.1}
               value={currentTime}
               onChange={(e) => {
-                const v = Number(e.target.value);
+                const v = clampTimelineTime(Number(e.target.value), duration);
+                currentTimeRef.current = v;
                 setCurrentTime(v);
-                if (audioRef.current) audioRef.current.currentTime = v;
+                if (audioUrl && audioRef.current) audioRef.current.currentTime = v;
               }}
               className="flex-1"
             />
