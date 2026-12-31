@@ -31,6 +31,7 @@ final class AutoPublishOutbox {
 	const COLS_OPTION        = 'aq_autopublish_studio_cols_v1';
 	const STATUS_PENDING     = 'pending';
 	const STATUS_UNPUBLISHED = 'unpublished';
+	const STATUS_DIRECT      = 'direct';
 
 	const KINDS = [
 		'track',
@@ -419,6 +420,21 @@ final class AutoPublishOutbox {
 			if ( isset( $meta['video_sha256'] ) && is_string( $meta['video_sha256'] ) && $meta['video_sha256'] !== '' ) {
 				$payload['video_sha256'] = substr( preg_replace( '/[^a-f0-9]/i', '', $meta['video_sha256'] ), 0, 64 );
 			}
+			$privacy_raw = array_key_exists( 'privacy', $meta )
+				? strtolower( trim( (string) $meta['privacy'] ) )
+				: ( isset( $prev_meta['privacy'] ) ? strtolower( trim( (string) $prev_meta['privacy'] ) ) : '' );
+			if ( in_array( $privacy_raw, [ 'public', 'unlisted', 'private' ], true ) ) {
+				$payload['privacy'] = $privacy_raw;
+			}
+			$direct_publish = array_key_exists( 'direct_publish', $meta )
+				? self::is_truthy_flag( $meta['direct_publish'] )
+				: ! empty( $prev_meta['direct_publish'] );
+			if ( $direct_publish ) {
+				$payload['direct_publish'] = true;
+			}
+			$target_status = ( ( isset( $meta['status'] ) && (string) $meta['status'] === self::STATUS_DIRECT ) || $direct_publish )
+				? self::STATUS_DIRECT
+				: self::STATUS_PENDING;
 			// AI music releases (excluding audiobooks) target DistroKid distribution (#378).
 			$is_music_track = ( $kind === 'track' && strtolower( trim( (string) ( $meta['subkind'] ?? '' ) ) ) !== 'audiobook' );
 			if ( $is_music_track ) {
@@ -438,9 +454,12 @@ final class AutoPublishOutbox {
 					'meta_json'    => $meta_json,
 					'updated'      => $now,
 				];
-				// Re-publishing a previously unpublished item restores it to pending;
+				// Direct synchronous publishes stay non-pending so the background queue never cross-posts them (#628).
+				// Re-publishing a previously unpublished item restores it to its target status;
 				// repeated publishes of a live/already-queued item preserve its status.
-				if ( (string) ( $existing['status'] ?? '' ) === self::STATUS_UNPUBLISHED ) {
+				if ( $target_status === self::STATUS_DIRECT ) {
+					$upd['status'] = self::STATUS_DIRECT;
+				} elseif ( (string) ( $existing['status'] ?? '' ) === self::STATUS_UNPUBLISHED ) {
 					$upd['status'] = self::STATUS_PENDING;
 				}
 				$ok = $wpdb->update( $t, $upd, [ 'id' => (int) $existing['id'] ] );
@@ -462,7 +481,7 @@ final class AutoPublishOutbox {
 					'ai_model'     => $ai_model,
 					'public_url'   => $public_url,
 					'meta_json'    => $meta_json,
-					'status'       => self::STATUS_PENDING,
+					'status'       => $target_status,
 					'created'      => $now,
 					'updated'      => $now,
 				]
@@ -685,6 +704,17 @@ final class AutoPublishOutbox {
 				return false;
 			}
 
+			// Match LyricVideo::publish() privacy normalization (defaults to 'unlisted'):
+			// never record private or unlisted direct publishes in the outbox (#628).
+			$privacy_raw = is_object( $req ) && method_exists( $req, 'get_param' ) ? $req->get_param( 'privacy' ) : null;
+			$privacy     = strtolower( trim( (string) ( null === $privacy_raw ? 'unlisted' : $privacy_raw ) ) );
+			if ( ! in_array( $privacy, [ 'public', 'unlisted', 'private' ], true ) ) {
+				$privacy = 'unlisted';
+			}
+			if ( $privacy !== 'public' ) {
+				return false;
+			}
+
 			$title = trim( (string) ( $response_data['title'] ?? ( is_object( $req ) && method_exists( $req, 'get_param' ) ? $req->get_param( 'title' ) : '' ) ) );
 			if ( $title === '' ) {
 				return false;
@@ -745,14 +775,17 @@ final class AutoPublishOutbox {
 				$item_id,
 				$creator_id,
 				[
-					'ai_generated' => true,
-					'studio'       => 'lyric_video',
-					'ai_model'     => $ai_model,
-					'public_url'   => $public_url,
-					'title'        => $title,
-					'caption'      => $caption,
-					'platforms'    => $platforms,
-					'video_sha256' => $video_sha,
+					'ai_generated'   => true,
+					'studio'         => 'lyric_video',
+					'ai_model'       => $ai_model,
+					'public_url'     => $public_url,
+					'title'          => $title,
+					'caption'        => $caption,
+					'platforms'      => $platforms,
+					'video_sha256'   => $video_sha,
+					'privacy'        => 'public',
+					'direct_publish' => true,
+					'status'         => self::STATUS_DIRECT,
 				]
 			);
 		} catch ( \Throwable $e ) {

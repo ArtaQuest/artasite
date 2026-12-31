@@ -459,6 +459,8 @@ final class AutoPublishStatus {
 				foreach ( $target_list as $pf ) {
 					if ( $outbox_status === AutoPublishOutbox::STATUS_UNPUBLISHED ) {
 						$st = 'skipped';
+					} elseif ( $outbox_status === AutoPublishOutbox::STATUS_DIRECT ) {
+						$st = 'published';
 					} elseif ( ! empty( $conn_by_platform[ $pf ] ) ) {
 						$st = 'pending';
 					} else {

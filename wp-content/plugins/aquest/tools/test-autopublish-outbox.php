@@ -295,19 +295,20 @@ namespace {
 	$rnb = \AQ\AutoPublishOutbox::get( 'notebook', $nb_ai );
 	$ok( is_array( $rnb ) && (int) $rnb['creator_id'] === 17 && $rnb['ai_model'] === 'ace-step-xl' && $rnb['public_url'] === "https://artaquest.com/nb/{$nb_ai}/ai-symphony/", 'AI notebook author_confirm transition creates outbox row' );
 
-	// 8. Lyric Video Producer: admin publish via REST hook creates ONE row without altering response; repeated publish dedupes.
+	// 8. Lyric Video Producer: public direct admin publish via REST hook creates ONE non-pending ('direct') row without altering response; repeated publish dedupes.
 	$GLOBALS['aq_test_uid'] = 18;
 	$lv_req  = new T_Outbox_Request( 'POST', '/aq/v1/studio/lyric-video/publish', [
 		'track_id'     => 7,
 		'title'        => 'Track 07 — The Spark',
 		'caption'      => 'Official lyric video',
+		'privacy'      => 'public',
 		'video_base64' => base64_encode( 'fake-mp4-bytes-track-7' ),
 	] );
 	$lv_payload = [ 'ok' => true, 'title' => 'Track 07 — The Spark', 'summary' => [ 'published' => 1 ], 'results' => [ 'youtube' => [ 'status' => 'published' ] ] ];
 	$lv_resp    = \AQ\AutoPublishOutbox::on_rest_post_dispatch( new T_Outbox_Response( $lv_payload, 200 ), null, $lv_req );
 	$ok( $lv_resp->get_data() === $lv_payload, 'lyric video publish response payload is unchanged' );
 	$rlv = \AQ\AutoPublishOutbox::get( 'lyric_video', 7 );
-	$ok( is_array( $rlv ) && (int) $rlv['creator_id'] === 18 && $rlv['status'] === 'pending', 'lyric video publish creates outbox row' );
+	$ok( is_array( $rlv ) && (int) $rlv['creator_id'] === 18 && $rlv['status'] === \AQ\AutoPublishOutbox::STATUS_DIRECT, 'public lyric video direct publish creates non-pending direct outbox row' );
 	// Repeat same lyric video publish -> no duplicate.
 	\AQ\AutoPublishOutbox::on_rest_post_dispatch( new T_Outbox_Response( $lv_payload, 200 ), null, $lv_req );
 	$ok( $count_outbox() === 7, 'all 7 AI studios produced exactly 7 unique outbox rows' );

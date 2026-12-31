@@ -536,6 +536,20 @@ final class AutoPublishQueue {
 			if ( $kind === '' || $item_id <= 0 ) {
 				continue;
 			}
+			$meta = [];
+			if ( ! empty( $row['meta_json'] ) ) {
+				$dec = Data::dec( (string) $row['meta_json'] );
+				if ( is_array( $dec ) ) {
+					$meta = $dec;
+				}
+			}
+			if ( ! empty( $meta['direct_publish'] ) ) {
+				continue;
+			}
+			$row_privacy = strtolower( trim( (string) ( $meta['privacy'] ?? '' ) ) );
+			if ( $row_privacy !== '' && $row_privacy !== 'public' ) {
+				continue;
+			}
 			$pub_ts  = self::parse_outbox_publish_at( $row );
 			$next_at = $pub_ts > $now ? $pub_ts : $now;
 			foreach ( $targets as $platform ) {
@@ -759,6 +773,11 @@ final class AutoPublishQueue {
 			return "Platform '{$platform}' does not support server-side API publishing.";
 		}
 
+		$privacy = strtolower( trim( (string) ( $media['privacy'] ?? 'public' ) ) );
+		if ( $privacy !== '' && $privacy !== 'public' ) {
+			return "Item privacy is '{$privacy}'; auto-publish only dispatches public items.";
+		}
+
 		$is_audio_pf = in_array( $platform, self::AUDIO_PLATFORMS, true );
 		if ( $is_audio_pf ) {
 			$audio      = (string) ( $media['audio_bytes'] ?? '' );
@@ -786,7 +805,7 @@ final class AutoPublishQueue {
 		if ( $video !== '' || ( $video_path !== '' && $video_size > 0 ) ) {
 			return null;
 		}
-		if ( $platform === 'linkedin' ) {
+		if ( $platform === 'linkedin' && $kind !== 'lyric_video' ) {
 			$caption = trim( (string) ( $media['caption'] ?? '' ) );
 			$title   = trim( (string) ( $media['title'] ?? '' ) );
 			$url     = trim( (string) ( $media['url'] ?? '' ) );
@@ -961,11 +980,16 @@ final class AutoPublishQueue {
 			$caption .= "\n\n" . $public_url;
 		}
 
+		$privacy = strtolower( trim( (string) ( $meta['privacy'] ?? 'public' ) ) );
+		if ( ! in_array( $privacy, [ 'public', 'unlisted', 'private' ], true ) ) {
+			$privacy = 'public';
+		}
+
 		$media = [
 			'title'      => $title !== '' ? $title : ( ucfirst( (string) ( $outbox_row['kind'] ?? 'item' ) ) . ' #' . (int) ( $outbox_row['item_id'] ?? 0 ) ),
 			'caption'    => $caption,
 			'url'        => $public_url,
-			'privacy'    => 'public',
+			'privacy'    => $privacy,
 			'creator_id' => (int) ( $outbox_row['creator_id'] ?? 0 ),
 			'author_id'  => (int) ( $outbox_row['creator_id'] ?? 0 ),
 		];
@@ -1141,10 +1165,20 @@ final class AutoPublishQueue {
 			];
 		}
 
-		// 2. Verify outbox row is still pending & AI-generated.
+		// 2. Verify outbox row is still pending, public, non-direct & AI-generated.
 		$outbox = AutoPublishOutbox::get( $kind, $item_id );
 		if ( ! is_array( $outbox ) || ( (string) ( $outbox['status'] ?? '' ) ) !== AutoPublishOutbox::STATUS_PENDING || empty( $outbox['ai_generated'] ) ) {
 			return self::finish_terminal( $job_id, $claim_token, $platform, self::STATUS_SKIPPED, 'Source item is no longer pending in outbox.' );
+		}
+		$outbox_meta = ! empty( $outbox['meta_json'] ) ? Data::dec( (string) $outbox['meta_json'] ) : [];
+		if ( is_array( $outbox_meta ) ) {
+			if ( ! empty( $outbox_meta['direct_publish'] ) ) {
+				return self::finish_terminal( $job_id, $claim_token, $platform, self::STATUS_SKIPPED, 'Direct publish item is not eligible for background auto-publish.' );
+			}
+			$outbox_privacy = strtolower( trim( (string) ( $outbox_meta['privacy'] ?? '' ) ) );
+			if ( $outbox_privacy !== '' && $outbox_privacy !== 'public' ) {
+				return self::finish_terminal( $job_id, $claim_token, $platform, self::STATUS_SKIPPED, "Source item privacy is '{$outbox_privacy}'; auto-publish only dispatches public items." );
+			}
 		}
 
 		// 3. Check platform API support.
