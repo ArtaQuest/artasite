@@ -1396,7 +1396,7 @@ final class Chat {
 		global $wpdb;
 		$uid = (int) $uid;
 		$M = Data::t( 'aq_chat_msgs' ); $C = Data::t( 'aq_chats' );
-		foreach ( Data::all( "SELECT blob FROM $M WHERE sender_id = %d AND blob <> ''", [ $uid ] ) as $r ) {
+		foreach ( Data::all( "SELECT `blob` FROM $M WHERE sender_id = %d AND `blob` <> ''", [ $uid ] ) as $r ) {
 			self::unlink_blob( (string) $r['blob'] );
 		}
 		$wpdb->delete( $M, [ 'sender_id' => $uid ] );

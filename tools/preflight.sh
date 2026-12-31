@@ -755,6 +755,12 @@ if [ -f wp-content/plugins/aquest/tools/test-auth-rest-guards.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-auth-rest-guards.php failed"; mark; fi
 else fail "test-auth-rest-guards.php missing"; mark; fi
 
+step "ArtaChat purge_member — backticked blob SQL and attachment unlink (#587)"
+if [ -f wp-content/plugins/aquest/tools/test-chat-purge-blob.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-chat-purge-blob.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-purge-blob.php failed"; mark; fi
+else fail "test-chat-purge-blob.php missing"; mark; fi
+
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
 # shellcheck disable=SC2034
