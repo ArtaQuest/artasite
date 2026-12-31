@@ -15,6 +15,7 @@
 
 import { kaggleFile } from "./model-host.ts";
 import { detectFacesInDrawable } from "./face-detect.ts";
+import { fetchWithNonceRetry } from "./nonce.ts";
 
 export const HAPPY_MODEL_ID = "yunet-2023mar+hsemotion-enet-b0-8";
 
@@ -807,11 +808,6 @@ export async function scoreHappy(
   }
 }
 
-function wpNonce(): string {
-  if (typeof window === "undefined") return "";
-  return (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE || "";
-}
-
 type MeHappyProfile = {
   avatar?: string | null;
   happy_status?: HappyStatus | string | null;
@@ -819,11 +815,7 @@ type MeHappyProfile = {
 };
 
 async function fetchOwnHappyProfile(): Promise<MeHappyProfile | null> {
-  const nonce = wpNonce();
-  const res = await fetch(`${API_BASE}/me`, {
-    credentials: "include",
-    headers: nonce ? { "X-WP-Nonce": nonce } : {},
-  });
+  const res = await fetchWithNonceRetry(`${API_BASE}/me`);
   if (!res.ok) return null;
   const data = (await res.json().catch(() => null)) as
     | (MeHappyProfile & { user?: MeHappyProfile })
@@ -852,16 +844,11 @@ async function loadAvatarBlob(url: string): Promise<Blob | null> {
 }
 
 async function postHappyPayload(payload: HappySavePayload): Promise<boolean> {
-  const nonce = wpNonce();
-  const res = await fetch(`${API_BASE}/profile/happy`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(nonce ? { "X-WP-Nonce": nonce } : {}),
-    },
-    body: JSON.stringify(payload),
-  });
+  const res = await fetchWithNonceRetry(
+    `${API_BASE}/profile/happy`,
+    { method: "POST", body: JSON.stringify(payload) },
+    { "Content-Type": "application/json" },
+  );
   return res.ok;
 }
 

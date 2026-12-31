@@ -9,13 +9,9 @@ import {
   type HappyStatus,
   type HappyUpdatedDetail,
 } from "../components/happy-ring";
+import { fetchWithNonceRetry } from "./nonce";
 
 const BASE = "/wp-json/aq/v1";
-
-function wpNonce(): string {
-  if (typeof window === "undefined") return "";
-  return (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE || "";
-}
 
 export type HappyLeaderboardResponse = {
   items: HappyLeaderboardItem[];
@@ -41,19 +37,11 @@ export type HappyOptOutResponse = {
 };
 
 export async function setHappyOptOut(optOut: boolean): Promise<HappyOptOutResponse> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  };
-  const nonce = wpNonce();
-  if (nonce) headers["X-WP-Nonce"] = nonce;
-
-  const res = await fetch(`${BASE}/profile/happy`, {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: JSON.stringify({ opt_out: optOut }),
-  });
+  const res = await fetchWithNonceRetry(
+    `${BASE}/profile/happy`,
+    { method: "POST", body: JSON.stringify({ opt_out: optOut }) },
+    { "Content-Type": "application/json", Accept: "application/json" },
+  );
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error((data && typeof data.message === "string" && data.message) || `HTTP ${res.status}`);

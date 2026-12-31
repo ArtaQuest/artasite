@@ -2,7 +2,7 @@
  * Typed REST client for the public Lyric Video Producer API and admin-only official publish endpoints (#323, #349).
  */
 
-import { restNonce } from "../../lib/api";
+import { fetchWithNonceRetry } from "../../lib/nonce";
 import { aqFetch } from "../../lib/offline/fetch";
 import type { AspectRatio, PlatformKey } from "./config";
 import type { LyricCue } from "./lyrics";
@@ -79,13 +79,11 @@ export interface PublishDispatchResponse {
 }
 
 async function lvRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const nonce = restNonce();
   const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
   const headers: Record<string, string> = {
     ...(init.body && !isFormData ? { "Content-Type": "application/json" } : {}),
-    ...(nonce ? { "X-WP-Nonce": nonce } : {}),
   };
-  const r = await aqFetch(`${BASE}${path}`, { ...init, credentials: "include", headers });
+  const r = await fetchWithNonceRetry(`${BASE}${path}`, init, headers, aqFetch);
   const data = (await r.json().catch(() => ({}))) as { message?: string };
   if (!r.ok) {
     throw new Error(data.message || `Request failed (${r.status})`);

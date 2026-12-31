@@ -570,6 +570,7 @@ run_web_unit_test "player layout"  src/components/player-layout.test.ts
 run_web_unit_test "lyric video layout" src/pages/lyric-video-layout.test.ts
 run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 run_web_unit_test "messages layout" src/pages/messages-layout.test.ts
+run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
@@ -742,6 +743,12 @@ if [ -f wp-content/plugins/aquest/tools/test-auth-rest-handle.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-auth-rest-handle.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-auth-rest-handle.php failed"; mark; fi
 else fail "test-auth-rest-handle.php missing"; mark; fi
+
+step "AQ_Auth_REST security guards — SeedProfiles, rate limits, lockout, reserved handles (#514)"
+if [ -f wp-content/plugins/aquest/tools/test-auth-rest-guards.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-auth-rest-guards.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-auth-rest-guards.php failed"; mark; fi
+else fail "test-auth-rest-guards.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
