@@ -7,7 +7,7 @@ import {
   meetEnd, meetLeave, meetNow, meetOpen, meetRsvp, meetSeat, meetUninvite, meetUpdate, roomsCall,
   type Meet as MeetRow, type MeetCal, type MeetGuest, type MeetLobby, type MeetRsvp,
 } from "../lib/api";
-import { isLoggedIn, localePath, routerPath } from "../lib/wp";
+import { isLoggedIn, localePath, routerPath, uiLocale } from "../lib/wp";
 import { nameClass } from "../lib/fmt";
 import { RoomThread } from "../components/chat/RoomThread";
 import { RoomCall } from "../components/chat/RoomCall";
@@ -73,7 +73,7 @@ const ZONES: string[] = (() => {
 function fmt(ts: number, opts: Intl.DateTimeFormatOptions, tz?: string): string {
   const d = new Date(Number(ts) * 1000);
   if (!Number.isFinite(d.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
+  return new Intl.DateTimeFormat(uiLocale(), { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
 }
 
 const longWhen = (ts: number, tz?: string) => fmt(ts, {
@@ -90,14 +90,18 @@ const clockOnly = (ts: number, tz?: string) => fmt(ts, { hour: "2-digit", minute
 const SEG_HIT = "[&>button]:h-10";
 const BTN_HIT = "h-10 px-4 text-[13.5px]";
 
-/** The day a meeting falls on, in the READER's zone — the key the agenda groups by. */
-const dayKeyOf = (ts: number) => fmt(ts, { year: "numeric", month: "2-digit", day: "2-digit" });
+/** The day a meeting falls on, in the READER's zone — locale-invariant YYYY-MM-DD grouping key. */
+const dayKeyOf = (ts: number) => {
+  const d = new Date(Number(ts) * 1000);
+  if (!Number.isFinite(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+};
 const dayHeading = (ts: number) => fmt(ts, { weekday: "long", day: "numeric", month: "long" });
 
 function fmtRelative(ts: number, now: number): string {
   const d = Number(ts) - now;
   const abs = Math.abs(d);
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(uiLocale(), { numeric: "auto" });
   if (abs < 60) return rtf.format(Math.round(d), "second");
   if (abs < 3600) return rtf.format(Math.round(d / 60), "minute");
   if (abs < 172800) return rtf.format(Math.round(d / 3600), "hour");

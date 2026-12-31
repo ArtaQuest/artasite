@@ -5,7 +5,7 @@ import {
   ApiError, bookPage, bookRuleOff, bookRules, bookSetRule, bookSlots, bookTake,
   type BookOwner, type BookRule,
 } from "../lib/api";
-import { currentUser, isLoggedIn, localePath } from "../lib/wp";
+import { currentUser, isLoggedIn, localePath, uiLocale } from "../lib/wp";
 import {
   Avatar, Button, EmptyState, ErrorNote, Field, IconButton, Input, LinkButton, PageHero, Pill,
   Segmented, Select, SkeletonCard, StatusNote, Textarea, cx,
@@ -85,7 +85,7 @@ const SEATS = [2, 3, 4, 6, 8];
 const MON_FIRST = [0, 1, 2, 3, 4, 5, 6];
 const WEEKDAY_NAMES = MON_FIRST.map((i) =>
   // 2024-01-01 was a Monday, so index 0 formats as Monday in whatever language the page is in.
-  new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + i))));
+  new Intl.DateTimeFormat(uiLocale(), { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + i))));
 
 /* ───────────────────────── time ─────────────────────────
    These mirror ArtaMeet's and ArtaCalendar's formatters deliberately rather than importing them:
@@ -105,14 +105,14 @@ const HOUR_OPTS: Intl.DateTimeFormatOptions = { hour12: true };
 function fmt(ts: number, opts: Intl.DateTimeFormatOptions, tz?: string): string {
   const d = new Date(Number(ts) * 1000);
   if (!Number.isFinite(d.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
+  return new Intl.DateTimeFormat(uiLocale(), { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
 }
 
 /** The zone's own short name at an instant ("GMT+3", "BST"), read out of the formatter rather than
  *  guessed — it is the only source that knows about DST. A formatter given ONLY timeZoneName prints
  *  a date beside it, so ask for a time and keep the part we want. */
 function zoneName(ts: number, tz: string): string {
-  const parts = new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
+  const parts = new Intl.DateTimeFormat(uiLocale(), { timeZone: tz, hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
     .formatToParts(new Date(Number(ts) * 1000));
   return parts.find((p) => p.type === "timeZoneName")?.value || "";
 }

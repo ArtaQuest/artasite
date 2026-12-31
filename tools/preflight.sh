@@ -416,6 +416,7 @@ run_aq_php_test "DistroKid — music auto-publish queue, worker API, 2FA pause" 
 run_aq_php_test "Doi — short links and resolver redirects"            test-doi.php
 run_aq_php_test "ExternalRevenue — tier splits, FX, idempotency, REST auth" test-external-revenue.php
 run_aq_php_test "FacePrint — storage, similar search, opt-out, stale, dupes" test-face-print.php
+run_aq_php_test "FAQ JSON-LD — aq_faq_items() / FaqContact.tsx sync & single FAQPage (#608)" test-faq-jsonld-sync.php
 run_aq_php_test "Fearometer — verdict normaliser, threshold, seam"    test-fearometer.php
 run_aq_php_test "Founder — live /about/ byline payload and cache"     test-founder.php
 run_aq_php_test "HappyScore — storage, profile API, leaderboard, stale, purge" test-happy-score.php
@@ -557,6 +558,7 @@ run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
 run_web_unit_test "neon activity"  src/lib/neon-activity-utils.test.ts
 run_web_unit_test "profile cover"  src/pages/profile-cover.test.ts
 run_web_unit_test "lyric video"    src/features/lyric-video/lyric-video.test.ts
+run_web_unit_test "lyric video playback" src/features/lyric-video/playback.test.ts
 run_web_unit_test "profile ad"     src/pages/profile-ad.test.ts
 run_web_unit_test "profile names"  src/lib/profile-names.test.ts
 run_web_unit_test "feed hide"      src/lib/feed-hide.test.ts
@@ -577,10 +579,14 @@ run_web_unit_test "responsive card grids" src/pages/responsive-card-grids.test.t
 run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 run_web_unit_test "messages layout" src/pages/messages-layout.test.ts
 run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
+run_web_unit_test "i18n engine"    src/lib/i18n.test.ts
 run_web_unit_test "my library actions" src/pages/my-library-actions.test.ts
 run_web_unit_test "chat unread"    src/lib/chat-unread.test.ts
 run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
 run_web_unit_test "search sheet a11y" src/components/search-sheet-a11y.test.ts
+run_web_unit_test "player dialog"  src/components/player-dialog.test.ts
+run_web_unit_test "contrast a11y"  src/components/contrast-a11y.test.ts
+run_web_unit_test "booking time locale" src/lib/booking-time.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
@@ -812,6 +818,12 @@ if [ -f tools/test-locale-router-paths.sh ]; then
   if out=$(bash tools/test-locale-router-paths.sh 2>&1); then ok "$out"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "test-locale-router-paths.sh failed"; mark; fi
 else fail "tools/test-locale-router-paths.sh missing"; mark; fi
+
+step "Classic theme skip-link and single <main id=\"main\"> landmark (#599)"
+if [ -f tools/test-classic-theme-main-landmark.php ]; then
+  if out=$("$PHP" tools/test-classic-theme-main-landmark.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-classic-theme-main-landmark.php failed"; mark; fi
+else fail "tools/test-classic-theme-main-landmark.php missing"; mark; fi
 # tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
 # status messages. Temp files and made-up values only.
 step "Neon credentials script — merge, token failure, bad replies"

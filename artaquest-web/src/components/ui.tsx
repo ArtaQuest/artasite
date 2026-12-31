@@ -33,8 +33,8 @@ export type ButtonSize = "sm" | "md" | "lg" | "xl";
 // Derived from the live --color-yin token so the glow tracks the active theme.
 const GLOW_YIN = "hover:shadow-[0_8px_28px_color-mix(in_srgb,var(--color-yin)_38%,transparent)]";
 const BTN_VARIANT: Record<ButtonVariant, string> = {
-  primary: `rounded-pill bg-yang font-bold text-on-accent shadow-card hover:-translate-y-0.5 active:translate-y-0 hover:bg-yin hover:text-white ${GLOW_YIN}`,
-  primaryYin: `rounded-pill bg-yang font-bold text-on-accent shadow-card hover:-translate-y-0.5 active:translate-y-0 hover:bg-yin hover:text-white ${GLOW_YIN}`, // course "Start"
+  primary: `rounded-pill bg-yang font-bold text-on-accent shadow-card hover:-translate-y-0.5 active:translate-y-0 hover:bg-yin ${GLOW_YIN}`,
+  primaryYin: `rounded-pill bg-yang font-bold text-on-accent shadow-card hover:-translate-y-0.5 active:translate-y-0 hover:bg-yin ${GLOW_YIN}`, // course "Start"
   outline: "rounded-pill border border-line font-semibold text-ink-2 hover:border-yin-ink hover:text-ink",
   ghost: "rounded-field text-ink-2 hover:bg-veil/5 hover:text-ink",
   subtle: "rounded-pill bg-veil/5 font-semibold text-ink-2 hover:bg-veil/10 hover:text-ink",
