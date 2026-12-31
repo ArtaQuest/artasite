@@ -57,6 +57,16 @@ describe("normalizeIceServers & rankIceUrl", () => {
     assert.deepEqual(res[0], FALLBACK_STUN[0]);
   });
 
+  it("trims single-string urls consistently with array urls", () => {
+    const res = normalizeIceServers([
+      { urls: "  stun:stun.cloudflare.com:3478  " },
+      { urls: "   " },
+    ], FALLBACK_STUN);
+    assert.ok(res);
+    assert.equal(res.length, 1);
+    assert.equal(res[0].urls, "stun:stun.cloudflare.com:3478");
+  });
+
   it("returns null on empty or malformed inputs so existing STUN stays intact", () => {
     assert.equal(normalizeIceServers(null, FALLBACK_STUN), null);
     assert.equal(normalizeIceServers([], FALLBACK_STUN), null);

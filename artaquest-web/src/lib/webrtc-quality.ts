@@ -58,7 +58,7 @@ export function normalizeIceServers(
   if (!ok.length) return null;
 
   const normalized = ok.map((x) => {
-    if (!Array.isArray(x.urls)) return x;
+    if (!Array.isArray(x.urls)) return { ...x, urls: x.urls.trim() };
     const seen = new Set<string>();
     const urls: string[] = [];
     for (const raw of x.urls) {
