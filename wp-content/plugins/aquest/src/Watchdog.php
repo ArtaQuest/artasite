@@ -333,6 +333,7 @@ final class Watchdog {
 
 	public static function run() {
 		Vault::migrate_names(); // BEFORE the vault-file check — a logged rename advances its own baseline
+		Vault::purge_neon_google(); // leftover Neon Google login values; idempotent, logs the fact only
 		self::check_traps();   // BEFORE plant — detect tampering before the trap is refreshed
 		self::plant_traps();   // create any never-planted / replant any deleted trap
 		self::check_admins();

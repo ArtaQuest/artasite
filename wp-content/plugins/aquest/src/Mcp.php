@@ -35,8 +35,9 @@ final class Mcp {
 	const REPO             = 'ArtaQuest/artasite';
 	const GH               = 'https://api.github.com';
 	const LETTERS          = [ 'A', 'B', 'C', 'D', 'E', 'F' ];
-	/** Fixed Neon letters (B–F) => Google account email. Neon A is resolved from AQ Security (NEON_GOOGLE_U1_EMAIL). */
+	/** Neon letter => Google account email. Identify a Neon by this address, never by a browser /u/N slot. */
 	const EMAILS           = [
+		'A' => 'asn.businesses@gmail.com',
 		'B' => 'support@artaquest.org',
 		'C' => 'arash.ashra@gmail.com',
 		'D' => 'arash.asn94@gmail.com',
@@ -1433,32 +1434,19 @@ final class Mcp {
 		];
 	}
 
-	/** Resolve Neon A's Google account email from AQ Security (NEON_GOOGLE_U1_EMAIL), or '' when unset/retired/colliding. */
+	/** Neon A's Google account email. */
 	public static function neon_a_email() {
-		if ( class_exists( '\\AQ\\Vault' ) && method_exists( '\\AQ\\Vault', 'neon_a_email' ) ) {
-			return Vault::neon_a_email();
-		}
-		$raw = trim( (string) Secrets::get( 'NEON_GOOGLE_U1_EMAIL' ) );
-		if ( '' === $raw || false === filter_var( $raw, FILTER_VALIDATE_EMAIL ) ) { return ''; }
-		$email = strtolower( $raw );
-		if ( self::TITAN_MAILBOXES['A'] === $email ) { return ''; }
-		foreach ( self::EMAILS as $known ) {
-			if ( strtolower( $known ) === $email ) { return ''; }
-		}
-		return $email;
+		return self::EMAILS['A'];
 	}
 
-	/** Current Neon letter => Google account email map (A resolved from AQ Security; B–F fixed). */
+	/** Current Neon letter => Google account email map. */
 	public static function neon_emails() {
-		$out = [ 'A' => self::neon_a_email() ];
-		foreach ( self::EMAILS as $l => $e ) { $out[ $l ] = $e; }
-		return $out;
+		return self::EMAILS;
 	}
 
 	/** Current Google account email for one Neon letter (A–F), or ''. */
 	public static function neon_email( $letter ) {
 		$l = strtoupper( trim( (string) $letter ) );
-		if ( 'A' === $l ) { return self::neon_a_email(); }
 		return self::EMAILS[ $l ] ?? '';
 	}
 

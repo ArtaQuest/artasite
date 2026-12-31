@@ -807,14 +807,8 @@ final class Rest {
 		// it then enforces the dedicated BOT_ARTAMAIL_TOKEN, HTTPS, Cache-Control: no-store, a 10/hour/IP
 		// rate limit and the 404-when-unset. There is deliberately NO generic secret/{name} route.
 		[ 'GET',    'secret/titan',                      'Vault::rest_titan', 'public' ],
-		// ── Neon Google logins (src/Vault.php) ───────────────────────────────
-		// The only other secret served over HTTP: the five Neon Google logins, to a caller whose GitHub token
-		// proves a NEON_GITHUB_LOGINS user (default artafather and ArtaCEO) with write access to ArtaQuest/artasite.
-		// 'public' so the handler runs for every caller and audits each attempt; it enforces HTTPS, no-store,
-		// 5/hour/IP + 20/hour overall, and 404-when-unset. Still NO generic secret/{name} route.
-		[ 'GET',    'secret/neon',                       'Vault::rest_neon',  'public' ],
 		// ── ArtaSite MCP server (src/Mcp.php, docs/MCP.md) ─────────────────
-		// Model Context Protocol (Streamable HTTP, stateless JSON) for the five Neons. 'public' so the handler
+		// Model Context Protocol (Streamable HTTP, stateless JSON) for the six Neons. 'public' so the handler
 		// runs for every caller and audits each attempt; it enforces HTTPS, a per-Neon token checked against the
 		// SHA-256 hashes in MCP_NEON_TOKEN_HASHES (Bearer / X-AQ-MCP header, or the token as the last path
 		// segment for clients that only take a URL), no-store, 600 calls/hour/IP and 20 failed logins/hour/IP.

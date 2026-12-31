@@ -429,7 +429,7 @@ run_aq_php_test "LyricVideo — public generation API, STT pool, admin publish" 
 run_aq_php_test "McpCreateIssue — gh_create_issue schema, validation" test-mcp-create-issue.php
 run_aq_php_test "McpRevamp — context, patch, checkpoint, health, errors" test-mcp-revamp.php
 run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mirror.php
-run_aq_php_test "NeonA — AQ Security resolution, retired rejection, Titan split (#576)" test-neon-a-account.php
+run_aq_php_test "NeonA — roster email, Titan split, actor identity" test-neon-a-account.php
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "FeedHide — admin hide/unhide, auth, feed filtering"  test-notebook-hide.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
@@ -718,13 +718,13 @@ if [ -f wp-content/plugins/aquest/tools/test-vault-names.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-vault-names.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-vault-names.php failed"; mark; fi
 else skip "test-vault-names.php missing"; fi
-# The Neon Google logins route (Vault::rest_neon): GitHub-token auth, allowlist, write access, rate
-# limits, 404-when-unset, and that no token or password reaches the audit log. GitHub is scripted.
-step "Neon logins route — auth, allowlist, limits, no leaks"
-if [ -f wp-content/plugins/aquest/tools/test-secret-neon.php ]; then
-  if out=$("$PHP" wp-content/plugins/aquest/tools/test-secret-neon.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
-  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-secret-neon.php failed"; mark; fi
-else skip "test-secret-neon.php missing"; fi
+# Leftover Neon Google login values must be deleted from AQ Security on upgrade, without
+# touching Titan, Stripe, or other secrets, and without writing a value to the audit log.
+step "Neon Google login cleanup — vault purge, other secrets kept"
+if [ -f wp-content/plugins/aquest/tools/test-neon-google-purge.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-neon-google-purge.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-neon-google-purge.php failed"; mark; fi
+else fail "test-neon-google-purge.php missing"; mark; fi
 
 # The ArtaSite MCP server (Mcp.php): per-Neon token auth (hashes only), JSON-RPC, the commit and merge
 # guards, the relay T-35 guard and the audit log — against stubbed WordPress and a scripted GitHub.
@@ -824,13 +824,6 @@ if [ -f tools/test-classic-theme-main-landmark.php ]; then
   if out=$("$PHP" tools/test-classic-theme-main-landmark.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-classic-theme-main-landmark.php failed"; mark; fi
 else fail "tools/test-classic-theme-main-landmark.php missing"; mark; fi
-# tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
-# status messages. Temp files and made-up values only.
-step "Neon credentials script — merge, token failure, bad replies"
-if [ -f tools/test-neon-creds.sh ]; then
-  if out=$(bash tools/test-neon-creds.sh 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
-  else printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/    /'; fail "test-neon-creds.sh failed"; mark; fi
-else skip "test-neon-creds.sh missing"; fi
 # tools/mcp-tokens.sh: A-F minting, --only F byte-identical preservation of A-E, --hashes, --rotate.
 step "MCP tokens script — A-F minting and --only preservation"
 if [ -f tools/test-mcp-tokens.sh ]; then
