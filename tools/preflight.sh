@@ -813,6 +813,12 @@ if [ -f tools/test-locale-router-paths.sh ]; then
   if out=$(bash tools/test-locale-router-paths.sh 2>&1); then ok "$out"
   else printf '%s\n' "$out" | sed 's/^/    /'; fail "test-locale-router-paths.sh failed"; mark; fi
 else fail "tools/test-locale-router-paths.sh missing"; mark; fi
+
+step "Classic theme skip-link and single <main id=\"main\"> landmark (#599)"
+if [ -f tools/test-classic-theme-main-landmark.php ]; then
+  if out=$("$PHP" tools/test-classic-theme-main-landmark.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-classic-theme-main-landmark.php failed"; mark; fi
+else fail "tools/test-classic-theme-main-landmark.php missing"; mark; fi
 # tools/neon-creds.sh against a fake gh and curl: partial-reply merge, token failure, bad replies,
 # status messages. Temp files and made-up values only.
 step "Neon credentials script — merge, token failure, bad replies"
