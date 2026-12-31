@@ -1,0 +1,959 @@
+{
+ "class_definition": "1 + ((day_of_month - 1) mod 9)",
+ "splits": {
+  "train": {
+   "holiday_birth": {
+    "actual": {
+     "n": 21528,
+     "chi2": 326.6152773595755,
+     "dof": 8,
+     "p_asym": 8.815848833205116e-66,
+     "cramers_v": 0.12317325124233722,
+     "cramers_v_bias_corrected": 0.1216581729010522
+    },
+    "row_probability_correlation_with_synthetic_calendar": 0.994853060225041,
+    "n_holiday": 834,
+    "fixed_holiday_only": {
+     "n": 21393,
+     "chi2": 401.3657793313927,
+     "dof": 8,
+     "p_asym": 9.559087927910554e-82,
+     "cramers_v": 0.13697279731327436,
+     "cramers_v_bias_corrected": 0.1356039646163808
+    },
+    "holiday_class_counts": [
+     153,
+     76,
+     21,
+     190,
+     137,
+     60,
+     67,
+     120,
+     10
+    ],
+    "holiday_class_share": [
+     0.18345,
+     0.09113,
+     0.02518,
+     0.22782,
+     0.16427,
+     0.07194,
+     0.08034,
+     0.14388,
+     0.01199
+    ],
+    "synthetic_holiday_class_share": [
+     0.15852,
+     0.09766,
+     0.03277,
+     0.22875,
+     0.14668,
+     0.08634,
+     0.08643,
+     0.14865,
+     0.0142
+    ],
+    "nonholiday_class_share": [
+     0.14265,
+     0.13091,
+     0.13501,
+     0.10665,
+     0.09781,
+     0.09582,
+     0.09428,
+     0.09471,
+     0.10216
+    ],
+    "simulated_dates": {
+     "n_simulations": 30,
+     "mean_cramers_v": 0.11763127041557037,
+     "min_cramers_v": 0.10697299795267465,
+     "max_cramers_v": 0.12957822470488664,
+     "n_significant_005": 30
+    },
+    "fixed_holiday_counts": [
+     {
+      "month": 1,
+      "day": 1,
+      "day_class": 1,
+      "n": 69
+     },
+     {
+      "month": 2,
+      "day": 14,
+      "day_class": 5,
+      "n": 58
+     },
+     {
+      "month": 3,
+      "day": 8,
+      "day_class": 8,
+      "n": 51
+     },
+     {
+      "month": 4,
+      "day": 23,
+      "day_class": 5,
+      "n": 71
+     },
+     {
+      "month": 5,
+      "day": 1,
+      "day_class": 1,
+      "n": 63
+     },
+     {
+      "month": 7,
+      "day": 4,
+      "day_class": 4,
+      "n": 59
+     },
+     {
+      "month": 10,
+      "day": 29,
+      "day_class": 2,
+      "n": 58
+     },
+     {
+      "month": 10,
+      "day": 31,
+      "day_class": 4,
+      "n": 54
+     },
+     {
+      "month": 12,
+      "day": 24,
+      "day_class": 6,
+      "n": 46
+     },
+     {
+      "month": 12,
+      "day": 25,
+      "day_class": 7,
+      "n": 48
+     },
+     {
+      "month": 12,
+      "day": 26,
+      "day_class": 8,
+      "n": 62
+     },
+     {
+      "month": 12,
+      "day": 31,
+      "day_class": 4,
+      "n": 60
+     }
+    ],
+    "n_movable_easter_only": 135
+   },
+   "zodiac_sign": {
+    "actual": {
+     "n": 21528,
+     "chi2": 286.7506634800392,
+     "dof": 88,
+     "p_asym": 6.81061819215134e-23,
+     "cramers_v": 0.040804248130625026,
+     "cramers_v_bias_corrected": 0.033976896246172006
+    },
+    "row_probability_correlation_with_synthetic_calendar": 0.8152905982328505,
+    "simulated_dates": {
+     "n_simulations": 30,
+     "mean_cramers_v": 0.0376756072139863,
+     "min_cramers_v": 0.034380240909460014,
+     "max_cramers_v": 0.04084105098905204,
+     "n_significant_005": 30
+    }
+   },
+   "zodiac_corrected_december": {
+    "n": 21528,
+    "chi2": 286.7506634800392,
+    "dof": 88,
+    "p_asym": 6.81061819215134e-23,
+    "cramers_v": 0.040804248130625026,
+    "cramers_v_bias_corrected": 0.033976896246172006
+   },
+   "zodiac_from_sun_0900": {
+    "n": 21528,
+    "chi2": 225.62918897664815,
+    "dof": 88,
+    "p_asym": 4.792602835440424e-14,
+    "cramers_v": 0.0361951853804745,
+    "cramers_v_bias_corrected": 0.02827370368919987
+   },
+   "month_day_check": {
+    "groups": 366,
+    "groups_with_multiple_day_classes": 0,
+    "groups_with_multiple_zodiac_signs": 0,
+    "groups_with_multiple_holiday_values": 29
+   }
+  },
+  "val_test": {
+   "holiday_birth": {
+    "actual": {
+     "n": 3647,
+     "chi2": 65.58328319224528,
+     "dof": 8,
+     "p_asym": 3.7000669385072667e-11,
+     "cramers_v": 0.13409997456588174,
+     "cramers_v_bias_corrected": 0.12567000179948148
+    },
+    "row_probability_correlation_with_synthetic_calendar": 0.9708776608586146,
+    "n_holiday": 140,
+    "fixed_holiday_only": {
+     "n": 3617,
+     "chi2": 73.85513500850554,
+     "dof": 8,
+     "p_asym": 8.359794262907968e-13,
+     "cramers_v": 0.14289469105299996,
+     "cramers_v_bias_corrected": 0.134950137931528
+    },
+    "holiday_class_counts": [
+     21,
+     11,
+     1,
+     34,
+     26,
+     8,
+     15,
+     21,
+     3
+    ],
+    "holiday_class_share": [
+     0.15,
+     0.07857,
+     0.00714,
+     0.24286,
+     0.18571,
+     0.05714,
+     0.10714,
+     0.15,
+     0.02143
+    ],
+    "synthetic_holiday_class_share": [
+     0.15949,
+     0.0978,
+     0.03139,
+     0.22737,
+     0.1466,
+     0.08662,
+     0.08662,
+     0.14893,
+     0.01519
+    ],
+    "nonholiday_class_share": [
+     0.10607,
+     0.11406,
+     0.11206,
+     0.10493,
+     0.10636,
+     0.11434,
+     0.11349,
+     0.11007,
+     0.11862
+    ],
+    "simulated_dates": {
+     "n_simulations": 30,
+     "mean_cramers_v": 0.1232578290308985,
+     "min_cramers_v": 0.09738030133765693,
+     "max_cramers_v": 0.1608850151689885,
+     "n_significant_005": 30
+    },
+    "fixed_holiday_counts": [
+     {
+      "month": 1,
+      "day": 1,
+      "day_class": 1,
+      "n": 9
+     },
+     {
+      "month": 2,
+      "day": 14,
+      "day_class": 5,
+      "n": 11
+     },
+     {
+      "month": 3,
+      "day": 8,
+      "day_class": 8,
+      "n": 11
+     },
+     {
+      "month": 4,
+      "day": 23,
+      "day_class": 5,
+      "n": 12
+     },
+     {
+      "month": 5,
+      "day": 1,
+      "day_class": 1,
+      "n": 8
+     },
+     {
+      "month": 7,
+      "day": 4,
+      "day_class": 4,
+      "n": 12
+     },
+     {
+      "month": 10,
+      "day": 29,
+      "day_class": 2,
+      "n": 4
+     },
+     {
+      "month": 10,
+      "day": 31,
+      "day_class": 4,
+      "n": 5
+     },
+     {
+      "month": 12,
+      "day": 24,
+      "day_class": 6,
+      "n": 6
+     },
+     {
+      "month": 12,
+      "day": 25,
+      "day_class": 7,
+      "n": 12
+     },
+     {
+      "month": 12,
+      "day": 26,
+      "day_class": 8,
+      "n": 9
+     },
+     {
+      "month": 12,
+      "day": 31,
+      "day_class": 4,
+      "n": 11
+     }
+    ],
+    "n_movable_easter_only": 30
+   },
+   "zodiac_sign": {
+    "actual": {
+     "n": 3647,
+     "chi2": 145.3527721772356,
+     "dof": 88,
+     "p_asym": 0.00011658678087586145,
+     "cramers_v": 0.07058278402058954,
+     "cramers_v_bias_corrected": 0.044376180013592635
+    },
+    "row_probability_correlation_with_synthetic_calendar": 0.5563527982845484,
+    "simulated_dates": {
+     "n_simulations": 30,
+     "mean_cramers_v": 0.06175271128005053,
+     "min_cramers_v": 0.05504769729245085,
+     "max_cramers_v": 0.06933695315496056,
+     "n_significant_005": 14
+    }
+   },
+   "zodiac_corrected_december": {
+    "n": 3647,
+    "chi2": 145.3527721772356,
+    "dof": 88,
+    "p_asym": 0.00011658678087586145,
+    "cramers_v": 0.07058278402058954,
+    "cramers_v_bias_corrected": 0.044376180013592635
+   },
+   "zodiac_from_sun_0900": {
+    "n": 3647,
+    "chi2": 137.64494587094066,
+    "dof": 88,
+    "p_asym": 0.0005682888366603201,
+    "cramers_v": 0.06868584722058095,
+    "cramers_v_bias_corrected": 0.041285355975129674
+   },
+   "month_day_check": {
+    "groups": 366,
+    "groups_with_multiple_day_classes": 0,
+    "groups_with_multiple_zodiac_signs": 0,
+    "groups_with_multiple_holiday_values": 21
+   }
+  }
+ },
+ "fixed_holidays": [
+  {
+   "month": 1,
+   "day": 1,
+   "day_class": 1
+  },
+  {
+   "month": 2,
+   "day": 14,
+   "day_class": 5
+  },
+  {
+   "month": 3,
+   "day": 8,
+   "day_class": 8
+  },
+  {
+   "month": 4,
+   "day": 23,
+   "day_class": 5
+  },
+  {
+   "month": 5,
+   "day": 1,
+   "day_class": 1
+  },
+  {
+   "month": 7,
+   "day": 4,
+   "day_class": 4
+  },
+  {
+   "month": 10,
+   "day": 29,
+   "day_class": 2
+  },
+  {
+   "month": 10,
+   "day": 31,
+   "day_class": 4
+  },
+  {
+   "month": 12,
+   "day": 24,
+   "day_class": 6
+  },
+  {
+   "month": 12,
+   "day": 25,
+   "day_class": 7
+  },
+  {
+   "month": 12,
+   "day": 26,
+   "day_class": 8
+  },
+  {
+   "month": 12,
+   "day": 31,
+   "day_class": 4
+  }
+ ],
+ "easter_definition": "Easter Sunday and the days immediately before and after it (Easter Saturday to Easter Monday)",
+ "synthetic_calendar": {
+  "start_year": 1917,
+  "end_year": 2020,
+  "n_dates": 37986,
+  "holiday": {
+   "n": 37986,
+   "chi2": 523.4981528443626,
+   "dof": 8,
+   "p_asym": 6.372527675945422e-108,
+   "cramers_v": 0.11739397138511265,
+   "cramers_v_bias_corrected": 0.11649503140266598
+  },
+  "zodiac": {
+   "n": 37986,
+   "chi2": 272.1321788022667,
+   "dof": 88,
+   "p_asym": 1.0970309624274477e-20,
+   "cramers_v": 0.029924932120644683,
+   "cramers_v_bias_corrected": 0.024617904158751387
+  }
+ },
+ "determinism": {
+  "unique_dates": 13737,
+  "dates_with_conflicting_holiday": 0,
+  "dates_with_conflicting_zodiac": 0,
+  "dates_with_conflicting_class": 0
+ },
+ "zodiac_label_check": {
+  "agreement_with_sun_at_0900": 0.9876464746772592,
+  "late_december_n": 664,
+  "late_december_labels": {
+   "Capricorn": 664
+  },
+  "corrected_agreement_with_sun": 0.9876464746772592
+ },
+ "corrected_power": {
+  "alpha": 0.05,
+  "power": 0.8,
+  "groups": {
+   "uncleaned_32049": {
+    "n": 32049,
+    "binary": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.02165003676348668
+    },
+    "nine_categories": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.011429139070132054
+    },
+    "twelve_categories": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.012233397300261474
+    },
+    "binary_bonferroni": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 25.475924544022007,
+     "mde_cramers_v": 0.028194067515011578
+    },
+    "nine_categories_bonferroni": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 52.73856001642135,
+     "mde_cramers_v": 0.014342072010352872
+    }
+   },
+   "cleaned_all": {
+    "n": 25175,
+    "binary": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.02442761913826058
+    },
+    "nine_categories": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.012895435667539128
+    },
+    "twelve_categories": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.013802875869559783
+    },
+    "binary_bonferroni": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 25.475924544022007,
+     "mde_cramers_v": 0.03181121356692755
+    },
+    "nine_categories_bonferroni": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 52.73856001642135,
+     "mde_cramers_v": 0.01618208211605759
+    }
+   },
+   "cleaned_train": {
+    "n": 21528,
+    "binary": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.026415816395052936
+    },
+    "nine_categories": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.013945012774265266
+    },
+    "twelve_categories": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.014926310772665869
+    },
+    "binary_bonferroni": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 25.475924544022007,
+     "mde_cramers_v": 0.03440037165028486
+    },
+    "nine_categories_bonferroni": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 52.73856001642135,
+     "mde_cramers_v": 0.01749916386234788
+    }
+   },
+   "cleaned_val_test": {
+    "n": 3647,
+    "binary": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.06417974660184929
+    },
+    "nine_categories": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.03388073920666356
+    },
+    "twelve_categories": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.03626489633193973
+    },
+    "binary_bonferroni": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 25.475924544022007,
+     "mde_cramers_v": 0.08357898550272301
+    },
+    "nine_categories_bonferroni": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.002173913043478261,
+     "noncentrality": 52.73856001642135,
+     "mde_cramers_v": 0.042515888422061186
+    }
+   }
+  },
+  "per_probe": {
+   "profession": {
+    "train": {
+     "categories": 60,
+     "dof": 472,
+     "alpha": 0.05,
+     "noncentrality": 81.85772884911692,
+     "mde_cramers_v": 0.02180133104657257
+    },
+    "val_test": {
+     "categories": 60,
+     "dof": 472,
+     "alpha": 0.05,
+     "noncentrality": 81.85772884911692,
+     "mde_cramers_v": 0.05296841412079527
+    }
+   },
+   "profession_family": {
+    "train": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.014926310772665869
+    },
+    "val_test": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.03626489633193973
+    }
+   },
+   "birth_country": {
+    "train": {
+     "categories": 60,
+     "dof": 472,
+     "alpha": 0.05,
+     "noncentrality": 81.85772884911692,
+     "mde_cramers_v": 0.02180133104657257
+    },
+    "val_test": {
+     "categories": 60,
+     "dof": 472,
+     "alpha": 0.05,
+     "noncentrality": 81.85772884911692,
+     "mde_cramers_v": 0.05296841412079527
+    }
+   },
+   "birth_decade": {
+    "train": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.014926310772665869
+    },
+    "val_test": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.03626489633193973
+    }
+   },
+   "birth_month": {
+    "train": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.014926310772665869
+    },
+    "val_test": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.03626489633193973
+    }
+   },
+   "weekday": {
+    "train": {
+     "categories": 7,
+     "dof": 48,
+     "alpha": 0.05,
+     "noncentrality": 29.69751931870958,
+     "mde_cramers_v": 0.015162912163948997
+    },
+    "val_test": {
+     "categories": 7,
+     "dof": 48,
+     "alpha": 0.05,
+     "noncentrality": 29.69751931870958,
+     "mde_cramers_v": 0.03683974198921951
+    }
+   },
+   "weekend_vs_weekday": {
+    "train": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.026415816395052936
+    },
+    "val_test": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.06417974660184929
+    }
+   },
+   "holiday_birth": {
+    "train": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.026415816395052936
+    },
+    "val_test": {
+     "categories": 2,
+     "dof": 8,
+     "alpha": 0.05,
+     "noncentrality": 15.02213842003155,
+     "mde_cramers_v": 0.06417974660184929
+    }
+   },
+   "zodiac_sign": {
+    "train": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.014926310772665869
+    },
+    "val_test": {
+     "categories": 12,
+     "dof": 88,
+     "alpha": 0.05,
+     "noncentrality": 38.37060358927381,
+     "mde_cramers_v": 0.03626489633193973
+    }
+   },
+   "moon_phase": {
+    "train": {
+     "categories": 8,
+     "dof": 56,
+     "alpha": 0.05,
+     "noncentrality": 31.66326900595404,
+     "mde_cramers_v": 0.014495293486005544
+    },
+    "val_test": {
+     "categories": 8,
+     "dof": 56,
+     "alpha": 0.05,
+     "noncentrality": 31.66326900595404,
+     "mde_cramers_v": 0.03521769870514002
+    }
+   },
+   "name_initial": {
+    "train": {
+     "categories": 24,
+     "dof": 184,
+     "alpha": 0.05,
+     "noncentrality": 53.12521325949201,
+     "mde_cramers_v": 0.017563194357899395
+    },
+    "val_test": {
+     "categories": 24,
+     "dof": 184,
+     "alpha": 0.05,
+     "noncentrality": 53.12521325949201,
+     "mde_cramers_v": 0.042671456620970105
+    }
+   },
+   "name_length": {
+    "train": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.013945012774265266
+    },
+    "val_test": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.03388073920666356
+    }
+   },
+   "name_last_letter": {
+    "train": {
+     "categories": 15,
+     "dof": 112,
+     "alpha": 0.05,
+     "noncentrality": 42.61361889355312,
+     "mde_cramers_v": 0.015729951113271974
+    },
+    "val_test": {
+     "categories": 15,
+     "dof": 112,
+     "alpha": 0.05,
+     "noncentrality": 42.61361889355312,
+     "mde_cramers_v": 0.0382174172250204
+    }
+   },
+   "name_vowel_count": {
+    "train": {
+     "categories": 6,
+     "dof": 40,
+     "alpha": 0.05,
+     "noncentrality": 27.5572255120491,
+     "mde_cramers_v": 0.01600040223622538
+    },
+    "val_test": {
+     "categories": 6,
+     "dof": 40,
+     "alpha": 0.05,
+     "noncentrality": 27.5572255120491,
+     "mde_cramers_v": 0.03887450403542789
+    }
+   },
+   "name_numerology": {
+    "train": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.013945012774265266
+    },
+    "val_test": {
+     "categories": 9,
+     "dof": 64,
+     "alpha": 0.05,
+     "noncentrality": 33.49126137660596,
+     "mde_cramers_v": 0.03388073920666356
+    }
+   },
+   "name_frequency_bin": {
+    "train": {
+     "categories": 3,
+     "dof": 16,
+     "alpha": 0.05,
+     "noncentrality": 19.267839906469813,
+     "mde_cramers_v": 0.02115434945788656
+    },
+    "val_test": {
+     "categories": 3,
+     "dof": 16,
+     "alpha": 0.05,
+     "noncentrality": 19.267839906469813,
+     "mde_cramers_v": 0.05139651061431473
+    }
+   },
+   "first_name_top500": {
+    "train": {
+     "categories": 190,
+     "dof": 1512,
+     "alpha": 0.05,
+     "noncentrality": 142.22058192689133,
+     "mde_cramers_v": 0.028736534290864778
+    },
+    "val_test": {
+     "categories": 190,
+     "dof": 1512,
+     "alpha": 0.05,
+     "noncentrality": 142.22058192689133,
+     "mde_cramers_v": 0.06981815217902744
+    }
+   }
+  },
+  "balanced_accuracy": {
+   "day_number_val_test": {
+    "n": 3647,
+    "mde": 0.1240506462725272
+   },
+   "day_number_train": {
+    "n": 21528,
+    "mde": 0.11643690940666639
+   },
+   "season_test": {
+    "n": 1809,
+    "mde": 0.27531427100968214
+   }
+  }
+ },
+ "heaping_bonferroni_two_sided": {
+  "1": 1.0,
+  "2": 1.0,
+  "3": 1.0,
+  "4": 1.0,
+  "5": 1.0,
+  "6": 1.0,
+  "7": 1.0,
+  "8": 1.0,
+  "9": 1.0,
+  "10": 0.5222995567594325,
+  "11": 1.0,
+  "12": 1.0,
+  "13": 0.5514306430808799,
+  "14": 1.0,
+  "15": 1.0,
+  "16": 1.0,
+  "17": 1.0,
+  "18": 0.43070474889470733,
+  "19": 0.3849992501981202,
+  "20": 1.0,
+  "21": 1.0,
+  "22": 1.0,
+  "23": 1.0,
+  "24": 1.0,
+  "25": 1.0,
+  "26": 1.0,
+  "27": 1.0,
+  "28": 1.0,
+  "29": 1.0,
+  "30": 1.0,
+  "31": 1.0
+ },
+ "heaping_train_vs_heldout_correlation": -0.2458835554068452
+}

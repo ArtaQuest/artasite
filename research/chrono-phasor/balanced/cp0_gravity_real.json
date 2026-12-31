@@ -1,0 +1,107 @@
+{
+ "real_p1_s0.03": {
+  "passed": true,
+  "violations": [],
+  "p": 1.0,
+  "a_max": 0.04699111677566406,
+  "r6": 0.3489970389252213,
+  "guaranteed_half_window_hours": 6.0,
+  "numerology_fidelity": 1.0,
+  "mismatches": 0,
+  "target_rms_radius": 0.8320599421139449,
+  "class_counts": [
+   4131,
+   3731,
+   3878,
+   3349,
+   2964,
+   2905,
+   2842,
+   2902,
+   2962
+  ],
+  "own_sector_share": {
+   "Sun": 1.0,
+   "Jupiter": 1.0,
+   "Saturn": 1.0,
+   "Moon": 1.0,
+   "Uranus": 1.0,
+   "Neptune": 1.0,
+   "Mars": 1.0,
+   "Mercury": 1.0,
+   "Pluto": 1.0
+  },
+  "venus_inward_share": 1.0,
+  "venus_clip_live_frac": 0.0
+ },
+ "real_p2_s0.03": {
+  "passed": true,
+  "violations": [],
+  "p": 2.0,
+  "a_max": 0.04807975156522747,
+  "r6": 0.34935991718840914,
+  "guaranteed_half_window_hours": 6.0,
+  "numerology_fidelity": 1.0,
+  "mismatches": 0,
+  "target_rms_radius": 0.8322895618314803,
+  "class_counts": [
+   4131,
+   3731,
+   3878,
+   3349,
+   2964,
+   2905,
+   2842,
+   2902,
+   2962
+  ],
+  "own_sector_share": {
+   "Sun": 1.0,
+   "Jupiter": 1.0,
+   "Saturn": 1.0,
+   "Moon": 1.0,
+   "Uranus": 1.0,
+   "Neptune": 1.0,
+   "Mars": 1.0,
+   "Mercury": 1.0,
+   "Pluto": 1.0
+  },
+  "venus_inward_share": 1.0,
+  "venus_clip_live_frac": 0.0
+ },
+ "real_p3_s0.03": {
+  "passed": true,
+  "violations": [],
+  "p": 3.0,
+  "a_max": 0.17422874152092158,
+  "r6": 0.3914095805069739,
+  "guaranteed_half_window_hours": 6.0,
+  "numerology_fidelity": 1.0,
+  "mismatches": 0,
+  "target_rms_radius": 0.87308164503499,
+  "class_counts": [
+   4131,
+   3731,
+   3878,
+   3349,
+   2964,
+   2905,
+   2842,
+   2902,
+   2962
+  ],
+  "own_sector_share": {
+   "Sun": 1.0,
+   "Jupiter": 1.0,
+   "Saturn": 1.0,
+   "Moon": 1.0,
+   "Uranus": 1.0,
+   "Neptune": 1.0,
+   "Mars": 1.0,
+   "Mercury": 1.0,
+   "Pluto": 1.0
+  },
+  "venus_inward_share": 1.0,
+  "venus_clip_live_frac": 0.0
+ }
+}

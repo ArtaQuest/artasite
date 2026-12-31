@@ -1,0 +1,94 @@
+{
+ "a_cap": 0.21165771748751,
+ "rms_floor": 0.805,
+ "candidates": {
+  "real_p1": {
+   "p": 1.0,
+   "start": "real_p1",
+   "start_feasible": true,
+   "start_stats": {
+    "cv_r2": -0.0039265448126073466,
+    "rms": 0.8320599421139449,
+    "a_max": 0.04699111677566406,
+    "clip": 0.0
+   },
+   "M": {
+    "Sun": 0.0,
+    "Jupiter": 0.0,
+    "Saturn": 4.421926429262327e-06,
+    "Moon": 0.0,
+    "Venus": 0.0,
+    "Uranus": 8.187343416761406e-06,
+    "Neptune": 2.4253187010419466e-06,
+    "Mars": 0.0,
+    "Mercury": 1.5564366932539473e-07,
+    "Pluto": 0.0
+   },
+   "M_over_sun": {
+    "Sun": null,
+    "Jupiter": null,
+    "Saturn": null,
+    "Moon": null,
+    "Venus": null,
+    "Uranus": null,
+    "Neptune": null,
+    "Mars": null,
+    "Mercury": null,
+    "Pluto": null
+   },
+   "feasible": true,
+   "stats": {
+    "cv_r2": 0.017144382626811283,
+    "rms": 0.8106036251733583,
+    "a_max": 2.1741349471031007e-06,
+    "clip": 0.0
+   },
+   "val_r2": 0.013783653091701709,
+   "status": "Return from COBYLA because the objective function has been evaluated MAXFUN times."
+  },
+  "real_p1.5": {
+   "p": 1.5,
+   "start": "real_p1.5",
+   "start_feasible": true,
+   "start_stats": {
+    "cv_r2": -0.003925927375513449,
+    "rms": 0.8321353971104893,
+    "a_max": 0.047396175415417185,
+    "clip": 0.0
+   },
+   "M": {
+    "Sun": 0.0,
+    "Jupiter": 3.677703437673133e-05,
+    "Saturn": 8.550752808386468e-06,
+    "Moon": 0.0,
+    "Venus": 7.34047358069019e-08,
+    "Uranus": 1.3094993460909727e-06,
+    "Neptune": 1.544697135991526e-06,
+    "Mars": 9.680406857667385e-09,
+    "Mercury": 1.4328404930997835e-08,
+    "Pluto": 0.0
+   },
+   "M_over_sun": {
+    "Sun": null,
+    "Jupiter": null,
+    "Saturn": null,
+    "Moon": null,
+    "Venus": null,
+    "Uranus": null,
+    "Neptune": null,
+    "Mars": null,
+    "Mercury": null,
+    "Pluto": null
+   },
+   "feasible": true,
+   "stats": {
+    "cv_r2": -0.003702329594604592,
+    "rms": 0.8052195572725149,
+    "a_max": 8.885248841476146e-06,
+    "clip": 0.0
+   },
+   "val_r2": -0.0022858766117839213,
+   "status": "Return from COBYLA because the objective function has been evaluated MAXFUN times."
+  }
+ }
+}

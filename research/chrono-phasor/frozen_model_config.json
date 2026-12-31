@@ -1,0 +1,51 @@
+{
+  "frozen_at": "2026-12-31T04:20:00+03:00",
+  "selection_split": "val",
+  "test_split_touched": false,
+  "winner": "ridge_stack_r3_siglip2_dinov2_convnextv2",
+  "winner_description": "Linear ridge stack (alpha=1.0, intercept, separate coefficients per coordinate including cross-coordinate terms) of the three Round 3 end-to-end 128-d embedding model person-level predictions. Stack coefficients fit on all validation predictions after nested 5-fold CV on validation selected this ensemble over single models and convex blends.",
+  "components": [
+    "r3_siglip2",
+    "r3_dinov2",
+    "r3_convnextv2"
+  ],
+  "ridge_alpha": 1.0,
+  "coef": [
+    [
+      0.8906523424960737,
+      -0.15886062678490104,
+      -0.03271797385850116,
+      0.13255267527553127,
+      0.01573826155662039,
+      0.3142256522847598
+    ],
+    [
+      -0.45710387207890757,
+      1.0909851460153552,
+      -0.17478034968395198,
+      0.18979167511701614,
+      0.4390711756072586,
+      0.360039813996886
+    ]
+  ],
+  "intercept": [
+    0.037470246023895315,
+    0.1284702192091698
+  ],
+  "feature_order": [
+    "r3_siglip2_x",
+    "r3_siglip2_y",
+    "r3_dinov2_x",
+    "r3_dinov2_y",
+    "r3_convnextv2_x",
+    "r3_convnextv2_y"
+  ],
+  "validation_selection_metric": {
+    "nested_cv_val_r2": 0.02471,
+    "note": "Nested 5-fold CV on validation person predictions. Full-validation refit R2 is optimistic and is not the selection score."
+  },
+  "winning_phasor_params": "phasor_tuning/winning_phasor_params.json",
+  "winning_phasor_params_sha256": "ca946636efa2402ff3a37dc20c42cc7ca8388f8c0c9d70015f96bd3dce9c26a1",
+  "winner_track": "trackB",
+  "r6": 0.3448757916811889
+}
