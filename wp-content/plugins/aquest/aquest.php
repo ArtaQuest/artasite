@@ -3,7 +3,7 @@
  * Plugin Name: ArtaQuest
  * Description: The entire ArtaQuest platform — LMS, economy, social, i18n, funds — in one
  *              lean, dependency-free plugin. Replaces MasterStudy LMS + WooCommerce.
- * Version:     1.25.400
+ * Version:     1.25.401
  * Author:      ArtaQuest Foundation
  * License:     GNU AGPLv3
  * License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 // disagree will send the next person chasing a production divergence that is not there: the
 // header is what get_plugin_data() reads, AQ_VERSION is what /version reports and what the
 // integrity sweep keys on. Bump them together, always.
-define( 'AQ_VERSION', '1.25.400' );
+define( 'AQ_VERSION', '1.25.401' );
 define( 'AQ_DIR', __DIR__ );
 define( 'AQ_URL', plugins_url( '', __FILE__ ) );
 
@@ -452,7 +452,7 @@ add_action( 'admin_post_aq_cast_yt_disconnect', [ 'AQ\\CastLive', 'disconnect_ht
 add_action( 'admin_post_aq_cast_yt_settings', [ 'AQ\\CastLive', 'settings_http' ] );
 add_action( 'admin_init', [ 'AQ\\Vault', 'migrate_names' ], 5 ); // old secret names → new (2026-10-26), logged
 add_action( 'admin_init', [ 'AQ\\Vault', 'handle_actions' ] );
-add_action( 'wp_ajax_' . \AQ\Vault::NEON_READ_ACTION, [ 'AQ\\Vault', 'ajax_neon_read' ] ); // Neon password Copy/Reveal (admins, nonce, POST)
+add_action( 'plugins_loaded', [ 'AQ\\Vault', 'purge_neon_google' ], 6 ); // delete leftover Neon Google login values; idempotent
 
 /** The OPERATOR-granted blue check (see Verify::has_badge): a checkbox on wp-admin → Users → Edit,
  *  shown to and saved for administrators only (manage_options + its own nonce), and
