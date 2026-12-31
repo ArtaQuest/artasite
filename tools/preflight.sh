@@ -743,6 +743,12 @@ if [ -f wp-content/plugins/aquest/tools/test-auth-rest-handle.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-auth-rest-handle.php failed"; mark; fi
 else fail "test-auth-rest-handle.php missing"; mark; fi
 
+step "AQ_Auth_REST security guards — SeedProfiles, rate limits, lockout, reserved handles (#514)"
+if [ -f wp-content/plugins/aquest/tools/test-auth-rest-guards.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-auth-rest-guards.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-auth-rest-guards.php failed"; mark; fi
+else fail "test-auth-rest-guards.php missing"; mark; fi
+
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
 # shellcheck disable=SC2034
