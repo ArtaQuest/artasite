@@ -569,6 +569,7 @@ run_web_unit_test "topbar layout"  src/components/topbar-layout.test.ts
 run_web_unit_test "player layout"  src/components/player-layout.test.ts
 run_web_unit_test "lyric video layout" src/pages/lyric-video-layout.test.ts
 run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
+run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
