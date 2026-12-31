@@ -7,29 +7,84 @@
 import { C, BODY, DISPLAY, CuePulse, cosmos, markReach, orbitMark, wordmark } from "../../src/lib/cast-brand";
 import { segmentCue, THUMB_H, THUMB_W, FRAME_H, FRAME_W, drawEpisodeFrame, drawThumbnail, episodeRows, type EpisodeSpec } from "../../src/lib/episode-frame";
 
-/** Banner type sizes (final pass), and the scale a 375 px-wide phone shows the 1546 px safe area at. */
-export const BANNER_TYPE = { mark: 260, gap: 40, wordmark: 152, tracking: -0.02, kern: 0, subtitle: 48, subWeight: 600, subGap: 20, subInk: "#E6E6EC", phoneScale: 375 / 1546 } as const;
-/** The subtitle: "… Podcast" if it can sit flush under the wordmark at ≥ −0.01 em tracking, else the short one. */
-export const BANNER_SUBTITLES = ["Bilkent Honor & High Honor Podcast", "Bilkent Honor & High Honor"] as const;
+/** Banner type sizes, and the scale a 375 px-wide phone shows the 1546 px safe area at. */
+export const BANNER_TYPE = { mark: 192, gap: 36, wordmark: 144, tracking: -0.02, kern: 0, subtitle: 48, subWeight: 600, subGap: 20, subInk: "#E6E6EC", phoneScale: 375 / 1546 } as const;
+/** Broad channel subtitles (no school or city framing): primary if flush at ≥ −0.01 em, else fallback. */
+export const BANNER_SUBTITLES = ["Live Conversations & Ideas", "Conversations & Big Ideas"] as const;
+/** Real host portrait slot inside the 1546×423 safe area (feathered into cosmos; never a generated face). */
+export const BANNER_HOST = { w: 240, gap: 36, featherL: 72, featherR: 48, focusX: 0.5, focusY: 0.22, backlightR: 170, backlightA: 0.22 } as const;
 /** YouTube's crop bands on the 2560×1440 banner: mobile+all 1546×423, tablet 1855×423, desktop 2560×423. */
 export const BANNER_BANDS = { mobile: { w: 1546, h: 423 }, tablet: { w: 1855, h: 423 }, desktop: { w: 2560, h: 423 } } as const;
 /** The orbit arcs. `inner`: three concentric ellipses CONTAINED in the 1546×423 mobile safe area
  *  (the outermost 1440 wide — tips at x = 560 / 2000, 53 px inside the edge — and ≤ 180 px tall),
- *  2 px at 22% white, with a 12 px Yang node at x = 680 and a 12 px Yin node at x = 1880. `wings`:
- *  very faint 1 px arcs in the desktop wings only (x < 500, x > 2060), clear of the bottom-right
- *  360×64 corner of the desktop strip where YouTube puts the channel links. */
+ *  2 px at 22% white, with a 12 px Yang node at x = 600 and a 12 px Yin node at x = 1960 (clear of
+ *  the lockup + host portrait). `wings`: very faint 1 px arcs in the desktop wings only (x < 500,
+ *  x > 2060), clear of the bottom-right 360×64 corner of the desktop strip where YouTube puts the
+ *  channel links. */
 export const BANNER_ARCS = {
-  inner: { rings: [[640, 120], [680, 150], [720, 180]], stroke: 2, alpha: 0.22, node: 12, glow: 28, glowAlpha: 0.35, nodeX: 600 },
+  inner: { rings: [[640, 120], [680, 150], [720, 180]], stroke: 2, alpha: 0.22, node: 12, glow: 28, glowAlpha: 0.35, nodeX: 680 },
   wings: { rings: [[900, 150], [1020, 180], [1140, 210]], stroke: 1, color: "#26262C", limits: [500, 2060] },
 } as const;
 
 export type BannerMetrics = {
   subtitlePx: number; subtitle: string; subtitleTracking: number; subtitleFlush: number; markGap: number;
   marginLeft: number; marginRight: number; marginTop: number; marginBottom: number; inSafe: boolean;
+  hasHost: boolean;
   /** every inner ring and node sits inside the mobile safe area with breathing room, the wing arcs
-   *  keep out of the desktop strip's bottom-right link corner, and the arcs stay clear of the lockup */
+   *  keep out of the desktop strip's bottom-right link corner, and the arcs + nodes stay clear of the lockup */
   arcsOk: boolean; arcClear: number;
 };
+
+function imageSize(img: CanvasImageSource): [number, number] {
+  const el = img as HTMLImageElement;
+  if (typeof el.naturalWidth === "number" && el.naturalWidth > 0) return [el.naturalWidth, el.naturalHeight];
+  const cv = img as HTMLCanvasElement;
+  if (typeof cv.width === "number" && cv.width > 0) return [cv.width, cv.height];
+  return [1, 1];
+}
+
+/** Real host photo graded in Orbit v2 (warm Yang key, cool Yin screen backlight) and feathered
+ *  seamlessly into #0D0D0F cosmos on all four edges inside the 1546×423 safe strip. */
+function drawBannerHost(ctx: CanvasRenderingContext2D, host: CanvasImageSource, x: number, y: number, w: number, h: number): void {
+  const H = BANNER_HOST;
+  const [sw, sh] = imageSize(host);
+  const s = Math.max(w / sw, h / sh);
+  const dw = sw * s, dh = sh * s;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  // real photo, cover-fitted with upper-center focus so face and eyes stay framed
+  ctx.filter = "contrast(1.12) saturate(1.04)";
+  ctx.drawImage(host, x + (w - dw) * H.focusX, y + (h - dh) * H.focusY, dw, dh);
+  ctx.filter = "none";
+  // subtle warm Yang key light
+  ctx.save();
+  ctx.globalCompositeOperation = "soft-light";
+  const key = ctx.createRadialGradient(x + w * 0.42, y + h * 0.34, 0, x + w * 0.42, y + h * 0.34, w * 0.85);
+  key.addColorStop(0, "rgba(255,166,66,0.45)"); key.addColorStop(1, "rgba(255,166,66,0)");
+  ctx.fillStyle = key; ctx.fillRect(x, y, w, h);
+  ctx.restore();
+  // cool Yin backlight via screen compositing AFTER drawImage so opaque photos do not occlude it
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  const bl = ctx.createRadialGradient(x + w * 0.52, y + h * 0.34, 0, x + w * 0.52, y + h * 0.34, H.backlightR);
+  bl.addColorStop(0, `rgba(66,166,255,${H.backlightA})`); bl.addColorStop(1, "rgba(66,166,255,0)");
+  ctx.fillStyle = bl; ctx.fillRect(x, y, w, h);
+  ctx.restore();
+  // feather left, right, top and bottom to full cosmos #0D0D0F opacity so no box seams appear
+  const fL = ctx.createLinearGradient(x, 0, x + H.featherL, 0);
+  fL.addColorStop(0, "rgba(13,13,15,1)"); fL.addColorStop(1, "rgba(13,13,15,0)");
+  ctx.fillStyle = fL; ctx.fillRect(x, y, H.featherL, h);
+  const fR = ctx.createLinearGradient(x + w - H.featherR, 0, x + w, 0);
+  fR.addColorStop(0, "rgba(13,13,15,0)"); fR.addColorStop(1, "rgba(13,13,15,1)");
+  ctx.fillStyle = fR; ctx.fillRect(x + w - H.featherR, y, H.featherR, h);
+  const fT = ctx.createLinearGradient(0, y, 0, y + 28);
+  fT.addColorStop(0, "rgba(13,13,15,1)"); fT.addColorStop(1, "rgba(13,13,15,0)");
+  ctx.fillStyle = fT; ctx.fillRect(x, y, w, 28);
+  const fB = ctx.createLinearGradient(0, y + h - 36, 0, y + h);
+  fB.addColorStop(0, "rgba(13,13,15,0)"); fB.addColorStop(1, "rgba(13,13,15,1)");
+  ctx.fillStyle = fB; ctx.fillRect(x, y + h - 36, w, 36);
+  ctx.restore();
+}
 
 /** The orbit arcs: the inner set (inside the mobile safe area, left and right of the lockup, each
  *  fading out over its last 60 px so it never ends on a hard cut) with a Yang node on the left and
@@ -68,12 +123,10 @@ function orbitArcs(ctx: CanvasRenderingContext2D, W: number, H: number, lx: numb
   return { nodes, wingsClear };
 }
 
-/** YouTube banner 2560×1440: ONE lockup — a 260 px orbit mark, a 46 px gap, then the ArtaCast
- *  wordmark (152 px, −0.02 em, a–C kerned) over the subtitle (Inter Medium 52, #E4E4E7, 24 px under
- *  the wordmark's baseline) whose right edge is flush with the wordmark's — centred in the 1546×423
- *  safe area every device shows. No URL. Visible orbit arcs at 15% frame the lockup on desktop and
- *  tablet. */
-export function banner(ctx: CanvasRenderingContext2D, showSafe = false): BannerMetrics {
+/** YouTube banner 2560×1440: one lockup (192 px orbit mark, 36 px gap, 144 px ArtaCast wordmark
+ *  over a broad 48 px subtitle with no school or city names) paired with Arash's real portrait
+ *  (feathered into cosmos) inside the 1546×423 safe area every device shows. No URL. */
+export function banner(ctx: CanvasRenderingContext2D, showSafe = false, host: CanvasImageSource | null = null): BannerMetrics {
   const W = 2560, H = 1440, SW = BANNER_BANDS.mobile.w, SH = BANNER_BANDS.mobile.h, sx = (W - SW) / 2, sy = (H - SH) / 2;
   const T = BANNER_TYPE;
   const ls = (px: number) => { (ctx as unknown as { letterSpacing: string }).letterSpacing = `${px.toFixed(3)}px`; };
@@ -95,11 +148,15 @@ export function banner(ctx: CanvasRenderingContext2D, showSafe = false): BannerM
   const textW = Math.max(w0, w1);
   const capW = T.wordmark * 0.7, subCap = T.subtitle * 0.73;
   const textH = capW + T.subGap + subCap;
-  const groupW = T.mark + T.gap + textW;
+  const lockupW = T.mark + T.gap + textW;
+  const hasHost = Boolean(host);
+  const groupW = hasHost ? lockupW + BANNER_HOST.gap + BANNER_HOST.w : lockupW;
   const gx = sx + (SW - groupW) / 2;
   const tx = gx + T.mark + T.gap;
   const cy = sy + SH / 2;
-  const arcs = orbitArcs(ctx, W, H, gx - 56, gx + groupW + 56);
+  const lx = gx - 56, rx = gx + groupW + 56;
+  const arcs = orbitArcs(ctx, W, H, lx, rx);
+  if (host) drawBannerHost(ctx, host, gx + lockupW + BANNER_HOST.gap, sy, BANNER_HOST.w, SH);
   orbitMark(ctx, gx + T.mark / 2, cy, T.mark);
   const top = cy - textH / 2;
   wordmark(ctx, tx - 4, top + capW, T.wordmark, "left", T.tracking, T.kern);
@@ -134,15 +191,19 @@ export function banner(ctx: CanvasRenderingContext2D, showSafe = false): BannerM
   const I = BANNER_ARCS.inner;
   const tipL = W / 2 - Math.max(...I.rings.map((r) => r[0])), tipR = W / 2 + Math.max(...I.rings.map((r) => r[0]));
   const ryMax = Math.max(...I.rings.map((r) => r[1]));
-  // everything inside the 1546×423 area with ≥ 40 px (sides) / 24 px (top, bottom) of breathing room, glows included
+  // everything inside the 1546×423 area with ≥ 40 px (sides) / 24 px (top, bottom) of breathing room,
+  // glows included, and both Yang/Yin nodes clear of the lockup clip [lx, rx]
   const inner = tipL >= sx + 40 && tipR <= sx + SW - 40 && ryMax <= SH / 2 - 24
-    && n0[0] - I.glow >= sx + 40 && n1[0] + I.glow <= sx + SW - 40 && [n0, n1].every((n) => n[1] - I.glow >= sy && n[1] + I.glow <= sy + SH);
+    && n0[0] - I.glow >= sx + 40 && n1[0] + I.glow <= sx + SW - 40
+    && n0[0] + I.glow <= lx && n1[0] - I.glow >= rx
+    && [n0, n1].every((n) => n[1] - I.glow >= sy && n[1] + I.glow <= sy + SH);
   const leftReach = tipL;
   return {
     subtitlePx: T.subtitle * T.phoneScale, subtitle: sub, subtitleTracking: track, subtitleFlush: (tx + w1) - (tx - 4 + w0), markGap: T.gap, arcsOk: inner && arcs.wingsClear,
-    arcClear: gx - 56 >= leftReach ? 56 : 0,
+    arcClear: lx >= leftReach ? 56 : 0,
     marginLeft: mL, marginRight: mR, marginTop: groupTop - sy, marginBottom: sy + SH - groupBot,
     inSafe: mL >= 40 && mR >= 40 && groupTop >= sy + 24 && groupBot <= sy + SH - 24,
+    hasHost,
   };
 }
 
