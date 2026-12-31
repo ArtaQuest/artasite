@@ -68,6 +68,15 @@ final class Sessions {
 		unset( $map[ $id ] );
 		if ( $map ) { update_user_meta( $uid, self::META, $map ); }
 		else        { delete_user_meta( $uid, self::META ); }
+		if ( class_exists( 'AQ_Session' ) ) {
+			$keep_current_cookie = ! $was_current && \AQ_Session::has_valid_device_cookie( $uid );
+			\AQ_Session::rotate_device_gen( $uid );
+			if ( $was_current ) {
+				\AQ_Session::clear_device_cookie();
+			} elseif ( $keep_current_cookie ) {
+				\AQ_Session::set_device_cookie( $uid );
+			}
+		}
 		// If they revoked the device they're on, their cookie is now dead — tell the client to bounce to login.
 		return [ 'ok' => true, 'was_current' => $was_current, 'remaining' => count( self::raw_sessions( $uid ) ) ];
 	}
@@ -82,6 +91,13 @@ final class Sessions {
 			$mgr->destroy_others( $token ); // keeps the current verifier, drops the rest
 		} else {
 			wp_destroy_other_sessions();
+		}
+		if ( class_exists( 'AQ_Session' ) ) {
+			$keep_current_cookie = \AQ_Session::has_valid_device_cookie( $uid );
+			\AQ_Session::rotate_device_gen( $uid );
+			if ( $keep_current_cookie ) {
+				\AQ_Session::set_device_cookie( $uid );
+			}
 		}
 		Notify::push( $uid, 'security', 'Signed out other devices', 'You signed out of all other active sessions. Only this device stays signed in.', '/user-account/' );
 		return [ 'ok' => true, 'remaining' => count( self::raw_sessions( $uid ) ) ];
