@@ -382,7 +382,7 @@ final class Offline {
 		// Do not proxy the bytes. A 302 to the upstream URL lets the client (and curl -L)
 		// fetch Content-Length and Range itself; the origin only resolved which URL.
 		$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
-		if ( $host === '' || substr( $host, -16 ) !== 'googlevideo.com' ) {
+		if ( $host === '' || ( $host !== 'googlevideo.com' && ( strlen( $host ) <= 16 || substr( $host, -16 ) !== '.googlevideo.com' ) ) ) {
 			return Rest::err( 'unavailable', 'This quality is not downloadable for this video', 503 );
 		}
 		$resp = new \WP_REST_Response( null, 302 );

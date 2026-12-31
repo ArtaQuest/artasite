@@ -429,6 +429,7 @@ run_aq_php_test "Mirror — notebook path, Colab/Kaggle links, probe"   test-mir
 run_aq_php_test "NeonActivity — telemetry, bucketing, idle, admin"    test-neon-activity.php
 run_aq_php_test "FeedHide — admin hide/unhide, auth, feed filtering"  test-notebook-hide.php
 run_aq_php_test "Notify — bell, ref idempotence, mail cap, read"      test-notify.php
+run_aq_php_test "Offline — media_stream googlevideo.com host check"   test-offline-media-stream.php
 run_aq_php_test "Passkey — CBOR bounds, depth, item-count, register"  test-passkey-cbor.php
 run_aq_php_test "ProfileAd — member ad button, founder default, auth" test-profile-ad.php
 run_aq_php_test "ProfileNames — LTR/RTL names, founder seed, auth"    test-profile-names.php
@@ -451,6 +452,7 @@ run_aq_php_test "SoundCloud OAuth — token refresh, rotation lock, scrubbing" t
 run_aq_php_test "Stripe — webhook multi-v1 signature verification"    test-stripe-webhook.php
 run_aq_php_test "Svg — allow-list sanitiser, fixed point, is_clean"   test-svg.php
 run_aq_php_test "TaskSync — libsodium envelope and allow-list"        test-task-sync.php
+run_aq_php_test "Theme cache-control — private/HMAC routes & 404s"    test-theme-cache-control.php
 run_aq_php_test "Theme comments nav — wp_kses_post anchor links"      test-theme-comments-nav.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php
