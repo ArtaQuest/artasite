@@ -1,0 +1,306 @@
+{
+  "model_name": "convnextv2_base.fcmae_ft_in22k_in1k",
+  "best_epoch": 4,
+  "temperature": 0.8463,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.27643,
+      "val_acc": 0.97717,
+      "val_bacc": 0.97717,
+      "val_auc": 0.99439,
+      "val_ece": 0.01754,
+      "sec": 89.4
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.14716,
+      "val_acc": 0.97489,
+      "val_bacc": 0.97489,
+      "val_auc": 0.99397,
+      "val_ece": 0.02972,
+      "sec": 84.9
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.12732,
+      "val_acc": 0.97489,
+      "val_bacc": 0.97489,
+      "val_auc": 0.99543,
+      "val_ece": 0.0192,
+      "sec": 84.9
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.11641,
+      "val_acc": 0.98858,
+      "val_bacc": 0.98858,
+      "val_auc": 0.99589,
+      "val_ece": 0.01683,
+      "sec": 84.8
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.10605,
+      "val_acc": 0.98402,
+      "val_bacc": 0.98402,
+      "val_auc": 0.99869,
+      "val_ece": 0.01705,
+      "sec": 84.8
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.10314,
+      "val_acc": 0.98174,
+      "val_bacc": 0.98174,
+      "val_auc": 0.99541,
+      "val_ece": 0.01498,
+      "sec": 84.8
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.10158,
+      "val_acc": 0.98402,
+      "val_bacc": 0.98402,
+      "val_auc": 0.99789,
+      "val_ece": 0.0156,
+      "sec": 84.8
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.10149,
+      "val_acc": 0.98402,
+      "val_bacc": 0.98402,
+      "val_auc": 0.99802,
+      "val_ece": 0.01693,
+      "sec": 84.7
+    }
+  ],
+  "frozen_convnextv2_logreg_test": {
+    "n_people": 878,
+    "accuracy": 0.98861,
+    "balanced_accuracy": 0.98861,
+    "roc_auc": 0.99744,
+    "brier": 0.01119,
+    "log_loss": 0.05041,
+    "ece_10bin": 0.01551,
+    "male_acc": 0.98861,
+    "female_acc": 0.98861,
+    "confusion_matrix": [
+      [
+        434,
+        5
+      ],
+      [
+        5,
+        434
+      ]
+    ],
+    "by_age_band": {
+      "20-29": {
+        "n": 262,
+        "accuracy": 0.98092,
+        "balanced_accuracy": 0.98092
+      },
+      "30-44": {
+        "n": 288,
+        "accuracy": 0.99306,
+        "balanced_accuracy": 0.99306
+      },
+      "45+": {
+        "n": 288,
+        "accuracy": 0.98958,
+        "balanced_accuracy": 0.98958
+      },
+      "<20": {
+        "n": 40,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      }
+    },
+    "by_region": {
+      "Asia": {
+        "n": 20,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      },
+      "Europe": {
+        "n": 185,
+        "accuracy": 0.98378,
+        "balanced_accuracy": 0.98405
+      },
+      "Latin America": {
+        "n": 39,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      },
+      "MENA/Turkey": {
+        "n": 22,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      },
+      "North America": {
+        "n": 581,
+        "accuracy": 0.98795,
+        "balanced_accuracy": 0.98801
+      },
+      "Oceania": {
+        "n": 22,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      }
+    },
+    "best_C": 10.0,
+    "val_roc_auc": 0.99848
+  },
+  "finetuned_convnextv2_test_raw": {
+    "n_people": 878,
+    "accuracy": 0.98747,
+    "balanced_accuracy": 0.98747,
+    "roc_auc": 0.99221,
+    "brier": 0.01044,
+    "log_loss": 0.05347,
+    "ece_10bin": 0.01831,
+    "male_acc": 0.99089,
+    "female_acc": 0.98405,
+    "confusion_matrix": [
+      [
+        432,
+        7
+      ],
+      [
+        4,
+        435
+      ]
+    ],
+    "by_age_band": {
+      "20-29": {
+        "n": 262,
+        "accuracy": 0.99237,
+        "balanced_accuracy": 0.99237
+      },
+      "30-44": {
+        "n": 288,
+        "accuracy": 0.98958,
+        "balanced_accuracy": 0.98958
+      },
+      "45+": {
+        "n": 288,
+        "accuracy": 0.98264,
+        "balanced_accuracy": 0.98264
+      },
+      "<20": {
+        "n": 40,
+        "accuracy": 0.975,
+        "balanced_accuracy": 0.975
+      }
+    },
+    "by_region": {
+      "Asia": {
+        "n": 20,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      },
+      "Europe": {
+        "n": 185,
+        "accuracy": 0.98378,
+        "balanced_accuracy": 0.9834
+      },
+      "Latin America": {
+        "n": 39,
+        "accuracy": 0.97436,
+        "balanced_accuracy": 0.96667
+      },
+      "MENA/Turkey": {
+        "n": 22,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      },
+      "North America": {
+        "n": 581,
+        "accuracy": 0.98795,
+        "balanced_accuracy": 0.98801
+      },
+      "Oceania": {
+        "n": 22,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      }
+    }
+  },
+  "finetuned_convnextv2_test_calibrated": {
+    "n_people": 878,
+    "accuracy": 0.98747,
+    "balanced_accuracy": 0.98747,
+    "roc_auc": 0.99221,
+    "brier": 0.01033,
+    "log_loss": 0.04862,
+    "ece_10bin": 0.00885,
+    "male_acc": 0.99089,
+    "female_acc": 0.98405,
+    "confusion_matrix": [
+      [
+        432,
+        7
+      ],
+      [
+        4,
+        435
+      ]
+    ],
+    "by_age_band": {
+      "20-29": {
+        "n": 262,
+        "accuracy": 0.99237,
+        "balanced_accuracy": 0.99237
+      },
+      "30-44": {
+        "n": 288,
+        "accuracy": 0.98958,
+        "balanced_accuracy": 0.98958
+      },
+      "45+": {
+        "n": 288,
+        "accuracy": 0.98264,
+        "balanced_accuracy": 0.98264
+      },
+      "<20": {
+        "n": 40,
+        "accuracy": 0.975,
+        "balanced_accuracy": 0.975
+      }
+    },
+    "by_region": {
+      "Asia": {
+        "n": 20,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      },
+      "Europe": {
+        "n": 185,
+        "accuracy": 0.98378,
+        "balanced_accuracy": 0.9834
+      },
+      "Latin America": {
+        "n": 39,
+        "accuracy": 0.97436,
+        "balanced_accuracy": 0.96667
+      },
+      "MENA/Turkey": {
+        "n": 22,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      },
+      "North America": {
+        "n": 581,
+        "accuracy": 0.98795,
+        "balanced_accuracy": 0.98801
+      },
+      "Oceania": {
+        "n": 22,
+        "accuracy": 1.0,
+        "balanced_accuracy": 1.0
+      }
+    }
+  }
+}

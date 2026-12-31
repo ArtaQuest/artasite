@@ -2,7 +2,31 @@
   "version": "v2",
   "n_test": 878,
   "n_people": 3118,
-  "ensembles": {},
+  "ensembles": {
+    "frozen_siglip2_reproduction_max_abs_diff": 0.0,
+    "ensemble_siglip2_ft_plus_convnextv2_ft": {
+      "w_first": 0.37,
+      "w_second": 0.63,
+      "val_nll": 0.05947
+    },
+    "ensemble_frozen_siglip2_plus_convnextv2_ft": {
+      "w_first": 0.74,
+      "w_second": 0.26,
+      "val_nll": 0.04038
+    },
+    "ensemble_frozen_siglip2_plus_siglip2_ft": {
+      "w_first": 0.9,
+      "w_second": 0.1,
+      "val_nll": 0.04352
+    },
+    "ensemble_frozen_siglip2_siglip2_ft_convnextv2_ft": {
+      "w_frozen_siglip2": 0.75,
+      "w_siglip2_ft": 0.0,
+      "w_convnextv2_ft": 0.25,
+      "val_nll": 0.04178
+    },
+    "n_val": 438
+  },
   "models": {
     "insightface_genderage": {
       "n": 878,
@@ -66,6 +90,153 @@
       "errors": 14,
       "male_acc": 0.98405,
       "female_acc": 0.98405
+    },
+    "frozen_arcface_logreg": {
+      "n": 878,
+      "accuracy": 0.74146,
+      "accuracy_ci95": [
+        0.71298,
+        0.76993
+      ],
+      "balanced_accuracy": 0.74146,
+      "balanced_accuracy_ci95": [
+        0.71311,
+        0.77002
+      ],
+      "roc_auc": 0.83936,
+      "roc_auc_ci95": [
+        0.81379,
+        0.86481
+      ],
+      "errors": 227,
+      "male_acc": 0.7836,
+      "female_acc": 0.69932
+    },
+    "frozen_convnextv2_logreg": {
+      "n": 878,
+      "accuracy": 0.98861,
+      "accuracy_ci95": [
+        0.98175,
+        0.99544
+      ],
+      "balanced_accuracy": 0.98861,
+      "balanced_accuracy_ci95": [
+        0.98118,
+        0.99543
+      ],
+      "roc_auc": 0.99744,
+      "roc_auc_ci95": [
+        0.99417,
+        0.9997
+      ],
+      "errors": 10,
+      "male_acc": 0.98861,
+      "female_acc": 0.98861
+    },
+    "finetuned_convnextv2": {
+      "n": 878,
+      "accuracy": 0.98747,
+      "accuracy_ci95": [
+        0.9795,
+        0.99431
+      ],
+      "balanced_accuracy": 0.98747,
+      "balanced_accuracy_ci95": [
+        0.9795,
+        0.99432
+      ],
+      "roc_auc": 0.99221,
+      "roc_auc_ci95": [
+        0.98413,
+        0.99824
+      ],
+      "errors": 11,
+      "male_acc": 0.99089,
+      "female_acc": 0.98405
+    },
+    "ensemble_siglip2_ft_plus_convnextv2_ft": {
+      "n": 878,
+      "accuracy": 0.98861,
+      "accuracy_ci95": [
+        0.98064,
+        0.99544
+      ],
+      "balanced_accuracy": 0.98861,
+      "balanced_accuracy_ci95": [
+        0.98072,
+        0.99544
+      ],
+      "roc_auc": 0.99631,
+      "roc_auc_ci95": [
+        0.99205,
+        0.99943
+      ],
+      "errors": 10,
+      "male_acc": 0.99089,
+      "female_acc": 0.98633
+    },
+    "ensemble_frozen_siglip2_plus_convnextv2_ft": {
+      "n": 878,
+      "accuracy": 0.99431,
+      "accuracy_ci95": [
+        0.98861,
+        0.99886
+      ],
+      "balanced_accuracy": 0.99431,
+      "balanced_accuracy_ci95": [
+        0.98863,
+        0.99886
+      ],
+      "roc_auc": 0.9977,
+      "roc_auc_ci95": [
+        0.99325,
+        0.99999
+      ],
+      "errors": 5,
+      "male_acc": 0.99544,
+      "female_acc": 0.99317
+    },
+    "ensemble_frozen_siglip2_plus_siglip2_ft": {
+      "n": 878,
+      "accuracy": 0.99544,
+      "accuracy_ci95": [
+        0.99089,
+        0.99886
+      ],
+      "balanced_accuracy": 0.99544,
+      "balanced_accuracy_ci95": [
+        0.99061,
+        0.99891
+      ],
+      "roc_auc": 0.99796,
+      "roc_auc_ci95": [
+        0.99391,
+        1.0
+      ],
+      "errors": 4,
+      "male_acc": 0.99772,
+      "female_acc": 0.99317
+    },
+    "ensemble_frozen_siglip2_siglip2_ft_convnextv2_ft": {
+      "n": 878,
+      "accuracy": 0.99431,
+      "accuracy_ci95": [
+        0.98861,
+        0.99886
+      ],
+      "balanced_accuracy": 0.99431,
+      "balanced_accuracy_ci95": [
+        0.98863,
+        0.99886
+      ],
+      "roc_auc": 0.99773,
+      "roc_auc_ci95": [
+        0.99328,
+        0.99999
+      ],
+      "errors": 5,
+      "male_acc": 0.99544,
+      "female_acc": 0.99317
     }
   }
 }

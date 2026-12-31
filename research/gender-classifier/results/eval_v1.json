@@ -3,12 +3,29 @@
   "n_test": 548,
   "n_people": 1999,
   "ensembles": {
-    "ensemble_siglip2_ft_convnextv2_ft_logit": {
+    "frozen_siglip2_reproduction_max_abs_diff": 0.000292,
+    "ensemble_siglip2_ft_plus_convnextv2_ft": {
       "w_first": 0.5,
       "w_second": 0.5,
-      "val_nll": 0.0509,
-      "n_val": 272
-    }
+      "val_nll": 0.0509
+    },
+    "ensemble_frozen_siglip2_plus_convnextv2_ft": {
+      "w_first": 0.75,
+      "w_second": 0.25,
+      "val_nll": 0.04544
+    },
+    "ensemble_frozen_siglip2_plus_siglip2_ft": {
+      "w_first": 0.7,
+      "w_second": 0.3,
+      "val_nll": 0.0447
+    },
+    "ensemble_frozen_siglip2_siglip2_ft_convnextv2_ft": {
+      "w_frozen_siglip2": 0.65,
+      "w_siglip2_ft": 0.25,
+      "w_convnextv2_ft": 0.1,
+      "val_nll": 0.0446
+    },
+    "n_val": 272
   },
   "models": {
     "insightface_genderage": {
@@ -116,7 +133,7 @@
       "male_acc": 0.9854,
       "female_acc": 0.9854
     },
-    "ensemble_siglip2_ft_convnextv2_ft_logit": {
+    "ensemble_siglip2_ft_plus_convnextv2_ft": {
       "n": 548,
       "accuracy": 0.98175,
       "accuracy_ci95": [
@@ -136,6 +153,69 @@
       "errors": 10,
       "male_acc": 0.9781,
       "female_acc": 0.9854
+    },
+    "ensemble_frozen_siglip2_plus_convnextv2_ft": {
+      "n": 548,
+      "accuracy": 0.99635,
+      "accuracy_ci95": [
+        0.99088,
+        1.0
+      ],
+      "balanced_accuracy": 0.99635,
+      "balanced_accuracy_ci95": [
+        0.9906,
+        1.0
+      ],
+      "roc_auc": 0.99937,
+      "roc_auc_ci95": [
+        0.99811,
+        1.0
+      ],
+      "errors": 2,
+      "male_acc": 0.9927,
+      "female_acc": 1.0
+    },
+    "ensemble_frozen_siglip2_plus_siglip2_ft": {
+      "n": 548,
+      "accuracy": 0.99088,
+      "accuracy_ci95": [
+        0.98175,
+        0.99818
+      ],
+      "balanced_accuracy": 0.99088,
+      "balanced_accuracy_ci95": [
+        0.98214,
+        0.99814
+      ],
+      "roc_auc": 0.99919,
+      "roc_auc_ci95": [
+        0.99773,
+        1.0
+      ],
+      "errors": 5,
+      "male_acc": 0.98175,
+      "female_acc": 1.0
+    },
+    "ensemble_frozen_siglip2_siglip2_ft_convnextv2_ft": {
+      "n": 548,
+      "accuracy": 0.9927,
+      "accuracy_ci95": [
+        0.9854,
+        0.99818
+      ],
+      "balanced_accuracy": 0.9927,
+      "balanced_accuracy_ci95": [
+        0.98479,
+        0.99826
+      ],
+      "roc_auc": 0.99921,
+      "roc_auc_ci95": [
+        0.99765,
+        1.0
+      ],
+      "errors": 4,
+      "male_acc": 0.9854,
+      "female_acc": 1.0
     }
   }
 }
