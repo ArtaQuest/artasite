@@ -104,26 +104,36 @@ new reservation comment that supersedes the old one.
 
 ## 4. Neon accounts and sign-in
 
-| Neon | Google account | Note |
-|---|---|---|
-| A | `asn.businesses@gmail.com` | Changed from `arash@artaquest.org`. Do not use the old account as a Neon. |
-| B | `support@artaquest.org` | |
-| C | `arash.ashra@gmail.com` | Needs a 2-Step phone approval: Arash taps Yes on his Galaxy Z Flip7. Do not click Try another way. |
-| D | `arash.asn94@gmail.com` | |
-| E | `artafather@gmail.com` | |
-| F | `arash.ashrafnejad@gmail.com` | |
+| Neon | Email | Status | Vault entry |
+|---|---|---|---|
+| A | `asn.businesses@gmail.com` | inactive/pending — do not use, and do not count in rotation | none |
+| B | `support@artaquest.org` | active | `master-pass` |
+| C | `arash.ashra@gmail.com` | active — Arash taps Yes on his Galaxy Z Flip7; never click Try another way | `master-pass` |
+| D | `arash.asn94@gmail.com` | active | `master-pass` |
+| E | `artafather@gmail.com` | active | `master-pass` |
+| F | `arash.ashrafnejad@gmail.com` | active | `master-pass` |
 
-First open `https://gemini.google.com/app` and check which accounts are already signed in. Add
-missing ones to the same main box browser through
-`https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`. The table order is
-only a convention. **`/u/N` slots depend on sign-in order**: always verify each slot by the email in
-the account menu. Skip passkey and add-phone prompts with "Not now". After signing in, verify the
-Gemini settings and the MCP chip in each account.
+The active Neon pool is five (B to F) until Arash configures A. Neons B–F share one password. That
+password is saved in Arash's Grok Bot vault as the login named `master-pass` (vault id `16083635`,
+site `accounts.google.com`). Its fill references are `vault_16083635_username` and
+`vault_16083635_password`. The older vault Google logins (ids `8838291` for `support@` and
+`14442464` for an `a…@gmail.com` account) are stale and must not be used. Arash may delete them.
 
-Neon Google logins live only in the owner's Grok Bot vault: one saved login per account, all sharing
-one password. A manager signs them into the one main box browser with the vault's secure fill. If a
-vault login is missing, ask Arash to add it in the Grok Bot vault. Passwords are never stored in the
-repo, AQ Security, or box files.
+Sign-in steps:
+
+1. Open `https://gemini.google.com/app` and check which accounts are already signed in.
+2. Add a missing active account to the same main box browser through
+   `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`.
+3. Type that Neon's email yourself.
+4. Fill only `vault_16083635_password` with secure fill. Never fill `vault_16083635_username` for
+   another account: that username is saved as `arash.ashra@gmail.com`.
+5. For Neon C, wait for Arash's Yes tap on the Galaxy Z Flip7. Never click Try another way.
+6. Skip passkey and add-phone prompts with "Not now".
+7. **`/u/N` slots depend on sign-in order**: always verify each slot by the email in the account
+   menu. After signing in, verify the Gemini settings and the MCP chip in each account.
+
+Passwords never live in the repo, AQ Security, or box files. If `master-pass` stops working, ask
+Arash to update it in Grok Bot Settings > Vault.
 
 The `arash@artaquest.org` Titan inbox is still used for wp-admin login. Titan mailbox addresses stay
 separate from the Neon Google roster.

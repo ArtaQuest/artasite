@@ -18,7 +18,7 @@ This page is the map. The detail lives in the files it links to — **read those
 | [`DEPLOYING.md`](../DEPLOYING.md) | deploy = push to `main`; the CI gates; how a deploy is confirmed |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | commit and PR rules (no machine attribution, explicit paths, preflight) |
 | [`PROTOCOL.md`](../PROTOCOL.md) | standing management protocol (mandatory): builders do the work; a different critic-manager gates the ship |
-| **§7.1 below — Neon team: Google sign-in (read first)** | sign in to all six Gemini Neon Google accounts, or check they are still signed in, on its own, from any manager platform |
+| **§7.1 below — Neon team: Google sign-in (read first)** | sign in the five active Gemini Neon Google accounts (B–F), or check they are still signed in. Neon A is inactive/pending. |
 
 ## 1. The goal
 
@@ -122,7 +122,7 @@ secrets live only in the encrypted vault or in env.
 |---|---|
 | **AQ Security vault** (wp-admin → AQ Security; see `docs/SECRETS.md`) | `YOUTUBE_LIVE_CLIENT_ID`, `YOUTUBE_LIVE_CLIENT_SECRET`, `YOUTUBE_LIVE_REFRESH_TOKEN` (written by **Connect YouTube**, never typed), `CAST_LIVE_RELAY_URL`, `CAST_LIVE_RELAY_SECRET` (32+ chars, same value on the relay), `CAST_RELAY_AZ_TENANT`, `CAST_RELAY_AZ_CLIENT_ID`, `CAST_RELAY_AZ_CLIENT_SECRET`, `CAST_RELAY_AZ_SUBSCRIPTION`, optional `CAST_RELAY_AZ_RG` / `CAST_RELAY_AZ_VM` |
 | **Bot box** `/home/box/.secrets/` (mode 600, owner `box`) | `artacast-youtube-oauth-client.json` (the Google OAuth client), `cast-live-relay-secret`, `cast-relay-az-client-secret`, `artacast-relay-ssh` / `artacast-relay-ssh.pub` (VM SSH key pair), `artatask/` (other workstream), `hf_token` (unrelated to ArtaCast), `titan.env` (Titan mailbox login, see below) |
-| **Owner Grok Bot vault** | Neon Google logins (one saved login per account, all sharing one password). See §7.1. |
+| **Owner Grok Bot vault** | Shared Neon password as login `master-pass` (vault id `16083635`, site `accounts.google.com`). Fill only `vault_16083635_password`. See §7.1. |
 | **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
 
 **Titan mailboxes (artaquest.org email).** `arash@artaquest.org` (Neon A, Arta Guy) and
@@ -225,32 +225,44 @@ YouTube**, choose the @artafather brand account.
 
 ### 7.1 Neon team: Google sign-in (read first)
 
-Every fresh manager signs the six Neon Google accounts into the one main box browser. The full
-procedure is in [HANDOFF-MANAGER.md](HANDOFF-MANAGER.md) sections 4 and 5; it supersedes older
-account details elsewhere in this document.
+Every fresh manager signs the five active Neon Google accounts (B–F) into the one main box browser.
+The same table and steps are in [HANDOFF-MANAGER.md](HANDOFF-MANAGER.md) section 4 and
+[docs/NEON-TEAM.md](NEON-TEAM.md). They supersede older account details elsewhere in this document.
 
 Use **Chat mode** on **"Deeper analysis – Neon"** (Helium off), attach the **`@ArtaSite MCP`** chip
 to every message, and write ASCII-only prompts. See [docs/NEON-TEAM.md](NEON-TEAM.md).
 
-| Neon | Google account | Note |
-|---|---|---|
-| A | `asn.businesses@gmail.com` | Changed from `arash@artaquest.org` |
-| B | `support@artaquest.org` | |
-| C | `arash.ashra@gmail.com` | Needs a 2-Step phone approval: Arash taps Yes on his Galaxy Z Flip7. Do not click Try another way. |
-| D | `arash.asn94@gmail.com` | |
-| E | `artafather@gmail.com` | |
-| F | `arash.ashrafnejad@gmail.com` | |
+| Neon | Email | Status | Vault entry |
+|---|---|---|---|
+| A | `asn.businesses@gmail.com` | inactive/pending — do not use, and do not count in rotation | none |
+| B | `support@artaquest.org` | active | `master-pass` |
+| C | `arash.ashra@gmail.com` | active — Arash taps Yes on his Galaxy Z Flip7; never click Try another way | `master-pass` |
+| D | `arash.asn94@gmail.com` | active | `master-pass` |
+| E | `artafather@gmail.com` | active | `master-pass` |
+| F | `arash.ashrafnejad@gmail.com` | active | `master-pass` |
 
-First check `https://gemini.google.com/app` for existing sessions. Add missing accounts to the same
-browser through `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`.
-**`/u/N` slots depend on sign-in order**: always verify each slot by the email in the account menu.
-Skip passkey and add-phone prompts with "Not now".
+The active Neon pool is five (B to F) until Arash configures A. Neons B–F share one password. That
+password is saved in Arash's Grok Bot vault as the login named `master-pass` (vault id `16083635`,
+site `accounts.google.com`). Its fill references are `vault_16083635_username` and
+`vault_16083635_password`. The older vault Google logins (ids `8838291` for `support@` and
+`14442464` for an `a…@gmail.com` account) are stale and must not be used. Arash may delete them.
 
-Neon Google logins live only in the owner's Grok Bot vault: one saved login per account, all sharing
-one password. A manager signs them in with the vault's secure fill. If a vault login is missing, ask
-Arash to add it in the Grok Bot vault. Passwords are never stored in the repo, AQ Security, or box
-files. Never print, echo, log or commit passwords, codes or login links. Sessions drop when the
-browser's egress network changes; keep the egress network stable.
+Sign-in steps:
+
+1. Open `https://gemini.google.com/app` and check which accounts are already signed in.
+2. Add a missing active account through
+   `https://accounts.google.com/AddSession?continue=https://gemini.google.com/app`.
+3. Type that Neon's email yourself.
+4. Fill only `vault_16083635_password` with secure fill. Never fill `vault_16083635_username` for
+   another account: that username is saved as `arash.ashra@gmail.com`.
+5. For Neon C, wait for Arash's Yes tap on the Galaxy Z Flip7. Never click Try another way.
+6. Skip passkey and add-phone prompts with "Not now".
+7. **`/u/N` slots depend on sign-in order**: always verify each slot by the email in the account menu.
+
+Passwords never live in the repo, AQ Security, or box files. If `master-pass` stops working, ask
+Arash to update it in Grok Bot Settings > Vault. Never print, echo, log or commit passwords, codes
+or login links. Sessions drop when the browser's egress network changes; keep the egress network
+stable.
 
 **WordPress admin login for managers**
 
@@ -445,7 +457,7 @@ Everything below is ArtaSite's to finish.
 - The host needs **≥ 20 Mbit/s upload** and Chrome/Edge with hardware H.264.
 - A broadcast left live is completed 3 hours after the booked end.
 - `production /version` lags `main` by a few minutes; never claim a deploy from CI alone.
-- Gemini: the **consent has been accepted** by Arta; the six Neon accounts share the one main box browser (§7.1), not separate Chrome profiles; only one
+- Gemini: the **consent has been accepted** by Arta; the five active Neon accounts (B–F) share the one main box browser (§7.1), not separate Chrome profiles; only one
   computer-use worker can run at a time; subagent calls need a `difficulty` field.
 - The bot box is replaced from time to time: anything under `/workspace` in a folder named `dist`,
   `build`, `out`, `coverage`, `target` or a dot-cache is lost. Durable state belongs in the repo.

@@ -8,7 +8,7 @@ Every secret and setting that production artaquest.com reads, grouped by purpose
 
 - **Define** — `src/SecretRegistry.php`: name, group, tier, purpose, who reads it, where to get or rotate it, what breaks without it, and its old names.
 - **Resolve** — `Secrets::get('NAME')` reads the encrypted vault first, then the environment, then a `wp-config.php` constant. Asking for an old name, or storing under one, still works.
-- **Store** — `src/Vault.php`: the encrypted vault file (`wp-content/aq-vault.php`, libsodium, keyed from `AUTH_KEY`/`AUTH_SALT`) and the AQ Security page. Values are write-only: the page shows set/unset, source, age and the last 4 characters, never a value. The database is public, so a secret never goes in it. Neon Google logins are not stored here; they live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1).
+- **Store** — `src/Vault.php`: the encrypted vault file (`wp-content/aq-vault.php`, libsodium, keyed from `AUTH_KEY`/`AUTH_SALT`) and the AQ Security page. Values are write-only: the page shows set/unset, source, age and the last 4 characters, never a value. The database is public, so a secret never goes in it. Neon Google passwords are not stored here. Active Neons B–F share one password saved in Arash's Grok Bot vault as `master-pass` (docs/HANDOFF-ARTACAST.md §7.1). Neon A is inactive/pending.
 - **Watch** — `src/Watchdog.php`: compromised flags, vault-file changes, the leak sweep of public options, honeypot traps, and the audit log (no age-based rotation-due alarms).
 
 **Adding a key:** add it to `SecretRegistry::KEYS`, read it with `Secrets::get`, run `tools/secrets-doc.php --write`. Only list a name that production code reads — a local script reads its own environment variable. No `AQ_` prefix.
@@ -1138,16 +1138,16 @@ A stored value for one of these appears under **Unused — safe to forget** on A
 | `GOOGLE_OAUTH_REFRESH_TOKEN` | No production code reads it (the Calendar/Meet integration is gone). Also revoke it at myaccount.google.com → Security → Third-party access. |
 | `HF_TOKEN` | HuggingFace was removed on 2026-08-02. Also delete the token at huggingface.co/settings/tokens. |
 | `RECAPTCHA_SECRET` | No code reads it: sign-in is email code + Google + passkeys, with no reCAPTCHA check. |
-| `NEON_GOOGLE_U0_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U0_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U1_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U1_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U2_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U2_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U3_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U3_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U4_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U4_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U5_EMAIL` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
-| `NEON_GOOGLE_U5_PASSWORD` | Neon Google logins are no longer stored in AQ Security. They live only in the owner's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U0_EMAIL` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U0_PASSWORD` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U1_EMAIL` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U1_PASSWORD` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U2_EMAIL` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U2_PASSWORD` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U3_EMAIL` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U3_PASSWORD` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U4_EMAIL` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U4_PASSWORD` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U5_EMAIL` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
+| `NEON_GOOGLE_U5_PASSWORD` | Neon Google logins are no longer stored in AQ Security. Active Neons B-F share master-pass in Arash's Grok Bot vault (docs/HANDOFF-ARTACAST.md §7.1). Plugin upgrade deletes leftover values. |
 | `NEON_GITHUB_LOGINS` | The Neon Google logins route was removed. GitHub allowlist names are no longer read. |
