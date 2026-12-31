@@ -10,6 +10,7 @@ import { aqFetch } from "./offline/fetch";
 import { ApiError } from "./api";
 import { fetchWithNonceRetry } from "./nonce";
 import { SOCIAL_FIELDS, WEBSITE_FIELD, type Social } from "./socials";
+import { localePath, routerPath, uiLang, uiLocale } from "./locale-routing";
 
 const BASE = "/wp-json";
 
@@ -259,82 +260,7 @@ export function googleClientId(): string {
   if (typeof window === "undefined") return "";
   return (window as unknown as { AQ_GOOGLE_CLIENT_ID?: string }).AQ_GOOGLE_CLIENT_ID || "";
 }
-/** Prefix an internal link with the visitor's current language (English un-prefixed). */
-export function localePath(href: string): string {
-  if (typeof window === "undefined" || !href) return href;
-  let origin = "", rest = href;
-  if (/^https?:\/\//i.test(href)) {
-    try {
-      const u = new URL(href);
-      if (u.origin !== window.location.origin) return href;
-      origin = u.origin; rest = u.pathname + u.search + u.hash;
-    } catch { return href; }
-  } else if (!href.startsWith("/") || href.startsWith("//")) {
-    return href;
-  }
-  const cur = ((window as unknown as { AQ_I18N?: { current?: string } }).AQ_I18N?.current || "en").toLowerCase().split("-")[0];
-  if (!cur || cur === "en") return href;
-  if ((rest.split("/")[1] || "").toLowerCase() === cur) return href;
-  return origin + "/" + cur + rest;
-}
-
-/** Strip the active locale prefix (or same-origin locale URL) for React Router
- *  <Link to> / useNavigate(), which already apply <BrowserRouter basename>. */
-export function routerPath(href: string): string {
-  if (!href) return href;
-  let rest = href;
-  if (/^https?:\/\//i.test(href)) {
-    if (typeof window === "undefined") return href;
-    try {
-      const u = new URL(href);
-      if (u.origin !== window.location.origin) return href;
-      rest = u.pathname + u.search + u.hash;
-    } catch { return href; }
-  } else if (!rest.startsWith("/") || rest.startsWith("//")) {
-    return href;
-  }
-  const cur = typeof window !== "undefined"
-    ? ((window as unknown as { AQ_I18N?: { current?: string } }).AQ_I18N?.current || "").toLowerCase().split("-")[0]
-    : "";
-  if (cur && cur !== "en") {
-    const m = rest.match(/^\/([a-z]{2,3})(?=\/|$|\?|#)(.*)$/i);
-    if (m && m[1].toLowerCase() === cur) {
-      const tail = m[2] || "/";
-      return tail.startsWith("/") ? tail : "/" + tail;
-    }
-  }
-  return rest;
-}
-export function uiLang(): string {
-  const w = window as unknown as { AQ_I18N?: { current?: string } };
-  return (w.AQ_I18N?.current || document.documentElement.lang || "en").toLowerCase().split("-")[0];
-}
-
-/**
- * The locale to format DATES in — the SITE's language, not the browser's.
- *
- * Every date on the platform used `toLocaleDateString(undefined, …)`, which reads the BROWSER's
- * locale. A Persian reader on `/fa/` whose browser is en-US therefore saw "August 14, 2026" on an
- * otherwise Persian page. The page's language is the right answer, and it is the one thing
- * `undefined` can never be.
- *
- * TWO extensions are pinned, and both are load-bearing:
- *
- *  - `ca-gregory` — bare "fa" formats in the JALALI calendar: 14 August 2026 becomes ۲۳ مرداد ۱۴۰۵.
- *    For a DOI-bearing, citable record that is a change to the PUBLICATION DATE, not to its
- *    presentation, so it must never happen implicitly. A reader-facing Jalali option is a real
- *    feature, but it belongs behind an explicit preference, decided separately.
- *  - `nu-latn` — keeps Western digits. Numerals are a separate, uniform decision (the server still
- *    sends `digits: null`, leaving the localiser in lib/i18n.ts dormant); pinning them here means
- *    dates cannot drift into Persian digits while every other number on the page stays Latin.
- *
- * Net effect for Persian: "August 14, 2026" → "14 اوت 2026" — the language localises, the calendar
- * and the numerals do not.
- */
-export function uiLocale(): string {
-  const l = uiLang();
-  return l === "en" ? "en" : `${l}-u-ca-gregory-nu-latn`;
-}
+export { localePath, routerPath, uiLang, uiLocale };
 
 // ── Auth (passwordless) — endpoints are unchanged in the new backend ─────────
 export type AuthResult = {

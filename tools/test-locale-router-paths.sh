@@ -12,23 +12,13 @@ if [ -n "$matches" ]; then
   exit 1
 fi
 
-# 2. Functional test of routerPath() stripping active locale prefix and preserving external URLs.
-node -e '
-const fs = require("fs");
-const src = fs.readFileSync("artaquest-web/src/lib/wp.ts", "utf8");
-const m = src.match(/export function routerPath\([\s\S]*?\n\}/);
-if (!m) {
-  console.error("FAIL: routerPath not found in artaquest-web/src/lib/wp.ts");
-  process.exit(1);
-}
-const fnCode = m[0]
-  .replace("export function routerPath(href: string): string", "function routerPath(href)")
-  .replace("(window as unknown as { AQ_I18N?: { current?: string } })", "window")
-  + "\nreturn routerPath;";
-const routerPath = new Function(fnCode)();
+# 2. Functional test of routerPath() stripping active locale prefix (including hyphenated locales)
+#    and preserving external URLs.
+node --input-type=module -e '
+import assert from "node:assert/strict";
+import { routerPath } from "./artaquest-web/src/lib/locale-routing.ts";
 
-const assert = require("assert");
-global.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "fa" } };
+globalThis.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "fa" } };
 assert.strictEqual(routerPath("/fa/u/artafather/"), "/u/artafather/");
 assert.strictEqual(routerPath("/fa/"), "/");
 assert.strictEqual(routerPath("/fa"), "/");
@@ -37,7 +27,20 @@ assert.strictEqual(routerPath("/u/artafather/"), "/u/artafather/");
 assert.strictEqual(routerPath("/lab/"), "/lab/");
 assert.strictEqual(routerPath("https://artaquest.com/fa/meet/123"), "/meet/123");
 assert.strictEqual(routerPath("https://example.com/fa/foo"), "https://example.com/fa/foo");
-global.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "en" } };
+
+globalThis.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "zh-tw" } };
+assert.strictEqual(routerPath("/zh-tw/about"), "/about");
+assert.strictEqual(routerPath("/zh-tw/"), "/");
+assert.strictEqual(routerPath("/zh-tw"), "/");
+assert.strictEqual(routerPath("/zh-tw?box=meetings"), "/?box=meetings");
+assert.strictEqual(routerPath("https://artaquest.com/zh-tw/meet/123"), "/meet/123");
+
+globalThis.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "mni-mtei" } };
+assert.strictEqual(routerPath("/mni-mtei/about"), "/about");
+assert.strictEqual(routerPath("/mni-mtei/"), "/");
+assert.strictEqual(routerPath("/mni-mtei"), "/");
+
+globalThis.window = { location: { origin: "https://artaquest.com" }, AQ_I18N: { current: "en" } };
 assert.strictEqual(routerPath("/lab/"), "/lab/");
 assert.strictEqual(routerPath("/ceo/"), "/ceo/");
 console.log("PASS: routerPath regression checks");
