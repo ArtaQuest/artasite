@@ -104,17 +104,17 @@ export default function ArtaScience() {
         />
       </div>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <Card className="p-4">
+      <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">Reviewer</p>
           <p className="mt-1 text-[15px] font-bold text-ink">{REVIEWER_MODEL}</p>
           <p className="mt-0.5 text-[12.5px] text-ink-3">effort: <span className="font-semibold text-yin-ink">{REVIEWER_EFFORT}</span>, with full tools</p>
         </Card>
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">How it judges</p>
           <p className="mt-1 text-[14px] leading-snug text-ink-2">It compiles, clones, runs and reproduces — a verdict comes only from what it observes, never the abstract alone.</p>
         </Card>
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">This page</p>
           <p className="mt-1 text-[14px] leading-snug text-ink-2">Shows the reviewer's <b className="text-ink">exact prompt</b>, block by block — the whole thing the reviewer is given.</p>
         </Card>
@@ -129,9 +129,10 @@ export default function ArtaScience() {
       {/* ── 2. HOW IT WORKS ── */}
       <div className="mt-12">
         <SectionTitle kicker="How it works">The lifecycle of a review</SectionTitle>
-        <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {/* Intrinsic auto-fit tracks instead of `lg:grid-cols-5` so lifecycle cards never crush inside `#aq-content-col` at 1024px-1279px (#570). */}
+        <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
           {LIFECYCLE.map((s) => (
-            <li key={s.n} className="rounded-card border border-line bg-space-2 p-4">
+            <li key={s.n} className="min-w-0 rounded-card border border-line bg-space-2 p-4">
               <div className="flex h-6 w-6 items-center justify-center rounded-full bg-yang text-[12px] font-bold text-on-accent">{s.n}</div>
               <p className="mt-2 text-[14px] font-bold text-ink">{s.title}</p>
               <p className="mt-1 text-[12.5px] leading-snug text-ink-3">{s.body}</p>

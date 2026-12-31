@@ -99,9 +99,11 @@ function StudioPulse() {
     ["Critique rounds, all time", String(s.rounds_total)],
   ];
   return (
-    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    /* Intrinsic auto-fit tracks instead of `sm:grid-cols-3 lg:grid-cols-6`: ShellRail mounts at `lg`
+       (1024px) leaving `#aq-content-col` ~366px wide, so 6 columns crushed tiles to ~51px (#570). */
+    <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-3">
       {stats.map(([k, v]) => (
-        <Card key={k} className="p-3.5">
+        <Card key={k} className="min-w-0 p-3.5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-3">{k}</p>
           <p className={cx("mt-1 text-[15px] font-bold", k === "Studio" && s.online ? "text-yang" : "text-ink")}>{v}</p>
         </Card>
@@ -129,17 +131,17 @@ export default function ArtaSound() {
         />
       </div>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <Card className="p-4">
+      <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">Composer & critic</p>
           <p className="mt-1 text-[15px] font-bold text-ink">{STUDIO_MODEL}</p>
           <p className="mt-0.5 text-[12.5px] text-ink-3">effort: <span className="font-semibold text-yin-ink">{STUDIO_EFFORT}</span> · sung vocals by open models on free GPUs</p>
         </Card>
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">How it judges</p>
           <p className="mt-1 text-[14px] leading-snug text-ink-2">The critic cannot listen — so every recording is <b className="text-ink">measured</b>, and structure is read off a ten-slice energy arc. Verdicts come from the brief, the composition and the numbers.</p>
         </Card>
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-2">This page</p>
           <p className="mt-1 text-[14px] leading-snug text-ink-2">Shows the studio's <b className="text-ink">exact prompts</b> — composer and critic — plus the measured gates and the live queue.</p>
         </Card>
@@ -157,9 +159,10 @@ export default function ArtaSound() {
       {/* ── 2. HOW IT WORKS ── */}
       <div className="mt-12">
         <SectionTitle kicker="How it works">The lifecycle of a track</SectionTitle>
-        <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {/* Intrinsic auto-fit tracks instead of `lg:grid-cols-5` so lifecycle cards never crush inside `#aq-content-col` at 1024px-1279px (#570). */}
+        <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
           {LIFECYCLE.map((s) => (
-            <li key={s.n} className="rounded-card border border-line bg-space-2 p-4">
+            <li key={s.n} className="min-w-0 rounded-card border border-line bg-space-2 p-4">
               <div className="flex h-6 w-6 items-center justify-center rounded-full bg-yang text-[12px] font-bold text-on-accent">{s.n}</div>
               <p className="mt-2 text-[14px] font-bold text-ink">{s.title}</p>
               <p className="mt-1 text-[12.5px] leading-snug text-ink-3">{s.body}</p>
@@ -193,9 +196,9 @@ export default function ArtaSound() {
           Composition and critique run on the operator's flat-rate model subscription; the audio itself is performed by open
           models on free hardware, best first — so the studio costs members nothing to use, and drafting is always free.
         </p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
           {ENGINES.map((e) => (
-            <div key={e.name} className="rounded-card border border-line bg-space-2 p-4">
+            <div key={e.name} className="min-w-0 rounded-card border border-line bg-space-2 p-4">
               <p className="text-[14px] font-bold text-yin-ink">{e.name}</p>
               <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{e.role}</p>
             </div>
