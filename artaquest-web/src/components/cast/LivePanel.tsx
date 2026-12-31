@@ -237,7 +237,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, me, onOnAi
     catch (e) { setErr(errText(e, "That didn’t go through.")); }
   }
 
-  const btn = "inline-flex h-10 shrink-0 items-center rounded-pill px-4 text-[12.5px] font-semibold disabled:opacity-50";
+  const btn = "inline-flex min-h-[44px] shrink-0 items-center rounded-pill px-4 text-[12.5px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-10 sm:min-h-0";
   const controls = getLivePanelControls({
     ytState: st,
     sendPhase: send.phase,
@@ -264,7 +264,7 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, me, onOnAi
             value={privacy}
             disabled={!!busy || controls.sendingNow || controls.connecting}
             onChange={(e) => setPrivacy(e.target.value as "public" | "unlisted" | "private")}
-            className="h-10 rounded-pill border border-line bg-space-1 px-3 text-[12.5px] font-semibold text-ink">
+            className="min-h-[44px] rounded-pill border border-line bg-space-1 px-3 text-[12.5px] font-semibold text-ink sm:h-10 sm:min-h-0">
             <option value="public">Public</option>
             <option value="unlisted">Unlisted</option>
             <option value="private">Private</option>
@@ -327,11 +327,11 @@ export function LivePanel({ requestId, liveKey, canvas, local, peers, me, onOnAi
                 </div>
                 <div className="flex shrink-0 flex-col gap-1">
                   {q.state !== "onair"
-                    ? <button type="button" className="rounded-pill bg-yang px-2 py-1 text-[11.5px] font-bold text-on-accent" onClick={() => void mod(q, "onair")}>Ask now</button>
-                    : <button type="button" className="rounded-pill border border-line px-2 py-1 text-[11.5px] font-semibold text-ink" onClick={() => void mod(q, "answered")}>Done</button>}
-                  <div className="flex gap-1">
-                    {q.state !== "onair" && <button type="button" className="text-[11px] text-ink-2 underline" onClick={() => void mod(q, "answered")}>Answered</button>}
-                    <button type="button" className="text-[11px] text-ink-2 underline" onClick={() => void mod(q, "hide")}>Hide</button>
+                    ? <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-pill bg-yang px-3 py-1 text-[11.5px] font-bold text-on-accent sm:min-h-0 sm:px-2" onClick={() => void mod(q, "onair")}>Ask now</button>
+                    : <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-pill border border-line px-3 py-1 text-[11.5px] font-semibold text-ink sm:min-h-0 sm:px-2" onClick={() => void mod(q, "answered")}>Done</button>}
+                  <div className="flex gap-2 sm:gap-1">
+                    {q.state !== "onair" && <button type="button" className="inline-flex min-h-[44px] items-center px-1 text-[11px] text-ink-2 underline sm:min-h-0 sm:px-0" onClick={() => void mod(q, "answered")}>Answered</button>}
+                    <button type="button" className="inline-flex min-h-[44px] items-center px-1 text-[11px] text-ink-2 underline sm:min-h-0 sm:px-0" onClick={() => void mod(q, "hide")}>Hide</button>
                   </div>
                 </div>
               </li>
