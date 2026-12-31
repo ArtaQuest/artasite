@@ -12,7 +12,9 @@ type RelayListener = (ev: RelayTranscriptMsg) => void;
 const relayListeners = new Set<RelayListener>();
 
 export function emitRelayTranscript(ev: RelayTranscriptMsg): void {
-  for (const fn of relayListeners) fn(ev);
+  for (const fn of relayListeners) {
+    try { fn(ev); } catch { /* isolate subscriber error so other listeners and WS loop continue */ }
+  }
 }
 
 export function subscribeRelayTranscript(fn: RelayListener): () => void {

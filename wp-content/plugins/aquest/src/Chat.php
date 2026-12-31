@@ -543,15 +543,15 @@ final class Chat {
 	 */
 	private static function purge_expired( $chat ) {
 		$ttl = (int) ( $chat['ttl'] ?? 0 );
-		if ( $ttl <= 0 ) { return; }
+		if ( $ttl <= 0 ) { return null; }
 		global $wpdb;
 		$t      = Data::t( 'aq_chat_msgs' );
 		$cutoff = Data::now() - $ttl;
 		$dead   = Data::all( "SELECT id, `blob` FROM $t WHERE chat_id = %d AND created < %d", [ (int) $chat['id'], $cutoff ] );
-		if ( ! $dead ) { return; }
+		if ( ! $dead ) { return null; }
 		foreach ( $dead as $d ) { self::unlink_blob( (string) $d['blob'] ); }
 		$wpdb->query( $wpdb->prepare( "DELETE FROM $t WHERE chat_id = %d AND created < %d", (int) $chat['id'], $cutoff ) );
-		self::resync_last( (int) $chat['id'] );
+		return self::resync_last( (int) $chat['id'] );
 	}
 
 	/**
@@ -568,10 +568,12 @@ final class Chat {
 			'SELECT id, created FROM ' . Data::t( 'aq_chat_msgs' ) . ' WHERE chat_id = %d ORDER BY id DESC LIMIT 1',
 			[ (int) $chat_id ]
 		);
-		Data::update( 'aq_chats', [
+		$synced = [
 			'last_id' => $row ? (int) $row['id'] : 0,
 			'last_at' => $row ? (int) $row['created'] : 0,
-		], [ 'id' => (int) $chat_id ] );
+		];
+		Data::update( 'aq_chats', $synced, [ 'id' => (int) $chat_id ] );
+		return $synced;
 	}
 
 	// ── Keys ────────────────────────────────────────────────────────────────
@@ -639,20 +641,34 @@ final class Chat {
 		$rows = Data::all( $sel . $where . $order, $args );
 		$items = [];
 		foreach ( $rows as $r ) {
-			$is_a  = (int) $r['a_uid'] === $uid;
-			$peer  = $is_a ? (int) $r['b_uid'] : (int) $r['a_uid'];
-			$seen  = (int) ( $is_a ? $r['a_read'] : $r['b_read'] );
+			// Disappearing messages expire on READ, and this IS a read — purge BEFORE counting
+			// unread or reading last_at/preview so expired rows never leave phantom badges,
+			// stale timestamps, or resurrected text in the sidebar.
+			$synced = self::purge_expired( $r );
+			if ( $synced !== null ) {
+				$r['last_id'] = $synced['last_id'];
+				$r['last_at'] = $synced['last_at'];
+			}
+			$is_a   = (int) $r['a_uid'] === $uid;
+			$peer   = $is_a ? (int) $r['b_uid'] : (int) $r['a_uid'];
+			$seen   = (int) ( $is_a ? $r['a_read'] : $r['b_read'] );
 			$unread = 0;
 			if ( (int) $r['last_id'] > $seen ) {
-				$unread = (int) Data::col(
-					'SELECT COUNT(*) FROM ' . Data::t( 'aq_chat_msgs' ) . ' WHERE chat_id = %d AND id > %d AND sender_id != %d',
-					[ (int) $r['id'], $seen, $uid ]
-				);
+				$ttl = (int) ( $r['ttl'] ?? 0 );
+				if ( $ttl > 0 ) {
+					$unread = (int) Data::col(
+						'SELECT COUNT(*) FROM ' . Data::t( 'aq_chat_msgs' )
+						. ' WHERE chat_id = %d AND id > %d AND sender_id != %d AND created >= %d',
+						[ (int) $r['id'], $seen, $uid, Data::now() - $ttl ]
+					);
+				} else {
+					$unread = (int) Data::col(
+						'SELECT COUNT(*) FROM ' . Data::t( 'aq_chat_msgs' )
+						. ' WHERE chat_id = %d AND id > %d AND sender_id != %d',
+						[ (int) $r['id'], $seen, $uid ]
+					);
+				}
 			}
-			// Disappearing messages expire on READ, and this IS a read — without it the sidebar would
-			// hand back the text of a message whose timer ran out while nobody had the thread
-			// open, resurrecting in a preview exactly what the member was promised was hard-deleted.
-			self::purge_expired( $r );
 			// The newest row — read by id (not last_id), so a conversation whose last message was
 			// unsent or expired previews the one before it instead of going blank. Oversized
 			// payloads are skipped: a preview is one line, and shipping every conversation's full
@@ -1171,7 +1187,8 @@ final class Chat {
 			'SELECT COUNT(*) FROM ' . Data::t( 'aq_chat_msgs' ) . ' WHERE chat_id = %d AND sender_id = %d',
 			[ (int) $chat['id'], $uid ]
 		) === 1;
-		if ( (int) Rest::p( $req, 'notify', 1 ) === 1
+		if ( $peer !== $uid
+			&& (int) Rest::p( $req, 'notify', 1 ) === 1
 			&& ! self::in_chat( $peer, (int) $chat['id'] )
 			&& ! self::flag( $chat, $peer, 'mute' )
 			&& ( ! $is_request || $first_ask ) ) {

@@ -1,4 +1,4 @@
-import { type ReactNode, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import Arta from "../generated/arta/render/Arta";
 import { LanguageSelector } from "./LanguageSelector";
@@ -39,6 +39,20 @@ function useMobileScrollLock(active: boolean) {
     desktop.addEventListener("change", sync);
     return () => { desktop.removeEventListener("change", sync); document.body.style.overflow = ""; };
   }, [active]);
+}
+
+function useIsDesktop(): boolean {
+  const [desktop, setDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const sync = () => setDesktop(mq.matches);
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return desktop;
 }
 
 /* Inline icon set (currentColor stroke). */
@@ -362,8 +376,8 @@ function CreateMenu({ onNavigate }: { onNavigate: () => void }) {
  * out. Notifications stay in the header's avatar menu — that badge belongs where it can be seen from
  * every scroll position, and duplicating it here would give one drawer two doors.
  *
- * The row is a LINK and the ⋯ is a BUTTON inside it, so a click on the dots must not also navigate:
- * stopPropagation + preventDefault on the trigger, which is why the dots are not simply an <a>.
+ * The profile link and the ⋯ menu button are siblings inside a shared flex pill (never a
+ * nested <button> inside <a>, which is invalid HTML5 and breaks screen readers / keyboard nav).
  */
 function AccountRow({ me, labelShow, onNavigate }: {
   me: { name: string; slug?: string; avatar: string; verified?: boolean; happy_score?: number | null; happy_status?: string | null };
@@ -373,6 +387,7 @@ function AccountRow({ me, labelShow, onNavigate }: {
   const [open, setOpen] = useState(false);
   const [happy, setHappy] = useState(() => happyProps(me));
   const wrap = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     const onHappy = (e: Event) => {
       const detail = (e as CustomEvent<HappyUpdatedDetail>).detail;
@@ -384,10 +399,16 @@ function AccountRow({ me, labelShow, onNavigate }: {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+    document.addEventListener("keydown", onKey, true);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey, true); };
   }, [open]);
   const href = localePath(me.slug ? `/u/${me.slug}/` : "/user-account/");
   const item = "flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-[14px] font-semibold text-ink transition-colors hover:bg-veil/[0.06]";
@@ -404,29 +425,37 @@ function AccountRow({ me, labelShow, onNavigate }: {
           </button>
         </div>
       )}
-      <a href={href} onClick={onNavigate} aria-label={`${me.name} — your profile`}
-        className="mx-2 mb-3 mt-1 flex min-h-14 shrink-0 items-center rounded-pill py-1 transition-colors hover:bg-veil/[0.06]">
-        <span className="grid w-[52px] shrink-0 place-items-center">
-          <Avatar src={me.avatar} name={me.name} {...happy} className="h-9 w-9 text-[13px] text-ink ring-1 ring-yin-ink/50" />
-        </span>
-        {/* A NAME IS NEVER SHORTENED — nameClass wraps and steps the type down (lib/fmt). */}
-        <span className={`min-w-0 flex-1 pe-1 transition-opacity duration-200 ${labelShow}`}>
-          <span className={`block font-bold text-ink ${nameClass(me.name)}`}>{me.name}{me.verified && <BlueCheck size={15} className="ms-1" />}</span>
-          <span className={`block break-all leading-tight text-ink-2 ${nameSize(me.slug || "", 13)}`} data-ay-skip="1">@{me.slug}</span>
-        </span>
-        <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label="Account options"
-          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}
+      <div className="mx-2 mb-3 mt-1 flex min-h-14 shrink-0 items-center rounded-pill py-1 transition-colors hover:bg-veil/[0.06]">
+        <a href={href} onClick={onNavigate} aria-label={`${me.name} — your profile`}
+          className="flex min-w-0 flex-1 items-center rounded-pill py-0.5">
+          <span className="grid w-[52px] shrink-0 place-items-center">
+            <Avatar src={me.avatar} name={me.name} {...happy} className="h-9 w-9 text-[13px] text-ink ring-1 ring-yin-ink/50" />
+          </span>
+          {/* A NAME IS NEVER SHORTENED — nameClass wraps and steps the type down (lib/fmt). */}
+          <span className={`min-w-0 flex-1 pe-1 transition-opacity duration-200 ${labelShow}`}>
+            <span className={`block font-bold text-ink ${nameClass(me.name)}`}>{me.name}{me.verified && <BlueCheck size={15} className="ms-1" />}</span>
+            <span className={`block break-all leading-tight text-ink-2 ${nameSize(me.slug || "", 13)}`} data-ay-skip="1">@{me.slug}</span>
+          </span>
+        </a>
+        <button ref={triggerRef} type="button" aria-haspopup="menu" aria-expanded={open} aria-label="Account options"
+          onClick={() => setOpen((v) => !v)}
           className={`me-2 grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-3 transition-colors hover:bg-veil/10 hover:text-ink ${labelShow}`}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden>
             <circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" />
           </svg>
         </button>
-      </a>
+      </div>
     </div>
   );
 }
 
-function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: boolean; onNavigate: () => void }) {
+function Sidebar({ active, expanded, desktop, onNavigate, asideRef }: {
+  active: string;
+  expanded: boolean;
+  desktop: boolean;
+  onNavigate: () => void;
+  asideRef: RefObject<HTMLElement | null>;
+}) {
   // Labels by VIEWPORT, not by state: visible in the phone drawer (it is the full panel),
   // hidden on the md icon rail, visible again from xl where the sidebar has its label column.
   const labelShow = "opacity-100 md:opacity-0 xl:opacity-100";
@@ -439,6 +468,10 @@ function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: b
   const me = isLoggedIn() ? currentUser() : null;
   return (
     <aside
+      ref={asideRef}
+      id="aq-sidebar-nav"
+      inert={!desktop && !expanded}
+      aria-label="Primary navigation"
       // Two behaviours, like X:
       //   • Phone (max-md): NO rail. The panel is full width and lives off-canvas, sliding in
       //     (translateX) over a scrim when the drawer opens.
@@ -506,7 +539,7 @@ function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: b
             // never asked about, and they cost a line of chrome each.
             const showDivider = n.divider === true && idx > 0;
             const link = n.external ? (
-              <a href={localePath(n.href)} onClick={onNavigate} aria-label={n.label} className={cls}>{inner}</a>
+              <a href={localePath(n.href)} onClick={onNavigate} aria-label={n.label} aria-current={on ? "page" : undefined} className={cls}>{inner}</a>
             ) : (
               <Link to={n.href} onClick={onNavigate} aria-label={n.label} aria-current={on ? "page" : undefined} className={cls}>{inner}</Link>
             );
@@ -628,7 +661,11 @@ function useContentFrame(enabled: boolean) {
   return f;
 }
 
-function Topbar({ onMenu }: { onMenu: () => void }) {
+function Topbar({ expanded, onMenu, menuBtnRef }: {
+  expanded: boolean;
+  onMenu: () => void;
+  menuBtnRef: RefObject<HTMLButtonElement | null>;
+}) {
   const wide = useWide();
   const frame = useContentFrame(wide);
   const leftRef = useRef<HTMLDivElement | null>(null);
@@ -699,9 +736,17 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
               it: "no ham menu in desktop"). On md+ the nav is a permanent fixture of the layout —
               an icon rail that becomes the labelled sidebar at xl, responsively, with nothing to
               toggle — so a hamburger there would be a control for a state that no longer exists. */}
-          <IconButton label="Toggle menu" onClick={onMenu} className="h-9 w-9 shrink-0 md:hidden">
+          <button
+            ref={menuBtnRef}
+            type="button"
+            aria-label="Toggle menu"
+            aria-expanded={expanded}
+            aria-controls="aq-sidebar-nav"
+            onClick={onMenu}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-card text-ink-2 transition-colors hover:bg-veil/5 hover:text-ink md:hidden"
+          >
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M3 6h18M3 12h18M3 18h18" /></svg>
-          </IconButton>
+          </button>
           {/* The one lockup, at the window's start edge, where Reddit puts its own. */}
           <a href={localePath("/")} aria-label="ArtaQuest — home" className="shrink-0"><Logo size="text-xl" /></a>
         </div>
@@ -775,11 +820,43 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Desktop's nav has no state at all any more: it is an icon rail from md and the labelled
   // sidebar from xl, decided by the viewport the way X decides it, so the only thing left to
   // open or close is the phone's overlay drawer — which rests closed.
-  const isDesktop = () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
+  const desktop = useIsDesktop();
   const [expanded, setExpanded] = useState(false);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasExpandedRef = useRef(false);
   // Navigating closes the drawer on phones (it overlays the page); on desktop the panel
   // sits beside the content, so a nav click leaves it open — what the extra space affords.
-  const collapse = () => { if (!isDesktop()) setExpanded(false); };
+  const collapse = () => { if (!desktop) setExpanded(false); };
+
+  // Mobile drawer accessibility: move focus into the drawer when opened, dismiss on Escape,
+  // and restore focus to the hamburger trigger when closed.
+  useEffect(() => {
+    if (expanded && !desktop) {
+      wasExpandedRef.current = true;
+      const raf = requestAnimationFrame(() => {
+        const first = asideRef.current?.querySelector<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        first?.focus();
+      });
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape" && !e.defaultPrevented) {
+          e.preventDefault();
+          setExpanded(false);
+        }
+      };
+      document.addEventListener("keydown", onKey);
+      return () => {
+        cancelAnimationFrame(raf);
+        document.removeEventListener("keydown", onKey);
+      };
+    }
+    if (wasExpandedRef.current) {
+      wasExpandedRef.current = false;
+      if (!desktop) menuBtnRef.current?.focus();
+    }
+  }, [expanded, desktop]);
 
   // Cross-language navigation safety net. Most in-page links + CTAs are plain anchors that
   // full-reload to WordPress-served routes; the i18n router only prefixes URLs it is handed,
@@ -828,9 +905,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           on the window's centre line: while the bar began after the rail, a field centred in it sat
           128px right of the window centre with the rail open and 34px with it collapsed — centred
           on the bar, never on the screen, and it MOVED when the rail did. */}
-      <Topbar onMenu={() => setExpanded((v) => !v)} />
+      <Topbar expanded={expanded} onMenu={() => setExpanded((v) => !v)} menuBtnRef={menuBtnRef} />
       {/* One integrated sidebar: static icon rail that widens in place when expanded. */}
-      <Sidebar active={active} expanded={expanded} onNavigate={collapse} />
+      <Sidebar active={active} expanded={expanded} desktop={desktop} onNavigate={collapse} asideRef={asideRef} />
       {/* Scrim — only while expanded, and only on phones (Kaggle leaves desktop un-dimmed
           since the widened panel just overlays beside the content). Fades to match the
           240ms width animation; tap anywhere to collapse. */}
