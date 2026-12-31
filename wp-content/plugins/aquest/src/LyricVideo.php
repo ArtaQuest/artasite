@@ -297,7 +297,7 @@ final class LyricVideo {
 
 		// Gemini Speech-to-Text mode (server rotating pool or optional BYOK).
 		$audio_b64  = trim( (string) Rest::p( $req, 'audio_base64', '' ) );
-		$audio_mime = strtolower( trim( (string) Rest::p( $req, 'audio_mime', 'audio/mpeg' ) ) );
+		$audio_mime = self::normalize_mime( Rest::p( $req, 'audio_mime', 'audio/mpeg' ) );
 		$model      = trim( (string) Rest::p( $req, 'model', self::DEFAULT_MODEL ) );
 		$byok_key   = trim( (string) Rest::p( $req, 'api_key', '' ) );
 
@@ -316,9 +316,9 @@ final class LyricVideo {
 		if ( strlen( $audio_b64 ) > $max_b64_len + 128 ) {
 			return Rest::err( 'audio_too_large', 'Audio exceeds the 12 MB limit.', 413 );
 		}
-		// Strip optional data URI prefix.
-		if ( preg_match( '/^data:([^;]+);base64,(.*)$/s', $audio_b64, $m ) ) {
-			$audio_mime = strtolower( trim( $m[1] ) );
+		// Strip optional data URI prefix (allowing optional MIME parameters like ;codecs=opus).
+		if ( preg_match( '/^data:([^;]+)(?:;[^,]*)?;base64,(.*)$/si', $audio_b64, $m ) ) {
+			$audio_mime = self::normalize_mime( $m[1] );
 			if ( ! in_array( $audio_mime, self::ALLOWED_AUDIO_MIMES, true ) ) {
 				return Rest::err( 'invalid_audio_mime', 'Unsupported audio MIME type in data URI.', 400 );
 			}

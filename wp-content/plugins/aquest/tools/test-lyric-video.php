@@ -282,6 +282,78 @@ LyricVideo::$http_post = function () {
 $stt_err = LyricVideo::stt( $req( [ 'audio_base64' => base64_encode( 'fake' ), 'audio_mime' => 'audio/mpeg' ] ) );
 $check( $stt_err instanceof \WP_REST_Response && $stt_err->get_status() === 500 && strpos( json_encode( $stt_err->get_data() ), 'dummy_key_alpha_001' ) === false, 'STT error response never leaks server API key' );
 
+// Parameterized audio MIME types & parameterized data URIs (#627).
+LyricVideo::reset_key_pool_state();
+$seen_inline = [];
+LyricVideo::$http_post = function ( $url, $payload ) use ( &$seen_inline ) {
+	$decoded_payload = is_string( $payload ) ? json_decode( $payload, true ) : $payload;
+	$seen_inline[]   = $decoded_payload['contents'][0]['parts'][0]['inline_data'] ?? null;
+	return [
+		'status' => 200,
+		'body'   => json_encode( [
+			'candidates' => [
+				[
+					'content' => [
+						'parts' => [
+							[ 'text' => json_encode( [ [ 'time' => 0.5, 'text' => 'Param MIME line', 'chorus' => false, 'align' => 'center' ] ] ) ],
+						],
+					],
+				],
+			],
+		] ),
+	];
+};
+$raw_webm_b64 = base64_encode( 'fake-webm-opus-bytes' );
+$stt_param_mime = LyricVideo::stt( $req( [
+	'mode'         => 'gemini',
+	'audio_mime'   => 'audio/webm;codecs=opus',
+	'audio_base64' => $raw_webm_b64,
+	'lyrics'       => 'Param MIME line',
+	'duration'     => 10,
+] ) );
+$check(
+	! empty( $stt_param_mime['ok'] )
+	&& ( $seen_inline[0]['mime_type'] ?? '' ) === 'audio/webm'
+	&& ( $seen_inline[0]['data'] ?? '' ) === $raw_webm_b64,
+	'STT normalizes parameterized audio_mime (audio/webm;codecs=opus -> audio/webm) (#627)'
+);
+
+$stt_param_data_uri = LyricVideo::stt( $req( [
+	'mode'         => 'gemini',
+	'audio_base64' => 'data:audio/ogg; codecs=opus;base64,' . $raw_webm_b64,
+	'lyrics'       => 'Param MIME line',
+	'duration'     => 10,
+] ) );
+$check(
+	! empty( $stt_param_data_uri['ok'] )
+	&& ( $seen_inline[1]['mime_type'] ?? '' ) === 'audio/ogg'
+	&& ( $seen_inline[1]['data'] ?? '' ) === $raw_webm_b64,
+	'STT strips parameterized data URI prefix and normalizes MIME (audio/ogg; codecs=opus -> audio/ogg) (#627)'
+);
+
+$bad_param_mime = LyricVideo::stt( $req( [
+	'mode'         => 'gemini',
+	'audio_mime'   => 'application/x-executable;charset=utf-8',
+	'audio_base64' => $raw_webm_b64,
+] ) );
+$check(
+	$bad_param_mime instanceof \WP_REST_Response
+	&& $bad_param_mime->get_status() === 400
+	&& ( $bad_param_mime->get_data()['error'] ?? '' ) === 'invalid_audio_mime',
+	'STT still rejects disallowed parameterized audio_mime with 400 invalid_audio_mime (#627)'
+);
+
+$bad_param_uri = LyricVideo::stt( $req( [
+	'mode'         => 'gemini',
+	'audio_base64' => 'data:application/pdf;charset=utf-8;base64,' . $raw_webm_b64,
+] ) );
+$check(
+	$bad_param_uri instanceof \WP_REST_Response
+	&& $bad_param_uri->get_status() === 400
+	&& ( $bad_param_uri->get_data()['error'] ?? '' ) === 'invalid_audio_mime',
+	'STT still rejects disallowed parameterized data URI MIME with 400 invalid_audio_mime (#627)'
+);
+
 // ── 5. Admin-only official publish gating (401 anon / 403 sub / 403 API token) ─
 $fake_video_b64 = base64_encode( str_repeat( 'V', 512 ) );
 $fake_thumb_b64 = base64_encode( str_repeat( 'P', 128 ) );
