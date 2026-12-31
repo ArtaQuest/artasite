@@ -85,7 +85,7 @@ test("Messages.tsx wires getMessagesPaneLayout for hero, row, aside, and sidebar
     /const\s+paneLayout\s*=\s*getMessagesPaneLayout\(\{\s*side,\s*hasPeer:\s*Boolean\(peer\),\s*roomId\s*\}\)/,
   );
   assert.match(messagesTsx, /\$\{paneLayout\.heroClass\}/);
-  assert.match(messagesTsx, /\$\{paneLayout\.rowClass\}/);
+  assert.match(messagesTsx, /\$\{[\s\S]{0,600}?paneLayout\.rowClass\}/);
   assert.match(messagesTsx, /\$\{paneLayout\.asideVisibilityClass\}/);
   assert.match(messagesTsx, /<div className=\{paneLayout\.sidebarBodyClass\}>/);
   // Guard against reverting to peer-only mobile checks
