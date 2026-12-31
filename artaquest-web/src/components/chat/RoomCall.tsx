@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { roomsCall, roomsIce, roomsMessages, roomsSend, type Room } from "../../lib/api";
 import { decodePayload, encodePayload, type ChatPayload } from "../../lib/chatpayload";
 import {
@@ -1173,6 +1173,18 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   }, [micOn, hasCam, mode, myHand]);
 
   const tiles = Object.values(peers);
+  const episodePeers = useMemo(
+    () => Object.values(peers).map((p) => ({ uid: p.uid, stream: p.stream })),
+    [peers],
+  );
+  const meetingPeers = useMemo(
+    () => Object.values(peers).map((p) => ({
+      uid: p.uid,
+      stream: p.stream,
+      name: room.members.find((m2) => m2.id === p.uid)?.name || "Guest",
+    })),
+    [peers, room.members],
+  );
   const reports = Object.values(links);
   const worst = reports.reduce<LinkReport | null>((a, r) => {
     if (!a) return r;
@@ -1704,7 +1716,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       )}
       {episode && episode.host_id === me && (
         <EpisodeRecorder spec={episode} local={local} me={me} meetId={episode.meet_id}
-          peers={tiles.map((p) => ({ uid: p.uid, stream: p.stream }))}
+          peers={episodePeers}
           onRecState={(on) => {
             setRecOn(on);
             broadcastData({ t: "rec", on });
@@ -1725,7 +1737,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       {!episode && meeting && meeting.hostId === me && (
         <MeetingRecorder meetId={meeting.id} title={meeting.title} local={local} me={me}
           myName={nameOf(me)?.name || "You"}
-          peers={tiles.map((p) => ({ uid: p.uid, stream: p.stream, name: nameOf(p.uid)?.name || "Guest" }))}
+          peers={meetingPeers}
           onRecState={(on) => {
             setRecOn(on);
             broadcastData({ t: "rec", on });
