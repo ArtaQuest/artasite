@@ -50,7 +50,7 @@ $footer_columns = array(
 	array(
 		'heading' => __( 'Learn', 'artaquest' ),
 		'links'   => array(
-			array( 'label' => __( 'Courses',      'artaquest' ), 'url' => '/courses' ),
+			array( 'label' => __( 'The Feed',     'artaquest' ), 'url' => '/works/' ),
 			array( 'label' => __( 'Pricing',      'artaquest' ), 'url' => '/pricing' ),
 			array( 'label' => __( 'Bursaries',    'artaquest' ), 'url' => '/bursaries' ),
 			array( 'label' => __( 'Rankings', 'artaquest' ), 'url' => '/rankings' ),

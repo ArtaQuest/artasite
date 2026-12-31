@@ -2003,6 +2003,12 @@ function aq_app_route_seo( $slug ) {
 				'Your own music, videos and documents, held on this device and playable with no connection — including anything you saved out of the ' . $b . ' Library.',
 			),
 		),
+		'happy'       => array(
+			'Happy leaderboard',
+			array(
+				'Members ranked by the happy score computed on-device from their profile picture.',
+			),
+		),
 		'user-account' => array(
 			'Your account',
 			array(
@@ -2186,9 +2192,9 @@ add_action(
 			exit;
 		}
 		// /wishlist/ is an empty, unused placeholder (no wishlist feature/plugin; nothing links to it).
-		// Send any direct or bookmarked visitor to the playlists hub instead of a blank page.
+		// Send any direct or bookmarked visitor directly to /articles/ (avoiding a 2-hop chain via retired /playlists/).
 		if ( is_page( 'wishlist' ) ) {
-			wp_safe_redirect( home_url( '/playlists/' ), 301 );
+			wp_safe_redirect( home_url( '/articles/' ), 301 );
 			exit;
 		}
 		// Renamed surface: /outreach → /grants (2026-06-07) → /sponsors (2026-06-18). The legacy pages
@@ -2418,6 +2424,35 @@ function aq_app_current_detection() {
 }
 
 /**
+ * Decide the Cache-Control header value for an anonymous GET response, or null to leave
+ * WordPress's existing headers (e.g. nocache_headers() on 404s or logged-in responses) untouched.
+ *
+ * Private/transactional/HMAC routes (aq_app_is_dashboard()) always return 'private, no-store'
+ * so shared caches never store them; genuine 404s return null so their no-cache headers stay intact.
+ *
+ * @param bool $soft_public Whether the current request matched a public SPA soft route.
+ * @return string|null
+ */
+function aq_app_resolve_cache_control( $soft_public ) {
+	if ( is_user_logged_in() || is_admin() || is_feed() || is_robots() ) {
+		return null;
+	}
+	if ( ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) !== 'GET' ) {
+		return null;
+	}
+	if ( aq_app_is_dashboard() ) {
+		return 'private, no-store';
+	}
+	if ( $soft_public ) {
+		return 'max-age=30, must-revalidate';
+	}
+	if ( aq_app_is_genuine_404() ) {
+		return null;
+	}
+	return 'public, max-age=0, s-maxage=60, must-revalidate';
+}
+
+/**
  * 200-correction for the Notebook Feed soft routes: the Feed front door (/works/), the
  * eleven kind hubs, a PUBLISHED notebook (/nb/<id>/(<slug>/)) and the member-only /console/ +
  * /studio/nb/<id>/ editors are real content but is_404() to WP (no post). Correct the status so the
@@ -2432,51 +2467,16 @@ add_action( 'template_redirect', function () {
 	if ( $soft_public || aq_app_is_private_soft_path() ) {
 		status_header( 200 );
 	}
-	// AND LET THE EDGE KEEP THEM. These are is_404() to WP, so core's send_headers() has already
-	// attached no-cache/no-store — it runs on `wp`, before this hook, so correcting the STATUS left
-	// the caching untouched. The result: /works/ and all eleven kind hubs, the busiest public pages
-	// on the site, re-executed WordPress at origin on every single view, while / and /about/ (real
-	// pages) were served from the edge.
-	//
-	// Only for a signed-OUT visitor, and only for the public soft routes. The shell injects
-	// window.AQ_USER and a nonce, so a member's response must never be shared — for them the
-	// no-store above is correct and stays. Anonymously AQ_USER is null, and this is exactly what
-	// the front page already does (max-age=30, must-revalidate), so it is the site's own pattern
-	// rather than a new policy. Private surfaces (/console/, /studio/nb/) are excluded outright.
-	if ( $soft_public && ! is_user_logged_in() && ! headers_sent() ) {
+	// Let the edge cache public anonymous GETs with short revalidation (max-age=30 for public soft
+	// routes; public, max-age=0, s-maxage=60, must-revalidate for real public pages), while keeping
+	// private/transactional/HMAC routes (aq_app_is_dashboard()) strictly private, no-store and
+	// preserving WordPress's no-cache headers on genuine 404s and logged-in responses (#518).
+	$cc = aq_app_resolve_cache_control( $soft_public );
+	if ( null !== $cc && ! headers_sent() ) {
 		header_remove( 'Cache-Control' );
 		header_remove( 'Pragma' );
 		header_remove( 'Expires' );
-		header( 'Cache-Control: max-age=30, must-revalidate' );
-		return;
-	}
-
-	// AND EVERY OTHER SHELL RESPONSE MUST REVALIDATE TOO, because the document names the BUILD.
-	//
-	// The rule above deliberately covers the soft routes, which are is_404() to WP. `/`, `/about/`
-	// and the rest are REAL pages, so they were already edge-cacheable and were left alone — but
-	// "cacheable" here meant no Cache-Control header at all, so the edge applied its own TTL to a
-	// document that hard-codes this build's hashed asset filenames (aq_app_assets()).
-	//
-	// That is how a deploy stops arriving. Measured on production: the origin served
-	// `index-DwWLkZsg.js` while the bare URL served `index-D1_oWDYH.js` from a cached document, and
-	// a returning visitor booted the older SPA. It does not 404 and it never looks broken, because
-	// hashed chunks are immutable and every chunk this site has ever built is still on disk — so the
-	// stale document finds exactly the stale code it asks for and runs it. The symptom surfaces much
-	// later and somewhere else: a bug fixed weeks ago, still on screen, with the fix provably
-	// deployed. (It is also why the asset directory only ever grows.)
-	//
-	// So: still cacheable at the edge — these are the busiest public pages and re-executing
-	// WordPress for each view is what the rule above exists to avoid — but revalidated, so the
-	// window between a deploy and the document that points at it is a minute, not a TTL nobody set.
-	// Signed-out only, for the same reason as above: the shell injects window.AQ_USER and a nonce,
-	// so a member's response must never be shared.
-	if ( ! is_user_logged_in() && ! headers_sent() && ! is_admin() && ! is_feed()
-		&& ! is_robots() && ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) === 'GET' ) {
-		header_remove( 'Cache-Control' );
-		header_remove( 'Pragma' );
-		header_remove( 'Expires' );
-		header( 'Cache-Control: public, max-age=0, s-maxage=60, must-revalidate' );
+		header( 'Cache-Control: ' . $cc );
 	}
 }, 6 );
 
@@ -2589,6 +2589,10 @@ add_action(
 		// The Foundation's books — the double-entry general ledger, the invoice register with every
 		// supporting PDF, and the year-end CRA package (React: pages/Finances.tsx, 2026-08-11).
 		aq_ensure_app_page( 'finances', 'The Foundation\'s books' );
+		// Happy leaderboard — public ranking of members by their on-device profile-picture happy
+		// score (React: pages/Happy.tsx). Needs a real published page so /happy/ and /<lang>/happy/
+		// resolve HTTP 200 with canonical, hreflang, title, and crawler body (#516).
+		aq_ensure_app_page( 'happy', 'Happy leaderboard' );
 	},
 	20
 );

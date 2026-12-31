@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath, routerPath } from "../lib/wp";
 import {
   getTrack, generateTrack, publishTrack, deleteTrack, addTrackSource, removeTrackSource, isOperator,
   type Track, type TrackReview, ApiError,
@@ -65,7 +65,7 @@ function ImprovementRounds({ reviews }: { reviews: TrackReview[] }) {
       <h2 className="mb-2 text-[15px] font-semibold uppercase tracking-[0.14em] text-ink-3">Improved over {reviews.length} {reviews.length === 1 ? "round" : "rounds"}</h2>
       <p className="mb-2 text-[12.5px] text-ink-3">
         Before the author heard this, an AI critic measured each take and pushed the studio to do better — the same
-        open review loop <Link to={localePath("/artasound/")} className="font-medium text-yin-ink hover:underline">ArtaSound runs in public</Link>.
+        open review loop <Link to={routerPath("/artasound/")} className="font-medium text-yin-ink hover:underline">ArtaSound runs in public</Link>.
         Every round is here: the recording it produced, what was measured, and the critic's verdict.
       </p>
       <ul className="flex list-none flex-col gap-1.5">
@@ -227,7 +227,7 @@ export default function Listen() {
   const [track, setTrack] = useState<Track | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(() => {
-    getTrack(trackId).then((t) => { if ((t as unknown as { status?: string }).status === "removed") { nav(localePath("/music/")); return; } setTrack(t); })
+    getTrack(trackId).then((t) => { if ((t as unknown as { status?: string }).status === "removed") { nav(routerPath("/music/")); return; } setTrack(t); })
       .catch((e) => setErr(e instanceof ApiError && e.status === 404 ? "Track not found" : "Could not load this track"));
   }, [trackId, nav]);
   useEffect(() => { if (trackId) load(); }, [trackId, load]);
@@ -253,7 +253,7 @@ export default function Listen() {
               <h1 className="text-[28px] font-bold leading-tight tracking-tight text-ink">{track.title}</h1>
               {track.status === "published" && <WorkHeart kind={track.kind === "audiobook" ? "audiobook" : "music"} id={Number(track.id)} authorSlug={track.author?.slug} />}
             </div>
-            {track.author && <p className="text-[14px] text-ink-3">by <Link to={localePath(`/u/${track.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{track.author.name}</Link> · {track.length}{track.status === "published" ? <> · {fmtWhen(track.created)}</> : <> · draft preview</>}</p>}
+            {track.author && <p className="text-[14px] text-ink-3">by <Link to={routerPath(`/u/${track.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{track.author.name}</Link> · {track.length}{track.status === "published" ? <> · {fmtWhen(track.created)}</> : <> · draft preview</>}</p>}
           </header>
         </div>
         {track.summary && <p className="text-[15px] leading-relaxed text-ink-2">{track.summary}</p>}

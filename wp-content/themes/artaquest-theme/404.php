@@ -4,7 +4,7 @@
  *
  * Brand-aligned dark layout. Uses the same yang/yin two-color motif as
  * the hero section. Provides two CTAs: "Back to home" (yang fill) and
- * "Browse courses" (yin ghost).
+ * "Browse the feed" (yin ghost).
  */
 get_header();
 ?>
@@ -22,8 +22,8 @@ get_header();
 				<a href="<?php echo esc_url( home_url( '/' ) ); ?>" class="ay-404__btn ay-404__btn--primary">
 					<?php esc_html_e( 'Back to home', 'artaquest-theme' ); ?>
 				</a>
-				<a href="<?php echo esc_url( home_url( '/courses/' ) ); ?>" class="ay-404__btn ay-404__btn--ghost">
-					<?php esc_html_e( 'Browse courses', 'artaquest-theme' ); ?>
+				<a href="<?php echo esc_url( home_url( '/works/' ) ); ?>" class="ay-404__btn ay-404__btn--ghost">
+					<?php esc_html_e( 'Browse the feed', 'artaquest-theme' ); ?>
 				</a>
 			</div>
 		</div>

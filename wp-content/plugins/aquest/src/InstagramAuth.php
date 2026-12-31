@@ -602,7 +602,11 @@ final class InstagramAuth {
 	}
 
 	private static function redirect_response( $url ) {
-		return new \WP_REST_Response( null, 302, [ 'Location' => $url ] );
+		return new \WP_REST_Response( null, 302, [
+			'Location'      => $url,
+			'Cache-Control' => 'private, no-store',
+			'Pragma'        => 'no-cache',
+		] );
 	}
 
 	private static function claim_target_url( $claim, $redirect, array $query ) {
