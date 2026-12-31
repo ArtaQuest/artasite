@@ -360,9 +360,12 @@ final class Vault {
 				}
 			}
 			if ( $vault_removed ) {
-				if ( ! self::persist( $data ) ) { return 0; }
-				if ( class_exists( '\\AQ\\Watchdog' ) ) {
-					Watchdog::accept_vault_change( 'Vault: removed stored Neon Google login values' );
+				if ( self::persist( $data ) ) {
+					if ( class_exists( '\\AQ\\Watchdog' ) ) {
+						Watchdog::accept_vault_change( 'Vault: removed stored Neon Google login values' );
+					}
+				} else {
+					$vault_removed = 0;
 				}
 			}
 		}

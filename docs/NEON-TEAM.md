@@ -41,8 +41,12 @@ The browser's `/u/N` index follows sign-in order and can change after a fresh
 sign-in, so identify an account only by the email address in the account
 switcher. See [docs/HANDOFF-ARTACAST.md](HANDOFF-ARTACAST.md) section 7.1 for
 the sign-in steps. Neons B–F share one password, saved in Arash's Grok Bot
-vault as `master-pass`. Never commit passwords, tokens or the contents of
-credential files anywhere in the repository.
+vault as the login `master-pass` (vault id `16083635`, site `accounts.google.com`).
+Type each Neon email, then fill only `vault_16083635_password`. Do not fill
+`vault_16083635_username` for another account: that username is saved as
+`arash.ashra@gmail.com`. The older vault Google logins (ids `8838291` and
+`14442464`) are stale and must not be used. Never commit passwords, tokens or
+the contents of credential files anywhere in the repository.
 
 Note: "Builder A" and "Critic D" (non-Neon workers used on #148, #149 and #151)
 are not "Neon A" or "Neon D".

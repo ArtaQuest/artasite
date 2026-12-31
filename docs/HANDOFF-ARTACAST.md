@@ -125,8 +125,8 @@ secrets live only in the encrypted vault or in env.
 | **Owner Grok Bot vault** | Shared Neon password as login `master-pass` (vault id `16083635`, site `accounts.google.com`). Fill only `vault_16083635_password`. See §7.1. |
 | **On the VM** | `/opt/artacast-relay/relay.env` (mode 600) |
 
-**Titan mailboxes (artaquest.org email).** `arash@artaquest.org` (Neon A, Arta Guy) and
-`support@artaquest.org` (Neon B, Arta Mom) are Titan webmail inboxes at
+**Titan mailboxes (artaquest.org email).** `arash@artaquest.org` (Titan mailbox A, Arta Guy) and
+`support@artaquest.org` (Titan mailbox B, Arta Mom) are Titan webmail inboxes at
 [app.titan.email](https://app.titan.email). The Titan password is kept in
 `/home/box/.secrets/titan.env` (`TITAN_USER_A`, `TITAN_USER_B`, `TITAN_PASSWORD`; source the file,
 never print it). This is where sign-up and login codes for those two personas arrive (for example
