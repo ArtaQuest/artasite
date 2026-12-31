@@ -5,24 +5,30 @@
  * Pure functions only: the components that draw with them live in components/cast/grid.tsx.
  */
 
+import { uiLocale } from "./ui-locale.ts";
+
 export const VIEWER_TZ = (() => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
 })();
 
 export const MON_FIRST = [0, 1, 2, 3, 4, 5, 6];
-export const WEEKDAY_NAMES = MON_FIRST.map((i) =>
-  new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + i))));
+export function weekdayNames(): string[] {
+  const locale = uiLocale();
+  return MON_FIRST.map((i) =>
+    new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + i))));
+}
+export const WEEKDAY_NAMES = weekdayNames();
 
 export const HOUR_OPTS: Intl.DateTimeFormatOptions = { hour12: true };
 
 export function fmt(ts: number, opts: Intl.DateTimeFormatOptions, tz?: string): string {
   const d = new Date(Number(ts) * 1000);
   if (!Number.isFinite(d.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
+  return new Intl.DateTimeFormat(uiLocale(), { ...opts, ...(tz ? { timeZone: tz } : {}) }).format(d);
 }
 
 export function zoneName(ts: number, tz: string): string {
-  const parts = new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
+  const parts = new Intl.DateTimeFormat(uiLocale(), { timeZone: tz, hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
     .formatToParts(new Date(Number(ts) * 1000));
   return parts.find((p) => p.type === "timeZoneName")?.value || "";
 }

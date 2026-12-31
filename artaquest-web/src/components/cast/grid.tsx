@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { cx } from "../ui";
-import { MON_FIRST, WEEKDAY_NAMES, addDays, addMonths, dayHeadingLong, monthCells, monthOf, sameDayIn, weekIndex } from "../../lib/booking-time";
+import { MON_FIRST, addDays, addMonths, dayHeadingLong, monthCells, monthOf, sameDayIn, weekIndex, weekdayNames } from "../../lib/booking-time";
 
 /**
  * The booking calendar, shared.
@@ -27,9 +27,10 @@ const GRID_ROWS = "grid grid-cols-7 gap-1 md:gap-2";
 const CELL_H = "h-[52px] md:h-16";
 
 export function WeekdayStrip() {
+  const names = weekdayNames();
   return (
     <div data-ay-skip="1" aria-hidden className={cx(GRID_ROWS, "mt-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-2")}>
-      {MON_FIRST.map((i) => <span key={i} className="text-center">{WEEKDAY_NAMES[i]}</span>)}
+      {MON_FIRST.map((i) => <span key={i} className="text-center">{names[i]}</span>)}
     </div>
   );
 }
