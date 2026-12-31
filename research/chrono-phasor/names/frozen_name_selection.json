@@ -1,0 +1,30 @@
+{
+ "frozen_at": "2026-12-31T11:15:24.503360+03:00",
+ "criterion": "Highest validation raw 2D R² of the name-only model; ties broken by validation balanced accuracy.",
+ "selected": "convex_p3_lam0",
+ "learned_p": 3.0,
+ "selected_lambda": 0.0,
+ "best_by_p": {
+  "1": "convex_p1_lam0",
+  "1.5": "convex_p1.5_lam0",
+  "2": "convex_p2_lam0",
+  "2.5": "convex_p2.5_lam0",
+  "3": "convex_p3_lam0"
+ },
+ "best_overall_including_baselines": "trackB",
+ "hyperparameters": {
+  "name": {
+   "ridge_alpha": 1000.0,
+   "classifier_alpha": 100.0
+  },
+  "year": {
+   "ridge_alpha": 10.0,
+   "classifier_alpha": 100000.0
+  },
+  "name+year": {
+   "ridge_alpha": 100.0,
+   "classifier_alpha": 10000.0
+  }
+ },
+ "n_convex_evaluated": 20
+}

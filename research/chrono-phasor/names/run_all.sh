@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Rebuild the name study. Uses /workspace/cp_work/clean/clean_people.csv (keep_final) automatically if it exists.
+# Rebuild the final name study on the cleaned shared dataset. Runs one process at a time.
 set -euo pipefail
-cd "$(dirname "$0")"
-PY=../venv/bin/python
-TAG=${1:-preliminary}
-$PY build_table.py
-$PY filter_names.py "${@:2}"
-$PY analyze_names.py --tag "$TAG"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PY=/workspace/cp_work/venv/bin/python
+export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4
+cd "$HERE"
+if [ "$RUN_SOLVER" = "1" ]; then
+  "$PY" -u solve_name_convex.py 1,1.5,2,2.5,3 0,0.1,1,10 main
+fi
+"$PY" -u build_name_targets.py
+"$PY" -u run_names_convex.py --train-permutations 100
+"$PY" -u name_tables.py
+"$PY" -u render_names_report.py
