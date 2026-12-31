@@ -26,17 +26,22 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+function stripCssComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
 function extractCssBlock(css: string, header: string): string {
-  const start = css.indexOf(header);
-  assert.ok(start !== -1, `expected CSS block "${header}" in index.css`);
-  const open = css.indexOf("{", start);
-  assert.ok(open !== -1, `expected opening brace for "${header}"`);
+  const uncommented = stripCssComments(css);
+  const escaped = header.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = uncommented.match(new RegExp(`${escaped}\\s*\\{`));
+  assert.ok(match && match.index !== undefined, `expected CSS block "${header} {" in index.css`);
+  const open = match.index + match[0].length - 1;
   let depth = 0;
-  for (let i = open; i < css.length; i += 1) {
-    if (css[i] === "{") depth += 1;
-    else if (css[i] === "}") {
+  for (let i = open; i < uncommented.length; i += 1) {
+    if (uncommented[i] === "{") depth += 1;
+    else if (uncommented[i] === "}") {
       depth -= 1;
-      if (depth === 0) return css.slice(open + 1, i);
+      if (depth === 0) return uncommented.slice(open + 1, i);
     }
   }
   assert.fail(`unterminated CSS block "${header}"`);
@@ -50,7 +55,7 @@ function readToken(block: string, token: string): string {
 }
 
 test(".aq-prose a uses --color-yang-ink and passes WCAG AA contrast in both light and dark themes (#593)", () => {
-  const ruleMatch = indexCss.match(/\.aq-prose\s+a\s*\{([^}]+)\}/);
+  const ruleMatch = stripCssComments(indexCss).match(/\.aq-prose\s+a\s*\{([^}]+)\}/);
   assert.ok(ruleMatch, "expected .aq-prose a rule in index.css");
   const ruleBody = ruleMatch[1];
 
