@@ -791,6 +791,94 @@ namespace {
 	}
 	$check( \AQ\ReleaseIngest::session_user_ok() === true, 'session_user_ok works again after clearing API token' );
 
+	// 12. Regression test (#629): rest_ingest() writes lyrics to aq_tracks.lyrics (not manuscript),
+	//     and DistroKid::build_release_payload() + rest_distribute() read aq_tracks.lyrics.
+	$GLOBALS['aq_test_uid']      = 42;
+	$GLOBALS['aq_test_is_admin'] = false;
+	$sample_lyrics               = "[Verse 1]\nLine one\nLine two";
+	$ing_lyrics                  = \\AQ\\ReleaseIngest::rest_ingest(
+		new T_Ingest_Request(
+			[
+				'title'       => 'Lyrics Column Regression',
+				'caption'     => 'Caption stays separate from lyrics.',
+				'lyrics'      => $sample_lyrics,
+				'publish_now' => '1',
+			],
+			[
+				'audio' => [ 'name' => 'audio_only.mp3', 'tmp_name' => $f_mp3, 'error' => 0 ],
+			]
+		)
+	);
+	$check( is_array( $ing_lyrics ) && ! empty( $ing_lyrics['ok'] ), '#629 ingest with lyrics returns ok=true' );
+	$tid_lyrics = (int) ( $ing_lyrics['track_id'] ?? 0 );
+	$row_lyrics = \\AQ\\Data::one( 'SELECT * FROM wp_aq_tracks WHERE id = %d', [ $tid_lyrics ] );
+	$check( is_array( $row_lyrics ) && ( $row_lyrics['kind'] ?? '' ) === 'music', '#629 ingested track has kind=music' );
+	$check( (string) ( $row_lyrics['lyrics'] ?? '' ) === $sample_lyrics, '#629 rest_ingest populates aq_tracks.lyrics' );
+	$check( (string) ( $row_lyrics['manuscript'] ?? '' ) === '', '#629 rest_ingest leaves aq_tracks.manuscript empty' );
+	$check( (string) ( $row_lyrics['summary'] ?? '' ) === 'Caption stays separate from lyrics.', '#629 rest_ingest keeps caption in aq_tracks.summary' );
+
+	// DistroKid reads lyrics directly from the track row when no override is passed.
+	$dk_payload = \\AQ\\DistroKid::build_release_payload( $row_lyrics, [], [] );
+	$check( (string) ( $dk_payload['lyrics'] ?? '' ) === $sample_lyrics, '#629 DistroKid::build_release_payload reads aq_tracks.lyrics' );
+
+	// When release-meta.json is absent, rest_distribute() falls back to aq_tracks.lyrics.
+	$meta_file_lyrics = $uploads_dir . DIRECTORY_SEPARATOR . \\AQ\\ReleaseIngest::SUBDIR . DIRECTORY_SEPARATOR . $tid_lyrics . DIRECTORY_SEPARATOR . \\AQ\\ReleaseIngest::META_FILENAME;
+	@unlink( $meta_file_lyrics );
+	$dist_lyrics = \\AQ\\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_lyrics ] ) );
+	$check( is_array( $dist_lyrics ) && ! empty( $dist_lyrics['ok'] ), '#629 rest_distribute succeeds without release-meta.json' );
+	$outbox_lyrics = \\AQ\\AutoPublishOutbox::get( 'track', $tid_lyrics );
+	$meta_lyrics   = \\AQ\\Data::dec( (string) ( $outbox_lyrics['meta_json'] ?? '' ) );
+	$check( (string) ( $meta_lyrics['lyrics'] ?? '' ) === $sample_lyrics, '#629 rest_distribute falls back to aq_tracks.lyrics when release-meta.json is missing' );
+
+	// Legacy fallback: a pre-fix track row with empty lyrics and populated manuscript still distributes lyrics.
+	$legacy_lyrics = "[Legacy Verse]\nPreserved from manuscript";
+	$tid_legacy    = (int) \\AQ\\Data::insert(
+		'aq_tracks',
+		[
+			'author_id'   => 42,
+			'slug'        => 'legacy-manuscript-lyrics-629',
+			'title'       => 'Legacy Manuscript Track',
+			'kind'        => 'music',
+			'voice'       => '',
+			'seconds'     => 0,
+			'brief'       => 'Legacy ingest',
+			'manuscript'  => $legacy_lyrics,
+			'summary'     => 'Legacy summary',
+			'lyrics'      => '',
+			'audio_url'   => $uploads_url . '/aq-releases/legacy/audio.mp3',
+			'audio_mime'  => 'audio/mpeg',
+			'cover'       => '',
+			'rights_ok'   => 1,
+			'status'      => 'published',
+			'track_state' => 'live',
+			'created'     => $cur_now,
+			'updated'     => $cur_now,
+		]
+	);
+	\\AQ\\AutoPublishOutbox::set_ai_metadata( 'track', $tid_legacy, true, 'release-ingest' );
+	$dist_legacy   = \\AQ\\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_legacy ] ) );
+	$check( is_array( $dist_legacy ) && ! empty( $dist_legacy['ok'] ), '#629 rest_distribute succeeds on legacy manuscript-only track' );
+	$outbox_legacy = \\AQ\\AutoPublishOutbox::get( 'track', $tid_legacy );
+	$meta_legacy   = \\AQ\\Data::dec( (string) ( $outbox_legacy['meta_json'] ?? '' ) );
+	$check( (string) ( $meta_legacy['lyrics'] ?? '' ) === $legacy_lyrics, '#629 rest_distribute falls back to aq_tracks.manuscript for legacy pre-fix tracks' );
+
+	// Ingest with lyrics and empty caption still populates both lyrics and summary fallback while keeping manuscript empty.
+	$ing_nocap = \\AQ\\ReleaseIngest::rest_ingest(
+		new T_Ingest_Request(
+			[
+				'title'       => 'Lyrics Only No Caption',
+				'lyrics'      => $sample_lyrics,
+				'publish_now' => '0',
+			],
+			[
+				'audio' => [ 'name' => 'audio_only.mp3', 'tmp_name' => $f_mp3, 'error' => 0 ],
+			]
+		)
+	);
+	$tid_nocap = (int) ( $ing_nocap['track_id'] ?? 0 );
+	$row_nocap = \\AQ\\Data::one( 'SELECT lyrics, manuscript, summary FROM wp_aq_tracks WHERE id = %d', [ $tid_nocap ] );
+	$check( (string) ( $row_nocap['lyrics'] ?? '' ) === $sample_lyrics && (string) ( $row_nocap['manuscript'] ?? '' ) === '' && (string) ( $row_nocap['summary'] ?? '' ) === $sample_lyrics, '#629 ingest without caption stores lyrics in lyrics + summary and keeps manuscript empty' );
+
 	// Cleanup temp files.
 	\AQ\ReleaseIngest::reset_seams();
 	\AQ\AutoPublishQueue::reset_seams();

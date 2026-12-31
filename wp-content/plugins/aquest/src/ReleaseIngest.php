@@ -280,8 +280,9 @@ final class ReleaseIngest {
 				'voice'       => '',
 				'seconds'     => 0,
 				'brief'       => $caption !== '' ? $caption : ( $lore !== '' ? $lore : 'Finished release ingest' ),
-				'manuscript'  => $lyrics,
+				'manuscript'  => '',
 				'summary'     => $caption !== '' ? $caption : $lyrics,
+				'lyrics'      => $lyrics,
 				'audio_url'   => '',
 				'audio_mime'  => $audio_spec['mime'],
 				'cover'       => '',
@@ -561,8 +562,15 @@ final class ReleaseIngest {
 			(string) self::param( $req, 'caption', (string) ( $stored_meta['caption'] ?? $track['summary'] ?? '' ) ),
 			$max_caption
 		);
+		$fallback_lyrics = (string) ( $stored_meta['lyrics'] ?? '' );
+		if ( $fallback_lyrics === '' ) {
+			$fallback_lyrics = (string) ( $track['lyrics'] ?? '' );
+		}
+		if ( $fallback_lyrics === '' ) {
+			$fallback_lyrics = (string) ( $track['manuscript'] ?? '' );
+		}
 		$lyrics = self::clip_textarea(
-			(string) self::param( $req, 'lyrics', (string) ( $stored_meta['lyrics'] ?? $track['manuscript'] ?? '' ) ),
+			(string) self::param( $req, 'lyrics', $fallback_lyrics ),
 			$max_lyrics
 		);
 		$lore = self::clip_textarea(
