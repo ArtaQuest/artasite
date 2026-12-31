@@ -6,6 +6,7 @@ import { OfflineBanner } from "./components/OfflineBanner";
 import { I18nGate } from "./components/I18nGate";
 import { IdentityGate } from "./components/IdentityGate";
 import { isLoggedIn, localePath } from "./lib/wp";
+import { langBasename, stripLang } from "./lib/locale-routing";
 import { dismissBootScreen } from "./lib/boot";
 import { canOutreach } from "./lib/api";
 import { isListenPath } from "./lib/release";
@@ -105,22 +106,8 @@ function CatchAll() {
 // HTML + schema.org) inside the React mount as the crawler/no-JS layer, and React renders
 // over it. WP must serve the app template for these paths (see includes/aq-app.php).
 
-// The i18n plugin prefixes non-English URLs (/ar/, /es/, /zh/ …) and sets <html lang>.
-// React Router must strip that prefix or no route matches on translated pages (the whole
-// app would fall back to the server SEO stub). Derive the basename from the first path
-// segment when it equals the server-set language — robust + can't false-match a real route.
-// With the basename set, in-app <Link>s also stay within the visitor's language automatically.
-function langBasename(): string | undefined {
-  if (typeof window === "undefined") return undefined;
-  const seg = (window.location.pathname.split("/")[1] || "").toLowerCase();
-  // Prefer the server-set language (AQ_I18N.current) over <html lang>: a browser "translate
-  // this page" feature rewrites <html lang> (e.g. fr-FR → en, adding class="translated-ltr")
-  // a beat after load. Trusting that mutated attribute would drop the basename and break
-  // routing on translated pages, collapsing the SPA to the server SEO stub.
-  const w = window as unknown as { AQ_I18N?: { current?: string } };
-  const lang = (w.AQ_I18N?.current || document.documentElement.lang || "en").toLowerCase().split("-")[0];
-  return seg && lang !== "en" && seg === lang ? "/" + seg : undefined;
-}
+// langBasename() and stripLang() live in ./lib/locale-routing so they preserve hyphenated
+// locales (zh-tw, mni-mtei) and share unit-tested logic with wp.ts (#616).
 
 // Per-route browser-tab title for client-side navigation. The server renders the correct
 // <title> for the first paint + crawlers (see aq_app_seo_html); without this the SPA never
@@ -167,15 +154,7 @@ function RouteTitle() {
   return null;
 }
 
-// Strip the language path prefix (/fa, /ar…) so navigate() — which re-adds the basename —
-// targets the right route. Mirrors langBasename(): only strips a first segment that equals
-// the server-set current language (never a real route).
-function stripLang(pathname: string): string {
-  const seg = (pathname.split("/")[1] || "").toLowerCase();
-  const w = window as unknown as { AQ_I18N?: { current?: string } };
-  const lang = (w.AQ_I18N?.current || document.documentElement.lang || "en").toLowerCase().split("-")[0];
-  return seg && lang !== "en" && seg === lang ? "/" + pathname.split("/").slice(2).join("/") : pathname;
-}
+// stripLang() imported from ./lib/locale-routing above.
 
 // Allow-list of React-routable paths (locale prefix already stripped). Anything NOT matched
 // here — the WP-served lesson player /courses/<slug>/<id>, /my-account, /wishlist, /wp-*,

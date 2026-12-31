@@ -15,6 +15,7 @@
  */
 
 import { refreshNonce, restNonce } from "./api";
+import { localePath } from "./locale-routing";
 import {
   normalizeFollowRecommendations,
   normalizeProfileClaimMeta,
@@ -91,9 +92,7 @@ export function googleSignIn(credential: string, redirect = "/"): Promise<AuthRe
 // ── Sign out (ticket #42 — immediate, no WP confirmation interstitial) ────────────────────────────
 /** The visitor's locale-prefixed homepage ("/" for English) — where sign-out lands. */
 function homePath(): string {
-  if (typeof window === "undefined") return "/";
-  const lang = ((window as unknown as { AQ_I18N?: { current?: string } }).AQ_I18N?.current || "en").toLowerCase().split("-")[0];
-  return !lang || lang === "en" ? "/" : `/${lang}/`;
+  return localePath("/");
 }
 /** The classic nonce-carrying WP logout URL — the last-resort fallback only. */
 function logoutUrl(): string {
