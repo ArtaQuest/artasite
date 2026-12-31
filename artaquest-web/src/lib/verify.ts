@@ -13,10 +13,9 @@ import {
   shouldAutoCropPhotoKind,
   type PhotoUploadKind,
 } from "./face-autocrop";
+import { fetchWithNonceRetry } from "./nonce";
 
 const BASE = "/wp-json/aq/v1";
-const NONCE =
-  (typeof window !== "undefined" && (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE) || "";
 
 export type VerifyStatus = {
   full_name: string; birthday: string; has_identity: boolean;
@@ -77,12 +76,11 @@ export type PreparedPhotoUpload = {
 };
 
 async function req<T>(path: string, method: "GET" | "POST" | "DELETE", body?: unknown): Promise<T> {
-  const r = await fetch(`${BASE}${path}`, {
-    method,
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
+  const r = await fetchWithNonceRetry(
+    `${BASE}${path}`,
+    { method, ...(body ? { body: JSON.stringify(body) } : {}) },
+    { "Content-Type": "application/json" },
+  );
   const j = (await r.json().catch(() => ({}))) as T & { error?: string; message?: string };
   if (!r.ok) return { ...(j as object), error: (j as { error?: string }).error || "error", message: (j as { message?: string }).message } as T;
   return j;
@@ -90,12 +88,11 @@ async function req<T>(path: string, method: "GET" | "POST" | "DELETE", body?: un
 
 /** Public verification facts for any profile (verified badge + public birthday + the verified-country
  *  avatar flag). Self-contained so it doesn't depend on the main profile loader (which is under
- *  refactor). */
+ *  refactor). Public GET omits X-WP-Nonce so a stale cached nonce never turns it into 403. */
 export async function profileVerification(slug: string): Promise<{ verified: boolean; birthday: string; full_name: string; country: string } | null> {
   try {
     const r = await fetch(`${BASE}/profile?slug=${encodeURIComponent(slug)}`, {
       credentials: "include",
-      headers: NONCE ? { "X-WP-Nonce": NONCE } : {},
     });
     if (!r.ok) return null;
     const j = (await r.json()) as { verified?: boolean; birthday?: string; full_name?: string; country?: string };
