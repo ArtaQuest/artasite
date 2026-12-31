@@ -1,4 +1,4 @@
-import { type ReactNode, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import Arta from "../generated/arta/render/Arta";
 import { LanguageSelector } from "./LanguageSelector";
@@ -20,6 +20,7 @@ import { HAPPY_UPDATED_EVENT, happyProps, type HappyUpdatedDetail } from "./happ
 import { ArtaAvatar } from "./arta";
 import { BlueCheck } from "./BlueCheck";
 import { computeTopbarFieldStyle } from "./topbar-layout";
+import { MENU_TOGGLE_ID, SIDEBAR_ID, isMobileDrawerDialog, isMobileSidebarInert } from "./appshell-a11y";
 
 const w = (typeof window !== "undefined" ? (window as unknown as Record<string, string>) : {}) || {};
 
@@ -30,6 +31,21 @@ const w = (typeof window !== "undefined" ? (window as unknown as Record<string, 
 // On desktop the menus sit beside/over content that should keep scrolling, so the lock must never
 // apply there — gate on the same md (768px) breakpoint as the drawers and re-sync if the viewport
 // crosses it while a menu is open. Mirrors UserMenu's account drawer.
+function useIsDesktop(): boolean {
+  const [desktop, setDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const sync = () => setDesktop(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return desktop;
+}
+
 function useMobileScrollLock(active: boolean) {
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -373,6 +389,7 @@ function AccountRow({ me, labelShow, onNavigate }: {
   const [open, setOpen] = useState(false);
   const [happy, setHappy] = useState(() => happyProps(me));
   const wrap = useRef<HTMLDivElement | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     const onHappy = (e: Event) => {
       const detail = (e as CustomEvent<HappyUpdatedDetail>).detail;
@@ -384,7 +401,7 @@ function AccountRow({ me, labelShow, onNavigate }: {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); btnRef.current?.focus(); } };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
@@ -404,29 +421,31 @@ function AccountRow({ me, labelShow, onNavigate }: {
           </button>
         </div>
       )}
-      <a href={href} onClick={onNavigate} aria-label={`${me.name} — your profile`}
-        className="mx-2 mb-3 mt-1 flex min-h-14 shrink-0 items-center rounded-pill py-1 transition-colors hover:bg-veil/[0.06]">
-        <span className="grid w-[52px] shrink-0 place-items-center">
-          <Avatar src={me.avatar} name={me.name} {...happy} className="h-9 w-9 text-[13px] text-ink ring-1 ring-yin-ink/50" />
-        </span>
-        {/* A NAME IS NEVER SHORTENED — nameClass wraps and steps the type down (lib/fmt). */}
-        <span className={`min-w-0 flex-1 pe-1 transition-opacity duration-200 ${labelShow}`}>
-          <span className={`block font-bold text-ink ${nameClass(me.name)}`}>{me.name}{me.verified && <BlueCheck size={15} className="ms-1" />}</span>
-          <span className={`block break-all leading-tight text-ink-2 ${nameSize(me.slug || "", 13)}`} data-ay-skip="1">@{me.slug}</span>
-        </span>
-        <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label="Account options"
-          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}
+      <div className="mx-2 mb-3 mt-1 flex min-h-14 shrink-0 items-center rounded-pill py-1 transition-colors hover:bg-veil/[0.06]">
+        <a href={href} onClick={onNavigate} aria-label={`${me.name} — your profile`}
+          className="flex min-w-0 flex-1 items-center rounded-pill py-0.5">
+          <span className="grid w-[52px] shrink-0 place-items-center">
+            <Avatar src={me.avatar} name={me.name} {...happy} className="h-9 w-9 text-[13px] text-ink ring-1 ring-yin-ink/50" />
+          </span>
+          {/* A NAME IS NEVER SHORTENED — nameClass wraps and steps the type down (lib/fmt). */}
+          <span className={`min-w-0 flex-1 pe-1 transition-opacity duration-200 ${labelShow}`}>
+            <span className={`block font-bold text-ink ${nameClass(me.name)}`}>{me.name}{me.verified && <BlueCheck size={15} className="ms-1" />}</span>
+            <span className={`block break-all leading-tight text-ink-2 ${nameSize(me.slug || "", 13)}`} data-ay-skip="1">@{me.slug}</span>
+          </span>
+        </a>
+        <button ref={btnRef} type="button" aria-haspopup="menu" aria-expanded={open} aria-label="Account options"
+          onClick={() => setOpen((v) => !v)}
           className={`me-2 grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-3 transition-colors hover:bg-veil/10 hover:text-ink ${labelShow}`}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden>
             <circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" />
           </svg>
         </button>
-      </a>
+      </div>
     </div>
   );
 }
 
-function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: boolean; onNavigate: () => void }) {
+function Sidebar({ active, expanded, desktop, onNavigate }: { active: string; expanded: boolean; desktop: boolean; onNavigate: () => void }) {
   // Labels by VIEWPORT, not by state: visible in the phone drawer (it is the full panel),
   // hidden on the md icon rail, visible again from xl where the sidebar has its label column.
   const labelShow = "opacity-100 md:opacity-0 xl:opacity-100";
@@ -437,8 +456,42 @@ function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: b
   const items = isLoggedIn() ? NAV.filter((n) => (n.outreach ? canOutreach() : !n.admin || isOperator())) : NAV.filter((n) => !n.auth);
   // The account row at the foot needs the viewer; server-injected, so it is static for the page.
   const me = isLoggedIn() ? currentUser() : null;
+  const asideRef = useRef<HTMLElement | null>(null);
+  const drawerOpen = isMobileDrawerDialog(desktop, expanded);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const panel = asideRef.current;
+    if (!panel) return;
+    const focusables = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])'))
+        .filter((el) => el.offsetParent !== null);
+    focusables()[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onNavigate(); return; }
+      if (e.key !== "Tab") return;
+      const f = focusables();
+      if (!f.length) { e.preventDefault(); return; }
+      const first = f[0], last = f[f.length - 1], cur = document.activeElement;
+      if (e.shiftKey) {
+        if (cur === first || !panel.contains(cur)) { e.preventDefault(); last.focus(); }
+      } else if (cur === last || !panel.contains(cur)) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.getElementById(MENU_TOGGLE_ID)?.focus();
+    };
+  }, [drawerOpen, onNavigate]);
   return (
     <aside
+      ref={asideRef}
+      id={SIDEBAR_ID}
+      role={drawerOpen ? "dialog" : undefined}
+      aria-modal={drawerOpen ? true : undefined}
+      aria-label="Primary navigation"
+      inert={isMobileSidebarInert(desktop, expanded)}
       // Two behaviours, like X:
       //   • Phone (max-md): NO rail. The panel is full width and lives off-canvas, sliding in
       //     (translateX) over a scrim when the drawer opens.
@@ -465,7 +518,7 @@ function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: b
         {/* nav — scrolls on its own; the hidden scrollbar keeps the rail clean. Each icon box
             is exactly w-rail wide, so the glyph is centred in the collapsed rail and the label
             (which starts past the rail edge) is clipped until the aside widens. */}
-        <nav className="mt-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain pb-4 max-md:gap-0 max-md:pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <nav aria-label="Primary navigation" className="mt-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain pb-4 max-md:gap-0 max-md:pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {items.map((n, idx) => {
             const navSeg = "/" + (n.href.split("/").filter(Boolean)[0] || "");
             // Profile (/user-account/) and Settings (/user-account/?settings=1) share a first
@@ -506,7 +559,7 @@ function Sidebar({ active, expanded, onNavigate }: { active: string; expanded: b
             // never asked about, and they cost a line of chrome each.
             const showDivider = n.divider === true && idx > 0;
             const link = n.external ? (
-              <a href={localePath(n.href)} onClick={onNavigate} aria-label={n.label} className={cls}>{inner}</a>
+              <a href={localePath(n.href)} onClick={onNavigate} aria-label={n.label} aria-current={on ? "page" : undefined} className={cls}>{inner}</a>
             ) : (
               <Link to={n.href} onClick={onNavigate} aria-label={n.label} aria-current={on ? "page" : undefined} className={cls}>{inner}</Link>
             );
@@ -628,7 +681,7 @@ function useContentFrame(enabled: boolean) {
   return f;
 }
 
-function Topbar({ onMenu }: { onMenu: () => void }) {
+function Topbar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boolean }) {
   const wide = useWide();
   const frame = useContentFrame(wide);
   const leftRef = useRef<HTMLDivElement | null>(null);
@@ -699,7 +752,7 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
               it: "no ham menu in desktop"). On md+ the nav is a permanent fixture of the layout —
               an icon rail that becomes the labelled sidebar at xl, responsively, with nothing to
               toggle — so a hamburger there would be a control for a state that no longer exists. */}
-          <IconButton label="Toggle menu" onClick={onMenu} className="h-9 w-9 shrink-0 md:hidden">
+          <IconButton id={MENU_TOGGLE_ID} label={menuOpen ? "Close menu" : "Toggle menu"} aria-expanded={menuOpen} aria-controls={SIDEBAR_ID} onClick={onMenu} className="h-9 w-9 shrink-0 md:hidden">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M3 6h18M3 12h18M3 18h18" /></svg>
           </IconButton>
           {/* The one lockup, at the window's start edge, where Reddit puts its own. */}
@@ -775,11 +828,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Desktop's nav has no state at all any more: it is an icon rail from md and the labelled
   // sidebar from xl, decided by the viewport the way X decides it, so the only thing left to
   // open or close is the phone's overlay drawer — which rests closed.
-  const isDesktop = () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
+  const desktop = useIsDesktop();
   const [expanded, setExpanded] = useState(false);
   // Navigating closes the drawer on phones (it overlays the page); on desktop the panel
   // sits beside the content, so a nav click leaves it open — what the extra space affords.
-  const collapse = () => { if (!isDesktop()) setExpanded(false); };
+  const collapse = useCallback(() => { if (!desktop) setExpanded(false); }, [desktop]);
 
   // Cross-language navigation safety net. Most in-page links + CTAs are plain anchors that
   // full-reload to WordPress-served routes; the i18n router only prefixes URLs it is handed,
@@ -828,9 +881,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           on the window's centre line: while the bar began after the rail, a field centred in it sat
           128px right of the window centre with the rail open and 34px with it collapsed — centred
           on the bar, never on the screen, and it MOVED when the rail did. */}
-      <Topbar onMenu={() => setExpanded((v) => !v)} />
+      <Topbar onMenu={() => setExpanded((v) => !v)} menuOpen={expanded} />
       {/* One integrated sidebar: static icon rail that widens in place when expanded. */}
-      <Sidebar active={active} expanded={expanded} onNavigate={collapse} />
+      <Sidebar active={active} expanded={expanded} desktop={desktop} onNavigate={collapse} />
       {/* Scrim — only while expanded, and only on phones (Kaggle leaves desktop un-dimmed
           since the widened panel just overlays beside the content). Fades to match the
           240ms width animation; tap anywhere to collapse. */}
