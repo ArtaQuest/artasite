@@ -761,6 +761,12 @@ if [ -f wp-content/plugins/aquest/tools/test-chat-purge-blob.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-purge-blob.php failed"; mark; fi
 else fail "test-chat-purge-blob.php missing"; mark; fi
 
+step "ArtaChat list_chats — purge expired disappearing messages before unread and last_at (#588)"
+if [ -f wp-content/plugins/aquest/tools/test-chat-list-expired.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-chat-list-expired.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-list-expired.php failed"; mark; fi
+else fail "test-chat-list-expired.php missing"; mark; fi
+
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
 # shellcheck disable=SC2034
