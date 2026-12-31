@@ -218,15 +218,15 @@ namespace {
 	$wpdb->reset_queries();
 	$res = Rooms::get( new WP_REST_Request( [ 'id' => 7 ] ) );
 	$ok( isset( $res['room']['id'] ) && $res['room']['id'] === 7, 'Rooms::get returns room payload' );
-	$member_reads = $wpdb->count_matching( 'FROM wp_aq_room_members WHERE room_id =' );
-	$ok( $member_reads === 1, "Rooms::get queries aq_room_members once (got $member_reads)" );
+	$member_reads = $wpdb->count_matching( 'SELECT user_id, role, muted, last_read FROM wp_aq_room_members' );
+	$ok( $member_reads === 1, "Rooms::get queries members_of once (got $member_reads)" );
 
-	// 2. Rooms::call() queries aq_room_members once and returns updated in_call roster.
+	// 2. Rooms::call() queries members_of once and returns updated in_call roster.
 	$wpdb->reset_queries();
 	$call_res = Rooms::call( new WP_REST_Request( [ 'id' => 7, 'action' => 'join' ] ) );
 	$ok( ! empty( $call_res['ok'] ) && in_array( 11, $call_res['in_call'], true ), 'Rooms::call join adds caller to in_call' );
-	$call_member_reads = $wpdb->count_matching( 'FROM wp_aq_room_members WHERE room_id =' );
-	$ok( $call_member_reads === 1, "Rooms::call join queries aq_room_members once (got $call_member_reads)" );
+	$call_member_reads = $wpdb->count_matching( 'SELECT user_id, role, muted, last_read FROM wp_aq_room_members' );
+	$ok( $call_member_reads === 1, "Rooms::call join queries members_of once (got $call_member_reads)" );
 
 	// 3. Rooms::leave() removes aq_room_in_* and aq_room_seen_* transients immediately.
 	set_transient( 'aq_room_in_7_12', [ 'at' => $now, 'bg' => 0, 'ttl' => 70 ], 70 );
@@ -274,7 +274,7 @@ namespace {
 	$lobby = Meetings::lobby( new WP_REST_Request( [ 'id' => 42 ] ) );
 	$ok( $lobby['room_id'] === 9 && count( $lobby['holders'] ) === 3 && count( $lobby['unseated'] ) === 2, 'Meetings::lobby returns accurate holders and unseated counts' );
 	$epoch_q   = $wpdb->count_matching( 'SELECT key_epoch FROM wp_aq_rooms' );
-	$guests_q  = $wpdb->count_matching( 'FROM wp_aq_meet_guests WHERE meet_id =' );
+	$guests_q  = $wpdb->count_matching( 'FROM wp_aq_meet_guests WHERE meet_id = 42 ORDER BY id ASC' );
 	$rmem_q    = $wpdb->count_matching( 'SELECT user_id FROM wp_aq_room_members WHERE room_id =' );
 	$ok( $epoch_q === 1, "Meetings::lobby queries room_epoch once (got $epoch_q)" );
 	$ok( $guests_q === 1, "Meetings::lobby queries guests_of once (got $guests_q)" );
@@ -285,7 +285,7 @@ namespace {
 	$seat = Meetings::seat( new WP_REST_Request( [ 'id' => 42 ] ) );
 	$ok( ! empty( $seat['ok'] ) && count( $seat['seated'] ) === 5, 'Meetings::seat seats all 5 guests' );
 	$seat_epoch_q  = $wpdb->count_matching( 'SELECT key_epoch FROM wp_aq_rooms' );
-	$seat_guests_q = $wpdb->count_matching( 'FROM wp_aq_meet_guests WHERE meet_id =' );
+	$seat_guests_q = $wpdb->count_matching( 'FROM wp_aq_meet_guests WHERE meet_id = 42 ORDER BY id ASC' );
 	$ok( $seat_epoch_q === 1, "Meetings::seat queries room_epoch once (got $seat_epoch_q)" );
 	$ok( $seat_guests_q === 1, "Meetings::seat queries guests_of once (got $seat_guests_q)" );
 

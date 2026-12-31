@@ -548,6 +548,7 @@ run_web_unit_test "webrtc opus"    src/lib/webrtc.opus.test.ts
 run_web_unit_test "webrtc agc"     src/lib/webrtc.agc.test.ts
 run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
 run_web_unit_test "webrtc abr"     src/lib/webrtc.abr.test.ts
+run_web_unit_test "webrtc quality" src/lib/webrtc.quality.test.ts
 run_web_unit_test "cast live"      src/lib/cast-live.test.ts
 run_web_unit_test "about founder"  src/pages/about-founder.test.ts
 run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
