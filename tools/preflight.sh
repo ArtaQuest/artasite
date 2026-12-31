@@ -586,6 +586,7 @@ run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
 run_web_unit_test "search sheet a11y" src/components/search-sheet-a11y.test.ts
 run_web_unit_test "player dialog"  src/components/player-dialog.test.ts
 run_web_unit_test "contrast a11y"  src/components/contrast-a11y.test.ts
+run_web_unit_test "booking time locale" src/lib/booking-time.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
