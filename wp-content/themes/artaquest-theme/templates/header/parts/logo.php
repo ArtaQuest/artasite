@@ -13,8 +13,10 @@
  * Geometry copies Kaggle (mark anchored top-left, ~28px tall); brand
  * colours stay ours (Yin #42A6FF + Yang #FFA642).
  */
-$ay_lang = class_exists( 'AQ_I18N_Router' ) ? AQ_I18N_Router::current() : 'en';
-$ay_rtl  = in_array( $ay_lang, array( 'ar', 'fa', 'ur' ), true );
+$ay_lang = ( class_exists( '\AQ\I18n' ) && method_exists( '\AQ\I18n', 'current' ) ) ? \AQ\I18n::current() : 'en';
+$ay_rtl  = class_exists( '\AQ\I18n' )
+	? in_array( $ay_lang, \AQ\I18n::RTL, true )
+	: in_array( $ay_lang, array( 'ar', 'fa', 'ur' ), true );
 
 // iter-348 (user 2026-05-25): replace text wordmark with the AQ brand mark —
 // gold "AQ" on a blue rounded tile (see aq_brand_svg() in functions.php).
