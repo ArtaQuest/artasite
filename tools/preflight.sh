@@ -460,6 +460,7 @@ run_aq_php_test "Theme cache-control — private/HMAC routes & 404s"    test-the
 run_aq_php_test "Theme comments nav — wp_kses_post anchor links"      test-theme-comments-nav.php
 run_aq_php_test "ThemeI18nRouter — aq_current_locale, sanctioned, RTL logo, content hrefs" test-theme-i18n-router.php
 run_aq_php_test "Theme post templates — author fallback and option guards" test-theme-post-templates.php
+run_aq_php_test "NewsDetectionSEO — /news/<slug>/ crawler HTML, NewsArticle JSON-LD, aqnews sitemap (#604)" test-news-detection-seo.php
 run_aq_php_test "Scholar citation meta — article kind and Kaggle author (#520)" test-scholar-citation-meta.php
 run_aq_php_test "Topics — taxonomy helpers and typology-meta sync"    test-topics.php
 run_aq_php_test "Trends — demand score, import upsert, get endpoint"  test-trends.php

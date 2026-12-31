@@ -972,6 +972,57 @@ function aq_app_seo_html() {
 		$html .= '<p><a href="' . esc_url( home_url( '/music/' ) ) . '">More music on ArtaQuest</a> · <a href="' . esc_url( home_url( '/works/' ) ) . '">The Feed</a></p>';
 		return $html;
 	}
+	$det = aq_app_current_detection();
+	if ( $det ) {
+		$meta     = json_decode( (string) ( $det->measures ?? '' ), true );
+		$meta     = is_array( $meta ) ? $meta : array();
+		$src      = is_array( $meta['source'] ?? null ) ? $meta['source'] : array();
+		$inst     = trim( (string) ( $src['name'] ?? '' ) );
+		$src_url  = trim( (string) ( $src['url'] ?? '' ) );
+		$place    = trim( (string) ( $det->place ?? '' ) );
+		$country  = trim( (string) ( $det->country ?? '' ) );
+		$location = ( '' !== $place && '' !== $country && false === stripos( $place, $country ) )
+			? $place . ', ' . $country
+			: ( '' !== $place ? $place : $country );
+		$html  = '<h1>' . esc_html( (string) $det->headline ) . '</h1>';
+		$html .= '<p>' . esc_html( aq_detection_description( $det ) ) . '</p>';
+		$facts = array();
+		if ( ! empty( $det->first_ts ) ) {
+			$facts[] = array( 'Observed', gmdate( 'j F Y, H:i', (int) $det->first_ts ) . ' UTC' );
+		}
+		if ( '' !== $location ) {
+			$facts[] = array( 'Where', $location );
+		}
+		if ( '' !== $inst ) {
+			$facts[] = array( 'Source', $inst, preg_match( '#^https?://#i', $src_url ) ? $src_url : '' );
+		}
+		if ( $facts ) {
+			$html .= '<dl>';
+			foreach ( $facts as $f ) {
+				$html .= '<dt>' . esc_html( $f[0] ) . '</dt><dd>';
+				if ( ! empty( $f[2] ) ) {
+					$html .= '<a href="' . esc_url( $f[2] ) . '" rel="nofollow noopener noreferrer">' . esc_html( $f[1] ) . '</a>';
+				} else {
+					$html .= esc_html( $f[1] );
+				}
+				$html .= '</dd>';
+			}
+			$html .= '</dl>';
+		}
+		$readings = is_array( $meta['measures'] ?? null ) ? $meta['measures'] : array();
+		$items    = array();
+		foreach ( $readings as $k => $v ) {
+			if ( is_scalar( $v ) && '' !== trim( (string) $v ) ) {
+				$items[] = '<li><strong>' . esc_html( (string) $k ) . ':</strong> ' . esc_html( (string) $v ) . '</li>';
+			}
+		}
+		if ( $items ) {
+			$html .= '<ul>' . implode( '', $items ) . '</ul>';
+		}
+		$html .= '<p>These figures describe what an instrument measured. They do not establish the cause of the event, who was involved, or any consequence on the ground.</p>';
+		$html .= '<p><a href="' . esc_url( home_url( '/works/' ) ) . '">' . esc_html( aq_seo_tr( 'The Feed' ) ) . '</a></p>';
+		return $html;
+	}
 	// The Feed hub (/works/) + the eleven kind hubs: the route summary + every published notebook
 	// (of that kind) as a crawlable link, so search engines discover works from the hubs (the React
 	// grids are JS-only). Guarded — the aq_notebooks table may not exist yet on a cold site.
@@ -1341,29 +1392,7 @@ function aq_app_head_meta() {
 		}
 		$type = 'music.song';
 	} elseif ( $det ) {
-		// Describe it the way the page does: an instrument measured something, at a place, at a
-		// time. No interpretation — the detector's own words are all this is allowed to claim.
-		// The headline usually ALREADY carries the place ("Internet connectivity loss, Hong Kong"),
-		// so appending it unconditionally produced "…, Hong Kong, Hong Kong". Append only when the
-		// headline does not already say it.
-		$where = trim( (string) ( $det->place ?: $det->country ) );
-		if ( '' !== $where && false !== stripos( (string) $det->headline, $where ) ) {
-			$where = '';
-		}
-		$meta  = json_decode( (string) ( $det->measures ?? '' ), true );
-		$inst  = trim( (string) ( $meta['source']['name'] ?? '' ) );
-		$desc  = '' !== $inst
-			? sprintf(
-				'%s%s — measured by %s. The reading, its full provenance and what it does not establish.',
-				(string) $det->headline,
-				'' !== $where ? ', ' . $where : '',
-				$inst
-			)
-			: sprintf(
-				'%s%s. The reading, its full provenance and what it does not establish.',
-				(string) $det->headline,
-				'' !== $where ? ', ' . $where : ''
-			);
+		$desc = aq_detection_description( $det );
 		$type = 'article';
 	} elseif ( $thread ) {
 		$desc = (string) $thread->body;
@@ -1453,6 +1482,8 @@ function aq_app_head_meta() {
 		$url = aq_notebook_url( $nb ); // self-canonical: each published notebook is its own indexable page
 	} elseif ( $track ) {
 		$url = home_url( '/listen/' . (int) $track->id . '/' );
+	} elseif ( $det ) {
+		$url = aq_detection_url( $det );
 	} elseif ( $fpost ) {
 		$url = home_url( '/works/?post=' . (int) $fpost['id'] );
 	} elseif ( $thread ) {
@@ -2476,14 +2507,70 @@ add_action( 'template_redirect', function () {
  * a URL that is already published; the fallback to `ekey` covers rows published before that scheme.
  * Memoised, and safe on a cold site where the table does not exist yet.
  */
+/**
+ * Canonical URL for an ArtaNews detection row: /news/<slug>-e<id>/ (matching AQ\News::event_slug()).
+ *
+ * @param object $det Row from aq_news_events with id and headline.
+ * @return string
+ */
+function aq_detection_url( $det ) {
+	if ( class_exists( '\\AQ\\News' ) && method_exists( '\\AQ\\News', 'event_slug' ) ) {
+		$slug = \AQ\News::event_slug(
+			array(
+				'id'       => (int) ( $det->id ?? 0 ),
+				'headline' => (string) ( $det->headline ?? '' ),
+			)
+		);
+	} else {
+		$raw = (string) ( $det->headline ?? '' );
+		if ( function_exists( 'remove_accents' ) ) {
+			$raw = remove_accents( $raw );
+		}
+		$b    = sanitize_title( $raw );
+		$b    = trim( (string) preg_replace( '/-+/', '-', preg_replace( '/[^a-z0-9]+/', '-', strtolower( rawurldecode( $b ) ) ) ), '-' );
+		$slug = mb_substr( '' !== $b ? $b : 'detection', 0, 90 ) . '-e' . (int) ( $det->id ?? 0 );
+	}
+	return home_url( '/news/' . $slug . '/' );
+}
+
+/**
+ * Honest measurement-only description for an ArtaNews detection, shared by head meta, crawler HTML,
+ * and NewsArticle JSON-LD so all three SEO layers stay aligned.
+ *
+ * @param object $det Row from aq_news_events.
+ * @return string
+ */
+function aq_detection_description( $det ) {
+	$where = trim( (string) ( ( $det->place ?? '' ) ?: ( $det->country ?? '' ) ) );
+	if ( '' !== $where && false !== stripos( (string) ( $det->headline ?? '' ), $where ) ) {
+		$where = '';
+	}
+	$meta = json_decode( (string) ( $det->measures ?? '' ), true );
+	$inst = is_array( $meta ) ? trim( (string) ( $meta['source']['name'] ?? '' ) ) : '';
+	return '' !== $inst
+		? sprintf(
+			'%s%s — measured by %s. The reading, its full provenance and what it does not establish.',
+			(string) $det->headline,
+			'' !== $where ? ', ' . $where : '',
+			$inst
+		)
+		: sprintf(
+			'%s%s. The reading, its full provenance and what it does not establish.',
+			(string) $det->headline,
+			'' !== $where ? ', ' . $where : ''
+		);
+}
+
 function aq_app_current_detection() {
-	static $cache = false;
-	if ( false !== $cache ) {
+	static $cached_path = null;
+	static $cache       = null;
+	$raw_path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	if ( $cached_path === $raw_path ) {
 		return $cache;
 	}
-	$cache = null;
-	$path  = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
-	$path  = preg_replace( '#^[a-z]{2}/#', '', $path ); // strip a locale prefix, as the guess-map does
+	$cached_path = $raw_path;
+	$cache       = null;
+	$path        = preg_replace( '#^[a-z]{2}/#', '', $raw_path ); // strip a locale prefix, as the guess-map does
 	if ( ! preg_match( '#^news/([a-z0-9-]+)$#', $path, $m ) ) {
 		return $cache;
 	}
@@ -2953,9 +3040,57 @@ if ( class_exists( 'WP_Sitemaps_Provider' ) ) {
 			return (int) ceil( $total / wp_sitemaps_get_max_urls( $this->object_type ) );
 		}
 	}
+	// ArtaNews detections → wp-sitemap-aqnews-*.xml. Guarded like AQ_Sitemap_Notebooks so a cold
+	// site without aq_news_events reports 0 pages instead of failing SQL.
+	class AQ_Sitemap_News extends WP_Sitemaps_Provider {
+		private $table_ok = null;
+		public function __construct() {
+			$this->name        = 'aqnews';
+			$this->object_type = 'aqnews';
+		}
+		private function table() {
+			global $wpdb;
+			$t = $wpdb->prefix . 'aq_news_events';
+			if ( null === $this->table_ok ) {
+				$this->table_ok = ( (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) ) === $t );
+			}
+			return $this->table_ok ? $t : '';
+		}
+		public function get_url_list( $page_num, $object_subtype = '' ) {
+			$t = $this->table();
+			if ( '' === $t ) {
+				return array();
+			}
+			global $wpdb;
+			$per  = wp_sitemaps_get_max_urls( $this->object_type );
+			$rows = $wpdb->get_results( $wpdb->prepare(
+				"SELECT id, headline, first_ts, last_ts FROM {$t} WHERE headline <> '' ORDER BY id ASC LIMIT %d OFFSET %d",
+				$per,
+				( $page_num - 1 ) * $per
+			) );
+			return array_map( function ( $r ) {
+				$e  = array( 'loc' => aq_detection_url( $r ) );
+				$ts = (int) ( ( $r->last_ts ?? 0 ) ?: ( $r->first_ts ?? 0 ) );
+				if ( $ts > 0 ) {
+					$e['lastmod'] = gmdate( 'c', $ts );
+				}
+				return $e;
+			}, $rows ?: array() );
+		}
+		public function get_max_num_pages( $object_subtype = '' ) {
+			$t = $this->table();
+			if ( '' === $t ) {
+				return 0;
+			}
+			global $wpdb;
+			$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE headline <> ''" ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name from a fixed prefix, no user input
+			return (int) ceil( $total / wp_sitemaps_get_max_urls( $this->object_type ) );
+		}
+	}
 	add_action( 'init', function () {
 		wp_register_sitemap_provider( 'aqhubs', new AQ_Sitemap_Hubs() );
 		wp_register_sitemap_provider( 'aqnotebooks', new AQ_Sitemap_Notebooks() );
+		wp_register_sitemap_provider( 'aqnews', new AQ_Sitemap_News() );
 	} );
 
 	/**
