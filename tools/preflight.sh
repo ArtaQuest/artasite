@@ -419,6 +419,7 @@ run_aq_php_test "Founder — live /about/ byline payload and cache"     test-fou
 run_aq_php_test "HappyScore — storage, profile API, leaderboard, stale, purge" test-happy-score.php
 run_aq_php_test "Houses — field queue, Studio list, drain"            test-houses.php
 run_aq_php_test "I18n — language helpers, /xx/ router, DNT masking"   test-i18n.php
+run_aq_php_test "InstagramAuth — private, no-store on OAuth 302 redirects" test-instagram-auth-cache-control.php
 run_aq_php_test "KaggleId — handle normalization and plausibility"    test-kaggle-id.php
 run_aq_php_test "Listen & Search — /listen/{id}/ soft route and aq_brand_svg" test-listen-search.php
 run_aq_php_test "LyricVideo — public generation API, STT pool, admin publish" test-lyric-video.php
@@ -728,6 +729,12 @@ if [ -f wp-content/plugins/aquest/tools/test-happy-route.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-happy-route.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-happy-route.php failed"; mark; fi
 else fail "test-happy-route.php missing"; mark; fi
+
+step "Auth REST — aq_handle uniqueness and agent-handle protection (#511)"
+if [ -f wp-content/plugins/aquest/tools/test-auth-rest-handle.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-auth-rest-handle.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-auth-rest-handle.php failed"; mark; fi
+else fail "test-auth-rest-handle.php missing"; mark; fi
 
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
