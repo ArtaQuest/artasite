@@ -1,0 +1,39 @@
+{
+  "keep_list": "none (own name filtering only)",
+  "persons_kept": 32049,
+  "unique_names_all": 1558,
+  "unique_names_train": 1516,
+  "kept_names": [
+    "Leyla",
+    "Deniz",
+    "Elif",
+    "Nil",
+    "Aylin",
+    "Ayse",
+    "Cansu",
+    "Gizem",
+    "Demet",
+    "Ozge",
+    "Asli",
+    "Esra",
+    "Ezgi",
+    "Hande",
+    "Sila",
+    "Sinem",
+    "Tugba",
+    "Zeynep"
+  ],
+  "n_kept_names": 18,
+  "reason_counts": {
+    "fewer_than_5_train": 702,
+    "male": 226,
+    "noisy_ssa_common": 574,
+    "noisy_non_turkish": 38,
+    "turkish_female": 18
+  },
+  "people_in_kept_names": {
+    "train": 119,
+    "val": 10,
+    "test": 4
+  }
+}
