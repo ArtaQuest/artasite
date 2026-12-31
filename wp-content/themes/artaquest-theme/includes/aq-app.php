@@ -2003,6 +2003,12 @@ function aq_app_route_seo( $slug ) {
 				'Your own music, videos and documents, held on this device and playable with no connection — including anything you saved out of the ' . $b . ' Library.',
 			),
 		),
+		'happy'       => array(
+			'Happy leaderboard',
+			array(
+				'Members ranked by the happy score computed on-device from their profile picture.',
+			),
+		),
 		'user-account' => array(
 			'Your account',
 			array(
@@ -2186,9 +2192,9 @@ add_action(
 			exit;
 		}
 		// /wishlist/ is an empty, unused placeholder (no wishlist feature/plugin; nothing links to it).
-		// Send any direct or bookmarked visitor to the playlists hub instead of a blank page.
+		// Send any direct or bookmarked visitor directly to /articles/ (avoiding a 2-hop chain via retired /playlists/).
 		if ( is_page( 'wishlist' ) ) {
-			wp_safe_redirect( home_url( '/playlists/' ), 301 );
+			wp_safe_redirect( home_url( '/articles/' ), 301 );
 			exit;
 		}
 		// Renamed surface: /outreach → /grants (2026-06-07) → /sponsors (2026-06-18). The legacy pages
@@ -2583,6 +2589,10 @@ add_action(
 		// The Foundation's books — the double-entry general ledger, the invoice register with every
 		// supporting PDF, and the year-end CRA package (React: pages/Finances.tsx, 2026-08-11).
 		aq_ensure_app_page( 'finances', 'The Foundation\'s books' );
+		// Happy leaderboard — public ranking of members by their on-device profile-picture happy
+		// score (React: pages/Happy.tsx). Needs a real published page so /happy/ and /<lang>/happy/
+		// resolve HTTP 200 with canonical, hreflang, title, and crawler body (#516).
+		aq_ensure_app_page( 'happy', 'Happy leaderboard' );
 	},
 	20
 );
