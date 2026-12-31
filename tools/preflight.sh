@@ -790,6 +790,14 @@ if [ -f wp-content/plugins/aquest/tools/test-seo-sitemap-603.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-seo-sitemap-603.php failed"; mark; fi
 else fail "test-seo-sitemap-603.php missing"; mark; fi
 
+step "AutoPublishStatus & Queue — TikTok/SoundCloud refresh-triad missing_secrets & error scrubbing (#631)"
+if [ -f wp-content/plugins/aquest/tools/test-autopublish-refresh-secrets.php ]; then
+  out=$("$PHP" wp-content/plugins/aquest/tools/test-autopublish-refresh-secrets.php 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "$(printf '%s' "$out" | tail -1)"
+  elif [ $rc -eq 2 ]; then skip "$(printf '%s' "$out" | grep -E '^SKIP' | head -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-autopublish-refresh-secrets.php failed"; mark; fi
+else fail "test-autopublish-refresh-secrets.php missing"; mark; fi
+
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
 # shellcheck disable=SC2034

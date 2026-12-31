@@ -185,18 +185,11 @@ final class AutoPublishStatus {
 	private static function configured_secret_values() {
 		$vals = [];
 		foreach ( self::PLATFORMS as $p ) {
-			foreach ( LyricVideoPublisher::required_secrets( $p ) as $name ) {
+			foreach ( LyricVideoPublisher::all_secret_names( $p ) as $name ) {
 				$v = trim( self::read_secret( $name ) );
 				if ( $v !== '' ) {
 					$vals[] = $v;
 				}
-			}
-		}
-		// Include optional X secrets that may exist.
-		foreach ( [ 'X_PUBLISH_CLIENT_SECRET', 'X_PUBLISH_ACCESS_TOKEN' ] as $extra ) {
-			$v = trim( self::read_secret( $extra ) );
-			if ( $v !== '' ) {
-				$vals[] = $v;
 			}
 		}
 		return array_values( array_unique( $vals ) );
@@ -251,8 +244,9 @@ final class AutoPublishStatus {
 					$missing[] = $name;
 				}
 			}
-			// X supports either (refresh + client_id) OR direct access token.
-			if ( $p === 'x' && $configured ) {
+			// Platforms supporting alternate credential modes (X, TikTok, SoundCloud) have no
+			// missing secrets once LyricVideoPublisher::is_configured() confirms they are ready.
+			if ( $configured ) {
 				$missing = [];
 			}
 			$out[] = [

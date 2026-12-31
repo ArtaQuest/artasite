@@ -205,6 +205,26 @@ final class LyricVideoPublisher {
 		}
 	}
 
+	/** List all secret names (required plus alternate OAuth/client secrets) for a platform, for error scrubbing. */
+	public static function all_secret_names( $platform ) {
+		$names = self::required_secrets( $platform );
+		switch ( $platform ) {
+			case 'x':
+				$extra = [ 'X_PUBLISH_CLIENT_SECRET', 'X_PUBLISH_ACCESS_TOKEN' ];
+				break;
+			case 'tiktok':
+				$extra = [ 'TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET', 'TIKTOK_REFRESH_TOKEN' ];
+				break;
+			case 'soundcloud':
+				$extra = [ 'SOUNDCLOUD_CLIENT_ID', 'SOUNDCLOUD_CLIENT_SECRET', 'SOUNDCLOUD_REFRESH_TOKEN' ];
+				break;
+			default:
+				$extra = [];
+				break;
+		}
+		return array_values( array_unique( array_merge( $names, $extra ) ) );
+	}
+
 	/** Whether a platform supports server-side API publishing. */
 	public static function is_api_platform( $platform ) {
 		return in_array(
