@@ -1493,10 +1493,16 @@ function aq_app_head_meta() {
 	$image_h     = 630;
 	$fpost_img   = false;
 	if ( $nb && ! empty( $nb->thumb ) ) {
-		$image = (string) $nb->thumb; // the work's own card
+		$raw_img = trim( (string) $nb->thumb ); // the work's own card
+		$image   = 0 === strpos( $raw_img, '//' )
+			? 'https:' . $raw_img
+			: set_url_scheme( 0 === strpos( $raw_img, '/' ) ? home_url( $raw_img ) : $raw_img, 'https' );
 		$image_w = 0; $image_h = 0; // stored thumbs vary in size — don't declare wrong dims
 	} elseif ( $track && ! empty( $track->cover ) ) {
-		$image = (string) $track->cover;
+		$raw_img = trim( (string) $track->cover );
+		$image   = 0 === strpos( $raw_img, '//' )
+			? 'https:' . $raw_img
+			: set_url_scheme( 0 === strpos( $raw_img, '/' ) ? home_url( $raw_img ) : $raw_img, 'https' );
 		$image_w = 0; $image_h = 0;
 	} elseif ( $fpost && class_exists( '\\AQ\\ShareCard' ) && '' !== ( $card = \AQ\ShareCard::url( (int) $fpost['id'], 'og' ) ) ) {
 		// The post's generated 1200×630 share card (text, author, photo, brand) — cached per content hash.
@@ -1563,8 +1569,10 @@ function aq_app_head_meta() {
 		$tags[] = sprintf( '<meta name="twitter:description" content="%s" />', esc_attr( $desc ) );
 	}
 	if ( $image !== '' ) {
-		if ( $nb ) {
+		if ( $nb && ! empty( $nb->thumb ) ) {
 			$alt = (string) $nb->title;
+		} elseif ( $track && ! empty( $track->cover ) ) {
+			$alt = (string) $track->title;
 		} elseif ( $fpost_img ) {
 			$alt = 'A post by ' . $fpost_author_name . ' on ArtaQuest';
 		} else {

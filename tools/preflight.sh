@@ -762,6 +762,11 @@ if [ -f wp-content/plugins/aquest/tools/test-chat-purge-blob.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-purge-blob.php failed"; mark; fi
 else fail "test-chat-purge-blob.php missing"; mark; fi
 
+if [ -f wp-content/plugins/aquest/tools/test-seo-og-image.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-seo-og-image.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-seo-og-image.php failed"; mark; fi
+else fail "test-seo-og-image.php missing"; mark; fi
+
 # WP-only aquest PHP test harnesses (require a live WordPress runtime via `studio wp eval`,
 # not runnable standalone in preflight). Checked by tools/php-tests-preflight-gate.mjs.
 # shellcheck disable=SC2034
