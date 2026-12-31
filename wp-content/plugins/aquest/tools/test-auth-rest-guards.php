@@ -117,8 +117,36 @@ namespace {
 			if ( $field === 'id' && (int) $u->ID === (int) $value ) {
 				return $u;
 			}
+			if ( $field === 'slug' && strtolower( $u->user_nicename ) === strtolower( (string) $value ) ) {
+				return $u;
+			}
+			if ( $field === 'login' && strtolower( $u->user_login ) === strtolower( (string) $value ) ) {
+				return $u;
+			}
 		}
 		return false;
+	}
+	function get_users( $args = array() ) {
+		$exclude = array_map( 'intval', (array) ( $args['exclude'] ?? array() ) );
+		$mq      = $args['meta_query'][0] ?? null;
+		$out     = array();
+		foreach ( $GLOBALS['T_USERS'] as $uid => $u ) {
+			if ( in_array( (int) $uid, $exclude, true ) ) {
+				continue;
+			}
+			if ( is_array( $mq ) && isset( $mq['key'], $mq['value'] ) ) {
+				$mv   = (string) ( $GLOBALS['T_META'][ (int) $uid ][ $mq['key'] ] ?? '' );
+				$vals = array_map( 'strtolower', (array) $mq['value'] );
+				if ( ! in_array( strtolower( $mv ), $vals, true ) ) {
+					continue;
+				}
+			}
+			$out[] = ( ( $args['fields'] ?? '' ) === 'ID' ) ? (int) $uid : $u;
+			if ( ! empty( $args['number'] ) && count( $out ) >= (int) $args['number'] ) {
+				break;
+			}
+		}
+		return $out;
 	}
 	function username_exists( $username ) {
 		foreach ( $GLOBALS['T_USERS'] as $u ) {
@@ -313,6 +341,17 @@ namespace {
 		'send_code enforces per-IP caller burst cap (' . \AQ\Auth::CALLER_BURST . ') even when varying email'
 	);
 
+	// Hourly per-IP caller throttle (code_caller)
+	$reset();
+	$GLOBALS['T_THROTTLE'][ 'code_caller|' . $_SERVER['REMOTE_ADDR'] ] = \AQ\Auth::CALLER_PER_HOUR;
+	$r_hourly = $send_req( 'hourly@example.com', 'signup' );
+	$ok(
+		is_wp_error( $r_hourly )
+		&& $r_hourly->get_error_code() === 'rate_limited'
+		&& ( $r_hourly->get_error_data()['status'] ?? 0 ) === 429,
+		'send_code enforces per-IP hourly code_caller throttle'
+	);
+
 	// ── 3. IP-independent per-email send cap across rotating IPs ───────────────────────────────
 	$reset();
 	$cap_blocked = null;
@@ -438,6 +477,7 @@ namespace {
 	$reset();
 	$reserved_emails = array( 'admin@example.com', 'support@example.com', 'arta@example.com', 'arta_bot@example.com' );
 	$all_safe        = true;
+	$display_safe    = true;
 	foreach ( $reserved_emails as $idx => $em ) {
 		$_SERVER['REMOTE_ADDR'] = '192.0.2.' . ( $idx + 1 );
 		$send_res = $send_req( $em, 'signup' );
@@ -453,6 +493,9 @@ namespace {
 		$login   = strtolower( (string) $created->user_login );
 		$handle  = ltrim( strtolower( (string) ( $data['user']['handle'] ?? '' ) ), '@' );
 		$sugg    = ltrim( strtolower( (string) ( $data['user']['suggestedHandle'] ?? '' ) ), '@' );
+		if ( (string) $created->display_name !== 'Quester' ) {
+			$display_safe = false;
+		}
 		foreach ( array( $login, $handle, $sugg ) as $val ) {
 			$norm = str_replace( array( '.', '_' ), '-', $val );
 			if (
@@ -466,14 +509,14 @@ namespace {
 		}
 	}
 	$ok(
-		$all_safe,
-		'verify_code never assigns Auth::RESERVED_USERNAMES or Arta::is_reserved() to user_login, aq_handle, or suggestedHandle'
+		$all_safe && $display_safe,
+		'verify_code never assigns reserved names to user_login, aq_handle, suggestedHandle, or display_name'
 	);
 
-	// ── 8. complete_profile rejects reserved handles ───────────────────────────────────────────
+	// ── 8. complete_profile rejects reserved handles (including leading/trailing underscores) ──
 	$GLOBALS['T_UID'] = 100;
 	$cp_blocked       = true;
-	foreach ( array( '@admin', '@support', '@arta', '@arta_bot' ) as $bad_h ) {
+	foreach ( array( '@admin', '@support', '@arta', '@arta_bot', '@_admin_', '@_arta_' ) as $bad_h ) {
 		$req = new WP_REST_Request( 'POST', '/aquest/v1/auth/complete-profile' );
 		$req->set_body_params( array(
 			'displayName' => 'Test Member',
@@ -487,7 +530,7 @@ namespace {
 	}
 	$ok(
 		$cp_blocked,
-		'complete_profile rejects Auth::RESERVED_USERNAMES and Arta::is_reserved() handles with reserved_handle'
+		'complete_profile rejects Auth::RESERVED_USERNAMES, Arta::is_reserved(), and @_admin_/@_arta_ with reserved_handle'
 	);
 
 	echo "\nResult: $passes passed, $fails failed\n";
