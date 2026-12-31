@@ -1,0 +1,71 @@
+{
+  "version": "v2",
+  "n_test": 878,
+  "n_people": 3118,
+  "ensembles": {},
+  "models": {
+    "insightface_genderage": {
+      "n": 878,
+      "accuracy": 0.95672,
+      "accuracy_ci95": [
+        0.94305,
+        0.96925
+      ],
+      "balanced_accuracy": 0.95672,
+      "balanced_accuracy_ci95": [
+        0.94305,
+        0.96967
+      ],
+      "roc_auc": 0.99069,
+      "roc_auc_ci95": [
+        0.98549,
+        0.99507
+      ],
+      "errors": 38,
+      "male_acc": 0.9385,
+      "female_acc": 0.97494
+    },
+    "frozen_siglip2_logreg": {
+      "n": 878,
+      "accuracy": 0.99544,
+      "accuracy_ci95": [
+        0.99089,
+        0.99886
+      ],
+      "balanced_accuracy": 0.99544,
+      "balanced_accuracy_ci95": [
+        0.99061,
+        0.99891
+      ],
+      "roc_auc": 0.99783,
+      "roc_auc_ci95": [
+        0.99352,
+        1.0
+      ],
+      "errors": 4,
+      "male_acc": 0.99772,
+      "female_acc": 0.99317
+    },
+    "finetuned_siglip2": {
+      "n": 878,
+      "accuracy": 0.98405,
+      "accuracy_ci95": [
+        0.97494,
+        0.99203
+      ],
+      "balanced_accuracy": 0.98405,
+      "balanced_accuracy_ci95": [
+        0.9751,
+        0.99201
+      ],
+      "roc_auc": 0.99736,
+      "roc_auc_ci95": [
+        0.99383,
+        0.99957
+      ],
+      "errors": 14,
+      "male_acc": 0.98405,
+      "female_acc": 0.98405
+    }
+  }
+}
