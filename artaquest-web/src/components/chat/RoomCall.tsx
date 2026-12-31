@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { roomsCall, roomsIce, roomsMessages, roomsSend, type Room } from "../../lib/api";
 import { decodePayload, encodePayload, type ChatPayload } from "../../lib/chatpayload";
 import {
@@ -15,16 +15,22 @@ import {
   NOISE_FILTER_OPTIONS,
   audioButtonLabel,
   clampPipPosition,
+  detectCameraFacing,
   findRoomComposer,
   handleCallEscape,
   inspectLocalTracks,
   isNoiseFilterActive,
+  linkGrade,
+  linkGradeLabel,
   participantsButtonLabel,
   pickActiveSpeaker,
   pipCornerCoords,
   resolveCallLayout,
+  shouldEnableSpeakerDetection,
+  shouldMirrorVideo,
   shouldShowPaceMeters,
   snapPipCorner,
+  stageMaxWidthPx,
   toggleBoardView,
   toggleMenu,
   toggleStageView,
@@ -221,13 +227,27 @@ function Elapsed({ since }: { since: number }) {
   return <span className="tabular-nums" data-ay-skip="1" title="How long you have been in this call">{text}</span>;
 }
 
-/** Three bars for a link — good, fair, poor — from loss and round trip. */
-function linkGrade(l: LinkReport | undefined): 0 | 1 | 2 | 3 {
-  if (!l) return 0;
-  if (l.lossPct < 2 && l.rttMs < 250) return 3;
-  if (l.lossPct < 6 && l.rttMs < 500) return 2;
-  return 1;
-}
+/** Isolated countdown pill so a running 5-minute timer does not re-render all of RoomCall twice a second. */
+const CountdownPill = memo(function CountdownPill({ ends }: { ends: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [ends]);
+  const left = Math.max(0, Math.round((ends - now) / 1000));
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums sm:px-2.5 sm:py-1 sm:text-[11.5px] ${
+        left <= 10 ? "bg-yang text-on-accent" : "bg-white/10 text-white"
+      }`}
+      aria-live="polite"
+      data-ay-skip="1"
+    >
+      <span aria-hidden="true">⏱️</span>
+      {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+    </span>
+  );
+});
 
 /** Live device list hook, refreshed on `devicechange` while any device popover is open. */
 function useMediaDevices(active: boolean) {
@@ -277,7 +297,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const [mics, setMics] = useState<Record<number, boolean>>({});
   const [cheers, setCheers] = useState<Record<number, { emoji: string; at: number }>>({});
   const [timerEnds, setTimerEnds] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const [mode, setMode] = useState<CallMode>(callModePref);
   const [suggested] = useState(deviceSuggestedMode);
   const modeRef = useRef(mode);
@@ -1022,12 +1041,6 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.id, me]);
 
-  useEffect(() => {
-    if (!timerEnds) return;
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [timerEnds]);
-  const left = timerEnds ? Math.max(0, Math.round((timerEnds - now) / 1000)) : 0;
   const myHand = !!hands[me];
 
   function showCheer(uid: number, emoji: string) {
@@ -1175,7 +1188,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const budget = decodeBudget(tiles.length, mode, coping, wide);
   const { speaking, speaker } = useSpeakers(
     tiles.map((p) => ({ uid: p.uid, stream: p.stream })),
-    tiles.length >= 2 || (tiles.length === 1 && budget === 0),
+    shouldEnableSpeakerDetection(tiles.length),
   );
   const layoutMode = resolveCallLayout(view, wide);
   const stageUid = pickActiveSpeaker({
@@ -1194,11 +1207,39 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const hidden = tiles.length - shown.size;
   const constrained = hidden > 0 || pins.length > 0;
 
-  function togglePin(uid: number) {
+  const togglePin = useCallback((uid: number) => {
     setPins((cur) => (cur.includes(uid) ? cur.filter((u) => u !== uid) : [...cur, uid].slice(-3)));
-  }
+  }, []);
 
   const nameOf = (uid: number) => room.members.find((m2) => m2.id === uid);
+
+  const handleTileMenuToggle = useCallback((uid: number, trigger: HTMLButtonElement | null) => {
+    setOpenTileUid((cur) => {
+      const next = cur === uid ? null : uid;
+      tileMenuTriggerRef.current = next === null ? null : trigger;
+      return next;
+    });
+  }, []);
+
+  const handleTileMenuClose = useCallback((uid: number) => {
+    setOpenTileUid((cur) => (cur === uid ? null : cur));
+    tileMenuTriggerRef.current = null;
+  }, []);
+
+  const handleTileVideo = useCallback((uid: number, el: HTMLVideoElement | null) => {
+    if (el) videoEls.current.set(uid, el);
+    else videoEls.current.delete(uid);
+  }, []);
+
+  const hushPeerRef = useRef<(uid: number) => void>(() => undefined);
+  hushPeerRef.current = (uid: number) => {
+    const who = nameOf(uid);
+    void signal({ v: 2, t: "hush", to: uid });
+    say(`Asked ${who?.name || "them"} to mute.`);
+  };
+  const handleTileHush = useCallback((uid: number) => {
+    hushPeerRef.current(uid);
+  }, []);
 
   const pipOk = typeof document !== "undefined" && !!(document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled;
   async function popOut() {
@@ -1213,7 +1254,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
 
   const tileFor = (p: Peer, big: boolean) => {
     const who = nameOf(p.uid);
-    return <Tile key={p.uid} stream={p.stream} label={who?.name || "Member"} name={who?.name}
+    return <Tile key={p.uid} uid={p.uid} stream={p.stream} label={who?.name || "Member"} name={who?.name}
       avatar={who?.avatar} state={p.state} hand={!!hands[p.uid]} micOff={mics[p.uid] === false}
       video={shown.has(p.uid)} pinned={pins.includes(p.uid)}
       speaking={speaking.includes(p.uid)} cheer={cheers[p.uid]?.emoji} cheerAt={cheers[p.uid]?.at}
@@ -1221,22 +1262,16 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
       big={big}
       note="Not shown here"
       menuOpen={openTileUid === p.uid}
-      onMenuToggle={(trigger) => {
-        const next = openTileUid === p.uid ? null : p.uid;
-        setOpenTileUid(next);
-        tileMenuTriggerRef.current = next === null ? null : trigger;
-      }}
-      onMenuClose={() => {
-        setOpenTileUid((cur) => (cur === p.uid ? null : cur));
-        tileMenuTriggerRef.current = null;
-      }}
-      onToggle={constrained ? () => togglePin(p.uid) : undefined}
-      onPin={() => togglePin(p.uid)}
-      onHush={isHost ? () => { void signal({ v: 2, t: "hush", to: p.uid }); say(`Asked ${who?.name || "them"} to mute.`); } : undefined}
-      onVideo={(el) => { if (el) videoEls.current.set(p.uid, el); else videoEls.current.delete(p.uid); }} />;
+      onMenuToggle={handleTileMenuToggle}
+      onMenuClose={handleTileMenuClose}
+      onToggle={constrained ? togglePin : undefined}
+      onPin={togglePin}
+      onHush={isHost ? handleTileHush : undefined}
+      onVideo={handleTileVideo} />;
   };
+  const myMirror = shouldMirrorVideo(sharing, detectCameraFacing(local?.getVideoTracks()[0]));
   const myTile = (
-    <Tile key="me" stream={local} label="You" muted mirror={!sharing} name={nameOf(me)?.name || "You"} hand={myHand} micOff={!micOn}
+    <Tile key="me" uid={me} stream={local} label="You" muted mirror={myMirror} name={nameOf(me)?.name || "You"} hand={myHand} micOff={!micOn}
       video={hasCam} note="Sound only" cheer={cheers[me]?.emoji} cheerAt={cheers[me]?.at} sharing={sharing}
       big={stageUid === me} />
   );
@@ -1391,10 +1426,11 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
     setPipCorner((cur) => PIP_CORNERS[(PIP_CORNERS.indexOf(cur) + 1) % PIP_CORNERS.length]);
   }
 
+  const stageMaxW = focus ? stageMaxWidthPx(box.h) : undefined;
   const stageEl = (
     <div className={`flex min-h-0 w-full flex-1 flex-col gap-1.5 overflow-y-auto p-1.5`}>
       <div className={`min-h-0 w-full ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
-        <div className={focus ? "max-h-full w-full" : "w-full"} style={focus && box.h ? { maxWidth: Math.floor((box.h - 120) * 16 / 9) } : undefined}>
+        <div className={focus ? "max-h-full w-full" : "w-full"} style={stageMaxW ? { maxWidth: stageMaxW } : undefined}>
           {stageUid === me ? myTile : stagePeer ? tileFor(stagePeer, true) : myTile}
         </div>
       </div>
@@ -1409,7 +1445,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
   const mobileStageEl = (
     <div className="flex min-h-0 w-full flex-1 flex-col gap-1.5 overflow-y-auto p-1.5">
       <div ref={mobileStageRef} className={`relative min-h-0 w-full ${focus ? "flex flex-1 items-center justify-center" : ""}`}>
-        <div className={focus ? "max-h-full w-full" : "w-full"} style={focus && box.h ? { maxWidth: Math.floor((box.h - 120) * 16 / 9) } : undefined}>
+        <div className={focus ? "max-h-full w-full" : "w-full"} style={stageMaxW ? { maxWidth: stageMaxW } : undefined}>
           {stageUid === me ? myTile : stagePeer ? tileFor(stagePeer, true) : myTile}
         </div>
         {showMobilePip && (
@@ -1471,18 +1507,27 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             </>
           )}
         </span>
-        {timerEnds && (
+        {recOn && (
           <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold sm:px-2.5 sm:py-1 sm:text-[11.5px] ${
-              left <= 10 ? "bg-yang text-on-accent" : "bg-white/10 text-white"
-            }`}
-            aria-live="polite"
-            data-ay-skip="1"
+            className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white sm:px-2.5 sm:py-1"
+            role="status"
+            aria-label="Recording in progress"
           >
-            <span aria-hidden="true">⏱️</span>
-            {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+            <span className="h-2 w-2 animate-pulse rounded-full bg-white" aria-hidden="true" />
+            <span>REC</span>
           </span>
         )}
+        {liveOn && (
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white sm:px-2.5 sm:py-1"
+            role="status"
+            aria-label="Live stream in progress"
+          >
+            <span className="h-2 w-2 animate-pulse rounded-full bg-white" aria-hidden="true" />
+            <span>LIVE</span>
+          </span>
+        )}
+        {timerEnds && <CountdownPill ends={timerEnds} />}
         {(rawState === "connecting" || rawState === "streaming" || rawState === "reconnecting") && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white sm:px-2.5 sm:py-1" role="status">
             <span
@@ -1580,9 +1625,9 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
 
       {/* Transient notices, link warnings, and broadcast/recording banners */}
       {err && (
-        <p className="flex shrink-0 flex-wrap items-center gap-2 border-t border-white/10 bg-[#161619] px-3 py-1.5 text-[12px] text-yang">
+        <p role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-t border-white/10 bg-[#161619] px-3 py-1.5 text-[12px] text-yang">
           <span>{err}</span>
-          <button type="button" onClick={() => setErr(null)} className="font-semibold underline underline-offset-2">Dismiss</button>
+          <button type="button" onClick={() => setErr(null)} className={`inline-flex min-h-[44px] items-center px-2 font-semibold underline underline-offset-2 sm:min-h-0 sm:px-0 ${focusRing}`}>Dismiss</button>
         </p>
       )}
       {(hasLinkShortfall || failedPeers.length > 0 || (shed > 0 && shed < reports.length) || hidden > 0 || note) && (
@@ -1620,14 +1665,14 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
             <button
               type="button"
               onClick={() => void rawLegRef.current?.accept()}
-              className="rounded bg-ink px-2.5 py-1 text-[11.5px] font-semibold text-paper"
+              className={`inline-flex min-h-[44px] items-center rounded bg-ink px-3 py-1 text-[11.5px] font-semibold text-paper sm:min-h-0 sm:px-2.5 ${focusRing}`}
             >
               {RAW_AUDIO_CONSENT_COPY.allowLabel}
             </button>
             <button
               type="button"
               onClick={() => rawLegRef.current?.decline()}
-              className="rounded border border-line px-2.5 py-1 text-[11.5px] font-semibold text-ink"
+              className={`inline-flex min-h-[44px] items-center rounded border border-line px-3 py-1 text-[11.5px] font-semibold text-ink sm:min-h-0 sm:px-2.5 ${focusRing}`}
             >
               {RAW_AUDIO_CONSENT_COPY.declineLabel}
             </button>
@@ -1900,7 +1945,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                 type="button"
                 onClick={() => closePopover(true)}
                 aria-label="Close participants"
-                className={`grid h-8 w-8 place-items-center rounded-full text-ink-2 hover:bg-white/10 hover:text-white ${focusRing}`}
+                className={`grid h-11 w-11 place-items-center rounded-full text-ink-2 hover:bg-white/10 hover:text-white sm:h-8 sm:w-8 ${focusRing}`}
               >
                 ✕
               </button>
@@ -1929,7 +1974,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                       <button
                         type="button"
                         onClick={() => { void signal({ v: 2, t: "hush", to: uid }); say(`Asked ${who?.name || "them"} to mute.`); }}
-                        className={`rounded-lg border border-white/15 px-2 py-1 text-[11px] font-semibold text-ink-2 hover:bg-white/10 hover:text-white ${focusRing}`}
+                        className={`inline-flex min-h-[44px] items-center rounded-lg border border-white/15 px-3 py-1 text-[11px] font-semibold text-ink-2 hover:bg-white/10 hover:text-white sm:min-h-0 sm:px-2 ${focusRing}`}
                       >
                         Mute
                       </button>
@@ -1948,7 +1993,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                 <button
                   type="button"
                   onClick={() => { void signal({ v: 2, t: "hush" }); say("Asked everyone to mute."); closePopover(true); }}
-                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-[12px] font-semibold text-white hover:bg-white/10 ${focusRing}`}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/15 px-3 text-[12px] font-semibold text-white hover:bg-white/10 sm:h-10 sm:min-h-0 ${focusRing}`}
                 >
                   <span aria-hidden="true">🔇</span> Mute everyone
                 </button>
@@ -1958,7 +2003,7 @@ export function RoomCall({ room, me, onLeft, episode, meeting }: {
                     if (!window.confirm("End the call for everyone here?")) return;
                     void signal({ v: 2, t: "end" }).then(() => { void signal({ v: 2, t: "rtc", kind: "bye", sid: sid.current }); onLeft(); });
                   }}
-                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl bg-red-600/90 px-3 text-[12px] font-semibold text-white hover:bg-red-500 ${focusRing}`}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-red-600/90 px-3 text-[12px] font-semibold text-white hover:bg-red-500 sm:h-10 sm:min-h-0 ${focusRing}`}
                 >
                   <span aria-hidden="true">❌</span> End for everyone
                 </button>
@@ -2184,7 +2229,7 @@ function AudioMenu({ local, list, micChoice, sinkId, edgeMode, edgeFallback, onM
       })
     : "";
   const canSink = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
-  const sel = "mt-1 h-10 w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none";
+  const sel = "mt-1 min-h-[44px] w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none sm:h-10 sm:min-h-0";
   const nameFor = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
   const micInList = !!list && curMic !== "" && list.mics.some((d) => d.deviceId === curMic);
 
@@ -2234,7 +2279,7 @@ function AudioMenu({ local, list, micChoice, sinkId, edgeMode, edgeFallback, onM
                 type="button"
                 aria-pressed={active}
                 onClick={() => onEdgeMode(opt.value)}
-                className={`h-9 rounded-xl text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                className={`min-h-[44px] rounded-xl text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-9 sm:min-h-0 ${
                   active ? "bg-yang text-on-accent" : "border border-white/15 bg-white/[0.04] text-white hover:bg-white/10"
                 }`}
               >
@@ -2270,7 +2315,7 @@ function VideoMenu({ local, list, onCam, onNote }: {
     } catch { setBlur(null); }
   }, [camTrack]);
 
-  const sel = "mt-1 h-10 w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none";
+  const sel = "mt-1 min-h-[44px] w-full rounded-xl border border-white/15 bg-[#0d0d0f] px-2.5 text-[13px] text-white focus:border-focus focus:outline-none sm:h-10 sm:min-h-0";
   const nameFor = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
 
   return (
@@ -2290,7 +2335,7 @@ function VideoMenu({ local, list, onCam, onNote }: {
       )}
 
       {blur !== null && camTrack && (
-        <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[12.5px] text-white">
+        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-[12.5px] text-white sm:min-h-[36px]">
           <input
             type="checkbox"
             checked={blur}
@@ -2314,17 +2359,20 @@ function VideoMenu({ local, list, onCam, onNote }: {
   );
 }
 
-/** One face tile on the stage, with bottom-left participant name tag. */
-function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff, video, note, pinned, speaking, big, cheer, cheerAt, grade, sinkId, sharing, menuOpen, onMenuToggle, onMenuClose, onToggle, onPin, onHush, onVideo }: {
+/** One face tile on the stage, with bottom-left participant name tag.
+ *  Memoized with uid-keyed stable callbacks and guarded srcObject assignment to avoid
+ *  needless React re-renders and video element churn across multi-participant calls. */
+const Tile = memo(function Tile({ uid, stream, label, muted, mirror, name, avatar, state, hand, micOff, video, note, pinned, speaking, big, cheer, cheerAt, grade, sinkId, sharing, menuOpen, onMenuToggle, onMenuClose, onToggle, onPin, onHush, onVideo }: {
+  uid: number;
   stream: MediaStream | null; label: string; muted?: boolean; mirror?: boolean;
   name?: string; avatar?: string; state?: string; hand?: boolean; micOff?: boolean;
   video?: boolean; note?: string; pinned?: boolean; speaking?: boolean; big?: boolean;
   cheer?: string; cheerAt?: number; grade?: 0 | 1 | 2 | 3; sinkId?: string; sharing?: boolean;
   menuOpen?: boolean;
-  onMenuToggle?: (trigger: HTMLButtonElement | null) => void;
-  onMenuClose?: () => void;
-  onToggle?: () => void; onPin?: () => void; onHush?: () => void;
-  onVideo?: (el: HTMLVideoElement | null) => void;
+  onMenuToggle?: (uid: number, trigger: HTMLButtonElement | null) => void;
+  onMenuClose?: (uid: number) => void;
+  onToggle?: (uid: number) => void; onPin?: (uid: number) => void; onHush?: (uid: number) => void;
+  onVideo?: (uid: number, el: HTMLVideoElement | null) => void;
 }) {
   const vid = useRef<HTMLVideoElement | null>(null);
   const aud = useRef<HTMLAudioElement | null>(null);
@@ -2333,7 +2381,7 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
   useEffect(() => {
     const el: HTMLMediaElement | null = video ? vid.current : aud.current;
     if (!el) return;
-    el.srcObject = stream;
+    if (el.srcObject !== stream) el.srcObject = stream;
     const play = () => {
       if (el.srcObject) el.play().catch(() => undefined);
     };
@@ -2350,7 +2398,7 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
       window.removeEventListener("orientationchange", play);
     };
   }, [stream, video]);
-  useEffect(() => { onVideo?.(video ? vid.current : null); return () => onVideo?.(null); }, [video, onVideo]);
+  useEffect(() => { onVideo?.(uid, video ? vid.current : null); return () => onVideo?.(uid, null); }, [uid, video, onVideo]);
   useEffect(() => {
     const el = (video ? vid.current : aud.current) as (HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> }) | null;
     if (!el || muted || typeof el.setSinkId !== "function") return;
@@ -2360,17 +2408,18 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
     if (!menuOpen) return;
     const onOutside = (e: PointerEvent) => {
       if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
-        onMenuClose?.();
+        onMenuClose?.(uid);
       }
     };
     document.addEventListener("pointerdown", onOutside);
     return () => {
       document.removeEventListener("pointerdown", onOutside);
     };
-  }, [menuOpen, onMenuClose]);
+  }, [uid, menuOpen, onMenuClose]);
   const reconnecting = state === "reconnecting" || state === "failed";
+  const gradeLabel = grade ? linkGradeLabel(grade) : "";
   const bars = grade ? (
-    <span className="absolute top-2 start-2 flex items-end gap-px rounded bg-black/60 px-1.5 py-1" aria-label={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"} title={grade === 3 ? "Good connection" : grade === 2 ? "Fair connection" : "Poor connection"}>
+    <span className="absolute top-2 start-2 flex items-end gap-px rounded bg-black/60 px-1.5 py-1" aria-label={gradeLabel} title={gradeLabel}>
       {[1, 2, 3].map((i) => <span key={i} className={`w-1 rounded-sm ${i <= grade ? (grade === 1 ? "bg-yang" : "bg-white") : "bg-white/30"}`} style={{ height: 3 + i * 3 }} />)}
     </span>
   ) : null;
@@ -2400,7 +2449,6 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
         <span key={cheerAt || 0} className="pointer-events-none absolute inset-0 grid place-items-center text-[48px] drop-shadow-lg" aria-hidden="true"
           style={{ animation: "aq-cheer 3.4s ease-out forwards" }}>{cheer}</span>
       )}
-      <style>{`@keyframes aq-cheer{0%{opacity:0;transform:translateY(20px) scale(.6)}15%{opacity:1;transform:translateY(0) scale(1.1)}70%{opacity:1;transform:translateY(-10px) scale(1)}100%{opacity:0;transform:translateY(-40px) scale(.9)}}`}</style>
       {/* Zoom-style bottom-left participant name tag */}
       <span className="absolute bottom-2 start-2 flex max-w-[82%] items-center gap-1.5 rounded-md bg-black/70 px-2.5 py-1 text-[12px] font-medium text-white shadow-sm backdrop-blur-sm" data-ay-skip="1">
         {micOff && <span aria-label="Muted" title="Muted" className="text-red-400">🔇</span>}
@@ -2409,8 +2457,8 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
       </span>
       {bars}
       {onToggle && stream && (
-        <button type="button" onClick={onToggle}
-          className="absolute bottom-1 end-1 inline-flex h-10 items-center rounded-lg bg-black/60 px-2.5 text-[11px] font-semibold text-white/90 hover:text-white">
+        <button type="button" onClick={() => onToggle(uid)}
+          className="absolute bottom-1 end-1 inline-flex min-h-[44px] items-center rounded-lg bg-black/60 px-2.5 text-[11px] font-semibold text-white/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-10 sm:min-h-0">
           {video ? (pinned ? "Close" : "Keep open") : "Show"}
         </button>
       )}
@@ -2418,15 +2466,15 @@ function Tile({ stream, label, muted, mirror, name, avatar, state, hand, micOff,
         <div ref={menuWrapRef} className="absolute end-2 top-2 flex items-center gap-1">
           {menuOpen && (
             <span className="flex items-center gap-1 rounded-pill bg-black/75 p-0.5 backdrop-blur-sm">
-              {onPin && <button type="button" onClick={() => { onPin(); onMenuClose?.(); }} className="rounded-pill px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15">{pinned ? "Unpin" : "Pin"}</button>}
-              {onHush && <button type="button" onClick={() => { onHush(); onMenuClose?.(); }} className="rounded-pill px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15">Mute</button>}
+              {onPin && <button type="button" onClick={() => { onPin(uid); onMenuClose?.(uid); }} className="inline-flex min-h-[44px] items-center rounded-pill px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:min-h-0 sm:px-2.5">{pinned ? "Unpin" : "Pin"}</button>}
+              {onHush && <button type="button" onClick={() => { onHush(uid); onMenuClose?.(uid); }} className="inline-flex min-h-[44px] items-center rounded-pill px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:min-h-0 sm:px-2.5">Mute</button>}
             </span>
           )}
-          <button type="button" onClick={(e) => onMenuToggle?.(e.currentTarget)} aria-expanded={!!menuOpen} aria-label={`Options for ${name || label}`}
-            className={`grid h-8 w-8 place-items-center rounded-full bg-black/60 text-[14px] text-white ${menuOpen ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(pointer:coarse)]:opacity-100"}`}>⋯</button>
+          <button type="button" onClick={(e) => onMenuToggle?.(uid, e.currentTarget)} aria-expanded={!!menuOpen} aria-label={`Options for ${name || label}`}
+            className={`grid h-11 w-11 place-items-center rounded-full bg-black/60 text-[14px] text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-8 sm:w-8 ${menuOpen ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(pointer:coarse)]:opacity-100"}`}>⋯</button>
         </div>
       )}
       {hand && <span className="absolute bottom-2 end-2 rounded-full bg-yang px-2 py-0.5 text-[11px] font-semibold text-on-accent" title="Hand raised">✋</span>}
     </div>
   );
-}
+});

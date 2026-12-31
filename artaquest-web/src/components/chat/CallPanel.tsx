@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { CallMode, CallState, LinkReport } from "../../lib/webrtc";
 import { Avatar } from "../ui";
 import { nameClass } from "../../lib/fmt";
@@ -6,8 +6,13 @@ import { CALL_MODES, callModePref, linkShortfall, useVideoLive } from "./callmod
 import {
   DARK_SURFACE_CLASS,
   clampPipPosition,
+  detectCameraFacing,
+  formatCallStateLabel,
   inspectLocalTracks,
+  linkGrade,
+  linkGradeLabel,
   pipCornerCoords,
+  shouldMirrorVideo,
   snapPipCorner,
   type PipCorner,
   type PipPosition,
@@ -105,15 +110,16 @@ export function LinkNote({ link, mode, className }: {
 }
 
 /** Attach a MediaStream to a <video> without React fighting it — srcObject is not an attribute.
+ *  Memoized and guarded against redundant srcObject assignments to avoid video churn during PiP drag.
  *  Resumes playback after mobile backgrounding, screen lock, or orientation change. */
-function Video({ stream, muted, mirror, className, label }: {
+const Video = memo(function Video({ stream, muted, mirror, className, label }: {
   stream: MediaStream | null; muted?: boolean; mirror?: boolean; className?: string; label: string;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.srcObject = stream;
+    if (el.srcObject !== stream) el.srcObject = stream;
     const play = () => {
       if (el.srcObject) el.play().catch(() => undefined);
     };
@@ -134,7 +140,7 @@ function Video({ stream, muted, mirror, className, label }: {
     <video ref={ref} autoPlay playsInline muted={muted} aria-label={label}
       className={`${className || ""} ${mirror ? "-scale-x-100" : ""} bg-black/60 object-cover`} />
   );
-}
+});
 
 export function CallPanel({
   state, local, remote, peerName, peerAvatar, micOn, camOn, onMic, onCam, onHangup,
@@ -329,12 +335,11 @@ export function CallPanel({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [full, quality]);
 
-  const status =
-    state === "calling" ? "Ringing…"
-    : state === "connecting" ? "Connecting…"
-    : state === "live" ? "Connected — direct, peer to peer"
-    : state === "failed" ? "Couldn’t connect"
-    : "";
+  const stateInfo = formatCallStateLabel(state);
+  const status = stateInfo.status;
+  const grade = linkGrade(link);
+  const gradeLabel = linkGradeLabel(grade);
+  const mirrorLocal = shouldMirrorVideo(false, detectCameraFacing(local?.getVideoTracks()[0]));
 
   const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
   const tbBtn = `inline-flex min-h-[44px] min-w-[48px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-ink transition-colors sm:min-h-[48px] sm:min-w-[56px] sm:px-2.5 sm:py-1.5 ${focusRing}`;
@@ -369,11 +374,29 @@ export function CallPanel({
 
         {/* Top-left subtle connection pill */}
         <span
-          className="pointer-events-none absolute start-2 top-2 max-w-[calc(100%-1rem)] truncate rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white/85 backdrop-blur-sm"
+          className="pointer-events-none absolute start-2 top-2 inline-flex max-w-[calc(100%-4rem)] items-center gap-1.5 truncate rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white/85 backdrop-blur-sm"
           aria-live="polite"
         >
-          {state === "live" ? "Direct, no server in between" : status || "Connecting…"}
+          {stateInfo.reconnecting && <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-yang" aria-hidden="true" />}
+          <span className="truncate">{stateInfo.pill}</span>
         </span>
+
+        {/* Top-right connection quality bars */}
+        {grade > 0 && (
+          <span
+            className="pointer-events-none absolute end-2 top-2 flex items-end gap-px rounded bg-black/65 px-1.5 py-1 backdrop-blur-sm"
+            aria-label={gradeLabel}
+            title={gradeLabel}
+          >
+            {[1, 2, 3].map((i) => (
+              <span
+                key={i}
+                className={`w-1 rounded-sm ${i <= grade ? (grade === 1 ? "bg-yang" : "bg-white") : "bg-white/30"}`}
+                style={{ height: 3 + i * 3 }}
+              />
+            ))}
+          </span>
+        )}
 
         {/* Bottom-left participant name tag */}
         <span
@@ -406,7 +429,7 @@ export function CallPanel({
             >
               Move preview corner
             </button>
-            <Video stream={local} muted mirror label="Your camera" className="pointer-events-none h-full w-full" />
+            <Video stream={local} muted mirror={mirrorLocal} label="Your camera" className="pointer-events-none h-full w-full" />
             {!camOn && (
               <div className="pointer-events-none absolute inset-0 grid place-items-center bg-[#161619]/90 text-[10.5px] font-semibold text-white/80">
                 Camera off

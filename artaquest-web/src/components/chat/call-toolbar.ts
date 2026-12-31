@@ -280,3 +280,59 @@ export function videoButtonLabel(hasCam: boolean, camOn: boolean): string {
 export function participantsButtonLabel(count: number): string {
   return count === 1 ? "Participants (1 in call)" : `Participants (${count} in call)`;
 }
+
+/** Three connection-quality bars — good (3), fair (2), poor (1), unknown (0) — from loss and RTT. */
+export function linkGrade(l: { lossPct: number; rttMs: number } | null | undefined): 0 | 1 | 2 | 3 {
+  if (!l) return 0;
+  if (l.lossPct < 2 && l.rttMs < 250) return 3;
+  if (l.lossPct < 6 && l.rttMs < 500) return 2;
+  return 1;
+}
+
+/** Accessible label for connection-quality bars. */
+export function linkGradeLabel(grade: 0 | 1 | 2 | 3): string {
+  if (grade === 3) return "Good connection";
+  if (grade === 2) return "Fair connection";
+  if (grade === 1) return "Poor connection";
+  return "";
+}
+
+/**
+ * Compute a safe 16:9 maxWidth (px) for the active speaker stage in focus mode.
+ * Returns undefined on short landscape phone viewports where subtracting strip height would
+ * otherwise yield a tiny or negative width and collapse the main speaker tile.
+ */
+export function stageMaxWidthPx(boxHeight: number, reservedPx = 120): number | undefined {
+  if (!Number.isFinite(boxHeight) || boxHeight <= reservedPx + 60) return undefined;
+  return Math.max(160, Math.floor(((boxHeight - reservedPx) * 16) / 9));
+}
+
+/** Read the active camera facing mode from a MediaStreamTrack when reported by the browser. */
+export function detectCameraFacing(
+  track: { getSettings?: () => { facingMode?: unknown } } | null | undefined,
+): CameraFacing {
+  try {
+    return track?.getSettings?.().facingMode === "environment" ? "environment" : "user";
+  } catch {
+    return "user";
+  }
+}
+
+/** Enable active-speaker audio detection whenever at least one remote peer is in the call. */
+export function shouldEnableSpeakerDetection(peerCount: number): boolean {
+  return Number.isFinite(peerCount) && peerCount >= 1;
+}
+
+/** Format 1:1 CallPanel status copy, including explicit reconnecting feedback. */
+export function formatCallStateLabel(state: string): {
+  status: string;
+  pill: string;
+  reconnecting: boolean;
+} {
+  if (state === "calling") return { status: "Ringing…", pill: "Ringing…", reconnecting: false };
+  if (state === "connecting") return { status: "Connecting…", pill: "Connecting…", reconnecting: false };
+  if (state === "reconnecting") return { status: "Reconnecting…", pill: "Reconnecting…", reconnecting: true };
+  if (state === "live") return { status: "Connected — direct, peer to peer", pill: "Direct, no server in between", reconnecting: false };
+  if (state === "failed") return { status: "Couldn’t connect", pill: "Couldn’t connect", reconnecting: false };
+  return { status: "", pill: "Connecting…", reconnecting: false };
+}
