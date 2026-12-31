@@ -549,6 +549,7 @@ run_web_unit_test "webrtc opus"    src/lib/webrtc.opus.test.ts
 run_web_unit_test "webrtc agc"     src/lib/webrtc.agc.test.ts
 run_web_unit_test "webrtc latency" src/lib/webrtc.latency.test.ts
 run_web_unit_test "webrtc abr"     src/lib/webrtc.abr.test.ts
+run_web_unit_test "webrtc quality" src/lib/webrtc.quality.test.ts
 run_web_unit_test "cast live"      src/lib/cast-live.test.ts
 run_web_unit_test "about founder"  src/pages/about-founder.test.ts
 run_web_unit_test "submit guard"   src/lib/submit-guard.test.ts
@@ -576,6 +577,8 @@ run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 run_web_unit_test "messages layout" src/pages/messages-layout.test.ts
 run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
 run_web_unit_test "my library actions" src/pages/my-library-actions.test.ts
+run_web_unit_test "chat unread"    src/lib/chat-unread.test.ts
+run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?
   if [ $wtrc -eq 0 ]; then ok "$(printf '%s' "$wt" | tail -1)"
@@ -761,6 +764,11 @@ if [ -f wp-content/plugins/aquest/tools/test-chat-purge-blob.php ]; then
   else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-chat-purge-blob.php failed"; mark; fi
 else fail "test-chat-purge-blob.php missing"; mark; fi
 
+step "Video conferencing backend — Rooms/Meetings query reduction, ICE backoff, beacon cleanup (#584)"
+if [ -f wp-content/plugins/aquest/tools/test-vc-backend-584.php ]; then
+  if out=$("$PHP" wp-content/plugins/aquest/tools/test-vc-backend-584.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
+  else printf '%s\n' "$out" | grep -E '^FAIL|Fatal' | sed 's/^/    /'; fail "test-vc-backend-584.php failed"; mark; fi
+else fail "test-vc-backend-584.php missing"; mark; fi
 step "ArtaChat list_chats — purge expired disappearing messages before unread and last_at (#588)"
 if [ -f wp-content/plugins/aquest/tools/test-chat-list-expired.php ]; then
   if out=$("$PHP" wp-content/plugins/aquest/tools/test-chat-list-expired.php 2>&1); then ok "$(printf '%s' "$out" | tail -1)"
