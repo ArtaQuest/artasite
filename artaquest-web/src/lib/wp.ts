@@ -8,27 +8,23 @@ import { aqCountryId } from "./geo";
 import type { TypologyTag, Selections } from "./typology-meta";
 import { aqFetch } from "./offline/fetch";
 import { ApiError } from "./api";
+import { fetchWithNonceRetry } from "./nonce";
 import { SOCIAL_FIELDS, WEBSITE_FIELD, type Social } from "./socials";
 
 const BASE = "/wp-json";
-const NONCE =
-  (typeof window !== "undefined" && (window as unknown as { AQ_WP_NONCE?: string }).AQ_WP_NONCE) || "";
 
 async function get<T>(path: string): Promise<T> {
-  const r = await aqFetch(`${BASE}${path}`, {
-    credentials: "include",
-    headers: NONCE ? { "X-WP-Nonce": NONCE } : {},
-  });
+  const r = await fetchWithNonceRetry(`${BASE}${path}`, {}, {}, aqFetch);
   if (!r.ok) throw new Error(`WP ${path} → ${r.status}`);
   return r.json();
 }
 async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const r = await aqFetch(`${BASE}${path}`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
-    body: JSON.stringify(body),
-  });
+  const r = await fetchWithNonceRetry(
+    `${BASE}${path}`,
+    { method: "POST", body: JSON.stringify(body) },
+    { "Content-Type": "application/json" },
+    aqFetch,
+  );
   const j = await r.json().catch(() => ({}));
   // Carry the HTTP status (mirrors ./api's ApiError) so callers can tell a paywall (402) — e.g. the
   // enrol entry fee a new member can't yet cover — apart from an auth/network/server failure. The
@@ -345,11 +341,13 @@ export type AuthResult = {
   ok: boolean; error?: string; message?: string; redirect?: string;
   user?: { name: string; avatar: string; slug?: string; country?: string }; cooldown?: number; expires_in?: number;
 };
+// Public sign-in routes deliberately omit X-WP-Nonce (matching lib/auth.ts): a stale nonce
+// triggers WP core's pre-dispatch 403 rest_cookie_invalid_nonce before the route runs.
 async function authPost(action: string, body: Record<string, unknown>): Promise<AuthResult> {
   try {
     const r = await fetch(`${BASE}${AQ}/auth/${action}`, {
       method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     const j = await r.json().catch(() => ({}));
@@ -1329,11 +1327,11 @@ export async function buyCoins(amount: number, gateway: string, email: string): 
 /** Cash out Arta Coins for fiat — POST /coins/sell. Returns the error CODE in `error` (no throw) so the
  *  UI can branch on `needs_onboarding` and route the member through Stripe payout setup. */
 export async function sellCoins(coins: number): Promise<SellCoinsResult> {
-  const r = await fetch(`${BASE}${AQ}/coins/sell`, {
-    method: "POST", credentials: "include",
-    headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
-    body: JSON.stringify({ coins }),
-  });
+  const r = await fetchWithNonceRetry(
+    `${BASE}${AQ}/coins/sell`,
+    { method: "POST", body: JSON.stringify({ coins }) },
+    { "Content-Type": "application/json" },
+  );
   const j = (await r.json().catch(() => ({}))) as SellCoinsResult & { error?: string; message?: string };
   if (!r.ok) return { ok: false, coins: 0, payout: 0, currency: "CAD", balance: 0, message: j.message || "Could not cash out.", error: j.error || `${r.status}` };
   return j;
@@ -1380,11 +1378,11 @@ export async function getMyTypologies(): Promise<MyTypologies> {
 }
 export type SaveTypologiesResult = { ok: boolean; count: number; allowance?: number; points?: number; error?: string; message?: string };
 export async function saveMyTypologies(selections: Selections, tags: TypologyTag[]): Promise<SaveTypologiesResult> {
-  const r = await fetch(`${BASE}${AQ}/typologies`, {
-    method: "POST", credentials: "include",
-    headers: { "Content-Type": "application/json", ...(NONCE ? { "X-WP-Nonce": NONCE } : {}) },
-    body: JSON.stringify({ selections, tags }),
-  });
+  const r = await fetchWithNonceRetry(
+    `${BASE}${AQ}/typologies`,
+    { method: "POST", body: JSON.stringify({ selections, tags }) },
+    { "Content-Type": "application/json" },
+  );
   const j = (await r.json().catch(() => ({}))) as SaveTypologiesResult;
   if (!r.ok) return { ok: false, count: tags.length, error: j.error || `${r.status}`, message: j.message || "Could not save — please try again", allowance: j.allowance };
   return j;
