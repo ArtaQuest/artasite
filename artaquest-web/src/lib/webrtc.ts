@@ -71,6 +71,18 @@ import {
   pickCameraForFacing,
 } from "./device-select";
 import {
+  MAX_CONSECUTIVE_RESTARTS,
+  canTriggerRestart,
+  createRestartGate,
+  detectIcePathType,
+  normalizeIceServers,
+  recordRestart,
+  resetRestartGate,
+  shouldResetStatsAfterSleep,
+  type IcePathType,
+  type RestartGate,
+} from "./webrtc-quality";
+import {
   ABR_AUDIO_RESERVE_ORDINARY_KBPS,
   ABR_AUDIO_RESERVE_STUDIO_KBPS,
   computeHarmonicAbr,
@@ -171,6 +183,20 @@ export {
   pickCameraForFacing,
   type CameraFacing,
 } from "./device-select";
+export {
+  MAX_CONSECUTIVE_RESTARTS,
+  STATS_SLEEP_GAP_MS,
+  canTriggerRestart,
+  createRestartGate,
+  detectIcePathType,
+  normalizeIceServers,
+  rankIceUrl,
+  recordRestart,
+  resetRestartGate,
+  shouldResetStatsAfterSleep,
+  type IcePathType,
+  type RestartGate,
+} from "./webrtc-quality";
 
 const STUN_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -179,14 +205,11 @@ const STUN_SERVERS: RTCIceServer[] = [
 let ICE_SERVERS: RTCIceServer[] = STUN_SERVERS;
 /** Install the servers the backend handed out. An empty or malformed list leaves STUN in place. */
 export function setIceServers(list: unknown): void {
-  if (!Array.isArray(list)) return;
-  const ok = list.filter((x): x is RTCIceServer => !!x && typeof x === "object"
-    && (typeof (x as RTCIceServer).urls === "string" || Array.isArray((x as RTCIceServer).urls)));
   // P2P (host / server-reflexive) always outranks a relay in ICE's own priorities; among relay
   // transports UDP is listed first so it is tried first — TURN over TCP/TLS (443) is the last
-  // resort for a network that allows nothing else, and it adds head-of-line latency.
-  const rank = (u: string) => (/^turns:/i.test(u) ? 2 : /transport=tcp/i.test(u) ? 1 : 0);
-  if (ok.length) ICE_SERVERS = ok.map((x) => (Array.isArray(x.urls) ? { ...x, urls: [...x.urls].sort((a, b) => rank(a) - rank(b)) } : x));
+  // resort for a network that allows nothing else. Preserves STUN fallback if server omits it.
+  const normalized = normalizeIceServers(list, STUN_SERVERS);
+  if (normalized) ICE_SERVERS = normalized;
 }
 /** True when a relay is among the servers — the UI words a failure differently with one. */
 export function hasRelay(): boolean {
@@ -242,6 +265,12 @@ export type LinkReport = {
   audioLatencyMs?: number;
   /** Breakdown of mouth-to-ear audio latency (ms). */
   audioLatency?: { networkMs: number; jitterMs: number; fixedMs: number; degraded: boolean };
+  /** Active ICE transport path type (non-PII: never includes IPs or ports). */
+  iceType?: IcePathType;
+  /** Total ICE restarts requested on this connection. */
+  restarts?: number;
+  /** Initial connection setup latency (ms from offer/answer start to first connected state). */
+  setupMs?: number;
 };
 
 export type CallState =
@@ -941,12 +970,23 @@ export class Call {
   private clearLostTimer(): void {
     if (this.lostTimer !== null) { window.clearTimeout(this.lostTimer); this.lostTimer = null; }
   }
-  /** Debounces Wi-Fi <-> cellular / online ICE restarts without dropping the room. */
+  /** Debounces and coalesces ICE restarts across network flaps, failures, and tab wake. */
   private netRestartTimer: number | null = null;
-  private lastNetRestartAt = 0;
+  private restartGate: RestartGate = createRestartGate(NET_RESTART_COOLDOWN_MS, MAX_CONSECUTIVE_RESTARTS);
   private lastNetSig = "";
+  private setupStartAt = 0;
+  private setupMs: number | null = null;
+  private lastIceType: IcePathType = "unknown";
+  private abortGather: (() => void) | null = null;
   private clearNetRestartTimer(): void {
     if (this.netRestartTimer !== null) { window.clearTimeout(this.netRestartTimer); this.netRestartTimer = null; }
+  }
+  private requestRestart(bypassCap = false): void {
+    if (this.done || !this.pc || this.pc.connectionState === "closed") return;
+    const now = Date.now();
+    if (!canTriggerRestart(this.restartGate, now, bypassCap)) return;
+    this.restartGate = recordRestart(this.restartGate, now);
+    this.h.onRestart?.();
   }
   /** False until the encoder plan has actually been accepted. Safari hands back a sender with no
    *  encodings until negotiation has settled, so the first attempt can silently do nothing — the
@@ -1073,28 +1113,56 @@ export class Call {
       this.remote?.addTrack(e.track);
       this.h.onRemote(this.remote);
     };
+    const armLostTimer = () => {
+      this.clearLostTimer();
+      this.lostTimer = window.setTimeout(() => {
+        this.lostTimer = null;
+        if (this.done || !this.pc) return;
+        const cs = this.pc.connectionState;
+        const is = this.pc.iceConnectionState;
+        if (cs === "disconnected" || cs === "failed" || is === "disconnected" || is === "failed") {
+          this.requestRestart();
+        }
+      }, LOST_MS);
+    };
     pc.onconnectionstatechange = () => {
       if (this.done) return;
       switch (pc.connectionState) {
-        case "connected": this.clearLostTimer(); this.clearNetRestartTimer(); this.h.onState("live"); break;
+        case "connected":
+          this.clearLostTimer();
+          this.clearNetRestartTimer();
+          this.restartGate = resetRestartGate(this.restartGate);
+          if (this.setupMs === null && this.setupStartAt > 0) {
+            this.setupMs = Math.max(0, Date.now() - this.setupStartAt);
+          }
+          this.h.onState("live");
+          break;
         // `failed` is terminal for THIS ICE session — but not for the call. An ICE restart asks
         // both sides for fresh candidates (a relay among them, if there is one) on the same
         // negotiated media, and it is the difference between a phone that changed networks in a
         // lift and a phone that is told "Couldn't connect" for the rest of the meeting.
-        case "failed": this.clearLostTimer(); this.h.onState("failed"); this.h.onRestart?.(); break;
+        case "failed": this.clearLostTimer(); this.h.onState("failed"); this.requestRestart(); break;
         // Transient more often than not — wifi to 5G, a router hiccup — and ICE heals many of
         // these on its own within a few seconds. Say "reconnecting", then, if it has not healed
         // by LOST_MS, ask for a restart rather than sitting on a dead path in silence.
         case "disconnected":
           this.h.onState("reconnecting");
-          this.clearLostTimer();
-          this.lostTimer = window.setTimeout(() => {
-            this.lostTimer = null;
-            if (this.done || !this.pc) return;
-            if (this.pc.connectionState === "disconnected" || this.pc.connectionState === "failed") this.h.onRestart?.();
-          }, LOST_MS);
+          armLostTimer();
           break;
         case "closed": this.clearLostTimer(); this.clearNetRestartTimer(); this.h.onState("ended"); break;
+      }
+    };
+    // Safari/WebKit can transition `iceConnectionState` to failed/disconnected before `connectionState`.
+    pc.oniceconnectionstatechange = () => {
+      if (this.done || !this.pc) return;
+      const is = pc.iceConnectionState;
+      if (is === "failed" && pc.connectionState !== "failed") {
+        this.clearLostTimer();
+        this.h.onState("failed");
+        this.requestRestart();
+      } else if (is === "disconnected" && pc.connectionState !== "disconnected" && this.lostTimer === null) {
+        this.h.onState("reconnecting");
+        armLostTimer();
       }
     };
     this.pc = pc;
@@ -1116,15 +1184,13 @@ export class Call {
    *  without dropping the room or tearing down negotiated media. */
   private scheduleNetworkRestart(): void {
     if (this.done || !this.pc || this.pc.connectionState === "closed" || this.pc.signalingState !== "stable") return;
-    const now = Date.now();
-    if (now - this.lastNetRestartAt < NET_RESTART_COOLDOWN_MS) return;
+    if (!canTriggerRestart(this.restartGate, Date.now(), true)) return;
     this.clearNetRestartTimer();
     this.netRestartTimer = window.setTimeout(() => {
       this.netRestartTimer = null;
       if (this.done || !this.pc || this.pc.connectionState === "closed" || this.pc.signalingState !== "stable") return;
-      this.lastNetRestartAt = Date.now();
       this.h.onState("reconnecting");
-      this.h.onRestart?.();
+      this.requestRestart(true);
     }, NET_RESTART_DEBOUNCE_MS);
   }
 
@@ -1174,6 +1240,16 @@ export class Call {
     const hidden = document.hidden === true;
     if (hidden === this.pageHidden) return;
     this.pageHidden = hidden;
+    if (!hidden) {
+      // Returning from background/sleep: reset delta counters so sleep duration never distorts
+      // the first bitrate/loss sample, and recover immediately if the ICE path dropped while asleep.
+      this.prev = null;
+      this.prevIn = null;
+      if (this.pc && (this.pc.connectionState === "disconnected" || this.pc.connectionState === "failed"
+        || this.pc.iceConnectionState === "disconnected" || this.pc.iceConnectionState === "failed")) {
+        this.requestRestart(true);
+      }
+    }
     if (studioOn || this.send === "audio") return;
     void this.applySend();
   };
@@ -1233,6 +1309,11 @@ export class Call {
   private async media(video: boolean): Promise<MediaStream> {
     if (this.local) return this.local;
     const s = await openCallMedia(video && this.send !== "audio" ? this.send : "audio");
+    if (this.done) {
+      // Call was closed while getUserMedia was pending — release hardware immediately.
+      s.getTracks().forEach((t) => t.stop());
+      throw new Error("call_closed");
+    }
     this.local = s;
     this.h.onLocal(s);
     return s;
@@ -1416,12 +1497,14 @@ export class Call {
         quiet = setTimeout(finish, ms);
       };
       const finish = () => {
+        if (this.abortGather === finish) this.abortGather = null;
         clearTimeout(hard);
         if (quiet !== null) clearTimeout(quiet);
         pc.removeEventListener("icegatheringstatechange", check);
         pc.removeEventListener("icecandidate", onCand);
         resolve();
       };
+      this.abortGather = finish;
       const check = () => { if (pc.iceGatheringState === "complete") finish(); };
       const onCand = (e: RTCPeerConnectionIceEvent) => {
         if (!e.candidate) { finish(); return; }
@@ -1475,14 +1558,18 @@ export class Call {
     // A caller who asks for a voice call is stating a PREFERENCE, not reporting a symptom — so it
     // becomes the mode, and the recovery ladder can never quietly turn their camera on later.
     if (!video) this.pref = this.send = "audio";
+    this.setupStartAt = Date.now();
     const pc = this.setup();
     const s = shared ? this.adopt(shared) : await this.media(video);
+    if (this.done) return "";
     this.attach(pc, s);
     this.openDataChannel(pc);
     preferStudioCodecs(pc);
     await this.setLocal(pc, await pc.createOffer());
+    if (this.done) return "";
     Call.rebalance();
     await this.gathered(pc);
+    if (this.done) return "";
     this.h.onState("calling");
     return JSON.stringify(pc.localDescription);
   }
@@ -1490,18 +1577,23 @@ export class Call {
   /** CALLEE: take their offer and produce an answer. */
   async answer(offerSdp: string, video = true, shared?: MediaStream): Promise<string> {
     if (!video) this.pref = this.send = "audio";   // as in offer(): their ask, not our diagnosis
+    this.setupStartAt = Date.now();
     const pc = this.setup();
     const remoteDesc = JSON.parse(offerSdp) as RTCSessionDescriptionInit;
     await this.setRemote(pc, remoteDesc);
+    if (this.done) return "";
     const s = shared ? this.adopt(shared) : await this.media(video);
+    if (this.done) return "";
     this.attach(pc, s);
     if (typeof remoteDesc.sdp === "string" && remoteDesc.sdp.includes("m=application")) {
       this.openDataChannel(pc);
     }
     preferStudioCodecs(pc);
     await this.setLocal(pc, await pc.createAnswer());
+    if (this.done) return "";
     Call.rebalance();
     await this.gathered(pc);
+    if (this.done) return "";
     this.h.onState("connecting");
     return JSON.stringify(pc.localDescription);
   }
@@ -1611,13 +1703,14 @@ export class Call {
       }
     });
 
+    this.lastIceType = detectIcePathType(stats);
     const at = Date.now();
     const prev = this.prev;
     this.prev = { at, bytes, sent, lost };
-    if (!prev) {
+    if (!prev || shouldResetStatsAfterSleep(prev.at, at)) {
       this.prevIn = { bytes: inBytes, videoBytes: inVideoBytes, pkts: inPkts, lost: inLost };
       this.prevRtt = rtt;
-      return;                                            // one sample is a number, not a trend
+      return;                                            // one sample (or post-sleep jump) is not a trend
     }
     const secs = Math.max(0.5, (at - prev.at) / 1000);
     const dSent = Math.max(0, sent - prev.sent);
@@ -1767,6 +1860,9 @@ export class Call {
       sending: this.send,
       videoOn: !!this.videoSender?.track,
       reason: this.reason(),
+      iceType: this.lastIceType,
+      restarts: this.restartGate.totalRestarts,
+      ...(this.setupMs !== null ? { setupMs: this.setupMs } : {}),
       ...(lat ? {
         audioLatencyMs: lat.totalMs,
         audioLatency: { networkMs: lat.networkMs, jitterMs: lat.jitterMs, fixedMs: lat.fixedMs, degraded: lat.degraded },
@@ -1822,6 +1918,8 @@ export class Call {
     if (this.timer !== null) { clearInterval(this.timer); this.timer = null; }
     this.clearLostTimer();
     this.clearNetRestartTimer();
+    this.abortGather?.();
+    this.abortGather = null;
     netInfo()?.removeEventListener?.("change", this.onNetChange);
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibilityChange);
