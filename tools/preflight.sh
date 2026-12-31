@@ -578,6 +578,7 @@ run_web_unit_test "responsive card grids" src/pages/responsive-card-grids.test.t
 run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 run_web_unit_test "messages layout" src/pages/messages-layout.test.ts
 run_web_unit_test "nonce refresh"  src/lib/nonce.test.ts
+run_web_unit_test "i18n engine"    src/lib/i18n.test.ts
 run_web_unit_test "my library actions" src/pages/my-library-actions.test.ts
 run_web_unit_test "chat unread"    src/lib/chat-unread.test.ts
 run_web_unit_test "appshell a11y"  src/components/appshell-a11y.test.ts
