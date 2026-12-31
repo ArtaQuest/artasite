@@ -265,18 +265,15 @@ final class AutoPublishQueue {
 
 	/** Collect non-empty secret values for a platform so error strings can be scrubbed. */
 	private static function collect_platform_secrets( $platform, callable $get_secret ) {
-		$names = LyricVideoPublisher::required_secrets( (string) $platform );
-		if ( $platform === 'x' ) {
-			$names = array_unique( array_merge( $names, [ 'X_PUBLISH_CLIENT_SECRET', 'X_PUBLISH_ACCESS_TOKEN' ] ) );
-		}
-		$vals = [];
+		$names = LyricVideoPublisher::all_secret_names( (string) $platform );
+		$vals  = [];
 		foreach ( $names as $n ) {
 			$v = trim( (string) $get_secret( $n ) );
 			if ( $v !== '' ) {
 				$vals[] = $v;
 			}
 		}
-		return $vals;
+		return array_values( array_unique( $vals ) );
 	}
 
 	/** Scrub any platform secret values from an error string before persisting. */
