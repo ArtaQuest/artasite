@@ -403,12 +403,14 @@ function aq_notebook_url( $n ) {
  * not exist yet (cold site) — the SHOW TABLES guard returns null instead of a failed query.
  */
 function aq_app_current_notebook() {
-	static $cache = false;
-	if ( false !== $cache ) {
+	static $cached_path = null;
+	static $cache       = null;
+	$path = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	if ( $cached_path === $path ) {
 		return $cache;
 	}
-	$cache = null;
-	$path  = trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ), '/' );
+	$cached_path = $path;
+	$cache       = null;
 	// /nb/<id>, /nb/<id>/<slug>, and either with the /book suffix — the JupyterBook page is a real
 	// URL and needs the same title, description and canonical as the work it belongs to. The
 	// lookahead stops /nb/12/book being read as a work with the slug "book".
@@ -1735,14 +1737,15 @@ function aq_app_head_meta() {
 		) ) ) . '</script>';
 	}
 
-	// Highwire citation_* meta on a published PAPER notebook — the tags Google Scholar reads to index
-	// the work (and to populate the author's Scholar profile). Only ever emitted for status='published'
-	// (the resolver enforces that), so drafts / in-review works are never advertised to Scholar. Every
-	// value is esc_attr/esc_url escaped; empty optional fields (doi) are omitted rather than blanked.
-	if ( $nb && 'paper' === (string) $nb->kind ) {
-		$sauthor = get_userdata( (int) $nb->author_id );
-		$saname  = $sauthor ? aq_profile_name( $sauthor ) : '';
-		$tags[]  = sprintf( '<meta name="citation_title" content="%s" />', esc_attr( (string) $nb->title ) );
+	// Highwire citation_* meta on a published ARTICLE notebook (plus legacy 'paper' rows from before
+	// the 2026-07-22 taxonomy update) — the tags Google Scholar reads to index the work (and to
+	// populate the author's Scholar profile). Only ever emitted for status='published' (the resolver
+	// enforces that), so drafts / in-review works are never advertised to Scholar. Every value is
+	// esc_attr/esc_url escaped; empty optional fields (doi, abstract, author) are omitted rather
+	// than blanked.
+	if ( $nb && in_array( (string) $nb->kind, array( 'article', 'paper' ), true ) ) {
+		$saname = aq_notebook_citation_author( $nb );
+		$tags[] = sprintf( '<meta name="citation_title" content="%s" />', esc_attr( (string) $nb->title ) );
 		if ( $saname !== '' ) {
 			$tags[] = sprintf( '<meta name="citation_author" content="%s" />', esc_attr( $saname ) );
 		}
@@ -1751,14 +1754,15 @@ function aq_app_head_meta() {
 			$tags[] = sprintf( '<meta name="citation_publication_date" content="%s" />', esc_attr( gmdate( 'Y/m/d', $nbts ) ) );
 		}
 		$tags[] = '<meta name="citation_publisher" content="ArtaQuest Foundation" />';
-		// citation_abstract — Google Scholar reads this to index + match the paper (optional but
+		// citation_abstract — Google Scholar reads this to index + match the article (optional but
 		// recommended). Plain-text, length-capped so a very long abstract never bloats the head.
-		$cabs = trim( wp_strip_all_tags( (string) $nb->abstract ) );
+		$cabs = trim( wp_strip_all_tags( (string) ( $nb->abstract ?? '' ) ) );
 		if ( $cabs !== '' ) {
 			$tags[] = sprintf( '<meta name="citation_abstract" content="%s" />', esc_attr( mb_substr( $cabs, 0, 1500 ) ) );
 		}
-		if ( '' !== trim( (string) $nb->doi ) ) {
-			$tags[] = sprintf( '<meta name="citation_doi" content="%s" />', esc_attr( trim( (string) $nb->doi ) ) );
+		$cdoi = trim( (string) ( $nb->doi ?? '' ) );
+		if ( '' !== $cdoi ) {
+			$tags[] = sprintf( '<meta name="citation_doi" content="%s" />', esc_attr( $cdoi ) );
 		}
 		$tags[] = sprintf( '<meta name="citation_abstract_html_url" content="%s" />', esc_url( aq_notebook_url( $nb ) ) );
 	}
@@ -1766,6 +1770,44 @@ function aq_app_head_meta() {
 	echo "\n<!-- ArtaQuest per-route SEO meta -->\n" . implode( "\n", $tags ) . "\n";
 }
 add_action( 'wp_head', 'aq_app_head_meta', 5 );
+
+/**
+ * Resolve the Google Scholar `citation_author` name for a published notebook, matching
+ * aq_seo_work_author() in aq-seo-schema.php: prefer the verified founder identity when the
+ * Kaggle handle belongs to the founder, then Kaggle's reported author (`kg_facts['author']`),
+ * then the Kaggle owner handle (`kg_owner`), and fall back to the ArtaQuest submitter
+ * (`aq_profile_name()` / `display_name`) only when no Kaggle identity is present.
+ *
+ * @param object $nb Published aq_notebooks row.
+ * @return string Author name, or '' when none can be determined.
+ */
+function aq_notebook_citation_author( $nb ) {
+	$facts = isset( $nb->kg_facts ) ? json_decode( (string) $nb->kg_facts, true ) : null;
+	$kg    = is_array( $facts ) ? trim( (string) ( $facts['author'] ?? '' ) ) : '';
+	$owner = isset( $nb->kg_owner ) ? trim( (string) $nb->kg_owner ) : '';
+	if ( '' === $kg && '' !== $owner ) {
+		$kg = $owner;
+	}
+	if ( '' !== $owner && function_exists( 'aq_founder_same_as' ) ) {
+		foreach ( aq_founder_same_as() as $link ) {
+			if ( 0 === strcasecmp( rtrim( (string) $link, '/' ), 'https://www.kaggle.com/' . rawurlencode( $owner ) ) ) {
+				return 'Arash Ashrafnejad';
+			}
+		}
+	}
+	if ( '' !== $kg ) {
+		return $kg;
+	}
+	$sauthor = isset( $nb->author_id ) ? get_userdata( (int) $nb->author_id ) : false;
+	if ( ! $sauthor ) {
+		return '';
+	}
+	$saname = function_exists( 'aq_profile_name' ) ? trim( (string) aq_profile_name( $sauthor ) ) : '';
+	if ( '' !== $saname ) {
+		return $saname;
+	}
+	return isset( $sauthor->display_name ) ? trim( (string) $sauthor->display_name ) : '';
+}
 
 /**
  * Clean, brand-correct SEO summaries for the React app's own pages, keyed by page slug
