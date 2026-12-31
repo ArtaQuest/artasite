@@ -401,6 +401,7 @@ run_aq_php_test "Alumni — generic platforms and follower counts"      test-alu
 run_aq_php_test "Alumni — per-platform follows and refollow"          test-alumni-pf-follows.php
 run_aq_php_test "Alumni — refollow detection"                         test-alumni-refollow.php
 run_aq_php_test "ArashAcceptance — rate, Wilson interval, wiring"     test-arash-acceptance.php
+run_aq_php_test "ArtaRoute — /arta/ page self-heal, 200, SEO, no guess-redirect" test-arta-route.php
 run_aq_php_test "AutoPublishAdapters — ArtaQuest targets, adapters, author tags & collab" test-autopublish-adapters.php
 run_aq_php_test "AutoPublishE2E — outbox, kill switch, mocked publish, owner scope, revenue" test-autopublish-e2e.php
 run_aq_php_test "AutoPublishOutbox — AI flag, studio publish hooks, idempotency" test-autopublish-outbox.php
@@ -567,6 +568,7 @@ run_web_unit_test "happy ring"     src/components/happy-ring.test.ts
 run_web_unit_test "id verify edge" src/lib/id-verify-edge.test.ts
 run_web_unit_test "topbar layout"  src/components/topbar-layout.test.ts
 run_web_unit_test "player layout"  src/components/player-layout.test.ts
+run_web_unit_test "lyric video layout" src/pages/lyric-video-layout.test.ts
 run_web_unit_test "api helpers"    src/lib/api-helpers.test.ts
 if [ -f tools/web-tests-preflight-gate.mjs ] && command -v node >/dev/null 2>&1; then
   wt=$(node tools/web-tests-preflight-gate.mjs --self-test 2>&1); wtrc=$?

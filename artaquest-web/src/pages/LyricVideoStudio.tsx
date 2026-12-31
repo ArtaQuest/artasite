@@ -532,9 +532,14 @@ export default function LyricVideoStudio() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Live Canvas Preview */}
-        <section className="flex flex-col gap-3 rounded-xl border border-line bg-space-2 p-4 lg:col-span-7">
+      {/* Container-aware workspace split, not `lg:grid-cols-12`: `AppShell` introduces the 330px
+          right rail at `lg` (1024px), leaving `#aq-content-col` ~366px at 1024px and ~410px at
+          1100px. Stay stacked until this workspace container is at least 48rem (768px) wide, so
+          the 7:5 split always gives the preview >= 435px and the control panel >= 310px (#533). */}
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-5 @[48rem]:grid-cols-12">
+          {/* Live Canvas Preview */}
+          <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-space-2 p-4 @[48rem]:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold" style={{ color: track.color }}>
               Track {getTrackNum(track.id)}/09 · #{track.id} {track.archetype} ({track.factionLabel})
@@ -614,11 +619,13 @@ export default function LyricVideoStudio() {
         </section>
 
         {/* 3-Step Control Panel */}
-        <section className="flex flex-col gap-4 rounded-xl border border-line bg-space-2 p-4 lg:col-span-5">
+        <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-space-2 p-4 @[48rem]:col-span-5">
           {step === 1 && (
             <>
               <h2 className="text-sm font-bold uppercase tracking-wider text-ink-2">1. Track &amp; Media</h2>
-              <div className="grid grid-cols-3 gap-1.5">
+              {/* Intrinsic auto-fit tracks instead of fixed `grid-cols-3` so track buttons never
+                  crush below 7.5rem (~120px) inside narrow panels or on phones (#533). */}
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-1.5">
                 {SONG_SEQUENCE.map((cid, idx) => {
                   const ch = TREE_CHARACTERS[cid];
                   const active = cid === trackId;
@@ -627,7 +634,7 @@ export default function LyricVideoStudio() {
                       key={cid}
                       type="button"
                       onClick={() => selectTrack(cid)}
-                      className="rounded-lg border px-2 py-2 text-left text-xs transition"
+                      className="min-w-0 rounded-lg border px-2 py-2 text-left text-xs transition"
                       style={{
                         borderColor: active ? ch.color : "var(--color-line)",
                         backgroundColor: active ? `${ch.color}22` : "transparent",
@@ -736,20 +743,22 @@ export default function LyricVideoStudio() {
           {step === 3 && (
             <>
               <h2 className="text-sm font-bold uppercase tracking-wider text-ink-2">3. Export &amp; Publish</h2>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              {/* Intrinsic auto-fit tracks instead of fixed `grid-cols-2` so title/artist inputs
+                  stack cleanly below 10rem per field on narrow panels (#533). */}
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2 text-xs">
                 <input
                   type="text"
                   value={songTitle}
                   onChange={(e) => setSongTitle(e.target.value)}
                   placeholder="Song title"
-                  className="rounded border border-line bg-space-1 px-2.5 py-1.5"
+                  className="min-w-0 w-full rounded border border-line bg-space-1 px-2.5 py-1.5"
                 />
                 <input
                   type="text"
                   value={artist}
                   onChange={(e) => setArtist(e.target.value)}
                   placeholder="Artist"
-                  className="rounded border border-line bg-space-1 px-2.5 py-1.5"
+                  className="min-w-0 w-full rounded border border-line bg-space-1 px-2.5 py-1.5"
                 />
               </div>
 
@@ -798,7 +807,7 @@ export default function LyricVideoStudio() {
                 <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded bg-space-2 p-2 font-mono text-[11px]">
                   {activeCopy.caption}
                 </pre>
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -822,7 +831,7 @@ export default function LyricVideoStudio() {
 
               {serverCfg?.can_official_publish && (
                 <div className="space-y-2.5 rounded-lg border border-yang/40 bg-yang/5 p-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-yang">Admin: Official ArtaQuest Channels</span>
                     <select
                       aria-label="YouTube Privacy"
@@ -850,7 +859,7 @@ export default function LyricVideoStudio() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-1.5">
                     {PLATFORMS.map((p) => {
                       const st = officialStatus?.platforms?.[p.key];
                       const checked = selectedOfficial.includes(p.key);
@@ -861,9 +870,10 @@ export default function LyricVideoStudio() {
                             ? "Connected"
                             : "Not connected";
                       return (
-                        <label key={p.key} className="flex items-center gap-1.5">
+                        <label key={p.key} className="flex min-w-0 items-center gap-1.5">
                           <input
                             type="checkbox"
+                            className="shrink-0"
                             checked={checked}
                             onChange={(e) =>
                               setSelectedOfficial((prev) =>
@@ -925,6 +935,7 @@ export default function LyricVideoStudio() {
             </>
           )}
         </section>
+        </div>
       </div>
 
       {isLoggedIn() && (
