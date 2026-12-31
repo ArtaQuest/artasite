@@ -178,9 +178,7 @@ final class Auth {
 		if ( hash_equals( $stored, wp_hash( $code ) ) ) {
 			delete_transient( self::key( $email ) );        // single use
 			delete_transient( self::tries_key( $email ) );
-			delete_transient( self::fail_key( $email ) );
-			delete_transient( self::lock_key( $email ) );
-			delete_transient( self::locknum_key( $email ) );
+			self::clear_failures( $email );
 			$why  = null;
 			$user = self::find_or_create( $email, '', $why );
 			return self::sign_in( $user, Rest::p( $req, 'redirect', '/' ), $why );
@@ -1082,9 +1080,15 @@ final class Auth {
 	private static function locknum_key($email){ return 'aq_codelocknum_' . md5( strtolower( $email ) ); }
 
 	/** Seconds left on this address's sign-in cooldown lock (0 = not locked). */
-	private static function lock_remaining( $email ) {
+	public static function lock_remaining( $email ) {
 		$until = (int) get_transient( self::lock_key( $email ) );
 		return $until > time() ? $until - time() : 0;
+	}
+	/** Clear global failure streak and cooldown lock after a valid sign-in. */
+	public static function clear_failures( $email ) {
+		delete_transient( self::fail_key( $email ) );
+		delete_transient( self::lock_key( $email ) );
+		delete_transient( self::locknum_key( $email ) );
 	}
 	/** True once this address has been emailed its quota of codes this window (anti-bomb). */
 	/** Sitewide sign-in-mail counter for the current hour — see GLOBAL_SENDS. */
@@ -1093,18 +1097,18 @@ final class Auth {
 	// the counter only ever climbed and the ceiling closed for good. Keyed on the UTC hour, it resets
 	// on the hour whatever the traffic.
 	private static function global_send_key() { return 'aq_mail_h_' . gmdate( 'YmdH' ); }
-	private static function over_global_send_cap() {
+	public static function over_global_send_cap() {
 		return (int) get_transient( self::global_send_key() ) >= self::GLOBAL_SENDS;
 	}
-	private static function note_global_send() {
+	public static function note_global_send() {
 		$k = self::global_send_key();
 		set_transient( $k, (int) get_transient( $k ) + 1, 2 * HOUR_IN_SECONDS );
 	}
 
-	private static function over_send_cap( $email ) {
+	public static function over_send_cap( $email ) {
 		return (int) get_transient( self::sent_key( $email ) ) >= self::MAX_SENDS;
 	}
-	private static function note_send( $email ) {
+	public static function note_send( $email ) {
 		$k = self::sent_key( $email );
 		set_transient( $k, (int) get_transient( $k ) + 1, self::SEND_WINDOW );
 	}
@@ -1114,7 +1118,7 @@ final class Auth {
 	 * window it trips an escalating cooldown lock and alerts the owner. This is the gate a botnet
 	 * rotating IPs cannot evade — the per-IP throttles can be, this cannot.
 	 */
-	private static function register_fail( $email ) {
+	public static function register_fail( $email ) {
 		$k = self::fail_key( $email );
 		$n = (int) get_transient( $k ) + 1;
 		set_transient( $k, $n, self::FAIL_WINDOW );
@@ -1195,7 +1199,7 @@ final class Auth {
 		return get_user_by( 'id', $uid );
 	}
 
-	private static function unique_login( $email ) {
+	public static function unique_login( $email ) {
 		$base = sanitize_user( strstr( $email, '@', true ), true ) ?: 'quester';
 		// RESERVED_USERNAMES must hold at CREATION too, not only when an existing member renames
 		// themselves. This asked username_exists() and nothing else, so whoever happened to own
@@ -1204,13 +1208,19 @@ final class Auth {
 		// database is public and where the handle IS the identity. The guard on the rename route
 		// (username_problem) already refused exactly these; sign-up simply never consulted it.
 		// A reserved base falls back rather than being decorated: @admin2 still reads as staff.
-		if ( in_array( strtolower( $base ), self::RESERVED_USERNAMES, true ) || Arta::is_reserved( $base ) ) { $base = 'quester'; }
+		$base_norm = str_replace( [ '.', '_' ], '-', strtolower( $base ) );
+		if ( in_array( strtolower( $base ), self::RESERVED_USERNAMES, true )
+			|| in_array( $base_norm, self::RESERVED_USERNAMES, true )
+			|| Arta::is_reserved( $base )
+			|| Arta::is_reserved( $base_norm ) ) {
+			$base = 'quester';
+		}
 		// BOUNDED. This was `while (username_exists) $i++`, one query per taken suffix: harmless at a
 		// few sign-ups a day, but the fallback base is shared ('quester') and common local parts
 		// (info, hello, john) collide, so at 10k sign-ups a day the n-th one walked n rows. A few
 		// sequential tries keep handles tidy; after that a random suffix ends it in one more query.
 		$login = $base;
-		for ( $i = 2; username_exists( $login ) || Arta::is_reserved( $login ); $i++ ) {
+		for ( $i = 2; username_exists( $login ) || Arta::is_reserved( $login ) || Arta::is_reserved( str_replace( [ '.', '_' ], '-', strtolower( $login ) ) ); $i++ ) {
 			$login = $i <= 4 ? $base . $i : substr( $base, 0, 50 ) . '-' . strtolower( wp_generate_password( 6, false ) );
 			if ( $i > 12 ) { break; }
 		}
