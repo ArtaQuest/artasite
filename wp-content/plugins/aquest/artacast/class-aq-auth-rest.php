@@ -5,6 +5,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class AQ_Auth_REST {
 	private const OTP_TTL = 600;
+	private const RESERVED_AGENT_HANDLES = [
+		'canerylmz',
+		'duruaksoy',
+		'mertozdemir',
+	];
 
 	public static function init(): void {
 		add_action( 'rest_api_init', [ self::class, 'register_routes' ] );
@@ -210,8 +215,8 @@ class AQ_Auth_REST {
 				return new \WP_Error( 'user_create_failed', 'Could not create your account.', [ 'status' => 500 ] );
 			}
 
-			$suggested_handle = '@' . strtolower( preg_replace( '/[^a-z0-9_]/', '_', $clean_base ) );
-			update_user_meta( $user_id, 'aq_handle', substr( $suggested_handle, 0, 25 ) );
+			$suggested_handle = self::unique_aq_handle( $clean_base, (int) $user_id );
+			update_user_meta( $user_id, 'aq_handle', $suggested_handle );
 			$user          = get_user_by( 'id', (int) $user_id );
 			$needs_profile = true;
 		} else {
@@ -254,15 +259,35 @@ class AQ_Auth_REST {
 			return new \WP_Error( 'invalid_dob', 'You must be at least 13 years old to use ArtaQuest.', [ 'status' => 400 ] );
 		}
 
-		wp_update_user( [
-			'ID'           => $user_id,
-			'display_name' => $display_name,
-		] );
+		$slug    = ltrim( $handle, '@' );
+		$lock_fh = @fopen( self::handle_lock_path( $slug ), 'c' );
+		if ( $lock_fh ) {
+			flock( $lock_fh, LOCK_EX );
+		}
+		try {
+			if ( self::is_handle_taken( $handle, (int) $user_id ) ) {
+				return new \WP_Error(
+					'handle_taken',
+					'That handle is already taken. Choose another.',
+					[ 'status' => 409 ]
+				);
+			}
 
-		update_user_meta( $user_id, 'aq_dob', $dob );
-		update_user_meta( $user_id, 'aq_birthday', $dob );
-		update_user_meta( $user_id, '_aq_birthday', $dob );
-		update_user_meta( $user_id, 'aq_handle', $handle );
+			wp_update_user( [
+				'ID'           => $user_id,
+				'display_name' => $display_name,
+			] );
+
+			update_user_meta( $user_id, 'aq_dob', $dob );
+			update_user_meta( $user_id, 'aq_birthday', $dob );
+			update_user_meta( $user_id, '_aq_birthday', $dob );
+			update_user_meta( $user_id, 'aq_handle', $handle );
+		} finally {
+			if ( $lock_fh ) {
+				flock( $lock_fh, LOCK_UN );
+				fclose( $lock_fh );
+			}
+		}
 
 		return new \WP_REST_Response( [
 			'ok'   => true,
@@ -288,6 +313,86 @@ class AQ_Auth_REST {
 			'ok'    => true,
 			'nonce' => wp_create_nonce( 'wp_rest' ),
 		], 200 );
+	}
+
+	public static function is_handle_taken( string $handle, int $exclude_user_id = 0 ): bool {
+		$slug = strtolower( ltrim( trim( $handle ), '@' ) );
+		if ( $slug === '' ) {
+			return false;
+		}
+		$canonical = '@' . $slug;
+
+		$query_args = [
+			'number'     => 1,
+			'fields'     => 'ID',
+			'meta_query' => [
+				[
+					'key'     => 'aq_handle',
+					'value'   => [ $canonical, $slug ],
+					'compare' => 'IN',
+				],
+			],
+		];
+		if ( $exclude_user_id > 0 ) {
+			$query_args['exclude'] = [ $exclude_user_id ];
+		}
+		$existing = get_users( $query_args );
+		if ( ! empty( $existing ) ) {
+			foreach ( $existing as $uid ) {
+				if ( (int) $uid !== $exclude_user_id ) {
+					return true;
+				}
+			}
+		}
+
+		$by_slug = get_user_by( 'slug', $slug );
+		if ( $by_slug && (int) $by_slug->ID !== $exclude_user_id ) {
+			return true;
+		}
+		$by_login = get_user_by( 'login', $slug );
+		if ( $by_login && (int) $by_login->ID !== $exclude_user_id ) {
+			return true;
+		}
+
+		if ( in_array( $slug, self::RESERVED_AGENT_HANDLES, true ) ) {
+			if ( $exclude_user_id <= 0 ) {
+				return true;
+			}
+			$self_user  = get_user_by( 'id', $exclude_user_id );
+			$self_meta  = strtolower( ltrim( (string) get_user_meta( $exclude_user_id, 'aq_handle', true ), '@' ) );
+			$self_slug  = $self_user ? strtolower( (string) ( $self_user->user_nicename ?? '' ) ) : '';
+			$self_login = $self_user ? strtolower( (string) ( $self_user->user_login ?? '' ) ) : '';
+			if ( $self_meta !== $slug && $self_slug !== $slug && $self_login !== $slug ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static function unique_aq_handle( string $base, int $exclude_user_id = 0 ): string {
+		$clean = strtolower( preg_replace( '/[^a-z0-9_]/', '_', $base ) );
+		$clean = trim( $clean, '_' );
+		if ( strlen( $clean ) < 2 ) {
+			$clean = 'member';
+		}
+		$clean = substr( $clean, 0, 24 );
+		$cand  = '@' . $clean;
+		if ( ! self::is_handle_taken( $cand, $exclude_user_id ) ) {
+			return $cand;
+		}
+		for ( $i = 1; $i <= 40; $i++ ) {
+			$suffix = (string) $i;
+			$cand   = '@' . substr( $clean, 0, 24 - strlen( $suffix ) ) . $suffix;
+			if ( ! self::is_handle_taken( $cand, $exclude_user_id ) ) {
+				return $cand;
+			}
+		}
+		return '@' . substr( $clean, 0, 20 ) . strtolower( wp_generate_password( 4, false, false ) );
+	}
+
+	private static function handle_lock_path( string $slug ): string {
+		return sys_get_temp_dir() . '/aq-handle-' . md5( strtolower( $slug ) ) . '.lock';
 	}
 
 	private static function is_valid_age_13_plus( string $dob ): bool {

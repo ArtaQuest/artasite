@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
-  getOutreach, claimGrant, submitGrant, releaseGrant, isLoggedIn, localePath,
+  getOutreach, claimGrant, submitGrant, releaseGrant, isLoggedIn, localePath, routerPath,
   type OutreachGrant, type OutreachData, type OutreachMember,
 } from "../lib/wp";
 import { Points } from "../lib/currency";
@@ -125,7 +125,7 @@ function GrantDetail({ g, loggedIn, onChanged }: { g: OutreachGrant; loggedIn: b
                   <span className="tabular-nums" data-ay-skip="1">{fmtMeeting(mt.start)}</span>
                   {mt.meet_url ? (
                     <>
-                      <Link to={localePath(mt.meet_url)} className="rounded-md bg-yin/15 px-2 py-0.5 text-[12px] font-medium text-yin-ink no-underline hover:bg-yin/25">Open the session</Link>
+                      <Link to={routerPath(mt.meet_url)} className="rounded-md bg-yin/15 px-2 py-0.5 text-[12px] font-medium text-yin-ink no-underline hover:bg-yin/25">Open the session</Link>
                       <span className="text-[12px] text-ink-3">opens 30 minutes before</span>
                     </>
                   ) : (

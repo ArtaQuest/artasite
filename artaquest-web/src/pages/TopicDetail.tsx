@@ -6,7 +6,7 @@ import {
 } from "../lib/typologies";
 import type { TypologySystem, Citation } from "../lib/typologies";
 import { useCourseExists } from "../lib/useCourseExists";
-import { localePath } from "../lib/wp";
+import { localePath, routerPath } from "../lib/wp";
 import { Avatar, Button, Card, LinkButton, EmptyState, SkeletonCard } from "../components/ui";
 import { StatusBadge, DomainGlyph, AstroSignature } from "../components/catalogue";
 
@@ -50,7 +50,7 @@ export default function TopicDetail() {
 
   // If this topic's key was renamed (#141), findSystem resolves the old key via the alias map; replace
   // the URL with the canonical key so the address bar, sharing and the canonical tag all stay correct.
-  useEffect(() => { if (sys && sys.key !== key) navigate(localePath(`/typologies/${sys.key}/`), { replace: true }); }, [sys, key, navigate]);
+  useEffect(() => { if (sys && sys.key !== key) navigate(routerPath(`/typologies/${sys.key}/`), { replace: true }); }, [sys, key, navigate]);
 
   // Own the document title client-side (the server already set it for crawlers; this keeps it right
   // after client navigation). Mirrors CourseDetail.

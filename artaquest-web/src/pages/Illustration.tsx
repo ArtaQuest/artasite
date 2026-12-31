@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { uiLocale, localePath } from "../lib/wp";
+import { uiLocale, localePath, routerPath } from "../lib/wp";
 import {
   getIllustration, generateIllustration, publishIllustration, deleteIllustration,
   type Illustration, type IllustrationRound, ApiError,
@@ -144,8 +144,8 @@ export default function IllustrationPage() {
             {art.status === "published" && <WorkHeart kind="illustration" id={Number(art.id)} authorSlug={art.author?.slug} />}
           </div>
           <p className="text-[14px] text-ink-3">
-            {art.author && <>by <Link to={localePath(`/u/${art.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{art.author.name}</Link></>}
-            {art.book && <> · for <Link to={localePath(`/read/${art.book.id}/`)} className="font-medium text-ink hover:text-yin-ink">“{art.book.title}”</Link></>}
+            {art.author && <>by <Link to={routerPath(`/u/${art.author.slug}/`)} className="font-medium text-ink hover:text-yin-ink">{art.author.name}</Link></>}
+            {art.book && <> · for <Link to={routerPath(`/read/${art.book.id}/`)} className="font-medium text-ink hover:text-yin-ink">“{art.book.title}”</Link></>}
             {art.status === "published" ? <> · {fmtWhen(art.created)}</> : <> · draft preview</>}
           </p>
         </header>
@@ -163,7 +163,7 @@ export default function IllustrationPage() {
         )}
       </article>
       <Improvements rounds={rounds} />
-      {art.is_owner && <OwnerStudio art={art} reload={load} onDeleted={() => nav(localePath("/illustrations/"))} />}
+      {art.is_owner && <OwnerStudio art={art} reload={load} onDeleted={() => nav(routerPath("/illustrations/"))} />}
     </div>
   );
 }

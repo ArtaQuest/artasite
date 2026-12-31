@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { WorkReview } from "../lib/api";
-import { localePath } from "../lib/wp";
+import { routerPath } from "../lib/wp";
 
 const pretty = (key: string) =>
   key.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
@@ -127,7 +127,7 @@ export default function ReviewRecord({ reviews, kind }: { reviews: WorkReview[];
       <p className="mb-2 text-[12.5px] text-ink-3">
         Before this {kind} was published, independent AI critics attacked it — facts, logic, craft — and it
         could not publish until a round passed. Every round is public, findings and all: the same open
-        process <Link to={localePath("/artascience/")} className="font-medium text-yin-ink hover:underline">ArtaScience</Link> runs
+        process <Link to={routerPath("/artascience/")} className="font-medium text-yin-ink hover:underline">ArtaScience</Link> runs
         for research papers.
       </p>
       <ul className="flex list-none flex-col gap-1.5">
