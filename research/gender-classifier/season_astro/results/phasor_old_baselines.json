@@ -1,0 +1,254 @@
+{
+ "dataset": "old",
+ "n_test": 1809,
+ "predictors": {
+  "Birth-year spline ridge": {
+   "n": 1809,
+   "r2": 0.029644277377289363,
+   "ci95": [
+    0.015439815274278018,
+    0.04275175809832398
+   ],
+   "p_perm": 0.0004997501249375312,
+   "decoded_balanced_accuracy": 0.11608130761305989,
+   "decoded_ci95": [
+    0.10185480992895828,
+    0.1309159681311036
+   ],
+   "decoded_p_perm": 0.23576423576423577,
+   "decoded_counts": [
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201
+   ],
+   "alpha": 1.0,
+   "val_r2": 0.0408207740246167,
+   "class_balanced_weights": true,
+   "validation_candidates": {
+    "unweighted": {
+     "val_r2": 0.03074361887079269,
+     "alpha": 3.0
+    },
+    "class_balanced": {
+     "val_r2": 0.0408207740246167,
+     "alpha": 1.0
+    }
+   }
+  },
+  "buffalo_l ridge": {
+   "n": 1809,
+   "r2": 0.009553896893336411,
+   "ci95": [
+    0.000174331648951559,
+    0.01801849638711031
+   ],
+   "p_perm": 0.0004997501249375312,
+   "decoded_balanced_accuracy": 0.10308329305548454,
+   "decoded_ci95": [
+    0.0899641952569746,
+    0.11706361607778926
+   ],
+   "decoded_p_perm": 0.8641358641358642,
+   "decoded_counts": [
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201
+   ],
+   "alpha": 10000.0,
+   "val_r2": 0.00875679126905915,
+   "class_balanced_weights": true,
+   "validation_candidates": {
+    "unweighted": {
+     "val_r2": -0.0019217554945512028,
+     "alpha": 10000.0
+    },
+    "class_balanced": {
+     "val_r2": 0.00875679126905915,
+     "alpha": 10000.0
+    }
+   }
+  },
+  "SigLIP2 SO400M ridge": {
+   "n": 1809,
+   "r2": 0.013562900947966083,
+   "ci95": [
+    0.0012148974872051189,
+    0.025175666974113067
+   ],
+   "p_perm": 0.0004997501249375312,
+   "decoded_balanced_accuracy": 0.11808454421605236,
+   "decoded_ci95": [
+    0.1039781053276832,
+    0.13262120347926687
+   ],
+   "decoded_p_perm": 0.18081918081918083,
+   "decoded_counts": [
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201
+   ],
+   "alpha": 10000.0,
+   "val_r2": 0.020646365651100895,
+   "class_balanced_weights": true,
+   "validation_candidates": {
+    "unweighted": {
+     "val_r2": 0.009818594312994922,
+     "alpha": 10000.0
+    },
+    "class_balanced": {
+     "val_r2": 0.020646365651100895,
+     "alpha": 10000.0
+    }
+   }
+  },
+  "Combined SigLIP2 + ArcFace ridge": {
+   "n": 1809,
+   "r2": 0.009531983258144416,
+   "ci95": [
+    -0.004064918931850253,
+    0.02229810991718219
+   ],
+   "p_perm": 0.0004997501249375312,
+   "decoded_balanced_accuracy": 0.11898669101112554,
+   "decoded_ci95": [
+    0.10617562636527766,
+    0.13395058880212712
+   ],
+   "decoded_p_perm": 0.15284715284715283,
+   "decoded_counts": [
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201,
+    201
+   ],
+   "alpha": 10000.0,
+   "val_r2": 0.01470909052687075,
+   "class_balanced_weights": true,
+   "validation_candidates": {
+    "unweighted": {
+     "val_r2": 0.0033044707452249966,
+     "alpha": 10000.0
+    },
+    "class_balanced": {
+     "val_r2": 0.01470909052687075,
+     "alpha": 10000.0
+    }
+   }
+  }
+ },
+ "shuffled": {
+  "Shuffled training labels: buffalo_l ridge": {
+   "repeats": [
+    {
+     "r2": -0.0006414426604559598,
+     "decoded_balanced_accuracy": 0.11539892810718172
+    },
+    {
+     "r2": -0.007305850632812083,
+     "decoded_balanced_accuracy": 0.10627679796809157
+    },
+    {
+     "r2": -0.009378282242944458,
+     "decoded_balanced_accuracy": 0.12076459851527455
+    },
+    {
+     "r2": -0.002255557252201612,
+     "decoded_balanced_accuracy": 0.10527629930658111
+    },
+    {
+     "r2": -0.009551385623593145,
+     "decoded_balanced_accuracy": 0.10314337654641621
+    }
+   ],
+   "r2": -0.0058265036824014516,
+   "r2_range": [
+    -0.009551385623593145,
+    -0.0006414426604559598
+   ],
+   "decoded_balanced_accuracy": 0.11017200008870905
+  },
+  "Shuffled training labels: SigLIP2 SO400M ridge": {
+   "repeats": [
+    {
+     "r2": -0.005545115337115325,
+     "decoded_balanced_accuracy": 0.10556109777818762
+    },
+    {
+     "r2": -0.003750183346830527,
+     "decoded_balanced_accuracy": 0.11136311344116767
+    },
+    {
+     "r2": -0.008291931047405221,
+     "decoded_balanced_accuracy": 0.11189613475458965
+    },
+    {
+     "r2": -0.005725474449247425,
+     "decoded_balanced_accuracy": 0.10956948769949929
+    },
+    {
+     "r2": -0.006831557718874448,
+     "decoded_balanced_accuracy": 0.10034841110394233
+    }
+   ],
+   "r2": -0.006028852379894589,
+   "r2_range": [
+    -0.008291931047405221,
+    -0.003750183346830527
+   ],
+   "decoded_balanced_accuracy": 0.10774764895547731
+  },
+  "Shuffled training labels: Combined SigLIP2 + ArcFace ridge": {
+   "repeats": [
+    {
+     "r2": -0.009269859842802708,
+     "decoded_balanced_accuracy": 0.09370016431608637
+    },
+    {
+     "r2": -0.006176978302576908,
+     "decoded_balanced_accuracy": 0.09902060941222023
+    },
+    {
+     "r2": -0.009321073288581117,
+     "decoded_balanced_accuracy": 0.10492131604626365
+    },
+    {
+     "r2": -0.016818222742029043,
+     "decoded_balanced_accuracy": 0.11211155990131266
+    },
+    {
+     "r2": -0.011364697379931288,
+     "decoded_balanced_accuracy": 0.0949882001403463
+    }
+   ],
+   "r2": -0.010590166311184212,
+   "r2_range": [
+    -0.016818222742029043,
+    -0.006176978302576908
+   ],
+   "decoded_balanced_accuracy": 0.10094836996324583
+  }
+ }
+}

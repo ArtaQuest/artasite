@@ -32,6 +32,13 @@ SEED = int(os.environ.get("MH_SEED", 42))
 torch.manual_seed(SEED); np.random.seed(SEED)
 BACKBONE = os.environ.get("MH_BACKBONE", "siglip2")
 EPOCHS = int(os.environ.get("MH_EPOCHS", 8))
+NATIVE_SIZE = {"siglip2": 224, "convnextv2": 224, "siglip2_large": 256, "siglip2_so400m": 224}
+IMG_SIZE = int(os.environ.get("MH_IMG_SIZE", NATIVE_SIZE.get(BACKBONE, 224)))
+LARGE = BACKBONE in ("siglip2_large", "siglip2_so400m")
+MICRO = int(os.environ.get("MH_MICRO_BATCH", 8 if LARGE else (16 if IMG_SIZE > 224 else 32)))
+FREEZE_FRACTION = float(os.environ.get("MH_FREEZE_FRACTION", 0.5 if BACKBONE == "siglip2_so400m" else 0.0))
+INFERENCE = os.environ.get("MH_INFERENCE", "auto")  # auto, single, single_flip, multi, multi_flip
+SKIP_FROZEN = os.environ.get("MH_SKIP_FROZEN", "0") == "1"
 WEIGHTING = os.environ.get("MH_WEIGHTING", "kendall")
 OUT = os.environ.get("MH_OUT", "/kaggle/working" if os.path.isdir("/kaggle/working") else "./out")
 os.makedirs(OUT, exist_ok=True)
@@ -104,21 +111,83 @@ for h in HEADS_ALL:
     col = "occupation_idx" if h == "occupation" else TARGET_COL[h]
     v = df[col].values.astype(float)
     Y[h] = np.where(np.isnan(v), -1, v).astype(int)
+# Data-driven classes, recomputed for every batch. Training counts refer to training people.
+MIN_TRAIN, MIN_TEST = 30, 10
+SIGNS = ["Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo", "Libra", "Scorpio", "Sagittarius", "Capricorn", "Aquarius", "Pisces"]
+def original_name(h, c):
+    if h == "gender": return ["F", "M"][c]
+    if h == "season": return ["spring", "summer", "autumn", "winter"][c]
+    if h == "daynum": return str(c + 1) + " (day-number class)"
+    if h == "lifepath": return str(c + 1)
+    if h == "occupation": return str(OCC_CLASSES[c])
+    return SIGNS[c]
+
+CLASS_MAP = {}
+for h in HEADS_ALL:
+    original = Y[h].copy()
+    ok = (original >= 0) & (original < K[h])
+    counts = {}
+    for sp in ("train", "val", "test"):
+        counts[sp] = np.bincount(original[ok & (df.split.values == sp)], minlength=K[h])
+    keep = [c for c in range(K[h]) if counts["train"][c] >= MIN_TRAIN and counts["test"][c] >= MIN_TEST]
+    if len(keep) < 2:
+        raise RuntimeError(f"Head {h} has only {len(keep)} classes meeting the thresholds")
+    lookup = np.full(max(K[h], 1) + 1, -1, dtype=int)
+    # Index original + 1 so that -1 maps to -1.
+    lookup[np.array(keep) + 1] = np.arange(len(keep))
+    mapped = np.full(len(original), -1, dtype=int)
+    mapped[ok] = lookup[original[ok] + 1]
+    Y[h] = mapped
+    CLASS_MAP[h] = dict(original_K=int(K[h]), K_present=len(keep), original_ids=[int(c) for c in keep],
+                        names=[original_name(h, c) for c in keep],
+                        counts={sp: [int(counts[sp][c]) for c in keep] for sp in counts},
+                        dropped=[dict(id=int(c), name=original_name(h, c),
+                                      train=int(counts["train"][c]), val=int(counts["val"][c]), test=int(counts["test"][c]))
+                                 for c in range(K[h]) if c not in keep],
+                        masked={sp: int(((original >= 0) & (mapped < 0) & (df.split.values == sp)).sum()) for sp in counts})
+    K[h] = len(keep)
+with open(os.path.join(OUT, "class_map.json"), "w") as f:
+    json.dump(CLASS_MAP, f, indent=1)
+log("present classes", {h: K[h] for h in HEADS})
+
 person_index = {s: i for i, s in enumerate(df.slug)}
 log("people", len(df), df.split.value_counts().to_dict(), "photos", len(photos))
 log("occupation classes", OCC_CLASSES)
+
+# Track B 2D regression target, computed locally by the canonical src.chrono_phasor.targets code.
+USE_PHASOR = os.environ.get("MH_PHASOR", "1") == "1"
+PHASOR_SHA256 = "ca946636efa2402ff3a37dc20c42cc7ca8388f8c0c9d70015f96bd3dce9c26a1"
+if USE_PHASOR:
+    if not {"phasor_x", "phasor_y"}.issubset(labels.columns):
+        raise RuntimeError("labels.csv lacks phasor_x/phasor_y; run build_phasor.py before uploading")
+    import hashlib
+    ph_meta_path = os.path.join(DS, "phasor_meta.json")
+    if os.path.exists(ph_meta_path):
+        with open(ph_meta_path) as f:
+            ph_meta = json.load(f)
+        if ph_meta.get("sha256") != PHASOR_SHA256:
+            raise RuntimeError("Track B configuration hash mismatch")
+    ph = labels.set_index("slug")
+    if not ph.index.is_unique:
+        raise RuntimeError("duplicate slugs in labels.csv")
+    PHASOR_Y = ph.loc[df.slug, ["phasor_x", "phasor_y"]].to_numpy(dtype=np.float64)
+    PHASOR_VALID = np.isfinite(PHASOR_Y).all(axis=1)
+    train_ph = PHASOR_VALID & (df.split.values == "train")
+    PHASOR_MEAN = PHASOR_Y[train_ph].mean(axis=0)
+    PHASOR_STD = PHASOR_Y[train_ph].std(axis=0)
+    PHASOR_Z = np.where(PHASOR_VALID[:, None], (PHASOR_Y - PHASOR_MEAN) / PHASOR_STD, 0.0).astype(np.float32)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 log("device", DEVICE, torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU")
 
 MEAN, STD = (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)
 train_tf = transforms.Compose([
-    transforms.RandomResizedCrop(224, scale=(0.82, 1.0), ratio=(0.9, 1.1)),
+    transforms.RandomResizedCrop(IMG_SIZE, scale=(0.82, 1.0), ratio=(0.9, 1.1)),
     transforms.RandomHorizontalFlip(p=0.5),
     transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.15, hue=0.03),
     transforms.ToTensor(), transforms.Normalize(MEAN, STD),
     transforms.RandomErasing(p=0.15, scale=(0.02, 0.12))])
-eval_tf = transforms.Compose([transforms.Resize((224, 224)), transforms.ToTensor(), transforms.Normalize(MEAN, STD)])
+eval_tf = transforms.Compose([transforms.Resize((IMG_SIZE, IMG_SIZE)), transforms.ToTensor(), transforms.Normalize(MEAN, STD)])
 
 class Crops(Dataset):
     def __init__(self, d, tf):
@@ -161,7 +230,9 @@ def epoch_people(ep):
     return result
 
 CANDS = {"siglip2": ["vit_base_patch16_siglip_224.v2_webli", "vit_base_patch16_siglip_224"],
-         "convnextv2": ["convnextv2_base.fcmae_ft_in22k_in1k", "convnextv2_base"]}[BACKBONE]
+         "convnextv2": ["convnextv2_base.fcmae_ft_in22k_in1k", "convnextv2_base"],
+         "siglip2_large": ["vit_large_patch16_siglip_256.v2_webli", "vit_large_patch16_siglip_256"],
+         "siglip2_so400m": ["vit_so400m_patch14_siglip_224.v2_webli"]}[BACKBONE]
 
 class MultiHead(nn.Module):
     def __init__(self):
@@ -169,62 +240,122 @@ class MultiHead(nn.Module):
         last = None
         for c in CANDS:
             try:
-                self.backbone = timm.create_model(c, pretrained=True, num_classes=0, drop_path_rate=0.1)
+                kw = {}
+                if BACKBONE != "convnextv2" and IMG_SIZE != NATIVE_SIZE[BACKBONE]:
+                    kw["img_size"] = IMG_SIZE
+                self.backbone = timm.create_model(c, pretrained=True, num_classes=0, drop_path_rate=0.1, **kw)
                 self.name = c; break
             except Exception as e:
                 last = e; log("failed", c, e)
         else:
             raise RuntimeError(last)
+        if LARGE and hasattr(self.backbone, "set_grad_checkpointing"):
+            self.backbone.set_grad_checkpointing(True)
+        elif IMG_SIZE > 224 and hasattr(self.backbone, "set_grad_checkpointing"):
+            self.backbone.set_grad_checkpointing(True)
+        if FREEZE_FRACTION > 0 and hasattr(self.backbone, "blocks"):
+            nfreeze = int(len(self.backbone.blocks) * FREEZE_FRACTION)
+            for mod in [getattr(self.backbone, "patch_embed", None), *list(self.backbone.blocks)[:nfreeze]]:
+                if mod is not None:
+                    for par in mod.parameters():
+                        par.requires_grad_(False)
+            for n, par in self.backbone.named_parameters():
+                if n in ("pos_embed", "cls_token"):
+                    par.requires_grad_(False)
         dim = self.backbone.num_features
         self.drop = nn.Dropout(0.1)
         self.heads = nn.ModuleDict({h: nn.Linear(dim, K[h]) for h in HEADS})
         self.log_var = nn.ParameterDict({h: nn.Parameter(torch.zeros(())) for h in HEADS})
+        if USE_PHASOR:
+            self.heads["phasor"] = nn.Linear(dim, 2)
+            self.log_var["phasor"] = nn.Parameter(torch.zeros(()))
     def features(self, x):
         return self.backbone(x)
     def forward(self, x):
         f = self.drop(self.features(x))
-        return {h: self.heads[h](f) for h in HEADS}
+        return {h: self.heads[h](f) for h in OUTPUT_HEADS}
 
+OUTPUT_HEADS = list(HEADS) + (["phasor"] if USE_PHASOR else [])
+OUTPUT_K = dict(K)
+if USE_PHASOR:
+    OUTPUT_K["phasor"] = 2
 model = MultiHead().to(DEVICE)
+if USE_PHASOR:
+    PHASOR_TENSOR = torch.tensor(PHASOR_Z, dtype=torch.float32, device=DEVICE)
+    PHASOR_MASK = torch.tensor(PHASOR_VALID, dtype=torch.bool, device=DEVICE)
 log("backbone", model.name)
 
 @torch.no_grad()
-def person_outputs(loader_, want_feats=False):
+def photo_outputs(loader_, flip=False, want_feats=False):
     model.eval()
-    logits = {h: [] for h in HEADS}; feats = []; pidx = []
+    orig = {h: [] for h in OUTPUT_HEADS}; flipped = {h: [] for h in OUTPUT_HEADS}; feats = []; pidx = []
     for x, y, p in loader_:
         x = x.to(DEVICE, non_blocking=True)
-        with torch.amp.autocast("cuda", enabled=DEVICE.type == "cuda"):
-            f = model.features(x)
-            out = {h: model.heads[h](model.drop(f)) for h in HEADS}
-        for h in HEADS:
-            logits[h].append(out[h].float().cpu().numpy())
-        feats.append(f.float().cpu().numpy()); pidx.append(p.numpy())
-    pidx = np.concatenate(pidx); feats = np.concatenate(feats)
-    logits = {h: np.concatenate(v) for h, v in logits.items()}
-    persons = np.unique(pidx)
-    agg_logits, agg_feats = {h: [] for h in HEADS}, []
-    for p in persons:
-        m = pidx == p
-        for h in HEADS:
-            agg_logits[h].append(logits[h][m].mean(0))
-        v = feats[m].mean(0); n = np.linalg.norm(v)
-        agg_feats.append(v / n if n > 0 else v)
-    return persons, {h: np.stack(v) for h, v in agg_logits.items()}, np.stack(agg_feats)
+        step = MICRO if (LARGE or IMG_SIZE > 224) else len(x)
+        for xs in x.split(step):
+            with torch.amp.autocast("cuda", enabled=DEVICE.type == "cuda"):
+                f = model.features(xs)
+                out = {h: model.heads[h](model.drop(f)) for h in OUTPUT_HEADS}
+                if flip:
+                    f2 = model.features(torch.flip(xs, dims=[3]))
+                    out2 = {h: model.heads[h](model.drop(f2)) for h in OUTPUT_HEADS}
+            for h in OUTPUT_HEADS:
+                orig[h].append(out[h].float().cpu().numpy())
+                if flip:
+                    flipped[h].append(out2[h].float().cpu().numpy())
+            if want_feats:
+                feats.append(f.float().cpu().numpy())
+        pidx.append(p.numpy())
+    return dict(persons=np.concatenate(pidx),
+                orig={h: np.concatenate(v) for h, v in orig.items()},
+                flipped={h: np.concatenate(v) for h, v in flipped.items()} if flip else None,
+                feats=np.concatenate(feats) if want_feats else None)
+
+def aggregate(po, mode="multi"):
+    pidx = po["persons"]
+    flip = mode.endswith("_flip")
+    # The first photo in dataset order is used for the single-photo comparison.
+    vals = {h: (po["orig"][h] + po["flipped"][h]) / 2 if flip else po["orig"][h] for h in OUTPUT_HEADS}
+    persons, first = np.unique(pidx, return_index=True)
+    inv = np.searchsorted(persons, pidx)
+    n = np.bincount(inv, minlength=len(persons))
+    if mode.startswith("single"):
+        return persons, {h: vals[h][first] for h in OUTPUT_HEADS}
+    out = {}
+    for h in OUTPUT_HEADS:
+        z = np.zeros((len(persons), OUTPUT_K[h]), dtype=np.float32)
+        np.add.at(z, inv, vals[h])
+        out[h] = z / n[:, None]
+    return persons, out
+
+@torch.no_grad()
+def person_outputs(loader_, want_feats=False):
+    po = photo_outputs(loader_, flip=False, want_feats=want_feats)
+    persons, lg = aggregate(po, "multi")
+    if not want_feats:
+        return persons, lg, None
+    inv = np.searchsorted(persons, po["persons"])
+    z = np.zeros((len(persons), po["feats"].shape[1]), dtype=np.float32)
+    np.add.at(z, inv, po["feats"])
+    z /= np.bincount(inv, minlength=len(persons))[:, None]
+    norm = np.linalg.norm(z, axis=1, keepdims=True)
+    return persons, lg, np.where(norm > 0, z / np.maximum(norm, 1e-12), z)
 
 initial_train = epoch_people(0)
 dl_tr_eval = DataLoader(Crops(photos[(photos.split == "train") & photos.slug.astype(str).isin(initial_train)].reset_index(drop=True), eval_tf), batch_size=64, num_workers=4)
 dl_va = loader("val", eval_tf); dl_te = loader("test", eval_tf)
 
 # ---------- frozen embeddings (before fine-tuning) ----------
-parts = []
-for dl in [dl_tr_eval, dl_va, dl_te]:
-    parts.append(person_outputs(dl, True))
-slugs, E = [], []
-for persons, _, feats in parts:
-    slugs += [df.slug.iloc[p] for p in persons]; E.append(feats)
-np.savez(os.path.join(OUT, f"frozen_{BACKBONE}_person_embs.npz"), slugs=np.array(slugs), embs=np.concatenate(E))
-log("saved frozen embeddings", np.concatenate(E).shape)
+if not SKIP_FROZEN:
+    parts = []
+    for dl in [dl_tr_eval, dl_va, dl_te]:
+        parts.append(person_outputs(dl, True))
+    slugs, E = [], []
+    for persons, _, feats in parts:
+        slugs += [df.slug.iloc[p] for p in persons]; E.append(feats)
+    np.savez(os.path.join(OUT, f"frozen_{BACKBONE}_person_embs.npz"), slugs=np.array(slugs), embs=np.concatenate(E))
+    log("saved frozen embeddings", np.concatenate(E).shape)
+    del parts, E
 if EXTRACT_ONLY:
     raise SystemExit(0)
 
@@ -288,7 +419,7 @@ def balanced_acc(yt, yp, k):
 
 head_params = [p for n, p in model.named_parameters() if n.startswith("heads") or n.startswith("log_var")]
 body_params = [p for n, p in model.named_parameters() if not (n.startswith("heads") or n.startswith("log_var"))]
-opt = torch.optim.AdamW([{"params": body_params, "lr": 1e-5, "weight_decay": 1e-2},
+opt = torch.optim.AdamW([{"params": [p for p in body_params if p.requires_grad], "lr": 1e-5, "weight_decay": 1e-2},
                          {"params": head_params, "lr": 1e-3, "weight_decay": 1e-2}])
 # Exact 50/50 gender balance takes precedence over approximate weighted sampling.
 SAMPLING = "balanced"
@@ -308,6 +439,12 @@ def evaluate(dl):
         scores[h] = balanced_acc(y[m], lg[h][m].argmax(1), K[h])
     return persons, lg, scores
 
+def phasor_original(pred):
+    return np.asarray(pred, dtype=np.float64) * PHASOR_STD + PHASOR_MEAN
+
+def phasor_r2(yt, yp):
+    return float(1 - np.sum((yt - yp) ** 2) / np.sum((yt - yt.mean(0)) ** 2))
+
 best_score, best_state, history = -1, None, []
 balance_history = []
 for ep in range(EPOCHS):
@@ -320,27 +457,60 @@ for ep in range(EPOCHS):
     for x, y, p in dl_tr:
         x = x.to(DEVICE, non_blocking=True); y = y.to(DEVICE)
         opt.zero_grad(set_to_none=True)
-        with torch.amp.autocast("cuda", enabled=DEVICE.type == "cuda"):
-            out = model(x)
-            loss = 0.0
-            for h in HEADS:
-                yh = y[:, HEADS_ALL.index(h)]
-                m = yh >= 0
-                if m.sum() == 0:
-                    continue
-                ce = F.cross_entropy(out[h][m].float(), yh[m], weight=cw[h])
-                if WEIGHTING == "kendall":
-                    s = model.log_var[h]
-                    loss = loss + 0.5 * torch.exp(-s) * ce + 0.5 * s
-                else:
-                    loss = loss + ce
-        scaler.scale(loss).backward(); scaler.step(opt); scaler.update(); sched.step()
-        tot += float(loss); nb += 1
-    _, _, vs = evaluate(dl_va)
+        # Microbatches accumulate to one logical 50/50 batch. Split the loss using the full batch's
+        # class-weight denominators, so accumulation is equivalent to one full-batch update.
+        batch_loss = 0.0
+        denom = {}
+        for h in HEADS:
+            yh_all = y[:, HEADS_ALL.index(h)]
+            mm = yh_all >= 0
+            denom[h] = cw[h][yh_all[mm]].sum()
+        for xs, ys, ps in zip(x.split(MICRO), y.split(MICRO), p.split(MICRO)):
+            with torch.amp.autocast("cuda", enabled=DEVICE.type == "cuda"):
+                out = model(xs)
+                loss = 0.0
+                for h in HEADS:
+                    yh = ys[:, HEADS_ALL.index(h)]
+                    full = y[:, HEADS_ALL.index(h)] >= 0
+                    if full.sum() == 0:
+                        continue
+                    m = yh >= 0
+                    if m.sum() > 0:
+                        ce = F.cross_entropy(out[h][m].float(), yh[m], weight=cw[h], reduction="sum") / denom[h]
+                    else:
+                        ce = out[h].float().sum() * 0.0
+                    frac = len(xs) / len(x)
+                    if WEIGHTING == "kendall":
+                        s_ = model.log_var[h]
+                        loss = loss + 0.5 * torch.exp(-s_) * ce + frac * 0.5 * s_
+                    else:
+                        loss = loss + ce
+                if USE_PHASOR and PHASOR_MASK[p.to(DEVICE)].any():
+                    ps = ps.to(DEVICE)
+                    pm = PHASOR_MASK[ps]
+                    pout = out["phasor"].float()
+                    if pm.any():
+                        mse = ((pout[pm] - PHASOR_TENSOR[ps[pm]]) ** 2).sum() / (2 * PHASOR_MASK[p.to(DEVICE)].sum())
+                    else:
+                        mse = pout.sum() * 0.0
+                    if WEIGHTING == "kendall":
+                        sv = model.log_var["phasor"]
+                        loss = loss + 0.5 * torch.exp(-sv) * mse + (len(xs) / len(x)) * 0.5 * sv
+                    else:
+                        loss = loss + mse
+            scaler.scale(loss).backward()
+            batch_loss += float(loss.detach())
+        scaler.step(opt); scaler.update(); sched.step()
+        tot += batch_loss; nb += 1
+    ev_persons, ev_logits, vs = evaluate(dl_va)
+    ph_val_r2 = None
+    if USE_PHASOR:
+        pm = PHASOR_VALID[ev_persons]
+        ph_val_r2 = phasor_r2(PHASOR_Y[ev_persons][pm], phasor_original(ev_logits["phasor"][pm]))
     sel = [h for h in HEADS if h != "gender"]
     mean_sel = float(np.mean([vs[h] for h in sel]))
     history.append(dict(epoch=ep + 1, train_loss=tot / max(nb, 1), val_balanced_accuracy=vs, val_mean_non_gender=mean_sel,
-                        log_var={h: float(model.log_var[h]) for h in HEADS}))
+                        log_var={h: float(model.log_var[h]) for h in OUTPUT_HEADS}, val_phasor_r2=ph_val_r2))
     log(f"epoch {ep+1} loss {tot/max(nb,1):.4f} val", {h: round(v, 4) for h, v in vs.items()})
     if mean_sel > best_score:
         best_score = mean_sel
@@ -350,7 +520,9 @@ for ep in range(EPOCHS):
 model.load_state_dict(best_state)
 log("best epoch", best_epoch, "val mean non-gender bacc", best_score)
 torch.save(dict(state_dict=best_state, backbone=model.name, heads=HEADS, K=K, occ_classes=OCC_CLASSES,
-                target_cols=TARGET_COL, best_epoch=best_epoch), os.path.join(OUT, f"multihead_{BACKBONE}.pt"))
+                target_cols=TARGET_COL, best_epoch=best_epoch, class_map=CLASS_MAP, img_size=IMG_SIZE,
+                   phasor=dict(mean=PHASOR_MEAN.tolist(), std=PHASOR_STD.tolist(), sha256=PHASOR_SHA256) if USE_PHASOR else None),
+           os.path.join(OUT, f"multihead_{BACKBONE}.pt"))
 
 def metrics_for(persons, lg):
     rng = np.random.default_rng(SEED)
@@ -387,19 +559,75 @@ def preds_table(persons, lg):
             t[f"{h}_logit{c}"] = lg[h][:, c]
         t[f"{h}_pred"] = lg[h].argmax(1)
         t[f"{h}_true"] = Y[h][persons]
+    if USE_PHASOR:
+        pr = phasor_original(lg["phasor"])
+        for j, axis in enumerate(("x", "y")):
+            t[f"phasor_pred_{axis}"] = pr[:, j]
+            t[f"phasor_true_{axis}"] = PHASOR_Y[persons, j]
     return t
 
-vp, vlg, _ = evaluate(dl_va)
-tp, tlg, _ = evaluate(dl_te)
+def scores_of(persons, lg):
+    out = {}
+    for h in HEADS:
+        y = Y[h][persons]; m = y >= 0
+        out[h] = balanced_acc(y[m], lg[h][m].argmax(1), K[h])
+    return out
+
+def selection_score(sc):
+    chosen = [h for h in ("gender", "occupation") if h in sc]
+    if not chosen:
+        chosen = list(sc)
+    return float(np.mean([sc[h] for h in chosen]))
+
+# Compare inference choices on validation only. Previous behavior: average all photos, no flip.
+val_photos = photo_outputs(dl_va, flip=True)
+inference_val = {}
+for mode in ("multi", "multi_flip", "single", "single_flip"):
+    pp_, ll_ = aggregate(val_photos, mode)
+    sc_ = scores_of(pp_, ll_)
+    inference_val[mode] = dict(score=selection_score(sc_), balanced_accuracy=sc_)
+if INFERENCE == "auto":
+    selected_inference = "multi"
+    base_sc = inference_val["multi"]
+    for mode in ("multi_flip", "single", "single_flip"):
+        cand = inference_val[mode]
+        # Keep only if the mean improves and neither gender nor occupation loses more than 0.5 pp.
+        safe = all(cand["balanced_accuracy"][h] >= base_sc["balanced_accuracy"][h] - 0.005
+                   for h in ("gender", "occupation") if h in HEADS)
+        if safe and cand["score"] > inference_val[selected_inference]["score"] + 1e-12:
+            selected_inference = mode
+else:
+    selected_inference = INFERENCE
+log("inference selected on validation", selected_inference,
+    {m: {h: round(v["balanced_accuracy"][h], 4) for h in ("gender", "occupation") if h in HEADS}
+     for m, v in inference_val.items()})
+vp, vlg = aggregate(val_photos, selected_inference)
+del val_photos
+test_photos = photo_outputs(dl_te, flip=selected_inference.endswith("_flip"))
+tp, tlg = aggregate(test_photos, selected_inference)
+del test_photos
 preds_table(vp, vlg).to_csv(os.path.join(OUT, "val_preds_multihead.csv"), index=False)
 preds_table(tp, tlg).to_csv(os.path.join(OUT, "test_preds_multihead.csv"), index=False)
 metrics = dict(balance="Exact 50/50 M/F people and images per epoch; inverse-frequency class weights for other heads",
                backbone=model.name, heads=HEADS, weighting=WEIGHTING, sampling=SAMPLING, gender_balance=GENDER_BALANCE, epochs=EPOCHS, best_epoch=best_epoch,
                selection="epoch with best mean validation balanced accuracy over non-gender heads",
                occ_classes=OCC_CLASSES, K=K, history=history,
+               class_map=CLASS_MAP, img_size=IMG_SIZE, micro_batch=MICRO, freeze_fraction=FREEZE_FRACTION,
+               inference=dict(selected=selected_inference, validation=inference_val,
+                              selection="mean validation balanced accuracy of gender and occupation; neither may drop by more than 0.5 pp"),
                final_loss_weights={h: float(0.5 * np.exp(-model.log_var[h].detach().cpu())) for h in HEADS},
                split_counts=df.split.value_counts().to_dict(),
                val=metrics_for(vp, vlg), test=metrics_for(tp, tlg), runtime_sec=round(time.time() - T0, 1))
+if USE_PHASOR:
+    def phasor_metrics(persons, lg):
+        m = PHASOR_VALID[persons]
+        yt = PHASOR_Y[persons][m]
+        yp = phasor_original(lg["phasor"][m])
+        return dict(n=int(m.sum()), r2=phasor_r2(yt, yp), mse=float(np.mean((yt-yp)**2)))
+    metrics["phasor"] = dict(config_sha256=PHASOR_SHA256, train_mean=PHASOR_MEAN.tolist(), train_std=PHASOR_STD.tolist(),
+                             loss="MSE on train-standardized 2D target",
+                             loss_weight=float(0.5*np.exp(-model.log_var["phasor"].detach().cpu())),
+                             val=phasor_metrics(vp, vlg), test=phasor_metrics(tp, tlg))
 with open(os.path.join(OUT, "metrics_multihead.json"), "w") as f:
     json.dump(metrics, f, indent=1, default=float)
 log("test", {h: round(metrics["test"][h]["balanced_accuracy"], 4) for h in HEADS})

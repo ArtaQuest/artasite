@@ -1,5 +1,143 @@
 # Astronomical season of birth and joint multi-head classifier — RESULTS
 
+## Present-class evaluation — completed baselines
+
+Work was wrapped up on 2027-01-01 at about 18:05 (UTC+3) to prioritize a separate phasor-tuning project. The restricted-class joint training runs had not finished. The previously completed v4 joint-model results are retained below and use the earlier class sets.
+
+The fresh snapshot contains 14,428 people: train 11,882 (5,941 M / 5,941 F), validation 950, frozen test 1,596. Official v5 became available afterward; its successful retry has 12,594 balanced training people. The v5 joint model is the current training run and includes the present-class rules and the Track B regression head.
+
+Each classification head keeps classes with at least 30 training people and at least 10 test people. Other labels are masked for that head. Chance = 1/K_present. Best non-face baseline is the highest test balanced accuracy among majority, first-name, birth-year, birth-date and gender baselines on the same restricted set; it excludes the gender label for predicting gender. p is the permutation p-value of the listed frozen face model.
+
+### New mixed-gender snapshot
+
+| Head | K_present | Frozen face probe | Balanced acc. | 95% CI | Chance | Best non-face baseline | p | q |
+|---|---|---|---|---|---|---|---|---|
+| Gender | 2 | ArcFace (buffalo_l) | 74.81% | [72.74, 76.94] | 50.00% | First name (top 500): 62.03% | 0.0005 | 0.0015 |
+| Season, hemisphere-aware | 4 | ArcFace (buffalo_l) | 25.31% | [23.22, 27.36] | 25.00% | Birth year + month + day: 84.30% | 0.3953 | 0.5930 |
+| Season, no flip (secondary) | 4 | ArcFace (buffalo_l) | 26.35% | [24.15, 28.54] | 25.00% | Birth year + month + day: 90.62% | 0.1074 | 0.1612 |
+| Day number | 9 | ArcFace (buffalo_l) | 11.73% | [10.20, 13.23] | 11.11% | Birth year + month + day: 100.00% | 0.2069 | 0.4655 |
+| Sidereal Sun | 12 | ArcFace (buffalo_l) | 8.61% | [7.25, 10.04] | 8.33% | Birth year + month + day: 61.18% | 0.3508 | 0.3947 |
+| Life Path | 9 | ArcFace (buffalo_l) | 10.98% | [9.55, 12.51] | 11.11% | Full date lookup: 51.13% | 0.5362 | 0.6894 |
+| Sidereal Moon | 12 | ArcFace (buffalo_l) | 8.55% | [7.19, 10.04] | 8.33% | Full date lookup: 45.82% | 0.3758 | 0.5637 |
+| Sidereal Mercury | 12 | ArcFace (buffalo_l) | 10.95% | [9.50, 12.56] | 8.33% | Birth year + month lookup: 71.37% | 0.0005 | 0.0007 |
+| Sidereal Venus | 12 | ArcFace (buffalo_l) | 8.47% | [7.09, 9.89] | 8.33% | Birth year + month lookup: 76.58% | 0.4248 | 0.4779 |
+| Sidereal Mars | 12 | ArcFace (buffalo_l) | 8.63% | [7.28, 10.02] | 8.33% | Birth year + month lookup: 82.89% | 0.3368 | 0.3789 |
+| Sidereal Jupiter | 12 | ArcFace (buffalo_l) | 9.85% | [8.34, 11.32] | 8.33% | Birth year + month lookup: 95.32% | 0.0200 | 0.0360 |
+| Sidereal Saturn | 12 | ArcFace (buffalo_l) | 13.92% | [12.30, 15.70] | 8.33% | Birth year + month lookup: 96.08% | 0.0005 | 0.0006 |
+| Sidereal Uranus | 12 | ArcFace (buffalo_l) | 24.52% | [21.95, 27.17] | 8.33% | Birth year + month lookup: 94.88% | 0.0005 | 0.0006 |
+| Sidereal Neptune | 8 | ArcFace (buffalo_l) | 42.58% | [37.86, 47.36] | 12.50% | Birth year + month: 96.54% | 0.0005 | 0.0006 |
+| Sidereal Pluto | 7 | ArcFace (buffalo_l) | 44.40% | [40.95, 48.04] | 14.29% | Birth year + month + day: 97.13% | 0.0005 | 0.0006 |
+| Sidereal Rahu | 12 | ArcFace (buffalo_l) | 8.68% | [7.37, 9.98] | 8.33% | Birth year + month lookup: 97.67% | 0.3048 | 0.3430 |
+| Occupation | 12 | ArcFace (buffalo_l) | 32.47% | [28.08, 37.26] | 8.33% | Birth year: 18.79% | 0.0005 | 0.0006 |
+
+Retained classes, with training / test counts:
+
+| Head | K_present | Chance | Retained classes (train / test) | Dropped | Masked (train / val / test) | Majority | Birth year lookup | Birth year + month lookup |
+|---|---|---|---|---|---|---|---|---|
+| Gender | 2 | 50.00% | F (5941 / 798), M (5941 / 798) | none | 0 / 0 / 0 | 50.00% | 50.06% | 50.31% |
+| Season, hemisphere-aware | 4 | 25.00% | spring (2963 / 400), summer (3033 / 414), autumn (2975 / 407), winter (2863 / 375) | none | 0 / 0 / 0 | 25.00% | 26.01% | 81.96% |
+| Season, no flip (secondary) | 4 | 25.00% | spring (2969 / 394), summer (3046 / 409), autumn (2969 / 413), winter (2850 / 380) | none | 0 / 0 / 0 | 25.00% | 26.68% | 87.32% |
+| Day number | 9 | 11.11% | 1 (1671 / 209), 2 (1489 / 193), 3 (1461 / 211), 4 (1363 / 191), 5 (1157 / 151), 6 (1171 / 131), 7 (1147 / 178), 8 (1235 / 170), 9 (1140 / 162) | none | 0 / 0 / 0 | 11.11% | 11.55% | 10.74% |
+| Sidereal Sun | 12 | 8.33% | Aries (1019 / 135), Taurus (965 / 125), Gemini (1026 / 154), Cancer (987 / 110), Leo (1012 / 149), Virgo (1112 / 118), Libra (966 / 152), Scorpio (938 / 136), Sagittarius (976 / 134), Capricorn (921 / 121), Aquarius (936 / 133), Pisces (976 / 129) | none | 0 / 0 / 0 | 8.33% | 9.45% | 49.94% |
+| Life Path | 9 | 11.11% | 1 (1301 / 152), 2 (1349 / 182), 3 (1383 / 178), 4 (1306 / 167), 5 (1334 / 191), 6 (1277 / 181), 7 (1318 / 168), 8 (1279 / 183), 9 (1287 / 194) | none | 0 / 0 / 0 | 11.11% | 11.48% | 11.15% |
+| Sidereal Moon | 12 | 8.33% | Aries (980 / 141), Taurus (932 / 137), Gemini (1008 / 146), Cancer (983 / 128), Leo (962 / 126), Virgo (1009 / 133), Libra (942 / 136), Scorpio (1004 / 117), Sagittarius (968 / 135), Capricorn (1026 / 124), Aquarius (977 / 132), Pisces (1043 / 141) | none | 0 / 0 / 0 | 8.33% | 8.59% | 11.30% |
+| Sidereal Mercury | 12 | 8.33% | Aries (901 / 129), Taurus (874 / 120), Gemini (895 / 102), Cancer (912 / 129), Leo (1033 / 127), Virgo (1116 / 142), Libra (1071 / 155), Scorpio (1059 / 152), Sagittarius (1063 / 139), Capricorn (975 / 143), Aquarius (1019 / 132), Pisces (916 / 126) | none | 0 / 0 / 0 | 8.33% | 18.34% | 71.37% |
+| Sidereal Venus | 12 | 8.33% | Aries (856 / 127), Taurus (1071 / 136), Gemini (987 / 137), Cancer (954 / 140), Leo (1110 / 151), Virgo (822 / 113), Libra (1218 / 141), Scorpio (889 / 122), Sagittarius (859 / 139), Capricorn (1091 / 129), Aquarius (849 / 125), Pisces (1128 / 136) | none | 0 / 0 / 0 | 8.33% | 20.72% | 76.58% |
+| Sidereal Mars | 12 | 8.33% | Aries (922 / 135), Taurus (901 / 139), Gemini (1078 / 132), Cancer (1116 / 130), Leo (1205 / 163), Virgo (1083 / 162), Libra (1073 / 151), Scorpio (982 / 122), Sagittarius (965 / 122), Capricorn (796 / 101), Aquarius (818 / 106), Pisces (895 / 133) | none | 0 / 0 / 0 | 8.33% | 26.51% | 82.89% |
+| Sidereal Jupiter | 12 | 8.33% | Aries (894 / 110), Taurus (1011 / 163), Gemini (1104 / 135), Cancer (1087 / 161), Leo (1070 / 158), Virgo (1036 / 138), Libra (1026 / 137), Scorpio (1013 / 131), Sagittarius (948 / 114), Capricorn (1024 / 124), Aquarius (880 / 103), Pisces (741 / 122) | none | 0 / 0 / 0 | 8.33% | 71.66% | 95.32% |
+| Sidereal Saturn | 12 | 8.33% | Aries (1192 / 155), Taurus (1222 / 170), Gemini (1062 / 181), Cancer (757 / 118), Leo (687 / 105), Virgo (678 / 100), Libra (722 / 100), Scorpio (923 / 108), Sagittarius (1089 / 138), Capricorn (1080 / 125), Aquarius (1246 / 145), Pisces (1176 / 151) | none | 0 / 0 / 0 | 8.33% | 83.79% | 96.08% |
+| Sidereal Uranus | 12 | 8.33% | Aries (211 / 25), Taurus (288 / 38), Gemini (334 / 51), Cancer (393 / 53), Leo (542 / 73), Virgo (743 / 83), Libra (941 / 111), Scorpio (1473 / 169), Sagittarius (2204 / 262), Capricorn (2789 / 370), Aquarius (1663 / 300), Pisces (253 / 61) | none | 0 / 0 / 0 | 8.33% | 91.99% | 94.88% |
+| Sidereal Neptune | 8 | 12.50% | Cancer (150 / 13), Leo (333 / 37), Virgo (590 / 82), Libra (1016 / 140), Scorpio (1854 / 218), Sagittarius (3867 / 450), Capricorn (3892 / 603), Aquarius (132 / 53) | Aries, Taurus, Gemini, Pisces | 0 / 0 / 0 | 12.50% | 96.04% | 94.22% |
+| Sidereal Pluto | 7 | 14.29% | Gemini (307 / 33), Cancer (789 / 103), Leo (1141 / 159), Virgo (1702 / 192), Libra (3073 / 366), Scorpio (4351 / 605), Sagittarius (470 / 136) | Aries, Taurus, Capricorn, Aquarius, Pisces | 1 / 0 / 2 | 14.29% | 94.43% | 96.00% |
+| Sidereal Rahu | 12 | 8.33% | Aries (1072 / 157), Taurus (1119 / 164), Gemini (1090 / 157), Cancer (1105 / 137), Leo (1055 / 138), Virgo (986 / 114), Libra (944 / 113), Scorpio (908 / 125), Sagittarius (871 / 110), Capricorn (839 / 113), Aquarius (914 / 143), Pisces (931 / 125) | none | 0 / 0 / 0 | 8.33% | 83.02% | 97.67% |
+| Occupation | 12 | 8.33% | Social Media Star (3694 / 530), Actor (TV) (1566 / 287), Singer/Rapper (1271 / 187), Actor (movie) (996 / 155), Soccer player (415 / 58), Model (328 / 35), Reality star (248 / 36), Politician (186 / 15), Tv show host (176 / 16), Football player (162 / 17), Basketball player (151 / 22), Comedian (129 / 10) | Actor (soap), Writer, Blogger, Dancer | 419 / 30 / 30 | 8.33% | 13.46% | 12.17% |
+
+### Old cleaned female set
+
+| Head | K_present | Frozen face probe | Balanced acc. | 95% CI | Chance | Best non-face baseline | p | q |
+|---|---|---|---|---|---|---|---|---|
+| Season, hemisphere-aware | 4 | buffalo_l | 25.01% | [23.11, 27.03] | 25.00% | Birth year + month + day: 79.97% | 0.4938 | 0.6348 |
+| Season, hemisphere-aware | 4 | SigLIP2 SO400M | 25.73% | [23.63, 27.77] | 25.00% | Birth year + month + day: 79.97% | 0.2194 | 0.3949 |
+| Season, no flip (secondary) | 4 | buffalo_l | 24.66% | [22.72, 26.66] | 25.00% | Birth year + month + day: 89.98% | 0.6227 | 0.7736 |
+| Season, no flip (secondary) | 4 | SigLIP2 SO400M | 25.45% | [23.51, 27.47] | 25.00% | Birth year + month + day: 89.98% | 0.3143 | 0.5658 |
+| Day number | 9 | buffalo_l | 10.75% | [9.35, 12.27] | 11.11% | Birth year + month + day: 100.00% | 0.6787 | 0.7635 |
+| Day number | 9 | SigLIP2 SO400M | 12.28% | [10.80, 13.76] | 11.11% | Birth year + month + day: 100.00% | 0.0665 | 0.1409 |
+| Sidereal Sun | 12 | buffalo_l | 8.62% | [7.38, 9.90] | 8.33% | Full date lookup: 66.64% | 0.3178 | 0.5721 |
+| Sidereal Sun | 12 | SigLIP2 SO400M | 7.92% | [6.76, 9.14] | 8.33% | Full date lookup: 66.64% | 0.7406 | 0.9325 |
+| Life Path | 9 | buffalo_l | 12.53% | [10.99, 14.02] | 11.11% | Full date lookup: 69.67% | 0.0330 | 0.0990 |
+| Life Path | 9 | SigLIP2 SO400M | 11.30% | [9.83, 12.73] | 11.11% | Full date lookup: 69.67% | 0.4103 | 0.4813 |
+| Sidereal Moon | 12 | buffalo_l | 9.42% | [8.15, 10.79] | 8.33% | Full date lookup: 62.22% | 0.0495 | 0.1484 |
+| Sidereal Moon | 12 | SigLIP2 SO400M | 8.32% | [7.08, 9.63] | 8.33% | Full date lookup: 62.22% | 0.5162 | 0.6437 |
+| Sidereal Mercury | 12 | buffalo_l | 8.03% | [6.79, 9.26] | 8.33% | Birth year + month lookup: 72.01% | 0.6642 | 0.6642 |
+| Sidereal Mercury | 12 | SigLIP2 SO400M | 8.58% | [7.38, 9.92] | 8.33% | Birth year + month lookup: 72.01% | 0.3603 | 0.4633 |
+| Sidereal Venus | 12 | buffalo_l | 8.71% | [7.38, 10.03] | 8.33% | Birth year + month lookup: 77.37% | 0.2919 | 0.3388 |
+| Sidereal Venus | 12 | SigLIP2 SO400M | 8.59% | [7.28, 9.91] | 8.33% | Birth year + month lookup: 77.37% | 0.3348 | 0.3388 |
+| Sidereal Mars | 12 | buffalo_l | 9.58% | [8.26, 10.97] | 8.33% | Birth year + month lookup: 84.40% | 0.0335 | 0.0430 |
+| Sidereal Mars | 12 | SigLIP2 SO400M | 9.05% | [7.70, 10.43] | 8.33% | Birth year + month lookup: 84.40% | 0.1264 | 0.1422 |
+| Sidereal Jupiter | 12 | buffalo_l | 7.72% | [6.50, 9.02] | 8.33% | Birth year + month lookup: 97.59% | 0.8201 | 0.8201 |
+| Sidereal Jupiter | 12 | SigLIP2 SO400M | 9.41% | [8.01, 10.83] | 8.33% | Birth year + month lookup: 97.59% | 0.0545 | 0.0700 |
+| Sidereal Saturn | 12 | buffalo_l | 15.28% | [13.66, 16.95] | 8.33% | Birth year + month lookup: 97.27% | 0.0005 | 0.0006 |
+| Sidereal Saturn | 12 | SigLIP2 SO400M | 19.27% | [17.58, 21.01] | 8.33% | Birth year + month lookup: 97.27% | 0.0005 | 0.0006 |
+| Sidereal Uranus | 12 | buffalo_l | 33.10% | [29.58, 36.51] | 8.33% | Birth year + month lookup: 97.41% | 0.0005 | 0.0005 |
+| Sidereal Uranus | 12 | SigLIP2 SO400M | 43.89% | [40.48, 47.26] | 8.33% | Birth year + month lookup: 97.41% | 0.0005 | 0.0005 |
+| Sidereal Neptune | 8 | buffalo_l | 55.31% | [50.13, 60.13] | 12.50% | Birth year: 96.98% | 0.0005 | 0.0005 |
+| Sidereal Neptune | 8 | SigLIP2 SO400M | 65.36% | [60.70, 69.59] | 12.50% | Birth year: 96.98% | 0.0005 | 0.0005 |
+| Sidereal Pluto | 7 | buffalo_l | 57.15% | [53.42, 60.53] | 14.29% | Birth year + month: 98.05% | 0.0005 | 0.0005 |
+| Sidereal Pluto | 7 | SigLIP2 SO400M | 69.57% | [66.14, 72.62] | 14.29% | Birth year + month: 98.05% | 0.0005 | 0.0005 |
+| Sidereal Rahu | 12 | buffalo_l | 9.88% | [8.54, 11.19] | 8.33% | Birth year + month lookup: 98.39% | 0.0115 | 0.0129 |
+| Sidereal Rahu | 12 | SigLIP2 SO400M | 11.85% | [10.38, 13.36] | 8.33% | Birth year + month lookup: 98.39% | 0.0005 | 0.0006 |
+| Occupation | 17 | buffalo_l | 22.05% | [18.54, 25.75] | 5.88% | Birth year: 16.12% | 0.0005 | 0.0006 |
+| Occupation | 17 | SigLIP2 SO400M | 38.60% | [34.84, 42.31] | 5.88% | Birth year: 16.12% | 0.0005 | 0.0006 |
+
+Retained classes, with training / test counts:
+
+| Head | K_present | Chance | Retained classes (train / test) | Dropped | Masked (train / val / test) | Majority | Birth year lookup | Birth year + month lookup |
+|---|---|---|---|---|---|---|---|---|
+| Season, hemisphere-aware | 4 | 25.00% | spring (5443 / 444), summer (5571 / 518), autumn (5342 / 428), winter (5172 / 419) | none | 0 / 0 / 0 | 25.00% | 23.93% | 78.96% |
+| Season, no flip (secondary) | 4 | 25.00% | spring (5466 / 450), summer (5656 / 503), autumn (5319 / 422), winter (5087 / 434) | none | 0 / 0 / 0 | 25.00% | 24.45% | 88.06% |
+| Day number | 9 | 11.11% | 1 (3105 / 183), 2 (2785 / 198), 3 (2815 / 199), 4 (2397 / 206), 5 (2161 / 201), 6 (2043 / 202), 7 (2018 / 204), 8 (2080 / 209), 9 (2124 / 207) | none | 0 / 0 / 0 | 11.11% | 11.98% | 13.25% |
+| Sidereal Sun | 12 | 8.33% | Aries (1854 / 146), Taurus (1828 / 146), Gemini (1886 / 167), Cancer (1892 / 171), Leo (1849 / 155), Virgo (1938 / 151), Libra (1798 / 129), Scorpio (1689 / 154), Sagittarius (1613 / 135), Capricorn (1700 / 162), Aquarius (1751 / 133), Pisces (1730 / 160) | none | 0 / 0 / 0 | 8.33% | 7.56% | 54.70% |
+| Life Path | 9 | 11.11% | 1 (2409 / 214), 2 (2361 / 209), 3 (2477 / 216), 4 (2426 / 189), 5 (2351 / 196), 6 (2368 / 183), 7 (2365 / 209), 8 (2398 / 190), 9 (2373 / 203) | none | 0 / 0 / 0 | 11.11% | 11.91% | 12.89% |
+| Sidereal Moon | 12 | 8.33% | Aries (1783 / 142), Taurus (1709 / 152), Gemini (1785 / 144), Cancer (1817 / 156), Leo (1794 / 159), Virgo (1720 / 162), Libra (1757 / 159), Scorpio (1796 / 148), Sagittarius (1840 / 158), Capricorn (1820 / 144), Aquarius (1875 / 149), Pisces (1832 / 136) | none | 0 / 0 / 0 | 8.33% | 8.49% | 9.66% |
+| Sidereal Mercury | 12 | 8.33% | Aries (1651 / 127), Taurus (1610 / 133), Gemini (1642 / 139), Cancer (1733 / 157), Leo (1910 / 169), Virgo (1987 / 156), Libra (1949 / 149), Scorpio (1910 / 162), Sagittarius (1808 / 168), Capricorn (1862 / 153), Aquarius (1813 / 147), Pisces (1653 / 149) | none | 0 / 0 / 0 | 8.33% | 16.91% | 72.01% |
+| Sidereal Venus | 12 | 8.33% | Aries (1563 / 124), Taurus (1989 / 161), Gemini (1809 / 141), Cancer (1723 / 156), Leo (2168 / 165), Virgo (1498 / 124), Libra (2168 / 164), Scorpio (1491 / 148), Sagittarius (1608 / 130), Capricorn (1947 / 175), Aquarius (1456 / 150), Pisces (2108 / 171) | none | 0 / 0 / 0 | 8.33% | 21.97% | 77.37% |
+| Sidereal Mars | 12 | 8.33% | Aries (1556 / 154), Taurus (1805 / 133), Gemini (1931 / 171), Cancer (2024 / 162), Leo (2191 / 180), Virgo (2066 / 199), Libra (1977 / 160), Scorpio (1737 / 145), Sagittarius (1714 / 133), Capricorn (1388 / 117), Aquarius (1543 / 137), Pisces (1596 / 118) | none | 0 / 0 / 0 | 8.33% | 26.92% | 84.40% |
+| Sidereal Jupiter | 12 | 8.33% | Aries (1588 / 132), Taurus (1893 / 145), Gemini (1941 / 151), Cancer (1982 / 173), Leo (2044 / 166), Virgo (1925 / 185), Libra (1896 / 181), Scorpio (1815 / 160), Sagittarius (1794 / 141), Capricorn (1784 / 147), Aquarius (1528 / 121), Pisces (1338 / 107) | none | 0 / 0 / 0 | 8.33% | 72.03% | 97.59% |
+| Sidereal Saturn | 12 | 8.33% | Aries (2141 / 171), Taurus (2169 / 167), Gemini (1731 / 148), Cancer (1198 / 122), Leo (1182 / 103), Virgo (1274 / 127), Libra (1372 / 117), Scorpio (1794 / 168), Sagittarius (2047 / 156), Capricorn (2092 / 177), Aquarius (2367 / 189), Pisces (2161 / 164) | none | 0 / 0 / 0 | 8.33% | 82.63% | 97.27% |
+| Sidereal Uranus | 12 | 8.33% | Aries (250 / 25), Taurus (364 / 47), Gemini (472 / 42), Cancer (595 / 66), Leo (793 / 65), Virgo (1195 / 112), Libra (1641 / 154), Scorpio (3059 / 276), Sagittarius (4637 / 385), Capricorn (5340 / 383), Aquarius (2819 / 230), Pisces (363 / 24) | none | 0 / 0 / 0 | 8.33% | 91.71% | 97.41% |
+| Sidereal Neptune | 8 | 12.50% | Cancer (188 / 15), Leo (392 / 34), Virgo (790 / 84), Libra (1492 / 141), Scorpio (3207 / 295), Sagittarius (8056 / 685), Capricorn (7180 / 543), Aquarius (223 / 12) | Aries, Taurus, Gemini, Pisces | 0 / 0 / 0 | 12.50% | 96.38% | 94.16% |
+| Sidereal Pluto | 7 | 14.29% | Gemini (381 / 29), Cancer (1033 / 104), Leo (1674 / 159), Virgo (2972 / 276), Libra (6525 / 557), Scorpio (8165 / 612), Sagittarius (777 / 72) | Aries, Taurus, Capricorn, Aquarius, Pisces | 1 / 0 / 0 | 14.29% | 94.90% | 96.39% |
+| Sidereal Rahu | 12 | 8.33% | Aries (1822 / 158), Taurus (2063 / 177), Gemini (2030 / 169), Cancer (1927 / 160), Leo (1915 / 149), Virgo (1819 / 137), Libra (1694 / 154), Scorpio (1714 / 141), Sagittarius (1623 / 150), Capricorn (1601 / 123), Aquarius (1669 / 148), Pisces (1651 / 143) | none | 0 / 0 / 0 | 8.33% | 85.44% | 98.39% |
+| Occupation | 17 | 5.88% | Social Media Star (8023 / 597), Actor (TV) (2735 / 248), Singer/Rapper (1970 / 174), Actor (movie) (1423 / 133), Model (1116 / 104), Reality star (606 / 46), Tv show host (479 / 42), Blogger (387 / 25), Writer (320 / 27), Journalist (296 / 22), Actor (soap) (283 / 23), Politician (270 / 29), Dancer (195 / 16), Family member (162 / 15), Pageant contestant (142 / 12), Fashion designer (130 / 14), Entrepreneur (131 / 12) | Actor (stage), Comedian, Soccer player | 428 / 40 / 24 | 5.88% | 9.41% | 9.24% |
+
+The new snapshot’s frozen SigLIP2 classification baseline had not been evaluated at wrap-up.
+
+## Track B numero-astrological phasor (2D regression)
+
+Targets use the canonical `src.chrono_phasor.targets.compute_targets_for_births`. Verified configuration SHA-256: `ca946636efa2402ff3a37dc20c42cc7ca8388f8c0c9d70015f96bd3dce9c26a1`. Parameters: aligned Chaldean, A_astro 0.03, gamma 0.14976, phase swing 22°, dignity 0.5397, Venus radial epsilon 0.0545, Pluto mars_co_ruler, equal-area r6 0.344876, beta 0.9, radial span 0.4822, smoothstep order 5. Birth time is 09:00 local, numerology uses day of month, and 6 is the central disc.
+
+Computed targets: 14,380/14,428 new-snapshot people and 25,175/25,175 old female-set people. 48 new people have no birth date and are masked. The v5 pool also has phasor targets. Unknown birthplaces use the canonical fallback (09:00 local solar time at longitude 0). Old female test targets exactly match the previously saved canonical targets.
+
+The reusable joint kernel has a linear two-output head, trained with MSE on coordinates standardized on the training split, and includes this loss in Kendall uncertainty weighting. The learning-curve driver generates these targets for every batch.
+
+The joint model's phasor test evaluation was not available at wrap-up. Completed frozen baselines on the old cleaned female test set:
+
+| Model | Test n | 2D R² | 95% CI | p | Decoded balanced acc. | Decoded 95% CI | Decoded p |
+|---|---|---|---|---|---|---|---|
+| Birth-year spline ridge (class-balanced fit) | 1809 | +0.0296 | [+0.0154, +0.0428] | 0.0005 | 11.61% | [10.19, 13.09] | 0.2358 |
+| buffalo_l ridge (class-balanced fit) | 1809 | +0.0096 | [+0.0002, +0.0180] | 0.0005 | 10.31% | [9.00, 11.71] | 0.8641 |
+| SigLIP2 SO400M ridge (class-balanced fit) | 1809 | +0.0136 | [+0.0012, +0.0252] | 0.0005 | 11.81% | [10.40, 13.26] | 0.1808 |
+| Combined SigLIP2 + ArcFace ridge (class-balanced fit) | 1809 | +0.0095 | [-0.0041, +0.0223] | 0.0005 | 11.90% | [10.62, 13.40] | 0.1528 |
+| Shuffled training labels: buffalo_l ridge (mean of 5) | 1809 | -0.0058 | — | — | 11.02% | — | — |
+| Shuffled training labels: SigLIP2 SO400M ridge (mean of 5) | 1809 | -0.0060 | — | — | 10.77% | — | — |
+| Shuffled training labels: Combined SigLIP2 + ArcFace ridge (mean of 5) | 1809 | -0.0106 | — | — | 10.09% | — | — |
+
+Ridge settings were selected on validation and refit on train+val. Face embeddings use PCA-256 fitted on training data. The decoder uses the existing Gaussian class scores, fitted on validation predictions, and equal quotas across classes 1–9. Decoded chance is 11.11%.
+
+Earlier female-set results: frozen Round 3 ridge stack R² +0.023 [+0.014, +0.032]; birth year alone +0.025, on the full 2,385-person test set. On the cleaned 1,809-person subset used above, the earlier stack scored +0.0189. The rerun single-embedding frozen baselines are below the earlier stack; birth year remains the strongest predictor, and decoded accuracies are close to chance.
+
+## Previous completed results: v4 joint model
+
 Generated 2027-01-01 (Europe/Istanbul). Code: build_labels.py, build_bodies.py, frozen_eval.py, lookup_baselines.py, kernel_multihead/, write_results.py.
 
 **The Western (tropical) Sun sign head has been removed** from the labels, the joint kernel and the frozen baselines. The sidereal Sun sign is retained, and sidereal (Lahiri) sign heads were added for the Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune, Pluto and Rahu (mean lunar node). Ketu is omitted because it is always in the sign opposite Rahu.

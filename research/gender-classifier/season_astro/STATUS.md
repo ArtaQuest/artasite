@@ -1,10 +1,11 @@
 # Astronomical season-of-birth + joint multi-head model — STATUS
 
-Updated: 2027-01-01 16:49 (UTC+3)
+Updated: 2027-01-01 18:03 (UTC+3)
 
-- Western (tropical) Sun sign head removed. Sidereal (Lahiri) heads: Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune, Pluto and Rahu (mean node).
-- New mixed-gender set: v4 clean build (11,792 people, including Turkish female data in training), frozen test set clean/frozen_test_ids.csv (1,596). Train 9,256 / val 940 / test 1,596.
-- Joint 16-head SigLIP2 model trained on Kaggle (artafather/fb-multihead-joint, version 3), with exact 50/50 gender-balanced training and per-head class-balanced losses. Outputs in kout_v4/; weights in kout_v4/multihead_siglip2.pt (not in git).
-- New-set frozen baselines (ArcFace and SigLIP2) and lookup baselines complete: frozen_new_v4.json, frozen_old_v4.json, lookup_baselines.json.
-- Frozen baselines for the old female set are complete.
-- Label sanity checks: label_stats_bodies.json. RESULTS.md updated for v4.
+- Current work: present-class heads (>=30 train people, >=10 test people) and validation-selected improvements.
+- No official v5 was available. Fresh cleaned snapshot: snapshot_present/, 14,428 people; train 11,882 (5,941 M / 5,941 F), val 950, frozen test 1,596.
+- Kaggle experiments (saved status):
+  - ashranet/fb-joint-phasor-0101: RUNNING
+- Experiments: base SigLIP2 8 and 12 epochs; SigLIP2 base 320 px; SigLIP2 SO400M. Flip TTA and photo averaging are selected on validation.
+- Restricted-class frozen baselines: present/frozen_old.log; new-set evaluation follows once frozen SigLIP2 embeddings are downloaded.
+- Previous completed weights: kout_v4/multihead_siglip2.pt (not in git).
