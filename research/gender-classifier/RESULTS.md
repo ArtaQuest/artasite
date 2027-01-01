@@ -66,3 +66,41 @@ noreen-young (F). Their pronoun labels look consistent, so these are model error
   but that is a 2-person difference on 548 people, well inside the CIs.
 - InsightFace's mistakes are mostly men predicted female.
 - v1 and v2 test sets differ because the split was redrawn when v2 was rebuilt, so compare models within one version.
+
+<!-- learning-curve-start -->
+## Learning curve and Turkish female data
+
+v1–v3 did not include the earlier cleaned HF dataset artaquest/turkish-female-names-famousbirthdays. Rows marked yes below include that data after deduplication. From v4, n_train_people is the fixed, seeded, exactly 50/50 training set. All test scores use the frozen 1,596-person test set.
+
+| Batch | Head | Model | n_train_people (M/F) | Turkish HF in train | Turkish HF data | Test accuracy | Balanced accuracy |
+|---|---|---|---|---:|---|---:|---:|
+| v3 | gender | vit_base_patch16_siglip_224.v2_webli | 6706 (3441/3265) | 0 | no | 98.87% | — |
+| v3 | gender | vit_large_patch16_siglip_256.v2_webli | 6706 (3441/3265) | 0 | no | 98.87% | — |
+| v3 | gender | insightface_genderage | 6706 (3441/3265) | 0 | no | 94.24% | — |
+| v3 | gender | vit_giantopt_patch16_siglip_256.v2_webli | 6706 (3441/3265) | 0 | no | 99.19% | — |
+| v3 | gender | vit_so400m_patch14_siglip_224.v2_webli | 6706 (3441/3265) | 0 | no | 98.87% | — |
+| v3 | gender | vit_large_patch14_reg4_dinov2.lvd142m | 6706 (3441/3265) | 0 | no | 98.12% | — |
+| v3 | gender | convnextv2_large.fcmae_ft_in22k_in1k | 6706 (3441/3265) | 0 | no | 97.87% | — |
+| v4 | gender | vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 98.81% | 98.81% |
+| v4 | gender | vit_large_patch16_siglip_256.v2_webli | 9256 (4628/4628) | 3845 | yes | 98.75% | 98.75% |
+| v4 | gender | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 98.25% | 98.25% |
+| v4 | season | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 26.19% | 26.24% |
+| v4 | daynum | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 9.52% | 9.43% |
+| v4 | sun_sid | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 8.52% | 8.65% |
+| v4 | lifepath | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 12.85% | 12.77% |
+| v4 | occupation | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 54.10% | 56.57% |
+| v4 | sid_moon | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 8.27% | 8.40% |
+| v4 | sid_mercury | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 9.52% | 9.54% |
+| v4 | sid_venus | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 7.46% | 7.46% |
+| v4 | sid_mars | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 9.15% | 9.24% |
+| v4 | sid_jupiter | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 8.83% | 8.94% |
+| v4 | sid_saturn | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 17.29% | 16.88% |
+| v4 | sid_uranus | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 44.42% | 38.51% |
+| v4 | sid_neptune | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 67.79% | 62.69% |
+| v4 | sid_pluto | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 66.23% | 56.44% |
+| v4 | sid_rahu | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 10.84% | 10.88% |
+| v4 | gender | vit_giantopt_patch16_siglip_256.v2_webli | 9256 (4628/4628) | 3845 | yes | 99.12% | 99.12% |
+| v4 | gender | vit_so400m_patch14_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 99.06% | 99.06% |
+
+Latest recorded batch v4: 22,310 Turkish HF people are available in the deduplicated training pool. The joint multi-head model rotates through this pool across gender-balanced epochs.
+<!-- learning-curve-end -->
