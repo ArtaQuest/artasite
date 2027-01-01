@@ -1,0 +1,306 @@
+{
+  "n_people": 9100,
+  "n_val": 798,
+  "n_test": 1596,
+  "models": {
+    "insightface_genderage": {
+      "n": 1596,
+      "accuracy": 0.94236,
+      "accuracy_ci95": [
+        0.93045,
+        0.95363
+      ],
+      "roc_auc": 0.9863,
+      "roc_auc_ci95": [
+        0.98156,
+        0.99052
+      ],
+      "log_loss": 0.16993,
+      "errors": 92,
+      "male_acc": 0.9198,
+      "female_acc": 0.96491
+    },
+    "vit_base_patch16_siglip_224.v2_webli": {
+      "n": 1596,
+      "accuracy": 0.98872,
+      "accuracy_ci95": [
+        0.98308,
+        0.99373
+      ],
+      "roc_auc": 0.99715,
+      "roc_auc_ci95": [
+        0.9944,
+        0.99914
+      ],
+      "log_loss": 0.04709,
+      "errors": 18,
+      "male_acc": 0.99248,
+      "female_acc": 0.98496,
+      "val_log_loss": 0.0381,
+      "val_acc": 0.98747,
+      "error_slugs": [
+        {
+          "slug": "--lisa-de-almeida",
+          "label": "F",
+          "prob_m": 0.9974
+        },
+        {
+          "slug": "aiden-belter",
+          "label": "M",
+          "prob_m": 0.0074
+        },
+        {
+          "slug": "bilal-hassani",
+          "label": "M",
+          "prob_m": 0.2141
+        },
+        {
+          "slug": "cathrine-lindahl",
+          "label": "F",
+          "prob_m": 0.9909
+        },
+        {
+          "slug": "christian-weston-chandler",
+          "label": "F",
+          "prob_m": 0.8707
+        },
+        {
+          "slug": "elie-samouhi",
+          "label": "M",
+          "prob_m": 0.089
+        },
+        {
+          "slug": "fanny-chmelar",
+          "label": "F",
+          "prob_m": 0.9489
+        },
+        {
+          "slug": "jonah-kittiesmama",
+          "label": "F",
+          "prob_m": 0.9777
+        },
+        {
+          "slug": "laila-edwards",
+          "label": "F",
+          "prob_m": 0.9805
+        },
+        {
+          "slug": "lee-felix",
+          "label": "M",
+          "prob_m": 0.2572
+        },
+        {
+          "slug": "lena-waithe",
+          "label": "F",
+          "prob_m": 0.9858
+        },
+        {
+          "slug": "lewis-blissett",
+          "label": "F",
+          "prob_m": 0.9622
+        },
+        {
+          "slug": "lisa-bonet",
+          "label": "F",
+          "prob_m": 0.5131
+        },
+        {
+          "slug": "malachi-jasper",
+          "label": "M",
+          "prob_m": 0.1047
+        },
+        {
+          "slug": "merrill-garbus",
+          "label": "F",
+          "prob_m": 0.9812
+        },
+        {
+          "slug": "norman-freeman",
+          "label": "M",
+          "prob_m": 0.003
+        },
+        {
+          "slug": "rosalind-franklin",
+          "label": "F",
+          "prob_m": 0.9136
+        },
+        {
+          "slug": "sandi-falin",
+          "label": "F",
+          "prob_m": 0.6195
+        }
+      ],
+      "by_age_band": {
+        "20-29": {
+          "n": 500,
+          "acc": 0.986
+        },
+        "30-44": {
+          "n": 500,
+          "acc": 0.992
+        },
+        "45+": {
+          "n": 500,
+          "acc": 0.99
+        },
+        "<20": {
+          "n": 96,
+          "acc": 0.97917
+        }
+      }
+    },
+    "vit_large_patch16_siglip_256.v2_webli": {
+      "n": 1596,
+      "accuracy": 0.98872,
+      "accuracy_ci95": [
+        0.98369,
+        0.99373
+      ],
+      "roc_auc": 0.99696,
+      "roc_auc_ci95": [
+        0.99359,
+        0.99924
+      ],
+      "log_loss": 0.04493,
+      "errors": 18,
+      "male_acc": 0.98997,
+      "female_acc": 0.98747,
+      "val_log_loss": 0.02578,
+      "val_acc": 0.99123,
+      "error_slugs": [
+        {
+          "slug": "--lisa-de-almeida",
+          "label": "F",
+          "prob_m": 0.9882
+        },
+        {
+          "slug": "aiden-belter",
+          "label": "M",
+          "prob_m": 0.0143
+        },
+        {
+          "slug": "alonzo-arnold",
+          "label": "M",
+          "prob_m": 0.3385
+        },
+        {
+          "slug": "bilal-hassani",
+          "label": "M",
+          "prob_m": 0.4652
+        },
+        {
+          "slug": "cathrine-lindahl",
+          "label": "F",
+          "prob_m": 0.9912
+        },
+        {
+          "slug": "christian-weston-chandler",
+          "label": "F",
+          "prob_m": 0.998
+        },
+        {
+          "slug": "elie-samouhi",
+          "label": "M",
+          "prob_m": 0.2309
+        },
+        {
+          "slug": "elio-kennedy-yoon",
+          "label": "M",
+          "prob_m": 0.1772
+        },
+        {
+          "slug": "jonah-kittiesmama",
+          "label": "F",
+          "prob_m": 0.9884
+        },
+        {
+          "slug": "laila-edwards",
+          "label": "F",
+          "prob_m": 0.8106
+        },
+        {
+          "slug": "lee-felix",
+          "label": "M",
+          "prob_m": 0.176
+        },
+        {
+          "slug": "lena-waithe",
+          "label": "F",
+          "prob_m": 0.9366
+        },
+        {
+          "slug": "lewis-blissett",
+          "label": "F",
+          "prob_m": 0.9997
+        },
+        {
+          "slug": "lisa-bonet",
+          "label": "F",
+          "prob_m": 0.8082
+        },
+        {
+          "slug": "malachi-jasper",
+          "label": "M",
+          "prob_m": 0.0911
+        },
+        {
+          "slug": "merrill-garbus",
+          "label": "F",
+          "prob_m": 0.9876
+        },
+        {
+          "slug": "norman-freeman",
+          "label": "M",
+          "prob_m": 0.0036
+        },
+        {
+          "slug": "rosalind-franklin",
+          "label": "F",
+          "prob_m": 0.9879
+        }
+      ],
+      "by_age_band": {
+        "20-29": {
+          "n": 500,
+          "acc": 0.984
+        },
+        "30-44": {
+          "n": 500,
+          "acc": 0.992
+        },
+        "45+": {
+          "n": 500,
+          "acc": 0.992
+        },
+        "<20": {
+          "n": 96,
+          "acc": 0.97917
+        }
+      }
+    }
+  },
+  "ensembles": {
+    "vit_large_patch16_siglip_256.v2_webli + vit_base_patch16_siglip_224.v2_webli": {
+      "n": 1596,
+      "accuracy": 0.98872,
+      "accuracy_ci95": [
+        0.98369,
+        0.99373
+      ],
+      "roc_auc": 0.99696,
+      "roc_auc_ci95": [
+        0.99359,
+        0.99924
+      ],
+      "log_loss": 0.04493,
+      "errors": 18,
+      "male_acc": 0.98997,
+      "female_acc": 0.98747,
+      "weights": {
+        "vit_large_patch16_siglip_256.v2_webli": 1.0,
+        "vit_base_patch16_siglip_224.v2_webli": 0.0
+      },
+      "val_log_loss": 0.02578
+    }
+  }
+}

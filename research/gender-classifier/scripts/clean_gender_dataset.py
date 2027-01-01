@@ -264,6 +264,14 @@ def main():
     stats["drop_no_clean_photos"] = len(kept_profiles) - len(consistent_by_slug)
     print(f"[clean] people with >=1 clean photo: {len(consistent_by_slug)}", flush=True)
 
+    # 6b. Load frozen test IDs if present (never change test split; prioritize keeping test IDs in dedup)
+    frozen_test_path = os.path.join(CLEAN_DIR, "frozen_test_ids.csv")
+    frozen_test_set = set()
+    if os.path.exists(frozen_test_path):
+        ft_df = pd.read_csv(frozen_test_path)
+        frozen_test_set = set(ft_df["slug"].astype(str).tolist())
+        print(f"[clean] loaded {len(frozen_test_set)} frozen test IDs from {frozen_test_path}", flush=True)
+
     # 7. Cross-person identity deduplication via ArcFace cosine similarity >= 0.60
     slugs = sorted(consistent_by_slug.keys())
     N = len(slugs)
@@ -310,7 +318,7 @@ def main():
             final_slugs.append(slugs[idxs[0]])
         else:
             # Keep the person with most clean photos, then lowest rank_on_name
-            idxs.sort(key=lambda idx: (-len(consistent_by_slug[slugs[idx]]), int(kept_profiles[slugs[idx]].get("rank_on_name", 999)), slugs[idx]))
+            idxs.sort(key=lambda idx: (0 if slugs[idx] in frozen_test_set else 1, -len(consistent_by_slug[slugs[idx]]), int(kept_profiles[slugs[idx]].get("rank_on_name", 999)), slugs[idx]))
             final_slugs.append(slugs[idxs[0]])
             stats["drop_cross_person_id_dup"] += len(idxs) - 1
 
@@ -378,21 +386,33 @@ def main():
     df_people["split"] = "train"
     age_bands = ["<20", "20-29", "30-44", "45+"]
 
-    # Determine per-(gender, age_band) quota for test (target 2000 total -> 250 per cell, capped at 35% of smallest gender in that band)
     test_idxs = []
     val_idxs = []
-    for ab in age_bands:
-        m_idx = df_people.index[(df_people["label"] == "M") & (df_people["age_band"] == ab)].to_numpy(copy=True)
-        f_idx = df_people.index[(df_people["label"] == "F") & (df_people["age_band"] == ab)].to_numpy(copy=True)
-        rng.shuffle(m_idx)
-        rng.shuffle(f_idx)
-        min_c = min(len(m_idx), len(f_idx))
-        n_test = min(250, int(min_c * 0.30))
-        n_val = min(125, int(min_c * 0.15))
-        test_idxs.extend(m_idx[:n_test].tolist())
-        test_idxs.extend(f_idx[:n_test].tolist())
-        val_idxs.extend(m_idx[n_test:n_test + n_val].tolist())
-        val_idxs.extend(f_idx[n_test:n_test + n_val].tolist())
+    if frozen_test_set:
+        # Frozen test set: never change test IDs; all non-test people go to train and val only.
+        test_idxs = df_people.index[df_people["slug"].isin(frozen_test_set)].tolist()
+        for ab in age_bands:
+            m_idx = df_people.index[(df_people["label"] == "M") & (df_people["age_band"] == ab) & (~df_people["slug"].isin(frozen_test_set))].to_numpy(copy=True)
+            f_idx = df_people.index[(df_people["label"] == "F") & (df_people["age_band"] == ab) & (~df_people["slug"].isin(frozen_test_set))].to_numpy(copy=True)
+            rng.shuffle(m_idx)
+            rng.shuffle(f_idx)
+            min_c = min(len(m_idx), len(f_idx))
+            n_val = min(150, int(min_c * 0.15))
+            val_idxs.extend(m_idx[:n_val].tolist())
+            val_idxs.extend(f_idx[:n_val].tolist())
+    else:
+        for ab in age_bands:
+            m_idx = df_people.index[(df_people["label"] == "M") & (df_people["age_band"] == ab)].to_numpy(copy=True)
+            f_idx = df_people.index[(df_people["label"] == "F") & (df_people["age_band"] == ab)].to_numpy(copy=True)
+            rng.shuffle(m_idx)
+            rng.shuffle(f_idx)
+            min_c = min(len(m_idx), len(f_idx))
+            n_test = min(250, int(min_c * 0.30))
+            n_val = min(125, int(min_c * 0.15))
+            test_idxs.extend(m_idx[:n_test].tolist())
+            test_idxs.extend(f_idx[:n_test].tolist())
+            val_idxs.extend(m_idx[n_test:n_test + n_val].tolist())
+            val_idxs.extend(f_idx[n_test:n_test + n_val].tolist())
 
     df_people.loc[test_idxs, "split"] = "test"
     df_people.loc[val_idxs, "split"] = "val"

@@ -10,14 +10,16 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections import defaultdict
-from datetime import date
+from collections import deque
+from datetime import date, datetime, timezone, timedelta
 
 BASE_URL = "https://www.famousbirthdays.com"
 WORK_DIR = "/workspace/gender_fb"
 WORLD_NAMES_CSV = os.path.join(WORK_DIR, "namelists", "world_names.csv")
 CRAWL_DIR = os.path.join(WORK_DIR, "crawl")
 PHOTOS_DIR = os.path.join(WORK_DIR, "photos")
+BLOCK_LOG = os.path.join(CRAWL_DIR, "block_events.jsonl")
+IST_TZ = timezone(timedelta(hours=3))
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -27,6 +29,48 @@ HEADERS = {
 
 HE_RE = re.compile(r"\b(he|him|his|himself)\b", re.I)
 SHE_RE = re.compile(r"\b(she|her|hers|herself)\b", re.I)
+
+def now_iso() -> str:
+    return datetime.now(IST_TZ).isoformat(timespec="seconds")
+
+def acquire_pid_lock(lock_path: str, label: str) -> bool:
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    if os.path.exists(lock_path):
+        try:
+            old = int(open(lock_path).read().strip() or "0")
+        except Exception:
+            old = 0
+        if old > 0 and old != os.getpid():
+            try:
+                os.kill(old, 0)
+                print(f"[{label}] another process holds {lock_path} (pid {old}); skipping", flush=True)
+                return False
+            except OSError:
+                pass
+    with open(lock_path, "w") as lf:
+        lf.write(str(os.getpid()))
+    return True
+
+def release_pid_lock(lock_path: str):
+    try:
+        if os.path.exists(lock_path):
+            val = int(open(lock_path).read().strip() or "0")
+            if val == os.getpid():
+                os.remove(lock_path)
+    except Exception:
+        pass
+
+def record_block_event(stage: str, target: str, status: int, consec: int, note: str = ""):
+    os.makedirs(CRAWL_DIR, exist_ok=True)
+    with open(BLOCK_LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps({
+            "ts": now_iso(),
+            "stage": stage,
+            "target": target,
+            "status": status,
+            "consec": consec,
+            "note": note,
+        }) + "\n")
 
 def strip_tags(s: str) -> str:
     s = re.sub(r"<[^>]+>", " ", s)
@@ -61,7 +105,7 @@ def fetch_url(url: str, timeout: float = 15.0, max_retries: int = 3):
     return 0, None, "retries_exhausted"
 
 def is_captcha_or_block(status: int, body_text: str) -> bool:
-    if status == 403:
+    if status in (403, 429):
         return True
     if status == 200 and len(body_text) < 8000:
         low = body_text.lower()
@@ -70,21 +114,22 @@ def is_captcha_or_block(status: int, body_text: str) -> bool:
     return False
 
 def load_interleaved_names(max_names: int):
-    """Interleave M, F, and U names ordered by priority for balanced global coverage."""
+    """Interleave M, F, and U names ordered by priority (common names first) for balanced global coverage."""
     buckets = {"M": [], "F": [], "U": []}
     with open(WORLD_NAMES_CSV, "r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             p = row["gender_prior"]
             if p in buckets:
                 buckets[p].append((row["ascii_name"], p, float(row["p_male"]), float(row["priority"])))
-    # Pattern: 4 M, 4 F, 1 U (so ~44.4% M, 44.4% F, 11.1% U)
+    total_avail = sum(len(v) for v in buckets.values())
+    limit = total_avail if max_names <= 0 else min(max_names, total_avail)
     out = []
     idx = {"M": 0, "F": 0, "U": 0}
     pattern = ["M", "F", "M", "F", "M", "F", "M", "F", "U"]
-    while len(out) < max_names:
+    while len(out) < limit:
         progressed = False
         for g in pattern:
-            if len(out) >= max_names:
+            if len(out) >= limit:
                 break
             if idx[g] < len(buckets[g]):
                 out.append(buckets[g][idx[g]])
@@ -96,89 +141,131 @@ def load_interleaved_names(max_names: int):
 
 def cmd_discover(args):
     os.makedirs(CRAWL_DIR, exist_ok=True)
-    done_path = os.path.join(CRAWL_DIR, "name_pages_done.jsonl")
-    disc_path = os.path.join(CRAWL_DIR, "discovered_profiles.jsonl")
+    lock_path = os.path.join(CRAWL_DIR, "discover.lock")
+    if not acquire_pid_lock(lock_path, "discover"):
+        return
+    try:
+        done_path = os.path.join(CRAWL_DIR, "name_pages_done.jsonl")
+        disc_path = os.path.join(CRAWL_DIR, "discovered_profiles.jsonl")
+        complete_marker = os.path.join(CRAWL_DIR, "discover_complete.json")
 
-    done_names = set()
-    if os.path.exists(done_path):
-        with open(done_path, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    done_names.add(json.loads(line)["name"])
+        done_names = set()
+        recent_yield = deque(maxlen=max(50, args.min_yield_window))
+        if os.path.exists(done_path):
+            with open(done_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        obj = json.loads(line)
+                        done_names.add(obj["name"])
+                        recent_yield.append(int(obj.get("n_new", obj.get("n_people", 0))))
 
-    seen_urls = set()
-    if os.path.exists(disc_path):
-        with open(disc_path, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    seen_urls.add(json.loads(line)["profile_url"])
+        seen_urls = set()
+        if os.path.exists(disc_path):
+            with open(disc_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        seen_urls.add(json.loads(line)["profile_url"])
 
-    seeds = load_interleaved_names(args.max_names)
-    todo = [s for s in seeds if s[0] not in done_names]
-    print(f"[discover] seeds={len(seeds)} already_done={len(done_names)} todo={len(todo)} existing_profiles={len(seen_urls)}", flush=True)
+        seeds = load_interleaved_names(args.max_names)
+        todo = [s for s in seeds if s[0] not in done_names]
+        if args.batch_limit > 0:
+            todo = todo[:args.batch_limit]
+        print(f"[discover] seeds={len(seeds)} already_done={len(done_names)} todo={len(todo)} existing_profiles={len(seen_urls)} rate={args.rate:.2f}/s", flush=True)
+        if not todo:
+            with open(complete_marker, "w", encoding="utf-8") as mf:
+                json.dump({"ts": now_iso(), "reason": "exhausted_seeds", "done_names": len(done_names), "unique_profiles": len(seen_urls)}, mf, indent=2)
+            print("[discover] All seeds checked!", flush=True)
+            return
 
-    delay = 1.0 / max(0.2, args.rate)
-    consec_blocks = 0
-    t0 = time.time()
-    n_found_pages = 0
-    n_new_profiles = 0
+        delay = 1.0 / min(2.5, max(0.2, args.rate))
+        consec_blocks = 0
+        t0 = time.time()
+        n_found_pages = 0
+        n_new_profiles = 0
 
-    with open(done_path, "a", encoding="utf-8") as f_done, open(disc_path, "a", encoding="utf-8") as f_disc:
-        for i, (nm, prior, p_male, prio) in enumerate(todo, 1):
-            t_req = time.time()
-            url = f"{BASE_URL}/names/{nm}.html"
-            status, raw, err = fetch_url(url)
-            text = raw.decode("utf-8", errors="replace") if raw else ""
-            if is_captcha_or_block(status, text):
-                consec_blocks += 1
-                print(f"[discover] BLOCK/403 on {nm} (status={status}, consec={consec_blocks})", flush=True)
-                if consec_blocks >= 10:
-                    print("[discover] STOPPING: 10 consecutive blocks/403s", flush=True)
-                    sys.exit(2)
-                time.sleep(delay * 3)
-                continue
-            consec_blocks = 0
+        with open(done_path, "a", encoding="utf-8") as f_done, open(disc_path, "a", encoding="utf-8") as f_disc:
+            for i, (nm, prior, p_male, prio) in enumerate(todo, 1):
+                t_req = time.time()
+                url = f"{BASE_URL}/names/{nm}.html"
+                status, raw, err = fetch_url(url)
+                text = raw.decode("utf-8", errors="replace") if raw else ""
+                if is_captcha_or_block(status, text):
+                    consec_blocks += 1
+                    print(f"[discover] BLOCK/{status} on {nm} (consec={consec_blocks})", flush=True)
+                    if consec_blocks in (3, 6, 10):
+                        record_block_event("discover", nm, status, consec_blocks)
+                    if consec_blocks >= 10:
+                        print("[discover] STOPPING: 10 consecutive blocks/403/429s", flush=True)
+                        sys.exit(2)
+                    time.sleep(min(60.0, delay * (3 ** min(consec_blocks, 4))))
+                    continue
+                consec_blocks = 0
 
-            slugs = []
-            if status == 200 and text:
-                # Preserve order (popularity rank on name page)
-                seen_local = set()
-                for m in re.finditer(r'href="(/people/([^"/]+).html)"', text):
-                    rel, slug = m.group(1), m.group(2)
-                    if rel not in seen_local:
-                        seen_local.add(rel)
-                        slugs.append((BASE_URL + rel, slug))
-                if slugs:
-                    n_found_pages += 1
+                slugs = []
+                if status == 200 and text:
+                    seen_local = set()
+                    for m in re.finditer(r'href="(/people/([^"/]+).html)"', text):
+                        rel, slug = m.group(1), m.group(2)
+                        if rel not in seen_local:
+                            seen_local.add(rel)
+                            slugs.append((BASE_URL + rel, slug))
+                    if slugs:
+                        n_found_pages += 1
 
-            for rank, (purl, slug) in enumerate(slugs, 1):
-                if purl not in seen_urls:
-                    seen_urls.add(purl)
-                    n_new_profiles += 1
-                    f_disc.write(json.dumps({
-                        "profile_url": purl,
-                        "slug": slug,
-                        "seed_name": nm,
-                        "seed_prior": prior,
-                        "seed_p_male": p_male,
-                        "rank_on_name": rank,
-                    }) + "\n")
+                added_here = 0
+                for rank, (purl, slug) in enumerate(slugs, 1):
+                    if purl not in seen_urls:
+                        seen_urls.add(purl)
+                        n_new_profiles += 1
+                        added_here += 1
+                        f_disc.write(json.dumps({
+                            "profile_url": purl,
+                            "slug": slug,
+                            "seed_name": nm,
+                            "seed_prior": prior,
+                            "seed_p_male": p_male,
+                            "rank_on_name": rank,
+                        }) + "\n")
 
-            f_done.write(json.dumps({
-                "name": nm, "prior": prior, "status": status, "n_people": len(slugs), "err": err
-            }) + "\n")
-            if i % 25 == 0 or i == len(todo):
-                f_done.flush()
-                f_disc.flush()
-                elapsed = time.time() - t0
-                print(f"[discover] {i}/{len(todo)} done={len(done_names)+i} hits={n_found_pages} total_unique_profiles={len(seen_urls)} (+{n_new_profiles}) rate={i/max(1,elapsed):.2f}/s", flush=True)
+                recent_yield.append(added_here)
+                f_done.write(json.dumps({
+                    "name": nm, "prior": prior, "status": status, "n_people": len(slugs), "n_new": added_here, "err": err
+                }) + "\n")
 
-            sleep_for = delay - (time.time() - t_req)
-            if sleep_for > 0:
-                time.sleep(sleep_for)
+                if i % 50 == 0 or i == len(todo):
+                    f_done.flush()
+                    f_disc.flush()
+                    elapsed = time.time() - t0
+                    win_per_100 = (sum(recent_yield) * 100.0 / len(recent_yield)) if recent_yield else 0.0
+                    print(f"[discover] {i}/{len(todo)} done={len(done_names)+i} hits={n_found_pages} total_unique={len(seen_urls)} (+{n_new_profiles}) win_new/100={win_per_100:.1f} rate={i/max(1,elapsed):.2f}/s", flush=True)
+
+                if (
+                    args.min_new_profiles_per_100 > 0
+                    and len(recent_yield) >= args.min_yield_window
+                    and (sum(recent_yield) * 100.0 / len(recent_yield)) < args.min_new_profiles_per_100
+                ):
+                    f_done.flush()
+                    f_disc.flush()
+                    win_per_100 = sum(recent_yield) * 100.0 / len(recent_yield)
+                    print(f"[discover] STOPPING: rolling yield {win_per_100:.2f} new profiles / 100 names < {args.min_new_profiles_per_100} over last {len(recent_yield)} names", flush=True)
+                    with open(complete_marker, "w", encoding="utf-8") as mf:
+                        json.dump({
+                            "ts": now_iso(),
+                            "reason": "negligible_yield",
+                            "rolling_new_per_100": round(win_per_100, 3),
+                            "window": len(recent_yield),
+                            "done_names": len(done_names) + i,
+                            "unique_profiles": len(seen_urls),
+                        }, mf, indent=2)
+                    return
+
+                sleep_for = delay - (time.time() - t_req)
+                if sleep_for > 0:
+                    time.sleep(sleep_for)
+    finally:
+        release_pid_lock(lock_path)
 
 def parse_profile_html(profile_url: str, slug: str, seed_info: dict, text: str) -> dict:
-    # 1. JSON-LD Person
     person = {}
     for m in re.finditer(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', text, re.S | re.I):
         try:
@@ -205,31 +292,22 @@ def parse_profile_html(profile_url: str, slug: str, seed_info: dict, text: str) 
         profession = ", ".join(str(x) for x in profession)
     dob = person.get("birthDate", "")
     bp = person.get("birthPlace", "")
-    if isinstance(bp, dict):
-        place_of_birth = bp.get("name", "")
-    else:
-        place_of_birth = str(bp) if bp else ""
+    place_of_birth = bp.get("name", "") if isinstance(bp, dict) else (str(bp) if bp else "")
     bio_about = person.get("description", "")
 
-    # Calculate age from dob if possible
     age = ""
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(dob)):
         try:
             y, mo, d = map(int, dob.split("-"))
-            today = date(2026, 12, 31)
-            age_val = today.year - y - ((today.month, today.day) < (mo, d))
-            age = str(age_val)
+            today = date(2027, 1, 1)
+            age = str(today.year - y - ((today.month, today.day) < (mo, d)))
         except Exception:
             pass
 
-    # 2. Bio sections (Before fame, Trivia, Family life, Associated with)
     bio_sections = {}
     for m in re.finditer(r"<h[23][^>]*>\s*(About|Before fame|Trivia|Family life|Associated with)\s*</h[23]>\s*<p[^>]*>(.*?)</p>", text, re.S | re.I):
-        sec = m.group(1).strip().lower()
-        bio_sections[sec] = strip_tags(m.group(2))
+        bio_sections[m.group(1).strip().lower()] = strip_tags(m.group(2))
 
-    # Full bio text for pronoun analysis: About + Before fame + Trivia + Family life
-    # (Exclude "Associated with" from pronoun counts to avoid counting pronouns of the other celebrity!)
     primary_bio_parts = [bio_about] if bio_about else []
     for k in ("about", "before fame", "trivia", "family life"):
         if k == "about" and bio_about:
@@ -242,7 +320,6 @@ def parse_profile_html(profile_url: str, slug: str, seed_info: dict, text: str) 
     he_cnt = len(HE_RE.findall(bio_primary))
     she_cnt = len(SHE_RE.findall(bio_primary))
 
-    # 3. Photos from <script id="cd" type="application/json"> + JSON-LD image
     photo_urls = []
     cd_m = re.search(r'<script[^>]*id="cd"[^>]*>(.*?)</script>', text, re.S | re.I)
     if cd_m:
@@ -290,199 +367,227 @@ def parse_profile_html(profile_url: str, slug: str, seed_info: dict, text: str) 
     }
 
 def cmd_profiles(args):
-    disc_path = os.path.join(CRAWL_DIR, "discovered_profiles.jsonl")
-    prof_path = os.path.join(CRAWL_DIR, "profiles.jsonl")
-    err_path = os.path.join(CRAWL_DIR, "profiles_errors.jsonl")
+    os.makedirs(CRAWL_DIR, exist_ok=True)
+    lock_path = os.path.join(CRAWL_DIR, "profiles.lock")
+    if not acquire_pid_lock(lock_path, "profiles"):
+        return
+    try:
+        disc_path = os.path.join(CRAWL_DIR, "discovered_profiles.jsonl")
+        prof_path = os.path.join(CRAWL_DIR, "profiles.jsonl")
+        err_path = os.path.join(CRAWL_DIR, "profiles_errors.jsonl")
 
-    done_urls = set()
-    for p in (prof_path, err_path):
-        if os.path.exists(p):
-            with open(p, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.strip():
-                        done_urls.add(json.loads(line)["profile_url"])
+        done_urls = set()
+        for p in (prof_path, err_path):
+            if os.path.exists(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    for line in f:
+                        if line.strip():
+                            done_urls.add(json.loads(line)["profile_url"])
 
-    # Load discovered profiles and order by (rank_on_name, interleaved M/F/U) for maximum name diversity + balance!
-    by_prior = {"M": [], "F": [], "U": []}
-    with open(disc_path, "r", encoding="utf-8") as f:
-        for line in f:
-            if not line.strip():
-                continue
-            d = json.loads(line)
-            if d["profile_url"] in done_urls:
-                continue
-            by_prior.setdefault(d["seed_prior"], []).append(d)
+        by_prior = {"M": [], "F": [], "U": []}
+        seen_disc = set()
+        with open(disc_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                d = json.loads(line)
+                u = d["profile_url"]
+                if u in done_urls or u in seen_disc:
+                    continue
+                seen_disc.add(u)
+                by_prior.setdefault(d["seed_prior"], []).append(d)
 
-    for k in by_prior:
-        by_prior[k].sort(key=lambda d: (d["rank_on_name"], d["seed_name"], d["slug"]))
+        for k in by_prior:
+            by_prior[k].sort(key=lambda d: (d["rank_on_name"], d["seed_name"], d["slug"]))
 
-    ordered = []
-    idx = {"M": 0, "F": 0, "U": 0}
-    pattern = ["M", "F", "M", "F", "M", "F", "M", "F", "U"]
-    target_new = max(0, args.max_profiles - len(done_urls))
-    while len(ordered) < target_new:
-        progressed = False
-        for g in pattern:
-            if len(ordered) >= target_new:
+        ordered = []
+        idx = {"M": 0, "F": 0, "U": 0}
+        pattern = ["M", "F", "M", "F", "M", "F", "M", "F", "U"]
+        total_remaining = sum(len(v) for v in by_prior.values())
+        target_new = total_remaining if args.max_profiles <= 0 else max(0, args.max_profiles - len(done_urls))
+        if args.batch_limit > 0:
+            target_new = min(target_new, args.batch_limit)
+
+        while len(ordered) < target_new:
+            progressed = False
+            for g in pattern:
+                if len(ordered) >= target_new:
+                    break
+                if idx[g] < len(by_prior[g]):
+                    ordered.append(by_prior[g][idx[g]])
+                    idx[g] += 1
+                    progressed = True
+            if not progressed:
                 break
-            if idx[g] < len(by_prior[g]):
-                ordered.append(by_prior[g][idx[g]])
-                idx[g] += 1
-                progressed = True
-        if not progressed:
-            break
 
-    print(f"[profiles] already_done={len(done_urls)} todo={len(ordered)} target_total={args.max_profiles}", flush=True)
-    delay = 1.0 / max(0.2, args.rate)
-    consec_blocks = 0
-    t0 = time.time()
-    n_ok = 0
-    n_m_pron = 0
-    n_f_pron = 0
+        print(f"[profiles] already_done={len(done_urls)} todo={len(ordered)} total_remaining={total_remaining} rate={args.rate:.2f}/s", flush=True)
+        if not ordered:
+            return
 
-    with open(prof_path, "a", encoding="utf-8") as f_ok, open(err_path, "a", encoding="utf-8") as f_err:
-        for i, d in enumerate(ordered, 1):
-            t_req = time.time()
-            status, raw, err = fetch_url(d["profile_url"])
-            text = raw.decode("utf-8", errors="replace") if raw else ""
-            if is_captcha_or_block(status, text):
-                consec_blocks += 1
-                print(f"[profiles] BLOCK/403 on {d['slug']} (status={status}, consec={consec_blocks})", flush=True)
-                if consec_blocks >= 10:
-                    print("[profiles] STOPPING: 10 consecutive blocks/403s", flush=True)
-                    sys.exit(2)
-                time.sleep(delay * 3)
-                continue
-            consec_blocks = 0
+        delay = 1.0 / min(2.5, max(0.2, args.rate))
+        consec_blocks = 0
+        t0 = time.time()
+        n_ok = 0
+        n_m_pron = 0
+        n_f_pron = 0
 
-            if status == 200 and text:
-                rec = parse_profile_html(d["profile_url"], d["slug"], d, text)
-                f_ok.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                n_ok += 1
-                if rec["he_count"] >= 2 and rec["she_count"] == 0:
-                    n_m_pron += 1
-                elif rec["she_count"] >= 2 and rec["he_count"] == 0:
-                    n_f_pron += 1
-            else:
-                f_err.write(json.dumps({"profile_url": d["profile_url"], "slug": d["slug"], "status": status, "err": err}) + "\n")
+        with open(prof_path, "a", encoding="utf-8") as f_ok, open(err_path, "a", encoding="utf-8") as f_err:
+            for i, d in enumerate(ordered, 1):
+                t_req = time.time()
+                status, raw, err = fetch_url(d["profile_url"])
+                text = raw.decode("utf-8", errors="replace") if raw else ""
+                if is_captcha_or_block(status, text):
+                    consec_blocks += 1
+                    print(f"[profiles] BLOCK/{status} on {d['slug']} (consec={consec_blocks})", flush=True)
+                    if consec_blocks in (3, 6, 10):
+                        record_block_event("profiles", d["slug"], status, consec_blocks)
+                    if consec_blocks >= 10:
+                        print("[profiles] STOPPING: 10 consecutive blocks/403/429s", flush=True)
+                        sys.exit(2)
+                    time.sleep(min(60.0, delay * (3 ** min(consec_blocks, 4))))
+                    continue
+                consec_blocks = 0
 
-            if i % 50 == 0 or i == len(ordered):
-                f_ok.flush()
-                f_err.flush()
-                elapsed = time.time() - t0
-                print(f"[profiles] {i}/{len(ordered)} ok={n_ok} clear_M={n_m_pron} clear_F={n_f_pron} rate={i/max(1,elapsed):.2f}/s", flush=True)
+                if status == 200 and text:
+                    rec = parse_profile_html(d["profile_url"], d["slug"], d, text)
+                    f_ok.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    n_ok += 1
+                    if rec["he_count"] >= 2 and rec["she_count"] == 0:
+                        n_m_pron += 1
+                    elif rec["she_count"] >= 2 and rec["he_count"] == 0:
+                        n_f_pron += 1
+                else:
+                    f_err.write(json.dumps({"profile_url": d["profile_url"], "slug": d["slug"], "status": status, "err": err}) + "\n")
 
-            sleep_for = delay - (time.time() - t_req)
-            if sleep_for > 0:
-                time.sleep(sleep_for)
+                if i % 100 == 0 or i == len(ordered):
+                    f_ok.flush()
+                    f_err.flush()
+                    elapsed = time.time() - t0
+                    print(f"[profiles] {i}/{len(ordered)} ok={n_ok} clear_M={n_m_pron} clear_F={n_f_pron} rate={i/max(1,elapsed):.2f}/s", flush=True)
+
+                sleep_for = delay - (time.time() - t_req)
+                if sleep_for > 0:
+                    time.sleep(sleep_for)
+    finally:
+        release_pid_lock(lock_path)
 
 def cmd_photos(args):
     os.makedirs(PHOTOS_DIR, exist_ok=True)
     lock_path = os.path.join(CRAWL_DIR, "photos.lock")
-    if os.path.exists(lock_path):
-        try:
-            old = int(open(lock_path).read().strip() or "0")
-        except Exception:
-            old = 0
-        alive = False
-        if old > 0:
-            try:
-                os.kill(old, 0)
-                alive = True
-            except OSError:
-                alive = False
-        if alive and old != os.getpid():
-            print(f"[photos] another downloader is running (pid {old}); skipping", flush=True)
-            return
-    with open(lock_path, "w") as lf:
-        lf.write(str(os.getpid()))
-    prof_path = os.path.join(CRAWL_DIR, "profiles.jsonl")
-    manifest_path = os.path.join(CRAWL_DIR, "photos_manifest.jsonl")
+    if not acquire_pid_lock(lock_path, "photos"):
+        return
+    try:
+        prof_path = os.path.join(CRAWL_DIR, "profiles.jsonl")
+        manifest_path = os.path.join(CRAWL_DIR, "photos_manifest.jsonl")
 
-    done_keys = set()
-    if os.path.exists(manifest_path):
-        with open(manifest_path, "r", encoding="utf-8") as f:
+        done_keys = set()
+        if os.path.exists(manifest_path):
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        done_keys.add(json.loads(line)["rel_path"])
+
+        tasks = []
+        seen_tasks = set()
+        with open(prof_path, "r", encoding="utf-8") as f:
             for line in f:
-                if line.strip():
-                    done_keys.add(json.loads(line)["rel_path"])
-
-    tasks = []
-    with open(prof_path, "r", encoding="utf-8") as f:
-        for line in f:
-            if not line.strip():
-                continue
-            r = json.loads(line)
-            # Optionally only download for profiles that have at least some pronoun signal
-            if args.only_labeled and (r["he_count"] + r["she_count"] == 0):
-                continue
-            urls = [u for u in r.get("photo_urls", "").split("|") if u][:args.max_per_person]
-            slug = r["slug"]
-            for idx_u, u in enumerate(urls, 1):
-                rel = f"{slug}/{slug}_{idx_u}.jpg"
-                full = os.path.join(PHOTOS_DIR, rel)
-                if rel in done_keys and os.path.exists(full) and os.path.getsize(full) > 500:
+                if not line.strip():
                     continue
-                tasks.append((slug, idx_u, u, rel, full))
+                r = json.loads(line)
+                if args.only_labeled and (r["he_count"] + r["she_count"] == 0):
+                    continue
+                urls = [u for u in r.get("photo_urls", "").split("|") if u][:args.max_per_person]
+                slug = r["slug"]
+                for idx_u, u in enumerate(urls, 1):
+                    rel = f"{slug}/{slug}_{idx_u}.jpg"
+                    if rel in seen_tasks:
+                        continue
+                    seen_tasks.add(rel)
+                    full = os.path.join(PHOTOS_DIR, rel)
+                    if rel in done_keys and os.path.exists(full) and os.path.getsize(full) > 500:
+                        continue
+                    if rel in done_keys and not args.retry_failed:
+                        continue
+                    tasks.append((slug, idx_u, u, rel, full))
 
-    print(f"[photos] todo={len(tasks)} already_done={len(done_keys)}", flush=True)
-    # Cap photo downloads at 2 req/s (polite), even if --rate is higher.
-    delay = 1.0 / min(2.0, max(0.5, args.rate))
-    t0 = time.time()
-    n_ok = 0
-    n_fail = 0
-    consec_blocks = 0
+        if args.batch_limit > 0:
+            tasks = tasks[:args.batch_limit]
+        print(f"[photos] todo={len(tasks)} already_done={len(done_keys)} max_per_person={args.max_per_person} rate={args.rate:.2f}/s", flush=True)
+        if not tasks:
+            return
 
-    with open(manifest_path, "a", encoding="utf-8") as f_man:
-        for i, (slug, idx_u, u, rel, full) in enumerate(tasks, 1):
-            t_req = time.time()
-            status, raw, err = fetch_url(u, timeout=15.0, max_retries=2)
-            if status == 403:
-                consec_blocks += 1
-                if consec_blocks >= 15:
-                    print("[photos] STOPPING: 15 consecutive 403s", flush=True)
-                    sys.exit(2)
-            else:
+        delay = 1.0 / min(2.5, max(0.3, args.rate))
+        t0 = time.time()
+        n_ok = 0
+        n_fail = 0
+        consec_blocks = 0
+
+        with open(manifest_path, "a", encoding="utf-8") as f_man:
+            for i, (slug, idx_u, u, rel, full) in enumerate(tasks, 1):
+                t_req = time.time()
+                status, raw, err = fetch_url(u, timeout=15.0, max_retries=2)
+                if status in (403, 429):
+                    consec_blocks += 1
+                    print(f"[photos] BLOCK/{status} on {slug}_{idx_u} (consec={consec_blocks})", flush=True)
+                    if consec_blocks in (3, 6, 10):
+                        record_block_event("photos", f"{slug}_{idx_u}", status, consec_blocks)
+                    if consec_blocks >= 10:
+                        print("[photos] STOPPING: 10 consecutive blocks/403/429s", flush=True)
+                        sys.exit(2)
+                    time.sleep(min(60.0, delay * (3 ** min(consec_blocks, 4))))
+                    continue
                 consec_blocks = 0
 
-            ok = False
-            nbytes = 0
-            if status == 200 and raw and len(raw) > 500 and (raw[:2] == b"\xff\xd8" or raw[:4] == b"\x89PNG" or raw[:4] == b"RIFF"):
-                os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full + ".tmp", "wb") as fp:
-                    fp.write(raw)
-                os.replace(full + ".tmp", full)
-                ok = True
-                nbytes = len(raw)
-                n_ok += 1
-            else:
-                n_fail += 1
+                ok = False
+                nbytes = 0
+                if status == 200 and raw and len(raw) > 500 and (raw[:2] == b"\xff\xd8" or raw[:4] == b"\x89PNG" or raw[:4] == b"RIFF"):
+                    os.makedirs(os.path.dirname(full), exist_ok=True)
+                    with open(full + ".tmp", "wb") as fp:
+                        fp.write(raw)
+                    os.replace(full + ".tmp", full)
+                    ok = True
+                    nbytes = len(raw)
+                    n_ok += 1
+                else:
+                    n_fail += 1
 
-            f_man.write(json.dumps({
-                "slug": slug, "idx": idx_u, "url": u, "rel_path": rel, "ok": ok, "status": status, "bytes": nbytes
-            }) + "\n")
+                f_man.write(json.dumps({
+                    "slug": slug, "idx": idx_u, "url": u, "rel_path": rel, "ok": ok, "status": status, "bytes": nbytes
+                }) + "\n")
 
-            if i % 100 == 0 or i == len(tasks):
-                f_man.flush()
-                elapsed = time.time() - t0
-                print(f"[photos] {i}/{len(tasks)} ok={n_ok} fail={n_fail} rate={i/max(1,elapsed):.2f}/s", flush=True)
+                if i % 100 == 0 or i == len(tasks):
+                    f_man.flush()
+                    elapsed = time.time() - t0
+                    print(f"[photos] {i}/{len(tasks)} ok={n_ok} fail={n_fail} rate={i/max(1,elapsed):.2f}/s", flush=True)
 
-            sleep_for = delay - (time.time() - t_req)
-            if sleep_for > 0:
-                time.sleep(sleep_for)
+                sleep_for = delay - (time.time() - t_req)
+                if sleep_for > 0:
+                    time.sleep(sleep_for)
+    finally:
+        release_pid_lock(lock_path)
 
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     p1 = sub.add_parser("discover")
-    p1.add_argument("--max-names", type=int, default=3000)
-    p1.add_argument("--rate", type=float, default=2.0)
+    p1.add_argument("--max-names", type=int, default=0, help="0 = all world names")
+    p1.add_argument("--rate", type=float, default=2.4)
+    p1.add_argument("--batch-limit", type=int, default=0, help="Max names to check in this invocation (0=all)")
+    p1.add_argument("--min-yield-window", type=int, default=500)
+    p1.add_argument("--min-new-profiles-per-100", type=float, default=5.0)
+
     p2 = sub.add_parser("profiles")
-    p2.add_argument("--max-profiles", type=int, default=24000)
-    p2.add_argument("--rate", type=float, default=2.2)
+    p2.add_argument("--max-profiles", type=int, default=0, help="0 = all discovered profiles")
+    p2.add_argument("--rate", type=float, default=2.4)
+    p2.add_argument("--batch-limit", type=int, default=0, help="Max profiles to fetch in this invocation (0=all)")
+
     p3 = sub.add_parser("photos")
     p3.add_argument("--max-per-person", type=int, default=2)
-    p3.add_argument("--rate", type=float, default=5.0)
+    p3.add_argument("--rate", type=float, default=2.4)
     p3.add_argument("--only-labeled", action="store_true")
+    p3.add_argument("--batch-limit", type=int, default=0, help="Max photos to fetch in this invocation (0=all)")
+    p3.add_argument("--retry-failed", action="store_true")
+
     args = ap.parse_args()
     if args.cmd == "discover":
         cmd_discover(args)

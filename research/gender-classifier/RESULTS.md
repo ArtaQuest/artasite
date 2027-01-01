@@ -10,6 +10,21 @@ probabilities for the frozen probes, so `scripts/frozen_val_kaggle.py` recompute
 probe (Kaggle kernels `artafather/fb-gender-frozen-val-v1/v2`). The recomputed test probabilities match the original runs
 (max abs diff 0.0003 on v1, 0.0 on v2).
 
+## v3 (frozen test set): 9,100 people (4,638 M / 4,462 F), 13,956 photos; test n = 1,596 (798 M / 798 F)
+
+The v3 test set (1,596 people, age-band balanced) is **frozen** (`manifests/v3/frozen_test_ids.csv`). All future batches (v4+) add new people only to train and validation and are tracked in `results/learning_curve.csv` and `results/learning_curve.svg` by the automated learning-curve driver until test accuracy plateaus (< 0.2 pp gain or inside previous 95% CI on two consecutive batches).
+
+| Model | Accuracy [95% CI] | ROC AUC [95% CI] | Errors | Male / female acc |
+|---|---|---|---|---|
+| **SigLIP2 Large-256 frozen + logistic regression** (`vit_large_patch16_siglip_256.v2_webli`) | **98.87% [98.37, 99.37]** | **0.9970 [0.9936, 0.9992]** | 18 | 99.00 / 98.75 |
+| **SigLIP2 Base-224 frozen + logistic regression** (`vit_base_patch16_siglip_224.v2_webli`) | **98.87% [98.31, 99.37]** | **0.9972 [0.9944, 0.9991]** | 18 | 99.25 / 98.50 |
+| InsightFace genderage (off the shelf) | 94.24% [93.05, 95.36] | 0.9863 [0.9816, 0.9905] | 92 | 91.98 / 96.49 |
+| ArcFace frozen + logistic regression | 75.13% | 0.8489 | 397 | 75.31 / 74.94 |
+
+Age-band test accuracy for frozen SigLIP2 Base-224 on v3: `<20`: 97.92% (n=96), `20-29`: 98.60% (n=500), `30-44`: 99.20% (n=500), `45+`: 99.00% (n=500) — compared to InsightFace `<20`: 77.08%, `20-29`: 93.00%, `30-44`: 96.00%, `45+`: 97.00%.
+
+Additional v3 frozen probes (`vit_so400m_patch14_siglip_224/384`, `vit_giantopt_patch16_siglip_256`, `vit_large_patch14_reg4_dinov2`, `eva02_large_patch14_clip_336`, `convnextv2_large`) are running on Kaggle (`arash0ash/fb-gender-v3-siglip2-so400m-giant` and `artafather/fb-gender-v3-dinov2-eva02-convnextv2`) and will be folded into `results/eval_v3.json` and `results/learning_curve.csv` automatically on completion.
+
 ## v2: 3,118 people (1,585 M / 1,533 F), 4,962 photos; test n = 878 (439 M / 439 F)
 
 | Model | Accuracy [95% CI] | ROC AUC [95% CI] | Errors | Male / female acc |

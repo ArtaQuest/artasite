@@ -1,0 +1,73 @@
+{
+  "stats": {
+    "raw_profiles_crawled": 16000,
+    "drop_historical_or_bad_age": 626,
+    "text_kept_F": 7396,
+    "text_kept_M": 7310,
+    "drop_group_or_band": 333,
+    "drop_name_pronoun_disagreement": 177,
+    "drop_no_or_few_pronouns": 20,
+    "drop_mixed_pronouns": 136,
+    "drop_prof_pronoun_conflict": 2,
+    "photos_for_text_kept": 14707,
+    "photo_drop_no_face": 52,
+    "photo_drop_multi_face": 216,
+    "photo_drop_low_det": 34,
+    "photo_drop_tiny_face": 48,
+    "photo_drop_near_dup": 226,
+    "photo_drop_intra_person_mismatch": 152,
+    "drop_no_clean_photos": 5590,
+    "drop_cross_person_id_dup": 16
+  },
+  "final_people": 9100,
+  "final_photos": 13956,
+  "label_counts": {
+    "M": 4638,
+    "F": 4462
+  },
+  "split_counts": {
+    "F": {
+      "test": 798,
+      "train": 3265,
+      "val": 399
+    },
+    "M": {
+      "test": 798,
+      "train": 3441,
+      "val": 399
+    }
+  },
+  "test_age_band_counts": {
+    "F": {
+      "20-29": 250,
+      "30-44": 250,
+      "45+": 250,
+      "<20": 48
+    },
+    "M": {
+      "20-29": 250,
+      "30-44": 250,
+      "45+": 250,
+      "<20": 48
+    }
+  },
+  "region_counts": {
+    "North America": 5664,
+    "Europe": 2160,
+    "Latin America": 470,
+    "MENA/Turkey": 291,
+    "Asia": 227,
+    "Oceania": 188,
+    "Africa": 73,
+    "Other": 27
+  },
+  "insightface_audit": {
+    "total_people": 9100,
+    "disagreements": 444,
+    "disagreement_rate": 0.04879,
+    "agreement_rate": 0.95121,
+    "male_labeled_pred_F": 310,
+    "female_labeled_pred_M": 134,
+    "sample_50_count": 50
+  }
+}
