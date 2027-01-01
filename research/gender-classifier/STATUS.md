@@ -1,19 +1,52 @@
 # FamousBirthdays Binary Gender Classifier — Status
 
-Updated: 2027-01-01T13:28:34+03:00 (Europe/Istanbul, UTC+3)
+Updated: 2027-01-01T16:47:08+03:00 (Europe/Istanbul, UTC+3)
 
 ## Live Crawl & Face Detection Pipeline
-- **World names checked:** 3,900 / 340,711 (rolling yield: 889.2 new profiles / 100 names)
-- **Unique profiles discovered:** 84,909
-- **Profiles scraped:** 16,000 ok, 0 errors (68,909 remaining of currently discovered)
-- **Photos downloaded:** 19,084 ok across 12,270 unique people (19,086 manifest rows)
-- **Face crops on disk (InsightFace):** 18,524
+- **World names checked:** 5,800 / 340,711 (rolling yield: 486.6 new profiles / 100 names)
+- **Unique profiles discovered:** 96,180
+- **Profiles scraped:** 19,899 ok, 1 errors (76,280 remaining of currently discovered)
+- **Photos downloaded:** 23,382 ok across 15,044 unique people (23,384 manifest rows)
+- **Face crops on disk (InsightFace):** 22,797
 - **Block/403/429 events logged:** 0
-- **Rough ETA (for currently discovered 84,909 profiles at ~2.4 req/s):** ~8.0h profiles + ~10.1h photos (excluding remaining name discovery)
+- **Latest rates:** profiles 2.39/s; photos 2.40/s; combined about 1.10 scraped people/s (3,965/hour).
+- **Rough ETA (interleaved profiles and photos for remaining 76,280 discovered profiles):** ~19.2h (2027-01-02 12:01 Istanbul, UTC+3), excluding future discovery.
 
 ## Active Pipeline PIDs
-- supervisor=558164, discover=558177, profiles=idle, photos=idle, insightface=579158, lc_driver=568449
+- supervisor=599563, discover=idle, profiles=idle, photos=641331, insightface=idle, lc_driver=608885, lc_supervisor=608883, status_loop=599568, face_loop=599569
 - Logs: /workspace/gender_fb/crawl/supervisor.log, /workspace/gender_fb/clean/insightface_watch.log
+
+## Crawl Priorities
+- **Priority:** profiles → photos → face detection. Discovery is paused whenever there are 2,000 or more unscraped profiles or pending photos.
+- **Interleaving:** scrape 300 profiles, then download up to 2 photos per labeled person. Existing photo backlog is cleared before the next profile chunk.
+- **Discovery:** only below that backlog threshold, in chunks of 100 names. One network crawler runs at a time; a shared limiter caps all HTTP attempts, including retries, at 2.4 requests/s. Existing 403/429 backoff remains enabled.
+- **Face detection:** automatic background watcher checks at least every 60 seconds and is notified after each photo chunk.
+- **Integrated data:** earlier cleaned female dataset artaquest/turkish-female-names-famousbirthdays is included from v4 onward, after slug/URL and ArcFace deduplication.
+
+## Next Learning-Curve Batch
+- **Latest merged pool:** 33,821 people; training pool 4,628 M / 26,657 F.
+- **Balanced 50/50 data:** train 9,256 (4,628 M / 4,628 F), including 3,845 Turkish HF people; validation 940 (470 M / 470 F). Female subsample seed=42; selections logged in clean/balance_logs/.
+- **Next threshold (v5):** 12,256 balanced training people = previous 9,256 + min(50%, 3,000), with a minimum increment of 500. Checked every 5 minutes using actual cleaned and balanced counts.
+- **v5 ETA:** approximately 1.0h (2027-01-01 17:47 Istanbul, UTC+3), excluding training time.
+
+## Learning-Curve & Plateau Status
+- Last completed batch: v4 (n_train=9256, frozen_test=1596)
+- Head daynum: active | best=9.52% [8.14, 11.03] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head gender: active | best=99.12% [98.62, 99.56] (vit_giantopt_patch16_siglip_256.v2_webli)
+- Head lifepath: active | best=12.85% [11.22, 14.54] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head occupation: active | best=54.10% [51.42, 56.78] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head season: active | best=26.19% [24.00, 28.32] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_jupiter: active | best=8.83% [7.52, 10.21] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_mars: active | best=9.15% [7.83, 10.53] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_mercury: active | best=9.52% [8.14, 10.96] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_moon: active | best=8.27% [6.96, 9.65] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_neptune: active | best=67.79% [65.48, 70.17] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_pluto: active | best=66.23% [64.03, 68.55] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_rahu: active | best=10.84% [9.27, 12.34] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_saturn: active | best=17.29% [15.48, 19.11] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_uranus: active | best=44.42% [41.98, 46.93] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sid_venus: active | best=7.46% [6.20, 8.71] (multihead_vit_base_patch16_siglip_224.v2_webli)
+- Head sun_sid: active | best=8.52% [7.21, 9.90] (multihead_vit_base_patch16_siglip_224.v2_webli)
 
 ## Model Results
 - PR: https://github.com/ArtaQuest/artasite/pull/659 (branch `gender-classifier`)
