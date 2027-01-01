@@ -1,0 +1,146 @@
+{
+ "season_north": {
+  "n": 1596,
+  "balanced_accuracy": 0.2571428470203804,
+  "ci95": [
+   0.235869668366061,
+   0.2782899563993255
+  ],
+  "p_perm": 0.24187906046976512,
+  "macro_f1": 0.2490707355515698,
+  "note": "season head (trained hemisphere-aware) mapped back to the Northern convention for southern births"
+ },
+ "occupation": {
+  "classes": [
+   "Social Media Star",
+   "Actor (TV)",
+   "Singer/Rapper",
+   "Actor (movie)",
+   "Soccer player",
+   "Reality star",
+   "Model",
+   "Football player"
+  ],
+  "confusion": [
+   [
+    411,
+    15,
+    28,
+    4,
+    3,
+    33,
+    30,
+    6
+   ],
+   [
+    43,
+    76,
+    30,
+    102,
+    2,
+    13,
+    17,
+    4
+   ],
+   [
+    41,
+    10,
+    82,
+    15,
+    1,
+    21,
+    13,
+    4
+   ],
+   [
+    8,
+    27,
+    21,
+    87,
+    1,
+    2,
+    6,
+    3
+   ],
+   [
+    3,
+    1,
+    4,
+    1,
+    46,
+    0,
+    0,
+    3
+   ],
+   [
+    4,
+    4,
+    5,
+    4,
+    0,
+    15,
+    3,
+    1
+   ],
+   [
+    9,
+    3,
+    2,
+    2,
+    0,
+    4,
+    15,
+    0
+   ],
+   [
+    2,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    14
+   ]
+  ],
+  "per_class_recall": {
+   "Social Media Star": 0.7754716981132076,
+   "Actor (TV)": 0.26480836236933797,
+   "Singer/Rapper": 0.4385026737967914,
+   "Actor (movie)": 0.5612903225806452,
+   "Soccer player": 0.7931034482758621,
+   "Reality star": 0.4166666666666667,
+   "Model": 0.42857142857142855,
+   "Football player": 0.8235294117647058
+  },
+  "per_class_n": {
+   "Social Media Star": 530,
+   "Actor (TV)": 287,
+   "Singer/Rapper": 187,
+   "Actor (movie)": 155,
+   "Soccer player": 58,
+   "Reality star": 36,
+   "Model": 35,
+   "Football player": 17
+  },
+  "pred_share": {
+   "Social Media Star": 0.3992337164750958,
+   "Actor (TV)": 0.10421455938697317,
+   "Singer/Rapper": 0.1318007662835249,
+   "Actor (movie)": 0.16475095785440613,
+   "Soccer player": 0.041379310344827586,
+   "Reality star": 0.06743295019157088,
+   "Model": 0.06436781609195402,
+   "Football player": 0.02681992337164751
+  }
+ },
+ "q_bh_across_heads": {
+  "gender": 0.0017491254372813594,
+  "season": 0.40404797601199405,
+  "daynum": 0.5025820423121772,
+  "sun_trop": 0.7706146926536732,
+  "sun_sid": 0.40404797601199405,
+  "lifepath": 0.40439780109945034,
+  "occupation": 0.0017491254372813594
+ }
+}

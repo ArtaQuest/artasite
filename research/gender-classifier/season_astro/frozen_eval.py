@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Frozen-embedding multinomial logistic regression baselines for all heads, both datasets.
+
+Usage: frozen_eval.py {new|old}
+Predictors: embeddings (PCA-256 fit on train), first name (top-500 one-hot), birth year (spline),
+birth year + month, gender label (occupation leakage check), majority class.
+Heads: gender (new only), season_hemi (primary), season_north (no flip), daynum, sun_trop, sun_sid,
+lifepath, occupation (top normalized occupations with >= ~100 people; others masked).
+C chosen on the validation split by balanced accuracy; refit on train+val; scored on test.
+Permutation p: test labels permuted, predictions fixed (2000 permutations).
+Bootstrap 95% CI: stratified by true class, 2000 resamples. BH q across predictors within each head.
+"""
+import sys, json, time, os, unicodedata, warnings
+warnings.filterwarnings('ignore')
+import numpy as np, pandas as pd
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler, SplineTransformer
+from sklearn.decomposition import PCA
+from sklearn.metrics import f1_score
+
+WHICH = sys.argv[1]
+OUT = '/workspace/gender_fb/season_astro/'
+SEED = 20270101
+C_GRID = [0.0003, 0.001, 0.003, 0.01, 0.03, 0.1, 0.3]
+NPERM = 2000
+NBOOT = 2000
+PCA_DIM = 256
+THREADS_NOTE = ''
+t0 = time.time()
+def log(*a): print(f'[{time.time()-t0:7.1f}s]', *a, flush=True)
+
+def fold(s):
+    s = str(s).replace('\u0130', 'I').replace('\u0131', 'i')
+    return ''.join(c for c in unicodedata.normalize('NFKD', s) if not unicodedata.combining(c)).lower().strip()
+
+# ---------------- data ----------------
+if WHICH == 'new':
+    P = pd.read_csv(OUT + 'snapshot_v3/clean_people.csv')
+    L = pd.read_csv(OUT + 'labels_new_v2.csv')
+    df = P.merge(L, on='slug', how='left', suffixes=('', '_l'))
+    df['pid'] = df.slug
+    df['name'] = df.given_name.map(fold)
+    frozen = '/workspace/gender_fb/clean/frozen_test_ids.csv'
+    split_note = 'v3 person-level split from clean_people.csv (balanced by gender and age band)'
+    if os.path.exists(frozen):
+        ft = pd.read_csv(frozen)
+        col = 'slug' if 'slug' in ft.columns else ft.columns[0]
+        ids = set(ft[col].astype(str))
+        # frozen test ids become the test set; people previously in test but not frozen go to train
+        df['split'] = np.where(df.slug.astype(str).isin(ids), 'test', np.where(df.split == 'test', 'train', df.split))
+        split_note = f'frozen test ids from {frozen} ({len(ids)} ids)'
+    embs = {}
+    z = np.load(OUT + 'snapshot_v3/arcface_person_embs.npz', allow_pickle=True)
+    m = {str(s): i for i, s in enumerate(z['slugs'])}
+    embs['ArcFace (buffalo_l)'] = z['embs'][[m[s] for s in df.slug]]
+    sp = OUT + 'emb_new/siglip2_person_embs_v3.npz'
+    if os.path.exists(sp):
+        z = np.load(sp, allow_pickle=True)
+        m = {str(s): i for i, s in enumerate(z['slugs'])}
+        ok = df.slug.map(lambda s: s in m).values
+        X = np.zeros((len(df), z['embs'].shape[1]), np.float32)
+        X[ok] = z['embs'][[m[s] for s in df.slug[ok]]]
+        embs['SigLIP2 ViT-B/16'] = X
+        log('siglip coverage', ok.mean())
+    cp = OUT + 'emb_new/convnextv2_person_embs_v3.npz'
+    if os.path.exists(cp):
+        z = np.load(cp, allow_pickle=True)
+        m = {str(s): i for i, s in enumerate(z['slugs'])}
+        X = np.stack([z['embs'][m[s]] if s in m else np.zeros(z['embs'].shape[1], np.float32) for s in df.slug])
+        embs['ConvNeXt-V2'] = X
+else:
+    b = pd.read_pickle('/workspace/cp_work/clean/people_base.pkl').reset_index(drop=True)
+    cpo = pd.read_csv('/workspace/cp_work/clean/clean_people.csv')
+    cpo = cpo[cpo.keep_final.astype(str) == 'True']
+    df = b.merge(cpo[['person_id', 'split']].rename(columns={'split': 'split_c'}), left_on='pid', right_on='person_id', how='inner').reset_index(drop=True)
+    df['split'] = df.split_c
+    L = pd.read_csv(OUT + 'labels_old_female.csv')
+    assert (df.pid.values == L.pid.values).all()
+    for c in L.columns:
+        if c != 'pid':
+            df[c] = L[c].values
+    df['name'] = df.matched_ascii_names.fillna('').map(fold)
+    df['label'] = 'F'
+    split_note = 'existing person-level train/val/test split of the cleaned female set'
+    C = '/workspace/cp_work/day_number_scan_cache/'
+    embs = {'AdaFace IR101': np.load(C + 'face_adaface_ir101.npy'), 'buffalo_l': np.load(C + 'face_buffalo_l.npy'),
+            'SigLIP2 SO400M': np.load(C + 'image_siglip2-so400m.npy'), 'DINOv2-large': np.load(C + 'image_dinov2-large-reg.npy'),
+            'EVA02-large': np.load(C + 'image_eva02-large.npy'), 'ConvNeXt-V2-large': np.load(C + 'image_convnextv2-large.npy')}
+
+split = df.split.values
+tr, va, te = split == 'train', split == 'val', split == 'test'
+tv = tr | va
+has_dob = df.season_north.notna().values
+log(WHICH, len(df), 'train/val/test', tr.sum(), va.sum(), te.sum(), 'missing dob', (~has_dob).sum(), split_note)
+
+# ---------------- features ----------------
+def pca_feats(X):
+    sc = StandardScaler().fit(X[tr])
+    A = sc.transform(X[tr]).astype(np.float32)
+    p = PCA(n_components=min(PCA_DIM, A.shape[1], A.shape[0] - 1), svd_solver='randomized', random_state=SEED).fit(A)
+    return p.transform(sc.transform(X)).astype(np.float64)
+
+feats = {k: pca_feats(v) for k, v in embs.items()}
+log('pca done')
+counts = df.name[tr].value_counts()
+top = list(counts.index[:500]); nix = {n: i for i, n in enumerate(top)}
+Xn = np.zeros((len(df), len(top) + 1))
+for i, n in enumerate(df.name):
+    Xn[i, nix.get(n, len(top))] = 1.0
+year = df.birth_year.fillna(df.birth_year[tr].median()).values.astype(float)
+mu, sd = year[tr].mean(), year[tr].std()
+spl = SplineTransformer(n_knots=6, degree=3).fit(((year[tr] - mu) / sd)[:, None])
+Xy = spl.transform(((year - mu) / sd)[:, None])
+mon = df.birth_month.fillna(0).values.astype(int)
+Xm = np.zeros((len(df), 13)); Xm[np.arange(len(df)), np.where(mon == 0, 12, mon - 1)] = 1.0
+feats['First name (top 500)'] = Xn
+feats['Birth year'] = Xy
+feats['Birth year + month'] = np.hstack([Xy, Xm])
+if WHICH == 'new':
+    g = (df.label.values == 'M').astype(int)
+    feats['Gender label'] = np.stack([g, 1 - g], 1).astype(float)
+
+# ---------------- heads ----------------
+HEADS = {}
+if WHICH == 'new':
+    HEADS['gender'] = ((df.label.values == 'M').astype(float), 2, np.ones(len(df), bool))
+for h, K in [('season_hemi', 4), ('season_north', 4), ('daynum', 9), ('sun_trop', 12), ('sun_sid', 12), ('lifepath', 9)]:
+    HEADS[h] = (df[h].values.astype(float), K, has_dob)
+occ = df.occupation.fillna('').values
+oc_counts = pd.Series(occ[tv & (occ != '')]).value_counts()
+occ_classes = [c for c in oc_counts.index if oc_counts[c] >= 100][:20]
+if len(occ_classes) < 5:
+    occ_classes = list(oc_counts.index[:10])
+oix = {c: i for i, c in enumerate(occ_classes)}
+yo = np.array([oix.get(o, -1) for o in occ], float)
+HEADS['occupation'] = (yo, len(occ_classes), yo >= 0)
+log('occupation classes', occ_classes, 'coverage', float((yo >= 0).mean()))
+
+def bacc(yt, yp, K):
+    cm = np.bincount(K * yt + yp, minlength=K * K).reshape(K, K)
+    present = cm.sum(1) > 0
+    return float(np.mean(np.diag(cm)[present] / cm.sum(1)[present]))
+
+def fit(X, y, C):
+    return LogisticRegression(C=C, class_weight='balanced', solver='lbfgs', max_iter=2000).fit(X, y)
+
+def score(yt, pred, K, rng):
+    b = bacc(yt, pred, K)
+    draws = np.zeros(NBOOT)
+    classes = [c for c in range(K) if (yt == c).any()]
+    for c in classes:
+        msk = yt == c
+        draws += rng.binomial(int(msk.sum()), float((pred[msk] == c).mean()), NBOOT) / msk.sum()
+    draws /= len(classes)
+    ge = 0
+    for _ in range(NPERM):
+        ge += bacc(rng.permutation(yt), pred, K) >= b - 1e-12
+    return dict(balanced_accuracy=b, ci95=[float(np.percentile(draws, 2.5)), float(np.percentile(draws, 97.5))],
+                macro_f1=float(f1_score(yt, pred, average='macro')), accuracy=float((yt == pred).mean()),
+                p_perm=(1 + ge) / (1 + NPERM),
+                confusion=np.bincount(K * yt + pred, minlength=K * K).reshape(K, K).tolist(),
+                pred_share=[float((pred == c).mean()) for c in range(K)])
+
+results = dict(dataset=WHICH, split_note=split_note, n=int(len(df)),
+               splits=dict(train=int(tr.sum()), val=int(va.sum()), test=int(te.sum())),
+               occupation_classes=occ_classes, heads={})
+rng = np.random.default_rng(SEED)
+preds_store = {}
+for h, (y, K, valid) in HEADS.items():
+    yv = np.where(valid, y, 0).astype(int)
+    res = []
+    trh, vah, teh = tr & valid, va & valid, te & valid
+    tvh = trh | vah
+    maj = int(np.bincount(yv[trh], minlength=K).argmax())
+    r = score(yv[teh], np.full(teh.sum(), maj), K, rng)
+    r.update(predictor='Majority class', C=None)
+    res.append(r)
+    for pname, X in feats.items():
+        best = None
+        for C in C_GRID:
+            mdl = fit(X[trh], yv[trh], C)
+            s = bacc(yv[vah], mdl.predict(X[vah]), K)
+            if best is None or s > best[1]:
+                best = (C, s)
+        mdl = fit(X[tvh], yv[tvh], best[0])
+        pred = mdl.predict(X[teh]).astype(int)
+        r = score(yv[teh], pred, K, rng)
+        r.update(predictor=pname, C=best[0], val_balanced_accuracy=best[1])
+        if WHICH == 'new' and h != 'gender':
+            r['by_gender'] = {}
+            for gl in ['M', 'F']:
+                gm = (df.label.values[teh] == gl)
+                if gm.sum() > 0:
+                    r['by_gender'][gl] = dict(n=int(gm.sum()), balanced_accuracy=bacc(yv[teh][gm], pred[gm], K))
+        res.append(r)
+        preds_store[f'{h}|{pname}'] = pred
+        log(h, pname, 'C', best[0], 'bacc %.4f' % r['balanced_accuracy'], 'p %.4f' % r['p_perm'])
+    # BH across predictors (excluding majority)
+    idx = [i for i, r in enumerate(res) if r['predictor'] != 'Majority class']
+    ps = np.array([res[i]['p_perm'] for i in idx]); order = np.argsort(ps); m = len(ps)
+    q = np.empty(m); prev = 1.0
+    for rank in range(m - 1, -1, -1):
+        i = order[rank]
+        prev = min(prev, ps[i] * m / (rank + 1)); q[i] = prev
+    for j, i in enumerate(idx):
+        res[i]['q_bh'] = float(q[j])
+    results['heads'][h] = dict(K=K, chance=1.0 / K, n_test=int(teh.sum()),
+                               test_class_counts=np.bincount(yv[teh], minlength=K).tolist(), predictors=res)
+    with open(OUT + f'frozen_{WHICH}.json', 'w') as f:
+        json.dump(results, f, indent=1, default=float)
+results['runtime_sec'] = round(time.time() - t0, 1)
+with open(OUT + f'frozen_{WHICH}.json', 'w') as f:
+    json.dump(results, f, indent=1, default=float)
+np.savez(OUT + f'frozen_{WHICH}_test_preds.npz', **preds_store)
+log('done')
