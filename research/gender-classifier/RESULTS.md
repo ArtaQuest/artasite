@@ -101,6 +101,10 @@ v1–v3 did not include the earlier cleaned HF dataset artaquest/turkish-female-
 | v4 | sid_rahu | multihead_vit_base_patch16_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 10.84% | 10.88% |
 | v4 | gender | vit_giantopt_patch16_siglip_256.v2_webli | 9256 (4628/4628) | 3845 | yes | 99.12% | 99.12% |
 | v4 | gender | vit_so400m_patch14_siglip_224.v2_webli | 9256 (4628/4628) | 3845 | yes | 99.06% | 99.06% |
+| v5 | gender | vit_giantopt_patch16_siglip_256.v2_webli | 12594 (6297/6297) | 4939 | yes | 99.12% | 99.12% |
+| v5 | gender | vit_so400m_patch14_siglip_224.v2_webli | 12594 (6297/6297) | 4939 | yes | 99.06% | 99.06% |
+| v5 | gender | vit_base_patch16_siglip_224.v2_webli | 12594 (6297/6297) | 4939 | yes | 98.81% | 98.81% |
+| v5 | gender | vit_large_patch16_siglip_256.v2_webli | 12594 (6297/6297) | 4939 | yes | 98.94% | 98.94% |
 
-Latest recorded batch v4: 22,310 Turkish HF people are available in the deduplicated training pool. The joint multi-head model rotates through this pool across gender-balanced epochs.
+Latest recorded batch v5: 21,989 Turkish HF people are available in the deduplicated training pool. The joint multi-head model rotates through this pool across gender-balanced epochs.
 <!-- learning-curve-end -->

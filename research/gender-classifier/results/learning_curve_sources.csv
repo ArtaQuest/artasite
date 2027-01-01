@@ -1,3 +1,4 @@
 batch,includes_turkish_hf,n_train_people,train_M,train_F,train_turkish_hf,pool_train_turkish_hf,validation_people,test_people,seed,updated
 v3,False,6706,3441,3265,0,0,798,1596,,
-v4,True,9256,4628,4628,3845,22310,940,1596,42,2027-01-01T16:47:07+03:00
+v4,True,9256,4628,4628,3845,22310,940,1596,42.0,2027-01-01T16:47:07+03:00
+v5,True,12594,6297,6297,4939,21989,950,1596,42.0,2027-01-01T18:33:55+03:00
