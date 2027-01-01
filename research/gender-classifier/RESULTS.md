@@ -105,6 +105,22 @@ v1–v3 did not include the earlier cleaned HF dataset artaquest/turkish-female-
 | v5 | gender | vit_so400m_patch14_siglip_224.v2_webli | 12594 (6297/6297) | 4939 | yes | 99.06% | 99.06% |
 | v5 | gender | vit_base_patch16_siglip_224.v2_webli | 12594 (6297/6297) | 4939 | yes | 98.81% | 98.81% |
 | v5 | gender | vit_large_patch16_siglip_256.v2_webli | 12594 (6297/6297) | 4939 | yes | 98.94% | 98.94% |
+| v6 | gender | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 98.50% | 98.50% |
+| v6 | season | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 25.81% | 25.80% |
+| v6 | daynum | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 10.34% | 10.26% |
+| v6 | sun_sid | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 7.71% | 7.76% |
+| v6 | lifepath | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 11.84% | 11.92% |
+| v6 | occupation | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 55.10% | 55.67% |
+| v6 | sid_moon | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 8.52% | 8.62% |
+| v6 | sid_mercury | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 7.83% | 8.00% |
+| v6 | sid_venus | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 8.83% | 8.80% |
+| v6 | sid_mars | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 9.52% | 9.70% |
+| v6 | sid_jupiter | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 9.59% | 9.80% |
+| v6 | sid_saturn | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 16.98% | 16.63% |
+| v6 | sid_uranus | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 46.74% | 41.60% |
+| v6 | sid_neptune | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 68.73% | 63.67% |
+| v6 | sid_pluto | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 67.06% | 66.53% |
+| v6 | sid_rahu | multihead_vit_base_patch16_siglip_224.v2_webli | 15770 (7885/7885) | 5793 | yes | 10.84% | 10.95% |
 
-Latest recorded batch v5: 21,989 Turkish HF people are available in the deduplicated training pool. The joint multi-head model rotates through this pool across gender-balanced epochs.
+Latest recorded batch v6: 21,723 Turkish HF people are available in the deduplicated training pool. The joint multi-head model rotates through this pool across gender-balanced epochs.
 <!-- learning-curve-end -->
