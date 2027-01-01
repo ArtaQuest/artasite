@@ -1,268 +1,294 @@
 # Astronomical season of birth and joint multi-head classifier — RESULTS
 
-Generated 2027-01-01 (Europe/Istanbul). Code: build_labels.py, frozen_eval.py, kernel_multihead/.
+Generated 2027-01-01 (Europe/Istanbul). Code: build_labels.py, build_bodies.py, frozen_eval.py, lookup_baselines.py, kernel_multihead/, write_results.py.
+
+**The Western (tropical) Sun sign head has been removed** from the labels, the joint kernel and the frozen baselines. The sidereal Sun sign is retained, and sidereal (Lahiri) sign heads were added for the Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune, Pluto and Rahu (mean lunar node). Ketu is omitted because it is always in the sign opposite Rahu.
 
 ## Setup
 
-- **Birth instant:** 09:00 local civil time at the birthplace, using the birthplace IANA time zone from the offline gazetteer of research/chrono-phasor/data/chrono_data.py (plus a few extra places); UTC if the place cannot be resolved. New set: 9037 resolved, 16 UTC fallback, 47 people without a birth date (excluded from all date-derived heads). Old set: 25123 resolved, 52 UTC fallback.
-- **Astronomical seasons:** exact equinox/solstice instants of each birth year (skyfield, JPL de421, UTC). Spring = March equinox to June solstice, etc.
-- **Hemisphere flip (primary label):** seasons swapped (spring↔autumn, summer↔winter) for births in Southern-Hemisphere countries. New set: 497 people flipped (australia 173, brazil 107, argentina 83, south africa 28, chile 27, indonesia 26, new zealand 26, peru 12, uruguay 6, tanzania 3, zambia 2, paraguay 2, angola 1, eswatini 1). Old set: 2505 flipped.
-- **Day-number class:** 1 + ((day of month − 1) mod 9).
-- **Western Sun sign:** floor(λ/30°) of the apparent geocentric tropical ecliptic longitude of the Sun (skyfield).
-- **Sidereal Sun sign:** floor(((λ − ayanamsa) mod 360°)/30°), Lahiri ayanamsa = 23.85709° at J2000 plus IAU 2006 general precession (pyswisseph could not be built on this box).
-- **Life Path:** month, day and year digit sums reduced separately to 1–9 (masters reduced), summed and reduced to 1–9.
-- **Occupation:** famousbirthdays profession, gendered forms stripped (Actress→Actor, etc.), TikTok/YouTube/Instagram/Twitch Star merged into *Social Media Star*, singer genres and rapper merged into *Singer/Rapper*, author types into *Writer*. Classes = top normalized occupations with ≥ 100 people in train+val (max 20); other people are masked out of this head.
-- **Tropical vs sidereal sign:** they differ for 77.8% of the new set and 77.8% of the old set; whenever they differ, the sidereal sign is the previous tropical sign (shift of exactly one sign: 7047 of 9053 new, 19583 of 25175 old). This is slightly below the expected ~80%, because the Lahiri ayanamsa is about 23.6° on average for these birth years (≈23.6/30 = 79%) and the sign boundaries depend on the time of day.
+- **Datasets:** new mixed-gender set, clean build **v4**: 11,792 people (5,896 M / 5,896 F), including 3,845 Turkish female people used only for training; 17,748 crops. Train 9,256 (4,628 M / 4,628 F), val 940, test 1,596. The test set is exactly the frozen test set clean/frozen_test_ids.csv (798 M / 798 F). 32 people have no birth date and are masked from date-derived heads. Old cleaned female set: 25,175 people, existing split train 21,528 / val 1,838 / test 1,809.
+- **Birth instant:** 09:00 local civil time at the birthplace, using the birthplace IANA time zone from the offline gazetteer of research/chrono-phasor/data/chrono_data.py; UTC if unresolved. v4: 11727 resolved, 33 UTC fallback. Old set: 25123 resolved, 52 UTC fallback.
+- **Astronomical seasons:** exact equinox/solstice instants (skyfield, JPL de421). Primary season label swaps spring↔autumn and summer↔winter for Southern-Hemisphere birthplaces (889 people in v4, 2505 in the old set). The no-flip result is secondary.
+- **Sidereal signs:** floor(((λ − Lahiri ayanamsa) mod 360°)/30°), where λ is the geocentric apparent ecliptic longitude of date from skyfield. Jupiter through Pluto use system barycenters. All birth dates (1916–2022) lie within de421 (1899–2053). Lahiri ayanamsa = 23.85709° at J2000 plus IAU 2006 general precession. Rahu is the mean ascending lunar node referred to the mean equinox of date (Meeus, Astronomical Algorithms ch. 47), minus the same ayanamsa.
+- **Other heads:** day number = 1 + ((day − 1) mod 9). Life Path reduces month, day and year digit sums separately, then their sum, to 1–9. Occupation classes are the top normalized professions with ≥100 people in train+val (max 20); other people are masked from that head. v4 has 14 occupation classes (8 in v3), so occupation scores are not directly comparable with the previous run.
+- **Joint model:** one SigLIP2 ViT-B/16 backbone fine-tuned end to end with 16 heads and a single Kendall uncertainty-weighted loss; 8 epochs, best epoch selected by mean validation balanced accuracy over the non-gender heads (epoch 7). Each epoch uses one image per person and exactly 50/50 male/female images. Each class is balanced within every non-gender head by inverse-frequency cross-entropy weights recomputed each epoch. Weights are not stored in git.
+- **Evaluation:** balanced accuracy; 95% CIs from stratified bootstrap (2,000); permutation p with fixed predictions (2,000 permutations, minimum ≈0.0005). For the joint model, BH q is across its 16 heads. For baselines, BH q is across predictors within each head and dataset, excluding the majority baseline. Frozen probes: class-balanced multinomial logistic regression on standardized embeddings reduced to 256 PCA components, C chosen on validation, refit on train+val.
+- **Lookup baselines:** the majority class for each birth year, birth year+month, or full birth date in train+val, falling back to the global majority. These capture cyclic slow-planet signs better than the smooth birth-year logistic regression. Date-based baselines are calendar-derived and are reference points only; the full birth date nearly determines every astronomical label. For the gender head, the gender label itself is excluded.
 
-**Evaluation.** Balanced accuracy (so unequal class sizes do not matter). 95% CIs: stratified bootstrap over test people (2,000). Permutation p: test labels permuted with predictions fixed (2,000 permutations; minimum 0.0005). BH q: across predictors within each head and dataset (majority baseline excluded). Frozen probes: multinomial logistic regression, class-balanced; embeddings standardized and reduced to 256 PCA components fit on train; C chosen from {0.0003 … 0.3} by validation balanced accuracy; refit on train+val; scored on test. Person-level features (mean over a person's crops).
+## 1. Joint 16-head model (v4)
 
-**Datasets.** New mixed-gender set: latest clean build **v3**, 9,100 people (4,638 M / 4,462 F), 13,956 crops; snapshot in snapshot_v3/. The test set is the frozen test set clean/frozen_test_ids.csv (1,596 people, 798 M / 798 F), which is identical to the v3 test split. Train 6,706 / val 798. Old cleaned female set: 25,175 people, existing split train 21,528 / val 1,838 / test 1,809.
+The best non-face baseline is the highest test balanced accuracy among majority, birth year, birth year + month, full birth date, first name and gender (including the lookup variants). The difference column is joint minus best non-face, in percentage points, with a paired bootstrap 95% CI where both predictions are available.
 
-**Caveat on "Birth year + month":** birth month (with the day) determines the season and both Sun signs, so for those heads this baseline is a calendar lookup, not a face-based predictor. It is shown only as a sanity check that the labels are recoverable from the date.
+| Head | Balanced acc. | 95% CI | Chance | Best non-face baseline | p | q | Joint − best non-face (pp) |
+|---|---:|---:|---:|---|---:|---:|---:|
+| Gender (2) | 98.25% | [97.56, 98.87] | 50.00% | First name (top 500): 61.22% | 0.0005 | 0.0011 | — |
+| Season, hemisphere-aware (4) | 23.64% | [21.61, 25.68] | 25.00% | Birth year + month + day: 84.30% | 0.8971 | 0.9569 | -60.66 [-63.55, -57.83] |
+| Season, no flip (4, secondary) | 23.63% | [21.54, 25.69] | 25.00% | Birth year + month + day: 90.24% | 0.9020 | — | — |
+| Day number (9) | 9.17% | [7.78, 10.57] | 11.11% | Birth year + month + day: 100.00% | 0.9940 | 0.9940 | -90.83 [-92.22, -89.41] |
+| Sidereal Sun (12) | 9.28% | [7.92, 10.75] | 8.33% | Birth year + month + day: 60.59% | 0.1009 | 0.1615 | -51.31 [-54.19, -48.57] |
+| Life Path (9) | 11.66% | [10.21, 13.27] | 11.11% | Full date lookup: 45.85% | 0.2429 | 0.2989 | -34.19 [-36.96, -31.53] |
+| Occupation (14) | 44.31% | [39.28, 49.22] | 7.14% | Birth year + month + day: 18.45% | 0.0005 | 0.0011 | +25.86 [+19.80, +31.39] |
+| Sidereal Moon (12) | 9.17% | [7.85, 10.64] | 8.33% | Full date lookup: 41.31% | 0.1144 | 0.1665 | -32.14 [-34.78, -29.51] |
+| Sidereal Mercury (12) | 9.02% | [7.64, 10.37] | 8.33% | Birth year + month lookup: 70.74% | 0.1649 | 0.2199 | -61.72 [-64.23, -59.10] |
+| Sidereal Venus (12) | 8.17% | [6.90, 9.49] | 8.33% | Birth year + month lookup: 75.26% | 0.5837 | 0.6671 | -67.08 [-69.63, -64.69] |
+| Sidereal Mars (12) | 9.24% | [7.86, 10.58] | 8.33% | Birth year + month lookup: 82.32% | 0.0940 | 0.1615 | -73.08 [-75.38, -70.75] |
+| Sidereal Jupiter (12) | 10.37% | [8.90, 11.84] | 8.33% | Birth year + month lookup: 94.97% | 0.0015 | 0.0030 | -84.60 [-86.44, -82.68] |
+| Sidereal Saturn (12) | 16.20% | [14.43, 17.98] | 8.33% | Birth year + month lookup: 96.03% | 0.0005 | 0.0011 | -79.83 [-81.86, -77.74] |
+| Sidereal Uranus (12) | 38.64% | [35.32, 41.78] | 8.33% | Birth year + month lookup: 93.76% | 0.0005 | 0.0011 | -55.12 [-58.60, -51.54] |
+| Sidereal Neptune (12) | 61.66% | [57.08, 66.23] | 8.33% | Birth year: 96.15% | 0.0005 | 0.0011 | -34.49 [-39.19, -29.75] |
+| Sidereal Pluto (12) | 55.59% | [52.69, 58.56] | 8.33% | Birth year: 95.27% | 0.0005 | 0.0011 | -39.68 [-42.52, -36.77] |
+| Sidereal Rahu, mean node (12) | 10.91% | [9.44, 12.51] | 8.33% | Birth year + month lookup: 97.46% | 0.0005 | 0.0011 | -86.54 [-88.29, -84.85] |
 
-## 1. New mixed-gender set (v3): frozen logistic-regression baselines
+Permutation p and BH q test each head against chance, not against the birth-year baseline. Neptune and Pluto have fewer populated signs, so a majority classifier can score above 1/12.
 
-#### Gender (2) — chance 50.00%, test n = 1596
+### Slow planets versus birth year, and Moon versus full date
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
+Slow planets are judged against birth year alone. The birth-year score below is the better of the birth-year logistic regression and the birth-year lookup.
+
+| Head | Joint | Reference baseline | Joint − reference (pp) | Verdict |
+|---|---:|---|---:|---|
+| Sidereal Jupiter (12) | 10.37% | Birth year lookup: 71.68% | -61.31 [-63.78, -58.81] | below reference |
+| Sidereal Saturn (12) | 16.20% | Birth year lookup: 83.85% | -67.64 [-69.97, -65.11] | below reference |
+| Sidereal Uranus (12) | 38.64% | Birth year lookup: 91.46% | -52.82 [-56.51, -48.95] | below reference |
+| Sidereal Neptune (12) | 61.66% | Birth year: 96.15% | -34.49 [-39.19, -29.75] | below reference |
+| Sidereal Pluto (12) | 55.59% | Birth year: 95.27% | -39.68 [-42.52, -36.77] | below reference |
+| Sidereal Rahu, mean node (12) | 10.91% | Birth year lookup: 83.34% | -72.43 [-74.67, -70.10] | below reference |
+| Sidereal Moon (12) | 9.17% | Full date lookup: 41.31% | -32.14 [-34.78, -29.51] | below reference |
+
+### Joint model by gender
+
+| Head | Male | Female | Accuracy | Macro-F1 |
+|---|---:|---:|---:|---:|
+| Gender (2) | 98.50% | 97.99% | 98.25% | 98.25% |
+| Season, hemisphere-aware (4) | 23.38% | 23.61% | 23.56% | 23.24% |
+| Day number (9) | 9.09% | 9.10% | 8.96% | 8.62% |
+| Sidereal Sun (12) | 8.79% | 9.40% | 9.27% | 9.22% |
+| Life Path (9) | 12.46% | 10.77% | 11.53% | 10.99% |
+| Occupation (14) | 41.57% | 39.30% | 48.77% | 34.90% |
+| Sidereal Moon (12) | 9.04% | 9.26% | 9.15% | 8.99% |
+| Sidereal Mercury (12) | 8.51% | 9.93% | 8.77% | 8.52% |
+| Sidereal Venus (12) | 8.31% | 7.77% | 8.15% | 7.97% |
+| Sidereal Mars (12) | 9.71% | 8.93% | 8.96% | 8.47% |
+| Sidereal Jupiter (12) | 9.83% | 10.74% | 10.21% | 9.64% |
+| Sidereal Saturn (12) | 17.79% | 14.44% | 16.35% | 15.49% |
+| Sidereal Uranus (12) | 39.81% | 37.79% | 44.55% | 38.12% |
+| Sidereal Neptune (12) | 64.51% | 58.66% | 67.79% | 58.20% |
+| Sidereal Pluto (12) | 58.10% | 60.40% | 65.41% | 54.04% |
+| Sidereal Rahu, mean node (12) | 12.56% | 9.30% | 10.96% | 10.59% |
+
+## 2. Label sanity checks
+
+### Moon sensitivity to the assumed birth time
+
+The Moon moves about 13° per day, so the assumed 09:00 label is noisy when the true birth time differs.
+
+| Dataset | People with birth date | 00:00 differs from 09:00 | 23:59 differs from 09:00 | Either differs | Moon within 2° of a boundary |
+|---|---:|---:|---:|---:|---:|
+| v4 mixed-gender | 11760 | 16.14% | 27.05% | 43.19% | 12.54% |
+| Old female | 25175 | 16.27% | 27.48% | 43.75% | 13.09% |
+
+The two checks are asymmetric because 00:00 is 9 hours before 09:00 and 23:59 is 14 hours 59 minutes after it.
+
+### How much birth year alone predicts
+
+In-sample accuracy is the share of all labeled people whose sign equals the most common sign of their birth year (ordinary accuracy). Held-out columns are on the test split, with lookups fit on train+val only.
+
+| Body | v4 majority accuracy | v4 year→sign accuracy | v4 test year lookup, balanced acc. | Old majority accuracy | Old year→sign accuracy | Old test year lookup, balanced acc. |
 |---|---:|---:|---:|---:|---:|---:|
-| Majority class | 50.00% | [50.00, 50.00] | 33.33% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 75.44% | [73.31, 77.63] | 75.44% | 0.0005 | 0.001 | — |
-| SigLIP2 ViT-B/16 | 98.62% | [98.06, 99.19] | 98.62% | 0.0005 | 0.001 | — |
-| First name (top 500) | 55.76% | [54.70, 56.95] | 45.08% | 0.0005 | 0.001 | — |
-| Birth year | 49.94% | [47.62, 52.13] | 47.85% | 0.5537 | 0.664 | — |
-| Birth year + month | 49.50% | [47.18, 51.69] | 48.17% | 0.6967 | 0.697 | — |
+| Sidereal Sun (12) | 9.12% | 12.53% | 9.21% | 8.92% | 10.94% | 7.56% |
+| Sidereal Moon (12) | 8.85% | 12.58% | 8.26% | 8.62% | 11.39% | 8.49% |
+| Sidereal Mercury (12) | 9.29% | 20.47% | 18.00% | 9.10% | 19.32% | 16.91% |
+| Sidereal Venus (12) | 9.68% | 23.21% | 20.17% | 9.94% | 23.16% | 21.97% |
+| Sidereal Mars (12) | 10.14% | 29.71% | 25.74% | 10.19% | 28.80% | 26.92% |
+| Sidereal Jupiter (12) | 9.27% | 72.30% | 71.68% | 9.39% | 72.62% | 72.03% |
+| Sidereal Saturn (12) | 10.65% | 85.03% | 83.85% | 10.98% | 85.07% | 82.63% |
+| Sidereal Uranus (12) | 23.84% | 94.15% | 91.46% | 24.33% | 94.23% | 91.71% |
+| Sidereal Neptune (12) | 34.05% | 96.87% | 95.70% | 37.58% | 96.83% | 96.38% |
+| Sidereal Pluto (12) | 36.82% | 96.37% | 82.37% | 37.33% | 96.21% | 94.90% |
+| Sidereal Rahu, mean node (12) | 9.71% | 84.03% | 83.34% | 9.49% | 84.74% | 85.44% |
 
-#### Astronomical season, hemisphere-aware (4) — PRIMARY — chance 25.00%, test n = 1596
+### Class distributions: v4 mixed-gender
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 25.00% | [25.00, 25.00] | 10.30% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 27.23% | [25.05, 29.27] | 27.21% | 0.0185 | 0.037 | 27.2 / 27.1 |
-| SigLIP2 ViT-B/16 | 25.08% | [22.96, 27.21] | 25.05% | 0.4698 | 0.634 | 25.8 / 24.1 |
-| First name (top 500) | 24.97% | [23.93, 26.01] | 14.08% | 0.5287 | 0.634 | 24.3 / 25.7 |
-| Birth year | 27.38% | [25.49, 29.21] | 21.41% | 0.0070 | 0.021 | 27.7 / 27.0 |
-| Birth year + month (calendar-derived, circular) | 83.28% | [81.48, 85.00] | 83.28% | 0.0005 | 0.003 | 83.7 / 82.9 |
-| Gender label (gender-only baseline) | 24.70% | [22.99, 26.34] | 16.34% | 0.6407 | 0.641 | 25.0 / 25.0 |
+| Body | Ari | Tau | Gem | Can | Leo | Vir | Lib | Sco | Sag | Cap | Aqu | Pis |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Sidereal Sun (12) | 1022 | 980 | 1015 | 992 | 1043 | 1072 | 924 | 931 | 953 | 919 | 973 | 936 |
+| Sidereal Moon (12) | 1004 | 940 | 1002 | 960 | 989 | 977 | 978 | 968 | 945 | 1013 | 943 | 1041 |
+| Sidereal Mercury (12) | 914 | 875 | 858 | 920 | 1060 | 1093 | 1048 | 1016 | 1068 | 998 | 982 | 928 |
+| Sidereal Venus (12) | 873 | 1058 | 1020 | 958 | 1108 | 860 | 1138 | 832 | 884 | 1070 | 853 | 1106 |
+| Sidereal Mars (12) | 882 | 956 | 1094 | 1135 | 1193 | 1127 | 1054 | 886 | 926 | 779 | 832 | 896 |
+| Sidereal Jupiter (12) | 898 | 1067 | 1022 | 1090 | 1069 | 1038 | 1032 | 989 | 978 | 974 | 831 | 772 |
+| Sidereal Saturn (12) | 1185 | 1252 | 1063 | 793 | 677 | 712 | 720 | 915 | 1024 | 1045 | 1199 | 1175 |
+| Sidereal Uranus (12) | 199 | 295 | 338 | 421 | 522 | 711 | 904 | 1442 | 2110 | 2804 | 1722 | 292 |
+| Sidereal Neptune (12) | 0 | 0 | 0 | 144 | 317 | 604 | 1022 | 1790 | 3704 | 4004 | 175 | 0 |
+| Sidereal Pluto (12) | 0 | 0 | 303 | 789 | 1138 | 1650 | 2979 | 4330 | 568 | 3 | 0 | 0 |
+| Sidereal Rahu, mean node (12) | 1016 | 1142 | 1136 | 1080 | 1035 | 1009 | 944 | 876 | 851 | 821 | 917 | 933 |
 
-#### Astronomical season, no flip / Northern convention (4) — secondary — chance 25.00%, test n = 1596
+### Class distributions: Old female
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 25.00% | [25.00, 25.00] | 9.90% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 27.45% | [25.28, 29.62] | 27.43% | 0.0135 | 0.040 | 26.3 / 28.4 |
-| SigLIP2 ViT-B/16 | 26.19% | [24.00, 28.28] | 26.18% | 0.1384 | 0.208 | 25.5 / 26.8 |
-| First name (top 500) | 24.84% | [23.75, 25.92] | 14.39% | 0.5937 | 0.594 | 24.5 / 25.2 |
-| Birth year | 26.53% | [24.67, 28.42] | 20.87% | 0.0575 | 0.115 | 27.6 / 25.6 |
-| Birth year + month (calendar-derived, circular) | 88.90% | [87.32, 90.42] | 88.91% | 0.0005 | 0.003 | 89.5 / 88.3 |
-| Gender label (gender-only baseline) | 25.77% | [24.05, 27.50] | 17.31% | 0.2014 | 0.242 | 25.0 / 25.0 |
+| Body | Ari | Tau | Gem | Can | Leo | Vir | Lib | Sco | Sag | Cap | Aqu | Pis |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Sidereal Sun (12) | 2156 | 2141 | 2205 | 2216 | 2154 | 2246 | 2055 | 1983 | 1904 | 2008 | 2046 | 2061 |
+| Sidereal Moon (12) | 2085 | 2016 | 2076 | 2115 | 2095 | 2043 | 2083 | 2094 | 2170 | 2112 | 2166 | 2120 |
+| Sidereal Mercury (12) | 1932 | 1879 | 1921 | 2042 | 2223 | 2291 | 2260 | 2217 | 2140 | 2181 | 2135 | 1954 |
+| Sidereal Venus (12) | 1826 | 2307 | 2123 | 2030 | 2495 | 1733 | 2502 | 1765 | 1871 | 2293 | 1755 | 2475 |
+| Sidereal Mars (12) | 1853 | 2090 | 2274 | 2352 | 2566 | 2435 | 2310 | 2023 | 1982 | 1642 | 1804 | 1844 |
+| Sidereal Jupiter (12) | 1872 | 2192 | 2259 | 2330 | 2363 | 2292 | 2241 | 2122 | 2081 | 2083 | 1773 | 1567 |
+| Sidereal Saturn (12) | 2478 | 2515 | 1994 | 1449 | 1395 | 1509 | 1601 | 2129 | 2393 | 2463 | 2763 | 2486 |
+| Sidereal Uranus (12) | 299 | 450 | 552 | 708 | 939 | 1407 | 1956 | 3619 | 5442 | 6124 | 3264 | 415 |
+| Sidereal Neptune (12) | 0 | 0 | 0 | 230 | 463 | 950 | 1763 | 3808 | 9460 | 8251 | 250 | 0 |
+| Sidereal Pluto (12) | 0 | 0 | 454 | 1233 | 1990 | 3521 | 7669 | 9397 | 910 | 1 | 0 | 0 |
+| Sidereal Rahu, mean node (12) | 2149 | 2390 | 2375 | 2243 | 2220 | 2102 | 2003 | 2023 | 1893 | 1863 | 1974 | 1940 |
 
-#### Day-number class (9) — chance 11.11%, test n = 1596
+The recomputed sidereal Sun signs agree with the previous labels for 100.00% of v4 and 100.00% of the old set.
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 11.11% | [11.11, 11.11] | 2.57% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 11.00% | [9.49, 12.55] | 10.90% | 0.5622 | 0.774 | 11.9 / 10.2 |
-| SigLIP2 ViT-B/16 | 10.76% | [9.29, 12.36] | 10.53% | 0.6672 | 0.774 | 9.9 / 11.8 |
-| First name (top 500) | 10.95% | [10.25, 11.69] | 4.43% | 0.6507 | 0.774 | 11.3 / 10.6 |
-| Birth year | 10.54% | [9.01, 12.01] | 7.76% | 0.7736 | 0.774 | 11.3 / 9.8 |
-| Birth year + month | 11.90% | [10.31, 13.49] | 11.42% | 0.1629 | 0.774 | 11.7 / 12.1 |
-| Gender label (gender-only baseline) | 10.90% | [9.73, 12.04] | 3.94% | 0.6492 | 0.774 | 11.1 / 11.1 |
+## 3. New mixed-gender set (v4): baselines
 
-#### Western tropical Sun sign (12) — chance 8.33%, test n = 1596
+Balanced accuracy (%). † = BH q < 0.05 against chance.
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 8.33% | [8.33, 8.33] | 1.38% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 10.15% | [8.72, 11.64] | 10.17% | 0.0075 | 0.022 | 9.8 / 10.5 |
-| SigLIP2 ViT-B/16 | 9.92% | [8.49, 11.41] | 9.87% | 0.0160 | 0.032 | 9.4 / 10.2 |
-| First name (top 500) | 8.02% | [7.43, 8.60] | 1.90% | 0.8426 | 0.843 | 8.1 / 7.9 |
-| Birth year | 7.85% | [6.76, 8.97] | 4.11% | 0.7816 | 0.843 | 8.3 / 7.5 |
-| Birth year + month (calendar-derived, circular) | 67.67% | [65.39, 69.86] | 67.56% | 0.0005 | 0.003 | 67.5 / 67.7 |
-| Gender label (gender-only baseline) | 9.07% | [8.09, 10.03] | 2.61% | 0.0860 | 0.129 | 8.3 / 8.3 |
+| Head | ArcFace (buffalo_l) | SigLIP2 ViT-B/16 | Majority class | Birth year | Birth year lookup | Birth year + month | Birth year + month lookup | Birth year + month + day | Full date lookup | First name (top 500) | Gender label |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gender (2) | 74.25† | 98.56† | 50.00 | 50.88 | — | 50.25 | — | 50.13 | — | 61.22† | — |
+| Season, hemisphere-aware (4) | 26.26 | 25.21 | 25.00 | 26.63 | 25.64 | 83.28† | 81.48† | 84.30† | 47.11† | 24.08 | 24.17 |
+| Season, no flip (4, secondary) | 26.58 | 24.87 | 25.00 | 27.16† | 26.37 | 88.90† | 87.28† | 90.24† | 52.75† | 24.08 | 24.98 |
+| Day number (9) | 10.36 | 11.00 | 11.11 | 9.49 | 12.17 | 11.64 | 11.12 | 100.00† | 45.97† | 11.60 | 10.90 |
+| Sidereal Sun (12) | 10.15† | 8.19 | 8.33 | 8.78 | 9.21 | 53.23† | 48.37† | 60.59† | 43.98† | 7.74 | 8.51 |
+| Life Path (9) | 11.42 | 11.12 | 11.11 | 11.59 | 11.20 | 11.30 | 11.29 | 10.98 | 45.85† | 11.26 | 11.60 |
+| Occupation (14) | 26.41† | 47.91† | 7.14 | 15.64† | 10.91† | 16.39† | 12.65† | 18.45† | 7.86 | 7.45 | 13.88† |
+| Sidereal Moon (12) | 9.09 | 8.61 | 8.33 | 8.55 | 8.26 | 8.24 | 9.85 | 8.34 | 41.31† | 8.47 | 7.90 |
+| Sidereal Mercury (12) | 9.59 | 7.94 | 8.33 | 10.10† | 18.00† | 50.81† | 70.74† | 51.25† | 43.40† | 8.18 | 8.17 |
+| Sidereal Venus (12) | 7.77 | 7.61 | 8.33 | 8.91 | 20.17† | 25.16† | 75.26† | 25.76† | 43.79† | 8.18 | 8.32 |
+| Sidereal Mars (12) | 7.29 | 8.32 | 8.33 | 9.72† | 25.74† | 14.25† | 82.32† | 14.37† | 43.89† | 7.87 | 7.69 |
+| Sidereal Jupiter (12) | 8.60 | 10.00† | 8.33 | 11.02† | 71.68† | 10.02† | 94.97† | 9.76† | 43.71† | 7.76 | 8.64 |
+| Sidereal Saturn (12) | 12.44† | 14.15† | 8.33 | 36.71† | 83.85† | 31.31† | 96.03† | 24.57† | 41.66† | 8.06 | 8.08 |
+| Sidereal Uranus (12) | 25.27† | 35.42† | 8.33 | 89.50† | 91.46† | 89.24† | 93.76† | 83.36† | 28.40† | 8.67 | 9.64 |
+| Sidereal Neptune (12) | 41.60† | 58.85† | 12.50 | 96.15† | 95.70† | 95.95† | 92.78† | 94.60† | 29.39† | 15.08† | 13.48 |
+| Sidereal Pluto (12) | 40.68† | 53.01† | 12.50 | 95.27† | 82.37† | 84.36† | 82.58† | 83.74† | 28.21† | 17.30† | 19.16† |
+| Sidereal Rahu, mean node (12) | 8.91 | 10.40† | 8.33 | 15.99† | 83.34† | 15.35† | 97.46† | 13.42† | 43.41† | 8.28 | 7.54 |
 
-#### Sidereal Sun sign, Lahiri (12) — chance 8.33%, test n = 1596
+Frozen face probes, with CIs and significance:
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 8.33% | [8.33, 8.33] | 1.15% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 9.51% | [8.08, 10.93] | 9.46% | 0.0510 | 0.102 | 8.4 / 10.5 |
-| SigLIP2 ViT-B/16 | 7.87% | [6.66, 9.22] | 7.81% | 0.7486 | 0.749 | 7.6 / 8.0 |
-| First name (top 500) | 8.21% | [7.54, 8.88] | 1.92% | 0.6422 | 0.749 | 8.2 / 8.2 |
-| Birth year | 9.46% | [8.27, 10.71] | 5.42% | 0.0315 | 0.094 | 9.1 / 9.8 |
-| Birth year + month (calendar-derived, circular) | 54.19% | [51.87, 56.51] | 53.19% | 0.0005 | 0.003 | 53.9 / 54.1 |
-| Gender label (gender-only baseline) | 8.64% | [7.70, 9.53] | 2.74% | 0.2719 | 0.408 | 8.3 / 8.3 |
+| Head | Frozen probe | Balanced acc. | 95% CI | Chance | Best non-face baseline | p | q |
+|---|---|---:|---:|---:|---|---:|---:|
+| Gender (2) | ArcFace (buffalo_l) | 74.25% | [72.12, 76.38] | 50.00% | First name (top 500): 61.22% | 0.0005 | 0.0009 |
+| Gender (2) | SigLIP2 ViT-B/16 | 98.56% | [97.93, 99.12] | 50.00% | First name (top 500): 61.22% | 0.0005 | 0.0009 |
+| Season, hemisphere-aware (4) | ArcFace (buffalo_l) | 26.26% | [24.03, 28.34] | 25.00% | Birth year + month + day: 84.30% | 0.1104 | 0.1841 |
+| Season, hemisphere-aware (4) | SigLIP2 ViT-B/16 | 25.21% | [23.18, 27.38] | 25.00% | Birth year + month + day: 84.30% | 0.4218 | 0.5272 |
+| Season, no flip (4, secondary) | ArcFace (buffalo_l) | 26.58% | [24.48, 28.76] | 25.00% | Birth year + month + day: 90.24% | 0.0740 | 0.1233 |
+| Season, no flip (4, secondary) | SigLIP2 ViT-B/16 | 24.87% | [22.66, 27.00] | 25.00% | Birth year + month + day: 90.24% | 0.5527 | 0.6141 |
+| Day number (9) | ArcFace (buffalo_l) | 10.36% | [8.86, 11.94] | 11.11% | Birth year + month + day: 100.00% | 0.8256 | 0.9173 |
+| Day number (9) | SigLIP2 ViT-B/16 | 11.00% | [9.52, 12.65] | 11.11% | Birth year + month + day: 100.00% | 0.5657 | 0.8052 |
+| Sidereal Sun (12) | ArcFace (buffalo_l) | 10.15% | [8.68, 11.58] | 8.33% | Birth year + month + day: 60.59% | 0.0085 | 0.0170 |
+| Sidereal Sun (12) | SigLIP2 ViT-B/16 | 8.19% | [6.85, 9.59] | 8.33% | Birth year + month + day: 60.59% | 0.5927 | 0.6586 |
+| Life Path (9) | ArcFace (buffalo_l) | 11.42% | [9.77, 12.96] | 11.11% | Full date lookup: 45.85% | 0.3523 | 0.5585 |
+| Life Path (9) | SigLIP2 ViT-B/16 | 11.12% | [9.64, 12.55] | 11.11% | Full date lookup: 45.85% | 0.5062 | 0.5625 |
+| Occupation (14) | ArcFace (buffalo_l) | 26.41% | [21.89, 31.10] | 7.14% | Birth year + month + day: 18.45% | 0.0005 | 0.0006 |
+| Occupation (14) | SigLIP2 ViT-B/16 | 47.91% | [42.95, 52.91] | 7.14% | Birth year + month + day: 18.45% | 0.0005 | 0.0006 |
+| Sidereal Moon (12) | ArcFace (buffalo_l) | 9.09% | [7.76, 10.52] | 8.33% | Full date lookup: 41.31% | 0.1394 | 0.4648 |
+| Sidereal Moon (12) | SigLIP2 ViT-B/16 | 8.61% | [7.28, 10.02] | 8.33% | Full date lookup: 41.31% | 0.3283 | 0.6091 |
+| Sidereal Mercury (12) | ArcFace (buffalo_l) | 9.59% | [8.22, 11.15] | 8.33% | Birth year + month lookup: 70.74% | 0.0355 | 0.0507 |
+| Sidereal Mercury (12) | SigLIP2 ViT-B/16 | 7.94% | [6.68, 9.32] | 8.33% | Birth year + month lookup: 70.74% | 0.6977 | 0.6977 |
+| Sidereal Venus (12) | ArcFace (buffalo_l) | 7.77% | [6.49, 9.16] | 8.33% | Birth year + month lookup: 75.26% | 0.7986 | 0.8401 |
+| Sidereal Venus (12) | SigLIP2 ViT-B/16 | 7.61% | [6.32, 8.99] | 8.33% | Birth year + month lookup: 75.26% | 0.8401 | 0.8401 |
+| Sidereal Mars (12) | ArcFace (buffalo_l) | 7.29% | [5.96, 8.58] | 8.33% | Birth year + month lookup: 82.32% | 0.9275 | 0.9275 |
+| Sidereal Mars (12) | SigLIP2 ViT-B/16 | 8.32% | [6.97, 9.65] | 8.33% | Birth year + month lookup: 82.32% | 0.5037 | 0.7196 |
+| Sidereal Jupiter (12) | ArcFace (buffalo_l) | 8.60% | [7.26, 10.01] | 8.33% | Birth year + month lookup: 94.97% | 0.3458 | 0.3843 |
+| Sidereal Jupiter (12) | SigLIP2 ViT-B/16 | 10.00% | [8.54, 11.56] | 8.33% | Birth year + month lookup: 94.97% | 0.0115 | 0.0192 |
+| Sidereal Saturn (12) | ArcFace (buffalo_l) | 12.44% | [10.89, 14.07] | 8.33% | Birth year + month lookup: 96.03% | 0.0005 | 0.0006 |
+| Sidereal Saturn (12) | SigLIP2 ViT-B/16 | 14.15% | [12.41, 15.84] | 8.33% | Birth year + month lookup: 96.03% | 0.0005 | 0.0006 |
+| Sidereal Uranus (12) | ArcFace (buffalo_l) | 25.27% | [22.59, 28.30] | 8.33% | Birth year + month lookup: 93.76% | 0.0005 | 0.0006 |
+| Sidereal Uranus (12) | SigLIP2 ViT-B/16 | 35.42% | [32.43, 38.60] | 8.33% | Birth year + month lookup: 93.76% | 0.0005 | 0.0006 |
+| Sidereal Neptune (12) | ArcFace (buffalo_l) | 41.60% | [36.88, 46.27] | 8.33% | Birth year: 96.15% | 0.0005 | 0.0006 |
+| Sidereal Neptune (12) | SigLIP2 ViT-B/16 | 58.85% | [54.56, 63.48] | 8.33% | Birth year: 96.15% | 0.0005 | 0.0006 |
+| Sidereal Pluto (12) | ArcFace (buffalo_l) | 40.68% | [37.66, 43.60] | 8.33% | Birth year: 95.27% | 0.0005 | 0.0006 |
+| Sidereal Pluto (12) | SigLIP2 ViT-B/16 | 53.01% | [50.06, 55.97] | 8.33% | Birth year: 95.27% | 0.0005 | 0.0006 |
+| Sidereal Rahu, mean node (12) | ArcFace (buffalo_l) | 8.91% | [7.54, 10.35] | 8.33% | Birth year + month lookup: 97.46% | 0.2154 | 0.2692 |
+| Sidereal Rahu, mean node (12) | SigLIP2 ViT-B/16 | 10.40% | [8.97, 11.88] | 8.33% | Birth year + month lookup: 97.46% | 0.0045 | 0.0064 |
 
-#### Life Path (9) — chance 11.11%, test n = 1596
+## 4. Old cleaned female set: baselines
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 11.11% | [11.11, 11.11] | 2.12% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 10.22% | [8.75, 11.60] | 10.19% | 0.8751 | 0.875 | 10.2 / 10.3 |
-| SigLIP2 ViT-B/16 | 12.72% | [11.22, 14.36] | 12.61% | 0.0260 | 0.078 | 13.5 / 11.9 |
-| First name (top 500) | 11.61% | [10.83, 12.39] | 3.83% | 0.1039 | 0.156 | 12.1 / 11.1 |
-| Birth year | 11.03% | [9.59, 12.40] | 7.10% | 0.5457 | 0.655 | 11.0 / 11.1 |
-| Birth year + month | 13.02% | [11.41, 14.70] | 12.43% | 0.0060 | 0.036 | 13.0 / 13.2 |
-| Gender label (gender-only baseline) | 11.85% | [10.62, 13.03] | 4.27% | 0.0995 | 0.156 | 11.1 / 11.1 |
+All people in this dataset are female, so there is no gender head and no gender baseline.
 
-#### Occupation — chance 12.50%, test n = 1305
+Balanced accuracy (%). † = BH q < 0.05 against chance.
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 12.50% | [12.50, 12.50] | 7.22% | 1.0000 | — | — |
-| ArcFace (buffalo_l) | 38.41% | [33.73, 43.27] | 29.20% | 0.0005 | 0.001 | 30.3 / 36.9 |
-| SigLIP2 ViT-B/16 | 56.08% | [52.00, 60.18] | 45.68% | 0.0005 | 0.001 | 47.2 / 53.7 |
-| First name (top 500) | 13.43% | [12.53, 14.26] | 3.79% | 0.0845 | 0.084 | 13.3 / 16.2 |
-| Birth year | 22.96% | [20.42, 25.67] | 18.07% | 0.0005 | 0.001 | 16.4 / 31.2 |
-| Birth year + month | 21.18% | [18.26, 24.37] | 17.30% | 0.0005 | 0.001 | 18.1 / 21.8 |
-| Gender label (gender-only baseline) | 24.29% | [23.21, 25.00] | 1.81% | 0.0005 | 0.001 | 12.5 / 14.3 |
+| Head | AdaFace IR101 | buffalo_l | SigLIP2 SO400M | DINOv2-large | EVA02-large | ConvNeXt-V2-large | Majority class | Birth year | Birth year lookup | Birth year + month | Birth year + month lookup | Birth year + month + day | Full date lookup | First name (top 500) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Season, hemisphere-aware (4) | 24.33 | 25.01 | 25.73 | 25.49 | 25.59 | 26.01 | 25.00 | 25.24 | 23.93 | 79.32† | 78.96† | 79.97† | 61.76† | 24.02 |
+| Season, no flip (4, secondary) | 24.72 | 24.66 | 25.45 | 24.91 | 25.03 | 26.02 | 25.00 | 24.31 | 24.45 | 88.32† | 88.06† | 89.98† | 72.91† | 24.74 |
+| Day number (9) | 12.22 | 10.75 | 12.28 | 12.62 | 13.12† | 12.02 | 11.11 | 10.85 | 11.98 | 12.08 | 13.25† | 100.00† | 69.40† | 10.34 |
+| Sidereal Sun (12) | 8.91 | 8.62 | 7.97 | 8.99 | 8.77 | 9.22 | 8.33 | 8.37 | 7.56 | 56.02† | 54.70† | 63.72† | 66.64† | 7.32 |
+| Life Path (9) | 11.17 | 12.53 | 11.30 | 11.32 | 11.03 | 10.36 | 11.11 | 10.78 | 11.91 | 11.46 | 12.89 | 11.26 | 69.67† | 11.66 |
+| Occupation (20) | 19.43† | 20.74† | 39.51† | 31.59† | 33.33† | 28.13† | 5.00 | 13.86† | 8.00† | 11.69† | 7.82† | 10.64† | 6.40† | 8.97† |
+| Sidereal Moon (12) | 9.26 | 9.42 | 8.32 | 9.17 | 8.72 | 9.38 | 8.33 | 8.97 | 8.49 | 8.12 | 9.66 | 8.08 | 62.22† | 8.25 |
+| Sidereal Mercury (12) | 6.93 | 8.03 | 8.92 | 7.40 | 8.98 | 8.96 | 8.33 | 8.67 | 16.91† | 48.79† | 72.01† | 49.21† | 67.09† | 8.15 |
+| Sidereal Venus (12) | 9.12 | 8.71 | 8.59 | 7.85 | 7.87 | 8.62 | 8.33 | 8.56 | 21.97† | 30.59† | 77.37† | 30.61† | 67.92† | 8.86 |
+| Sidereal Mars (12) | 9.46 | 9.58 | 9.05 | 8.38 | 8.53 | 8.43 | 8.33 | 11.09† | 26.92† | 14.43† | 84.40† | 13.72† | 67.69† | 8.41 |
+| Sidereal Jupiter (12) | 8.01 | 7.72 | 9.41 | 8.33 | 9.10 | 8.91 | 8.33 | 11.89† | 72.03† | 12.31† | 97.59† | 9.74† | 68.21† | 9.30 |
+| Sidereal Saturn (12) | 15.33† | 15.28† | 19.27† | 14.98† | 14.79† | 14.63† | 8.33 | 41.11† | 82.63† | 38.22† | 97.27† | 37.11† | 65.21† | 9.62† |
+| Sidereal Uranus (12) | 33.10† | 33.10† | 43.92† | 30.20† | 36.48† | 30.80† | 8.33 | 91.73† | 91.71† | 91.31† | 97.41† | 90.11† | 43.57† | 16.26† |
+| Sidereal Neptune (12) | 55.42† | 55.31† | 65.38† | 54.96† | 56.58† | 52.05† | 12.50 | 96.98† | 96.38† | 96.49† | 94.16† | 96.47† | 36.79† | 26.14† |
+| Sidereal Pluto (12) | 56.52† | 57.20† | 69.61† | 56.22† | 63.95† | 55.82† | 14.29 | 96.14† | 94.90† | 97.96† | 96.39† | 97.06† | 44.54† | 27.96† |
+| Sidereal Rahu, mean node (12) | 9.44 | 9.88† | 11.85† | 9.77† | 10.61† | 10.44† | 8.33 | 17.19† | 85.44† | 16.35† | 98.39† | 15.04† | 68.17† | 8.54 |
 
-Gender head: balanced accuracy equals accuracy here because the frozen test set is 50/50. The other worker's v3 gender result for frozen SigLIP2 + logistic regression is 98.87%; the 98.62% here uses the same backbone with PCA-256 features and balanced-accuracy C selection.
+Frozen face probes, with CIs and significance:
 
-## 2. Old cleaned female set: frozen logistic-regression baselines
+| Head | Frozen probe | Balanced acc. | 95% CI | Chance | Best non-face baseline | p | q |
+|---|---|---:|---:|---:|---|---:|---:|
+| Season, hemisphere-aware (4) | buffalo_l | 25.01% | [23.16, 27.03] | 25.00% | Birth year + month + day: 79.97% | 0.4923 | 0.6399 |
+| Season, hemisphere-aware (4) | SigLIP2 SO400M | 25.73% | [23.75, 27.78] | 25.00% | Birth year + month + day: 79.97% | 0.2354 | 0.5100 |
+| Season, no flip (4, secondary) | buffalo_l | 24.66% | [22.57, 26.71] | 25.00% | Birth year + month + day: 89.98% | 0.6407 | 0.7572 |
+| Season, no flip (4, secondary) | SigLIP2 SO400M | 25.45% | [23.38, 27.44] | 25.00% | Birth year + month + day: 89.98% | 0.3288 | 0.7125 |
+| Day number (9) | buffalo_l | 10.75% | [9.36, 12.15] | 11.11% | Birth year + month + day: 100.00% | 0.6717 | 0.7276 |
+| Day number (9) | SigLIP2 SO400M | 12.28% | [10.85, 13.70] | 11.11% | Birth year + month + day: 100.00% | 0.0630 | 0.1299 |
+| Sidereal Sun (12) | buffalo_l | 8.62% | [7.42, 9.87] | 8.33% | Full date lookup: 66.64% | 0.3383 | 0.4887 |
+| Sidereal Sun (12) | SigLIP2 SO400M | 7.97% | [6.71, 9.23] | 8.33% | Full date lookup: 66.64% | 0.7176 | 0.8481 |
+| Life Path (9) | buffalo_l | 12.53% | [10.96, 14.09] | 11.11% | Full date lookup: 69.67% | 0.0355 | 0.1538 |
+| Life Path (9) | SigLIP2 SO400M | 11.30% | [9.84, 12.76] | 11.11% | Full date lookup: 69.67% | 0.3978 | 0.5977 |
+| Occupation (20) | buffalo_l | 20.74% | [16.82, 24.85] | 5.00% | Birth year: 13.86% | 0.0005 | 0.0006 |
+| Occupation (20) | SigLIP2 SO400M | 39.51% | [35.27, 43.63] | 5.00% | Birth year: 13.86% | 0.0005 | 0.0006 |
+| Sidereal Moon (12) | buffalo_l | 9.42% | [8.18, 10.76] | 8.33% | Full date lookup: 62.22% | 0.0465 | 0.1754 |
+| Sidereal Moon (12) | SigLIP2 SO400M | 8.32% | [7.05, 9.57] | 8.33% | Full date lookup: 62.22% | 0.5177 | 0.6207 |
+| Sidereal Mercury (12) | buffalo_l | 8.03% | [6.82, 9.23] | 8.33% | Birth year + month lookup: 72.01% | 0.6867 | 0.8115 |
+| Sidereal Mercury (12) | SigLIP2 SO400M | 8.92% | [7.64, 10.27] | 8.33% | Birth year + month lookup: 72.01% | 0.1864 | 0.3029 |
+| Sidereal Venus (12) | buffalo_l | 8.71% | [7.44, 9.98] | 8.33% | Birth year + month lookup: 77.37% | 0.2854 | 0.4199 |
+| Sidereal Venus (12) | SigLIP2 SO400M | 8.59% | [7.23, 9.91] | 8.33% | Birth year + month lookup: 77.37% | 0.3553 | 0.4199 |
+| Sidereal Mars (12) | buffalo_l | 9.58% | [8.17, 10.96] | 8.33% | Birth year + month lookup: 84.40% | 0.0325 | 0.0603 |
+| Sidereal Mars (12) | SigLIP2 SO400M | 9.05% | [7.71, 10.43] | 8.33% | Birth year + month lookup: 84.40% | 0.1439 | 0.2079 |
+| Sidereal Jupiter (12) | buffalo_l | 7.72% | [6.46, 9.01] | 8.33% | Birth year + month lookup: 97.59% | 0.8051 | 0.8051 |
+| Sidereal Jupiter (12) | SigLIP2 SO400M | 9.41% | [8.10, 10.81] | 8.33% | Birth year + month lookup: 97.59% | 0.0600 | 0.1114 |
+| Sidereal Saturn (12) | buffalo_l | 15.28% | [13.58, 16.94] | 8.33% | Birth year + month lookup: 97.27% | 0.0005 | 0.0005 |
+| Sidereal Saturn (12) | SigLIP2 SO400M | 19.27% | [17.50, 21.23] | 8.33% | Birth year + month lookup: 97.27% | 0.0005 | 0.0005 |
+| Sidereal Uranus (12) | buffalo_l | 33.10% | [29.75, 36.58] | 8.33% | Birth year + month lookup: 97.41% | 0.0005 | 0.0005 |
+| Sidereal Uranus (12) | SigLIP2 SO400M | 43.92% | [40.52, 47.30] | 8.33% | Birth year + month lookup: 97.41% | 0.0005 | 0.0005 |
+| Sidereal Neptune (12) | buffalo_l | 55.31% | [50.01, 60.02] | 8.33% | Birth year: 96.98% | 0.0005 | 0.0005 |
+| Sidereal Neptune (12) | SigLIP2 SO400M | 65.38% | [60.89, 69.52] | 8.33% | Birth year: 96.98% | 0.0005 | 0.0005 |
+| Sidereal Pluto (12) | buffalo_l | 57.20% | [53.71, 60.96] | 8.33% | Birth year + month: 97.96% | 0.0005 | 0.0005 |
+| Sidereal Pluto (12) | SigLIP2 SO400M | 69.61% | [66.24, 72.83] | 8.33% | Birth year + month: 97.96% | 0.0005 | 0.0005 |
+| Sidereal Rahu, mean node (12) | buffalo_l | 9.88% | [8.54, 11.31] | 8.33% | Birth year + month lookup: 98.39% | 0.0100 | 0.0130 |
+| Sidereal Rahu, mean node (12) | SigLIP2 SO400M | 11.85% | [10.46, 13.38] | 8.33% | Birth year + month lookup: 98.39% | 0.0005 | 0.0008 |
 
-Previous astrological-season result on this set (Sun longitude, no flip): AdaFace 26.4% [24.3–28.4], p = 0.073; others 24–26%; lowest q 0.38. The rerun below uses one common lighter setup for all predictors (PCA-256, single validation split), so numbers differ slightly from that earlier run.
+## 5. Occupation confusion summary (joint model)
 
-#### Astronomical season, hemisphere-aware (4) — PRIMARY — chance 25.00%, test n = 1809
+Occupation balanced accuracy 44.31%, macro-F1 34.90%, test n = 1386.
 
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 25.00% | [25.00, 25.00] | 11.13% | 1.0000 | — | — |
-| AdaFace IR101 | 24.33% | [22.48, 26.27] | 24.25% | 0.7441 | 0.837 | — |
-| buffalo_l | 25.01% | [23.16, 27.03] | 24.93% | 0.4923 | 0.633 | — |
-| SigLIP2 SO400M | 25.73% | [23.75, 27.78] | 25.70% | 0.2354 | 0.568 | — |
-| DINOv2-large | 25.49% | [23.52, 27.50] | 25.48% | 0.3153 | 0.568 | — |
-| EVA02-large | 25.59% | [23.60, 27.55] | 25.45% | 0.2829 | 0.568 | — |
-| ConvNeXt-V2-large | 26.01% | [23.89, 28.03] | 25.97% | 0.1609 | 0.568 | — |
-| First name (top 500) | 24.02% | [22.05, 25.97] | 23.04% | 0.8441 | 0.844 | — |
-| Birth year | 25.24% | [23.39, 27.00] | 22.90% | 0.3968 | 0.595 | — |
-| Birth year + month (calendar-derived, circular) | 79.32% | [77.48, 81.22] | 79.29% | 0.0005 | 0.004 | — |
-
-#### Astronomical season, no flip / Northern convention (4) — secondary — chance 25.00%, test n = 1809
-
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 25.00% | [25.00, 25.00] | 10.88% | 1.0000 | — | — |
-| AdaFace IR101 | 24.72% | [22.78, 26.78] | 24.66% | 0.5907 | 0.695 | — |
-| buffalo_l | 24.66% | [22.77, 26.63] | 24.60% | 0.6182 | 0.695 | — |
-| SigLIP2 SO400M | 25.45% | [23.39, 27.48] | 25.45% | 0.3253 | 0.695 | — |
-| DINOv2-large | 24.91% | [23.02, 26.91] | 24.90% | 0.5287 | 0.695 | — |
-| EVA02-large | 25.03% | [23.08, 27.05] | 24.99% | 0.4963 | 0.695 | — |
-| ConvNeXt-V2-large | 26.02% | [24.01, 27.98] | 25.99% | 0.1649 | 0.695 | — |
-| First name (top 500) | 24.74% | [22.73, 26.65] | 24.61% | 0.6167 | 0.695 | — |
-| Birth year | 24.31% | [22.49, 26.21] | 22.11% | 0.7561 | 0.756 | — |
-| Birth year + month (calendar-derived, circular) | 88.32% | [86.72, 89.81] | 88.32% | 0.0005 | 0.004 | — |
-
-#### Day-number class (9) — chance 11.11%, test n = 1809
-
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 11.11% | [11.11, 11.11] | 2.04% | 1.0000 | — | — |
-| AdaFace IR101 | 12.22% | [10.78, 13.76] | 12.13% | 0.0815 | 0.147 | — |
-| buffalo_l | 10.75% | [9.31, 12.27] | 10.70% | 0.6952 | 0.782 | — |
-| SigLIP2 SO400M | 12.28% | [10.84, 13.86] | 12.21% | 0.0480 | 0.144 | — |
-| DINOv2-large | 12.62% | [11.15, 14.17] | 12.31% | 0.0195 | 0.088 | — |
-| EVA02-large | 13.12% | [11.66, 14.75] | 13.05% | 0.0030 | 0.027 | — |
-| ConvNeXt-V2-large | 12.02% | [10.54, 13.54] | 12.04% | 0.1034 | 0.155 | — |
-| First name (top 500) | 10.34% | [8.95, 11.76] | 9.91% | 0.8546 | 0.855 | — |
-| Birth year | 10.85% | [9.63, 12.11] | 7.04% | 0.6547 | 0.782 | — |
-| Birth year + month | 12.08% | [10.70, 13.61] | 10.68% | 0.0755 | 0.147 | — |
-
-#### Western tropical Sun sign (12) — chance 8.33%, test n = 1809
-
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 8.33% | [8.33, 8.33] | 1.47% | 1.0000 | — | — |
-| AdaFace IR101 | 7.36% | [6.22, 8.61] | 7.25% | 0.9305 | 0.931 | — |
-| buffalo_l | 7.53% | [6.37, 8.79] | 7.47% | 0.8961 | 0.931 | — |
-| SigLIP2 SO400M | 9.31% | [8.04, 10.66] | 9.35% | 0.0820 | 0.246 | — |
-| DINOv2-large | 8.12% | [6.88, 9.39] | 8.07% | 0.6192 | 0.876 | — |
-| EVA02-large | 8.00% | [6.75, 9.21] | 8.00% | 0.6817 | 0.876 | — |
-| ConvNeXt-V2-large | 8.49% | [7.22, 9.83] | 8.42% | 0.4143 | 0.746 | — |
-| First name (top 500) | 8.74% | [7.53, 10.04] | 8.20% | 0.2689 | 0.605 | — |
-| Birth year | 9.20% | [7.95, 10.47] | 5.88% | 0.0800 | 0.246 | — |
-| Birth year + month (calendar-derived, circular) | 67.10% | [65.08, 69.13] | 66.90% | 0.0005 | 0.004 | — |
-
-#### Sidereal Sun sign, Lahiri (12) — chance 8.33%, test n = 1809
-
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 8.33% | [8.33, 8.33] | 1.28% | 1.0000 | — | — |
-| AdaFace IR101 | 8.91% | [7.49, 10.28] | 8.76% | 0.2044 | 0.460 | — |
-| buffalo_l | 8.62% | [7.33, 10.01] | 8.63% | 0.3108 | 0.466 | — |
-| SigLIP2 SO400M | 7.97% | [6.73, 9.31] | 7.99% | 0.7241 | 0.815 | — |
-| DINOv2-large | 8.99% | [7.64, 10.32] | 8.96% | 0.1434 | 0.430 | — |
-| EVA02-large | 8.77% | [7.49, 10.12] | 8.63% | 0.2564 | 0.461 | — |
-| ConvNeXt-V2-large | 9.22% | [7.78, 10.58] | 9.08% | 0.0810 | 0.364 | — |
-| First name (top 500) | 7.32% | [6.17, 8.49] | 6.90% | 0.9345 | 0.935 | — |
-| Birth year | 8.37% | [7.25, 9.47] | 3.70% | 0.4758 | 0.612 | — |
-| Birth year + month (calendar-derived, circular) | 56.02% | [53.82, 58.16] | 53.36% | 0.0005 | 0.004 | — |
-
-#### Life Path (9) — chance 11.11%, test n = 1809
-
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 11.11% | [11.11, 11.11] | 2.37% | 1.0000 | — | — |
-| AdaFace IR101 | 11.17% | [9.67, 12.66] | 11.11% | 0.4753 | 0.682 | — |
-| buffalo_l | 12.53% | [11.04, 14.07] | 12.43% | 0.0320 | 0.288 | — |
-| SigLIP2 SO400M | 11.30% | [9.86, 12.78] | 11.22% | 0.3963 | 0.682 | — |
-| DINOv2-large | 11.32% | [9.83, 12.80] | 11.31% | 0.3823 | 0.682 | — |
-| EVA02-large | 11.03% | [9.60, 12.48] | 10.89% | 0.5307 | 0.682 | — |
-| ConvNeXt-V2-large | 10.36% | [9.03, 11.80] | 10.31% | 0.8416 | 0.842 | — |
-| First name (top 500) | 11.66% | [10.26, 13.20] | 11.48% | 0.2279 | 0.682 | — |
-| Birth year | 10.78% | [9.45, 12.12] | 7.49% | 0.6842 | 0.770 | — |
-| Birth year + month | 11.46% | [9.98, 12.91] | 11.16% | 0.3308 | 0.682 | — |
-
-#### Occupation — chance 5.00%, test n = 1563
-
-| Predictor | Balanced acc. | 95% CI | Macro-F1 | Perm. p | BH q | By gender (M / F) |
-|---|---:|---:|---:|---:|---:|---:|
-| Majority class | 5.00% | [5.00, 5.00] | 2.76% | 1.0000 | — | — |
-| AdaFace IR101 | 19.43% | [15.53, 23.32] | 11.80% | 0.0005 | 0.001 | — |
-| buffalo_l | 20.74% | [16.68, 24.60] | 13.30% | 0.0005 | 0.001 | — |
-| SigLIP2 SO400M | 39.51% | [35.33, 43.60] | 26.92% | 0.0005 | 0.001 | — |
-| DINOv2-large | 31.59% | [27.31, 35.82] | 20.32% | 0.0005 | 0.001 | — |
-| EVA02-large | 33.33% | [29.42, 37.52] | 22.48% | 0.0005 | 0.001 | — |
-| ConvNeXt-V2-large | 28.13% | [24.20, 32.19] | 18.79% | 0.0005 | 0.001 | — |
-| First name (top 500) | 8.97% | [6.12, 11.98] | 4.28% | 0.0015 | 0.001 | — |
-| Birth year | 13.86% | [11.64, 16.27] | 6.45% | 0.0005 | 0.001 | — |
-| Birth year + month | 11.69% | [9.53, 14.05] | 6.31% | 0.0005 | 0.001 | — |
-
-The old set is female-only, so there is no gender head and no gender-only occupation baseline.
-
-## 3. Joint multi-head model (new mixed-gender v3)
-
-One shared SigLIP2 ViT-B/16 backbone (vit_base_patch16_siglip_224.v2_webli), fine-tuned end to end on Kaggle (kernel artafather/fb-multihead-joint), with seven linear heads: gender (2), astronomical season hemisphere-aware (4), day-number (9), Western tropical Sun sign (12), sidereal Sun sign (12), Life Path (9), occupation (8). Loss = Σ_h ½·exp(−s_h)·CE_h + ½·s_h (Kendall uncertainty weighting, s_h learned). Gender uses plain cross-entropy; the other heads use class-balanced cross-entropy. 8 epochs; the epoch is chosen by the best mean validation balanced accuracy over the non-gender heads (best epoch 5). Person-level logits are the mean over the person's crops. Learned loss weights ½·exp(−s_h): gender 1.742, season 0.362, daynum 0.260, sun_trop 0.247, sun_sid 0.247, lifepath 0.259, occupation 0.397. Weights are saved as multihead_siglip2.pt outside git.
-
-| Head | Balanced acc. | 95% CI | Accuracy | Macro-F1 | Perm. p | BH q (across heads) | By gender (M / F) | Single-task reference |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| Gender (2) | 98.31% | [97.62, 98.87] | 98.31% | 98.31% | 0.0005 | 0.002 | — | frozen SigLIP2 ViT-B/16 98.62%; frozen SigLIP2 gender run 98.87% |
-| Astronomical season, hemisphere-aware (4) | 25.81% | [23.77, 27.83] | 25.63% | 24.73% | 0.2219 | 0.404 | 26.1 / 25.7 | frozen ArcFace (buffalo_l) 27.23% |
-| Astronomical season, no flip (4) — secondary | 25.71% | [23.59, 27.83] | — | 24.91% | 0.2419 | — | — | see frozen table |
-| Day-number (9) | 11.26% | [9.73, 12.89] | 11.03% | 10.59% | 0.4308 | 0.503 | 11.5 / 11.4 | frozen ArcFace (buffalo_l) 11.00% |
-| Western tropical Sun sign (12) | 7.84% | [6.58, 9.14] | 7.89% | 7.05% | 0.7706 | 0.771 | 8.1 / 7.5 | frozen ArcFace (buffalo_l) 10.15% |
-| Sidereal Sun sign (12) | 8.80% | [7.50, 10.15] | 8.90% | 8.23% | 0.2309 | 0.404 | 10.0 / 7.6 | frozen ArcFace (buffalo_l) 9.51% |
-| Life Path (9) | 11.54% | [10.09, 13.05] | 11.78% | 10.63% | 0.2889 | 0.404 | 13.0 / 10.1 | frozen SigLIP2 ViT-B/16 12.72% |
-| Occupation (8) | 56.27% | [52.01, 60.40] | 57.16% | 49.03% | 0.0005 | 0.002 | 49.1 / 54.6 | frozen SigLIP2 ViT-B/16 56.08% |
-
-The no-flip row re-scores the hemisphere-aware season head after mapping its predictions back to the Northern convention for Southern-Hemisphere births (the head was trained on the hemisphere-aware label).
-
-**Occupation head, confusion summary (test).** Rows = true, columns = predicted.
-
-| True \\ Pred | Social Media Star | Actor (TV) | Singer/Rapper | Actor (movie) | Soccer player | Reality star | Model | Football player | n | recall |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Social Media Star | 411 | 15 | 28 | 4 | 3 | 33 | 30 | 6 | 530 | 77.5% |
-| Actor (TV) | 43 | 76 | 30 | 102 | 2 | 13 | 17 | 4 | 287 | 26.5% |
-| Singer/Rapper | 41 | 10 | 82 | 15 | 1 | 21 | 13 | 4 | 187 | 43.9% |
-| Actor (movie) | 8 | 27 | 21 | 87 | 1 | 2 | 6 | 3 | 155 | 56.1% |
-| Soccer player | 3 | 1 | 4 | 1 | 46 | 0 | 0 | 3 | 58 | 79.3% |
-| Reality star | 4 | 4 | 5 | 4 | 0 | 15 | 3 | 1 | 36 | 41.7% |
-| Model | 9 | 3 | 2 | 2 | 0 | 4 | 15 | 0 | 35 | 42.9% |
-| Football player | 2 | 0 | 0 | 0 | 1 | 0 | 0 | 14 | 17 | 82.4% |
+| True occupation | n | Recall | Most common wrong prediction |
+|---|---:|---:|---|
+| Social Media Star | 530 | 68.68% | Reality star (42) |
+| Actor (TV) | 287 | 28.92% | Model (44) |
+| Singer/Rapper | 187 | 33.16% | Social Media Star (30) |
+| Actor (movie) | 155 | 25.81% | Actor (TV) (36) |
+| Soccer player | 58 | 84.48% | Singer/Rapper (3) |
+| Model | 35 | 54.29% | Social Media Star (8) |
+| Reality star | 36 | 41.67% | Tv show host (6) |
+| Tv show host | 16 | 6.25% | Comedian (4) |
+| Football player | 17 | 58.82% | Basketball player (3) |
+| Politician | 15 | 60.00% | Writer (2) |
+| Basketball player | 22 | 72.73% | Singer/Rapper (2) |
+| Comedian | 10 | 30.00% | Actor (TV) (2) |
+| Writer | 9 | 33.33% | Politician (3) |
+| Actor (soap) | 9 | 22.22% | Tv show host (2) |
 
 ## Takeaways
 
-- **Gender** is learned well by the joint model (98.31%), close to the single-task frozen SigLIP2 probe on v3 (98.87%).
-- **Occupation** is predictable from faces well above chance and above the gender-only, birth-year and name baselines (joint 56.3%, frozen SigLIP2 56.1%, vs 12.5% chance). It is not explained by gender alone.
-- **Date-derived heads** (season, day number, Western and sidereal Sun sign, Life Path): the joint model is at chance on the test set for all of them. Among frozen probes on the new set, ArcFace is slightly above chance for the hemisphere-aware season (27.2%, q 0.037) and the Western Sun sign (10.2%, q 0.022), but the birth-year-only baseline reaches 27.4% on season, and these small effects do not appear on the old female set (all season probes 24.3–26.0%, none significant) or in the fine-tuned joint model. Treat them as not replicated.
-- The old-set day-number probes reach 12.2–13.1% vs 11.1% chance (EVA02 p 0.003, q 0.027); the earlier day-number scan already found no confirmed face signal for day number.
+- Gender reaches 98.25% (best non-face: First name (top 500): 61.22%). Occupation reaches 44.31% across 14 classes (best non-face: Birth year + month + day: 18.45%).
+- Fast-changing date-derived heads (hemisphere-aware season, day number, Sun, Life Path, Moon, Mercury, Venus, Mars): none is significantly above chance in the joint model after BH correction.
+- The joint model is above chance on several slow planets, consistent with age and era cues in the photos. For 6 of 6 slow bodies (Jupiter, Saturn, Uranus, Neptune, Pluto, Rahu), it scores below birth year alone. Beating chance on these heads is therefore not evidence of an astronomical signal beyond age.

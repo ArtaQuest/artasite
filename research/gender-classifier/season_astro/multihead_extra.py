@@ -7,10 +7,10 @@
 import json, numpy as np, pandas as pd
 from sklearn.metrics import f1_score
 OUT = '/workspace/gender_fb/season_astro/'
-P = pd.read_csv(OUT + 'snapshot_v3/clean_people.csv')
-L = pd.read_csv(OUT + 'labels_new_v2.csv')
-T = pd.read_csv(OUT + 'kout/test_preds_multihead.csv')
-M = json.load(open(OUT + 'kout/metrics_multihead.json'))
+P = pd.read_csv(OUT + 'snapshot_v4/clean_people.csv')
+L = pd.read_csv(OUT + 'labels_new_v4_bodies.csv')
+T = pd.read_csv(OUT + 'kout_v4/test_preds_multihead.csv')
+M = json.load(open(OUT + 'kout_v4/metrics_multihead.json'))
 d = T.merge(L[['slug', 'season_north', 'south', 'season_hemi']], on='slug', how='left').merge(P[['slug', 'label']], on='slug')
 rng = np.random.default_rng(7)
 def bacc(yt, yp, K):
@@ -47,5 +47,5 @@ q = np.empty(n); prev = 1.0
 for rank in range(n - 1, -1, -1):
     i = order[rank]; prev = min(prev, ps[i] * n / (rank + 1)); q[i] = prev
 extra['q_bh_across_heads'] = {h: float(q[j]) for j, h in enumerate(heads)}
-json.dump(extra, open(OUT + 'multihead_extra.json', 'w'), indent=1)
+json.dump(extra, open(OUT + 'multihead_extra_v4.json', 'w'), indent=1)
 print(json.dumps(extra, indent=1))

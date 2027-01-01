@@ -10,7 +10,6 @@ Labels
   0 spring (Mar equinox..Jun solstice), 1 summer, 2 autumn, 3 winter.
 - season_hemi (primary): for Southern-Hemisphere birth countries swap spring<->autumn, summer<->winter.
 - daynum: 1 + ((day-1) mod 9), classes 0..8.
-- sun_trop: floor(lambda_sun / 30), apparent geocentric tropical ecliptic longitude of the Sun (skyfield).
 - sun_sid: floor(((lambda_sun - ayanamsa_Lahiri) mod 360) / 30); Lahiri ayanamsa = 23.85709 deg at J2000
   plus IAU 2006 (P03) general precession p_A(T).
 - lifepath: reduce month, day, year digit sums separately to 1..9 (masters reduced), sum, reduce to 1..9.
@@ -144,7 +143,7 @@ def build(df, idcol, name):
         rec.update(dob=dob, birth_utc=utc.isoformat(), tz=tz_used, country=country, south=int(south),
                    season_north=season, season_hemi=((season + 2) % 4 if south else season),
                    daynum=1 + ((d.day - 1) % 9) - 1,
-                   sun_lon=lam, ayanamsa=ay, sun_trop=int(lam // 30), sun_sid=int(((lam - ay) % 360.0) // 30),
+                   sun_lon=lam, ayanamsa=ay, sun_sid=int(((lam - ay) % 360.0) // 30),
                    lifepath=lifepath(d.year, d.month, d.day) - 1,
                    birth_year=d.year, birth_month=d.month, birth_day=d.day,
                    occupation=norm_occ(r.profession), profession_raw=r.profession)
@@ -152,26 +151,22 @@ def build(df, idcol, name):
     out = pd.DataFrame(rows)
     out.to_csv(OUT + f'labels_{name}.csv', index=False)
     ok = out.dropna(subset=['season_north'])
-    diff = (ok.sun_trop != ok.sun_sid)
-    shift = ((ok.sun_trop - ok.sun_sid) % 12)
-    stats.update(tropical_vs_sidereal_differ=float(diff.mean()),
-                 shift_counts={int(k): int(v) for k, v in shift.value_counts().items()},
+    stats.update(
                  season_north_counts=ok.season_north.astype(int).value_counts().sort_index().tolist(),
                  season_hemi_counts=ok.season_hemi.astype(int).value_counts().sort_index().tolist(),
                  flip_changed=int((ok.season_north != ok.season_hemi).sum()),
                  south_countries=ok[ok.south == 1].country.value_counts().to_dict(),
-                 lifepath_counts=(ok.lifepath.astype(int) + 1).value_counts().sort_index().to_dict(),
-                 sun_trop_counts=ok.sun_trop.astype(int).value_counts().sort_index().tolist())
+                 lifepath_counts=(ok.lifepath.astype(int) + 1).value_counts().sort_index().to_dict())
     print(name, json.dumps(stats, default=str))
     return stats
 
 if __name__ == '__main__':
-    new = pd.read_csv('/workspace/gender_fb/clean/clean_people.csv')
+    new = pd.read_csv(OUT + 'snapshot_v4/clean_people.csv')
     b = pd.read_pickle('/workspace/cp_work/clean/people_base.pkl').reset_index(drop=True)
     cp = pd.read_csv('/workspace/cp_work/clean/clean_people.csv')
     cp = cp[cp.keep_final.astype(str) == 'True']
     old = b.merge(cp[['person_id', 'split']].rename(columns={'split': 'split_c'}), left_on='pid', right_on='person_id', how='inner').reset_index(drop=True)
     assert len(old) == 25175
     old['split'] = old.split_c
-    S = {'new_v2': build(new, 'slug', 'new_v2'), 'old_female': build(old, 'pid', 'old_female')}
+    S = {'new_v4': build(new, 'slug', 'new_v4'), 'old_female': build(old, 'pid', 'old_female')}
     json.dump(S, open(OUT + 'label_stats.json', 'w'), indent=1, default=str)

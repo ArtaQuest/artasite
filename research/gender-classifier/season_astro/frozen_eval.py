@@ -4,7 +4,7 @@
 Usage: frozen_eval.py {new|old}
 Predictors: embeddings (PCA-256 fit on train), first name (top-500 one-hot), birth year (spline),
 birth year + month, gender label (occupation leakage check), majority class.
-Heads: gender (new only), season_hemi (primary), season_north (no flip), daynum, sun_trop, sun_sid,
+Heads: gender (new only), season_hemi (primary), season_north (no flip), daynum, sun_sid, sid_moon ... sid_pluto, sid_rahu,
 lifepath, occupation (top normalized occupations with >= ~100 people; others masked).
 C chosen on the validation split by balanced accuracy; refit on train+val; scored on test.
 Permutation p: test labels permuted, predictions fixed (2000 permutations).
@@ -35,8 +35,8 @@ def fold(s):
 
 # ---------------- data ----------------
 if WHICH == 'new':
-    P = pd.read_csv(OUT + 'snapshot_v3/clean_people.csv')
-    L = pd.read_csv(OUT + 'labels_new_v2.csv')
+    P = pd.read_csv(OUT + 'snapshot_v4/clean_people.csv')
+    L = pd.read_csv(OUT + 'labels_new_v4_bodies.csv')
     df = P.merge(L, on='slug', how='left', suffixes=('', '_l'))
     df['pid'] = df.slug
     df['name'] = df.given_name.map(fold)
@@ -50,10 +50,10 @@ if WHICH == 'new':
         df['split'] = np.where(df.slug.astype(str).isin(ids), 'test', np.where(df.split == 'test', 'train', df.split))
         split_note = f'frozen test ids from {frozen} ({len(ids)} ids)'
     embs = {}
-    z = np.load(OUT + 'snapshot_v3/arcface_person_embs.npz', allow_pickle=True)
+    z = np.load(OUT + 'snapshot_v4/arcface_person_embs.npz', allow_pickle=True)
     m = {str(s): i for i, s in enumerate(z['slugs'])}
     embs['ArcFace (buffalo_l)'] = z['embs'][[m[s] for s in df.slug]]
-    sp = OUT + 'emb_new/siglip2_person_embs_v3.npz'
+    sp = OUT + 'emb_new/siglip2_person_embs_v4.npz'
     if os.path.exists(sp):
         z = np.load(sp, allow_pickle=True)
         m = {str(s): i for i, s in enumerate(z['slugs'])}
@@ -74,7 +74,7 @@ else:
     cpo = cpo[cpo.keep_final.astype(str) == 'True']
     df = b.merge(cpo[['person_id', 'split']].rename(columns={'split': 'split_c'}), left_on='pid', right_on='person_id', how='inner').reset_index(drop=True)
     df['split'] = df.split_c
-    L = pd.read_csv(OUT + 'labels_old_female.csv')
+    L = pd.read_csv(OUT + 'labels_old_female_bodies.csv')
     assert (df.pid.values == L.pid.values).all()
     for c in L.columns:
         if c != 'pid':
@@ -116,6 +116,9 @@ Xm = np.zeros((len(df), 13)); Xm[np.arange(len(df)), np.where(mon == 0, 12, mon 
 feats['First name (top 500)'] = Xn
 feats['Birth year'] = Xy
 feats['Birth year + month'] = np.hstack([Xy, Xm])
+day = df.birth_day.fillna(0).values.astype(int)
+Xd = np.zeros((len(df), 32)); Xd[np.arange(len(df)), day] = 1.0
+feats['Birth year + month + day'] = np.hstack([Xy, Xm, Xd])
 if WHICH == 'new':
     g = (df.label.values == 'M').astype(int)
     feats['Gender label'] = np.stack([g, 1 - g], 1).astype(float)
@@ -124,7 +127,7 @@ if WHICH == 'new':
 HEADS = {}
 if WHICH == 'new':
     HEADS['gender'] = ((df.label.values == 'M').astype(float), 2, np.ones(len(df), bool))
-for h, K in [('season_hemi', 4), ('season_north', 4), ('daynum', 9), ('sun_trop', 12), ('sun_sid', 12), ('lifepath', 9)]:
+for h, K in [('season_hemi', 4), ('season_north', 4), ('daynum', 9), ('sun_sid', 12), ('lifepath', 9)] + [(f'sid_{b}', 12) for b in ['moon', 'mercury', 'venus', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto', 'rahu']]:
     HEADS[h] = (df[h].values.astype(float), K, has_dob)
 occ = df.occupation.fillna('').values
 oc_counts = pd.Series(occ[tv & (occ != '')]).value_counts()
@@ -206,10 +209,10 @@ for h, (y, K, valid) in HEADS.items():
         res[i]['q_bh'] = float(q[j])
     results['heads'][h] = dict(K=K, chance=1.0 / K, n_test=int(teh.sum()),
                                test_class_counts=np.bincount(yv[teh], minlength=K).tolist(), predictors=res)
-    with open(OUT + f'frozen_{WHICH}.json', 'w') as f:
+    with open(OUT + f'frozen_{WHICH}_v4.json', 'w') as f:
         json.dump(results, f, indent=1, default=float)
 results['runtime_sec'] = round(time.time() - t0, 1)
-with open(OUT + f'frozen_{WHICH}.json', 'w') as f:
+with open(OUT + f'frozen_{WHICH}_v4.json', 'w') as f:
     json.dump(results, f, indent=1, default=float)
-np.savez(OUT + f'frozen_{WHICH}_test_preds.npz', **preds_store)
+np.savez(OUT + f'frozen_{WHICH}_v4_test_preds.npz', **preds_store)
 log('done')
