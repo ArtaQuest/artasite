@@ -1,0 +1,18 @@
+{
+ "new": {
+  "n": 14428,
+  "with_target": 14380,
+  "missing_dob": 48,
+  "unknown_birthplace": 152,
+  "sha256": "ca946636efa2402ff3a37dc20c42cc7ca8388f8c0c9d70015f96bd3dce9c26a1",
+  "r6": 0.3448757916811889
+ },
+ "old": {
+  "n": 25175,
+  "with_target": 25175,
+  "missing_dob": 0,
+  "unknown_birthplace": 275,
+  "sha256": "ca946636efa2402ff3a37dc20c42cc7ca8388f8c0c9d70015f96bd3dce9c26a1",
+  "r6": 0.3448757916811889
+ }
+}

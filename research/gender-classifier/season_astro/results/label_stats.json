@@ -1,0 +1,108 @@
+{
+ "new_v4": {
+  "n": 11792,
+  "missing_dob": 32,
+  "tz_known": 11727,
+  "tz_utc_fallback": 33,
+  "south": 889,
+  "season_north_counts": [
+   2952,
+   3072,
+   2886,
+   2850
+  ],
+  "season_hemi_counts": [
+   2935,
+   3048,
+   2903,
+   2874
+  ],
+  "flip_changed": 889,
+  "south_countries": {
+   "australia": 268,
+   "brazil": 244,
+   "argentina": 142,
+   "chile": 49,
+   "south africa": 43,
+   "new zealand": 42,
+   "indonesia": 37,
+   "peru": 30,
+   "uruguay": 15,
+   "paraguay": 5,
+   "angola": 3,
+   "tanzania": 3,
+   "zimbabwe": 2,
+   "zambia": 2,
+   "papua new guinea": 1,
+   "eswatini": 1,
+   "bolivia": 1,
+   "tonga": 1
+  },
+  "lifepath_counts": {
+   "1": 1298,
+   "2": 1288,
+   "3": 1340,
+   "4": 1306,
+   "5": 1305,
+   "6": 1278,
+   "7": 1340,
+   "8": 1284,
+   "9": 1321
+  }
+ },
+ "old_female": {
+  "n": 25175,
+  "missing_dob": 0,
+  "tz_known": 25123,
+  "tz_utc_fallback": 52,
+  "south": 2505,
+  "season_north_counts": [
+   6394,
+   6623,
+   6169,
+   5989
+  ],
+  "season_hemi_counts": [
+   6362,
+   6536,
+   6201,
+   6076
+  ],
+  "flip_changed": 2505,
+  "south_countries": {
+   "brazil": 878,
+   "australia": 702,
+   "argentina": 291,
+   "chile": 135,
+   "peru": 126,
+   "indonesia": 123,
+   "new zealand": 91,
+   "south africa": 75,
+   "uruguay": 19,
+   "paraguay": 17,
+   "bolivia": 12,
+   "zimbabwe": 10,
+   "tanzania": 8,
+   "angola": 5,
+   "papua new guinea": 3,
+   "eswatini": 2,
+   "zambia": 2,
+   "tonga": 2,
+   "botswana": 1,
+   "malawi": 1,
+   "samoa": 1,
+   "mozambique": 1
+  },
+  "lifepath_counts": {
+   "1": 2817,
+   "2": 2790,
+   "3": 2890,
+   "4": 2793,
+   "5": 2733,
+   "6": 2776,
+   "7": 2802,
+   "8": 2814,
+   "9": 2760
+  }
+ }
+}
