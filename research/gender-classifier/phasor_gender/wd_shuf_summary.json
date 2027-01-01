@@ -1,0 +1,11 @@
+{
+ "W01_body": 0.50357,
+ "W03_aspect": 0.50234,
+ "W04_signs": 0.50246,
+ "W08_numerology": 0.50156,
+ "G3_grav_p123": 0.50174,
+ "NL3_multiharm_phasor": 0.50163,
+ "NL5_mlp_phasor": 0.50141,
+ "NL7_lgbm_astro": 0.50276,
+ "ENS2_all_best": 0.50357
+}
