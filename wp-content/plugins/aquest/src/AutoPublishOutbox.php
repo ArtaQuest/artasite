@@ -4,17 +4,18 @@ namespace AQ;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Unified AI auto-publish outbox (#353).
+ * Unified public-content auto-publish outbox (#353).
  *
- * Whenever AI-generated content becomes public in any ArtaQuest studio (ArtaSound, ArtaFilm,
- * ArtaMotion, ArtaIllustration, ArtaPublishing, Notebook Studio, Lyric Video Producer), the
- * studio records one idempotent outbox entry in `aq_autopublish_outbox` for the downstream
- * distribution queue (#354).
+ * Whenever publicly published content goes live — studio works (AI or human), notebooks,
+ * lyric videos, and discussion threads — one idempotent outbox entry is recorded in
+ * `aq_autopublish_outbox` for the downstream distribution queue (#354).
  *
  * Invariants:
- *   - Non-AI content (`ai_generated` false/0) is NEVER enqueued.
  *   - UNIQUE KEY on (`kind`, `item_id`) guarantees repeated publishes, metadata edits, or
  *     re-saves never create duplicate rows.
+ *   - Per-item opt-out (`autopublish_opt_out` / `skip_autopublish`) and per-type opt-out
+ *     (`aq_autopublish_opt_out_kinds`) skip enqueueing without affecting the site publish.
+ *   - AI labelling metadata is preserved when the item is AI-generated.
  *   - Unpublishing, deleting, or demoting an item marks its outbox row `unpublished` so the
  *     distribution queue skips it.
  *   - Notebook publication hooks ONLY the actual `pending` -> `published` transition inside
@@ -40,7 +41,10 @@ final class AutoPublishOutbox {
 		'book',
 		'notebook',
 		'lyric_video',
+		'discussion',
 	];
+
+	const OPT_OUT_KINDS_OPTION = 'aq_autopublish_opt_out_kinds';
 
 	/**
 	 * Studio tables managed by this outbox.
@@ -284,7 +288,7 @@ final class AutoPublishOutbox {
 	}
 
 	/**
-	 * Record an idempotent outbox entry when AI-generated content becomes public.
+	 * Record an idempotent outbox entry when public content becomes published.
 	 *
 	 * Never throws and never breaks the caller's publish flow.
 	 *
@@ -295,7 +299,7 @@ final class AutoPublishOutbox {
 	 *                           `video_path`, `video_mime`, `short_video_path`, `short_video_mime`, `audio_path`,
 	 *                           `audio_mime`, `thumb_path`, `thumb_mime`, `artist_name`, `language`, `genre`,
 	 *                           `publish_at`, `caption`, `notebook_id`, etc.
-	 * @return bool True if an outbox entry was written/updated, false if skipped (non-AI/invalid) or failed.
+	 * @return bool True if an outbox entry was written/updated, false if skipped (opt-out/invalid) or failed.
 	 */
 	public static function record( $kind, $item_id, $creator_id, array $meta = [] ) {
 		try {
@@ -308,10 +312,11 @@ final class AutoPublishOutbox {
 				return false;
 			}
 
-			// Non-AI content must never be enqueued.
-			if ( ! array_key_exists( 'ai_generated', $meta ) || ! self::is_truthy_flag( $meta['ai_generated'] ) ) {
+			if ( self::is_opted_out( $kind, $meta ) ) {
 				return false;
 			}
+
+			$ai_generated = array_key_exists( 'ai_generated', $meta ) && self::is_truthy_flag( $meta['ai_generated'] );
 
 			global $wpdb;
 			if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
@@ -339,10 +344,19 @@ final class AutoPublishOutbox {
 			}
 
 			$payload = [
-				'ai_generated' => true,
+				'ai_generated' => $ai_generated,
 				'studio'       => $studio,
 				'ai_model'     => $ai_model,
 			];
+			if ( ! empty( $meta['lang'] ) ) {
+				$payload['lang'] = self::clip_text( (string) $meta['lang'], 12 );
+			}
+			if ( ! empty( $meta['captions_i18n'] ) && is_array( $meta['captions_i18n'] ) ) {
+				$payload['captions_i18n'] = $meta['captions_i18n'];
+			}
+			if ( ! empty( $meta['titles_i18n'] ) && is_array( $meta['titles_i18n'] ) ) {
+				$payload['titles_i18n'] = $meta['titles_i18n'];
+			}
 			foreach ( [ 'title', 'slug', 'subkind' ] as $k ) {
 				if ( isset( $meta[ $k ] ) && (string) $meta[ $k ] !== '' ) {
 					$payload[ $k ] = self::clip_text( (string) $meta[ $k ], 500 );
@@ -420,7 +434,7 @@ final class AutoPublishOutbox {
 				$payload['video_sha256'] = substr( preg_replace( '/[^a-f0-9]/i', '', $meta['video_sha256'] ), 0, 64 );
 			}
 			// AI music releases (excluding audiobooks) target DistroKid distribution (#378).
-			$is_music_track = ( $kind === 'track' && strtolower( trim( (string) ( $meta['subkind'] ?? '' ) ) ) !== 'audiobook' );
+			$is_music_track = ( $kind === 'track' && $ai_generated && strtolower( trim( (string) ( $meta['subkind'] ?? '' ) ) ) !== 'audiobook' );
 			if ( $is_music_track ) {
 				$payload['targets'] = [ 'distrokid' ];
 			}
@@ -431,7 +445,7 @@ final class AutoPublishOutbox {
 			if ( $existing ) {
 				$upd = [
 					'creator_id'   => $creator_id,
-					'ai_generated' => 1,
+					'ai_generated' => $ai_generated ? 1 : 0,
 					'studio'       => $studio,
 					'ai_model'     => $ai_model,
 					'public_url'   => $public_url,
@@ -457,7 +471,7 @@ final class AutoPublishOutbox {
 					'kind'         => $kind,
 					'item_id'      => $item_id,
 					'creator_id'   => $creator_id,
-					'ai_generated' => 1,
+					'ai_generated' => $ai_generated ? 1 : 0,
 					'studio'       => $studio,
 					'ai_model'     => $ai_model,
 					'public_url'   => $public_url,
@@ -636,25 +650,21 @@ final class AutoPublishOutbox {
 				? ( (int) $row['ai_generated'] === 1 )
 				: ( (int) $cfg['default_ai'] === 1 );
 
-			if ( ! $ai_generated ) {
-				return;
-			}
-
 			$creator_id = (int) ( $row['author_id'] ?? 0 );
 			if ( $creator_id <= 0 ) {
 				return;
 			}
 
 			$ai_model = trim( (string) ( $row['ai_model'] ?? '' ) );
-			if ( $ai_model === '' && ! empty( $row['engine'] ) ) {
+			if ( $ai_generated && $ai_model === '' && ! empty( $row['engine'] ) ) {
 				$ai_model = trim( (string) $row['engine'] );
 			}
-			if ( $ai_model === '' ) {
+			if ( $ai_generated && $ai_model === '' ) {
 				$ai_model = $cfg['studio'];
 			}
 
 			$meta = [
-				'ai_generated' => true,
+				'ai_generated' => $ai_generated,
 				'studio'       => $cfg['studio'],
 				'ai_model'     => $ai_model,
 				'public_url'   => self::studio_public_url( $kind, $row ),
@@ -664,6 +674,14 @@ final class AutoPublishOutbox {
 			];
 			if ( ! empty( $row['kind'] ) ) {
 				$meta['subkind'] = (string) $row['kind'];
+			}
+			if ( ! empty( $row['language'] ) ) {
+				$meta['language'] = (string) $row['language'];
+			} elseif ( ! empty( $row['lang'] ) ) {
+				$meta['lang'] = (string) $row['lang'];
+			}
+			if ( ! empty( $row['autopublish_opt_out'] ) ) {
+				$meta['autopublish_opt_out'] = true;
 			}
 
 			self::record( $kind, $id, $creator_id, $meta );
@@ -681,7 +699,10 @@ final class AutoPublishOutbox {
 		try {
 			$ai_param     = is_object( $req ) && method_exists( $req, 'get_param' ) ? $req->get_param( 'ai_generated' ) : null;
 			$ai_generated = null === $ai_param ? true : self::is_truthy_flag( $ai_param );
-			if ( ! $ai_generated ) {
+			$skip         = is_object( $req ) && method_exists( $req, 'get_param' )
+				? ( $req->get_param( 'skip_autopublish' ) ?? $req->get_param( 'autopublish_opt_out' ) )
+				: null;
+			if ( null !== $skip && self::is_truthy_flag( $skip ) ) {
 				return false;
 			}
 
@@ -745,7 +766,7 @@ final class AutoPublishOutbox {
 				$item_id,
 				$creator_id,
 				[
-					'ai_generated' => true,
+					'ai_generated' => $ai_generated,
 					'studio'       => 'lyric_video',
 					'ai_model'     => $ai_model,
 					'public_url'   => $public_url,
@@ -817,6 +838,7 @@ final class AutoPublishOutbox {
 				'#^/aq/v1/illustrations/(\d+)/delete$#'     => 'illustration',
 				'#^/aq/v1/library/documents/(\d+)/delete$#' => 'book',
 				'#^/aq/v1/studio/notebooks/(\d+)/delete$#'  => 'notebook',
+				'#^/aq/v1/threads/(\d+)/delete$#'           => 'discussion',
 			];
 			foreach ( $delete_routes as $pat => $kind ) {
 				if ( preg_match( $pat, $route, $dm ) ) {
@@ -882,6 +904,8 @@ final class AutoPublishOutbox {
 				return self::public_url( '/read/' . $id . '/' );
 			case 'notebook':
 				return self::public_url( '/nb/' . $id . '/' . ( $slug !== '' ? rawurlencode( $slug ) . '/' : '' ) );
+			case 'discussion':
+				return self::public_url( '/discussions/?thread=' . $id );
 			default:
 				return self::public_url( '/' );
 		}
@@ -905,6 +929,108 @@ final class AutoPublishOutbox {
 			}
 		}
 		return hash( 'sha256', 'lyric_video:' . $title );
+	}
+
+	/** Whether this item or content kind is opted out of social auto-publish. */
+	public static function is_opted_out( $kind, array $meta = [] ) {
+		if ( self::is_truthy_flag( $meta['autopublish_opt_out'] ?? false ) || self::is_truthy_flag( $meta['skip_autopublish'] ?? false ) ) {
+			return true;
+		}
+		$kind = self::clean_kind( $kind );
+		if ( $kind === '' ) {
+			return true;
+		}
+		$disabled = self::opt_out_kinds();
+		return in_array( $kind, $disabled, true );
+	}
+
+	/** @return string[] */
+	public static function opt_out_kinds() {
+		$raw = function_exists( 'get_option' ) ? get_option( self::OPT_OUT_KINDS_OPTION, [] ) : [];
+		if ( is_string( $raw ) && $raw !== '' ) {
+			$raw = preg_split( '/[\s,]+/', $raw );
+		}
+		if ( ! is_array( $raw ) ) {
+			return [];
+		}
+		$out = [];
+		foreach ( $raw as $k ) {
+			$ck = self::clean_kind( $k );
+			if ( $ck !== '' ) {
+				$out[] = $ck;
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/** POST /admin/autopublish/opt-out — admin-only per-type opt-out list. */
+	public static function rest_admin_opt_out( $req ) {
+		if ( class_exists( '\\AQ\\Api' ) && method_exists( '\\AQ\\Api', 'via_token' ) && Api::via_token() ) {
+			return Rest::err( 'forbidden', 'Admin browser session required (API tokens are not permitted).', 403 );
+		}
+		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
+			return Rest::err( 'forbidden', 'Administrator privileges required.', 403 );
+		}
+		$raw = $req ? Rest::p( $req, 'kinds', [] ) : [];
+		if ( is_string( $raw ) ) {
+			$raw = preg_split( '/[\s,]+/', $raw );
+		}
+		if ( ! is_array( $raw ) ) {
+			return Rest::err( 'invalid_kinds', 'Parameter "kinds" must be an array of content kinds.', 400 );
+		}
+		$kinds = [];
+		foreach ( $raw as $k ) {
+			$ck = self::clean_kind( $k );
+			if ( $ck !== '' ) {
+				$kinds[] = $ck;
+			}
+		}
+		$kinds = array_values( array_unique( $kinds ) );
+		if ( function_exists( 'update_option' ) ) {
+			update_option( self::OPT_OUT_KINDS_OPTION, $kinds, false );
+		}
+		return [
+			'ok'    => true,
+			'kinds' => $kinds,
+		];
+	}
+
+	/** Record a newly published discussion thread. */
+	public static function record_discussion( $thread_id, $author_id, array $row = [], $skip = false ) {
+		if ( $skip ) {
+			return false;
+		}
+		$thread_id = (int) $thread_id;
+		$author_id = (int) $author_id;
+		if ( $thread_id <= 0 || $author_id <= 0 ) {
+			return false;
+		}
+		if ( empty( $row ) ) {
+			$row = Data::one( 'SELECT * FROM ' . Data::t( 'aq_threads' ) . ' WHERE id = %d LIMIT 1', [ $thread_id ] );
+		}
+		if ( ! is_array( $row ) ) {
+			return false;
+		}
+		$status = strtolower( (string) ( $row['status'] ?? 'publish' ) );
+		if ( $status !== '' && $status !== 'publish' && $status !== 'published' ) {
+			return false;
+		}
+		$raw_body = (string) ( $row['body'] ?? '' );
+		$body     = trim( function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $raw_body ) : strip_tags( $raw_body ) );
+		return self::record(
+			'discussion',
+			$thread_id,
+			$author_id,
+			[
+				'ai_generated' => false,
+				'studio'       => 'discussions',
+				'public_url'   => self::studio_public_url( 'discussion', $row ),
+				'title'        => (string) ( $row['title'] ?? '' ),
+				'caption'      => $body,
+				'lang'         => (string) ( $row['lang'] ?? 'en' ),
+				'language'     => (string) ( $row['lang'] ?? 'en' ),
+			]
+		);
 	}
 
 	private static function table_for_kind( $kind ) {

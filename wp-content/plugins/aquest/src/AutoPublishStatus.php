@@ -39,6 +39,7 @@ final class AutoPublishStatus {
 		'tiktok',
 		'soundcloud',
 		'linkedin',
+		'threads',
 	];
 
 	const ALLOWED_KINDS = [
@@ -49,6 +50,7 @@ final class AutoPublishStatus {
 		'book',
 		'notebook',
 		'lyric_video',
+		'discussion',
 	];
 
 	/** Test seam for secret lookup (callable(string $name): string). Null in production (uses Secrets::get). */
@@ -101,6 +103,14 @@ final class AutoPublishStatus {
 			'methods'             => 'POST',
 			'callback'            => static function ( $req ) use ( $no_store ) {
 				return $no_store( self::admin_toggle( $req ) );
+			},
+			'permission_callback' => $is_admin,
+		] );
+
+		register_rest_route( 'aq/v1', '/autopublish/admin/preflight', [
+			'methods'             => 'GET',
+			'callback'            => static function ( $req ) use ( $no_store ) {
+				return $no_store( AutoPublishPreflight::rest_admin( $req ) );
 			},
 			'permission_callback' => $is_admin,
 		] );

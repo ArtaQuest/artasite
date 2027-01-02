@@ -157,7 +157,7 @@ $check( ! empty( $cfg['ok'] ) && $cfg['song_sequence'] === [ 7, 8, 9, 1, 2, 3, 4
 $check( $cfg['default_lyric_y'] === 88, 'default lyricY is 88%' );
 $check( $cfg['can_official_publish'] === false, 'anonymous caller has can_official_publish=false' );
 $check( $cfg['lyrics_policy'] === 'runtime_only', 'lyrics_policy is runtime_only' );
-$check( count( $cfg['tracks'] ) === 9 && count( $cfg['platforms'] ) === 8, 'config has 9 tracks and 8 platforms' );
+$check( count( $cfg['tracks'] ) === 9 && count( $cfg['platforms'] ) === 10, 'config has 9 tracks and 10 platforms' );
 
 $by_id = [];
 foreach ( $cfg['tracks'] as $t ) { $by_id[ $t['id'] ] = $t; }
@@ -193,7 +193,7 @@ $spec = LyricVideo::render_spec( $req( [
 $check( ! empty( $spec['ok'] ) && $spec['video']['width'] === 1920 && $spec['video']['height'] === 1080 && $spec['video']['lyric_y'] === 88, 'public render-spec succeeds for anonymous caller with 16:9 1080p & lyric_y=88' );
 $check( count( $spec['lyrics'] ) === 3 && $spec['lyrics'][1]['chorus'] === true && $spec['lyrics'][2]['align'] === 'split', 'render-spec normalizes chorus & split alignment' );
 $check( strpos( $spec['srt'], '-->' ) !== false && strpos( $spec['lrc'], '[00:' ) !== false, 'render-spec emits SRT and LRC' );
-$check( count( $spec['release'] ) === 8, 'render-spec emits 8-platform release kit' );
+$check( count( $spec['release'] ) === 10, 'render-spec emits 10-platform release kit' );
 
 // Oversized JSON array lines & oversized title/artist are capped cleanly.
 $huge_lines = [];
@@ -490,25 +490,25 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use (
 	}
 
 	// Instagram Reels resumable flow
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_777' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media' ) !== false ) {
-		return [ 200, json_encode( [ 'id' => 'IG_CONT_111', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_111' ] ), [] ];
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_CONT_111', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_111' ] ), [] ];
 	}
-	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_111' ) !== false ) {
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_111' ) !== false ) {
 		return [ 200, json_encode( [ 'success' => true ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CONT_111?fields=status_code' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_CONT_111?fields=status_code' ) !== false ) {
 		$ig_polls++;
 		return [ 200, json_encode( [ 'status_code' => $ig_polls >= 2 ? 'FINISHED' : 'IN_PROGRESS' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_777?fields=permalink' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_MEDIA_777?fields=permalink' ) !== false ) {
 		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/MOCKREEL349/' ] ), [] ];
 	}
 
 	// Facebook Page video upload
-	if ( strpos( $url, 'graph-video.facebook.com/v21.0/109900002/videos' ) !== false ) {
+	if ( strpos( $url, 'graph-video.facebook.com/v25.0/109900002/videos' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'FB_VID_555', 'permalink_url' => 'https://www.facebook.com/artaquest/videos/FB_VID_555/' ] ), [] ];
 	}
 
@@ -647,19 +647,19 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( $bsky_
 		return [ 200, json_encode( [ 'uri' => 'at://did:plc:artaquest123/app.bsky.feed.post/3lb409ok' ] ), [] ];
 	}
 	// Instagram permalink failure fallback check
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_FALLBACK' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media' ) !== false ) {
-		return [ 200, json_encode( [ 'id' => 'IG_CONT_FB', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_FB' ] ), [] ];
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_CONT_FB', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_FB' ] ), [] ];
 	}
-	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_FB' ) !== false ) {
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_FB' ) !== false ) {
 		return [ 200, json_encode( [ 'success' => true ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CONT_FB?fields=status_code' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_CONT_FB?fields=status_code' ) !== false ) {
 		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_FALLBACK?fields=permalink' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_MEDIA_FALLBACK?fields=permalink' ) !== false ) {
 		return [ 500, json_encode( [ 'error' => [ 'message' => 'permalink unavailable' ] ] ), [] ];
 	}
 	return [ 500, json_encode( [ 'error' => 'unexpected URL: ' . $url ] ), [] ];

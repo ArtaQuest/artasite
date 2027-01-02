@@ -130,14 +130,12 @@ $check(
 	'YouTube Shorts: #Shorts in title & hashtags, full lyrics preserved, categoryId=10'
 );
 
-// TikTok (<= 4,000 chars — preserves >2,400-char lyrics without old 2,200 truncation)
+// TikTok caption ceiling is 2,200 UTF-16 runes per the Content Posting API.
 $tt = ReleaseCopy::build_platform_copy( 'tiktok', $ctx_en, '@artaceo' );
 $check(
-	ReleaseCopy::utf8_len( $tt['text'] ) <= 4000
-	&& ReleaseCopy::utf8_len( $tt['text'] ) > 2400
-	&& strpos( $tt['text'], $long_lyrics_en ) !== false
+	ReleaseCopy::utf8_len( $tt['text'] ) <= 2200
 	&& strpos( $tt['text'], 'https://artaquest.com/listen/451/' ) !== false,
-	'TikTok: full >2,400-char lyrics preserved cleanly within 4,000-char limit'
+	'TikTok: caption stays within the 2,200-character API limit and keeps the public link'
 );
 
 // Facebook (story intro + link + full lyrics + 3-5 clean hashtags)

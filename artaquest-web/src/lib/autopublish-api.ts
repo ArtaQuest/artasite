@@ -9,6 +9,7 @@ import { ApiError, refreshNonce, restNonce } from "./api";
 import type {
   AutoPublishAdminResponse,
   AutoPublishMineResponse,
+  AutoPublishPreflightResponse,
   AutoPublishToggleResponse,
 } from "./autopublish";
 
@@ -72,5 +73,9 @@ export const AutoPublishApi = {
 
   toggle(enabled: boolean): Promise<AutoPublishToggleResponse> {
     return apPost<AutoPublishToggleResponse>("/autopublish/admin/toggle", { enabled });
+  },
+
+  preflight(): Promise<AutoPublishPreflightResponse> {
+    return apGet<AutoPublishPreflightResponse>("/autopublish/admin/preflight");
   },
 };

@@ -24,6 +24,7 @@ import {
   type AutoPublishMineResponse,
   type AutoPublishPlatformEntry,
   type AutoPublishPlatformStatus,
+  type AutoPublishPreflightResponse,
 } from "../lib/autopublish";
 import { uiLocale } from "../lib/wp";
 import { Button, Card, EmptyState, Pill, SearchPill, SkeletonGrid, StatusNote, cx } from "./ui";
@@ -392,6 +393,8 @@ export function CreatorAutoPublishPanel({
  */
 export function AdminAutoPublishPanel() {
   const [data, setData] = useState<AutoPublishAdminResponse | null>(null);
+  const [preflight, setPreflight] = useState<AutoPublishPreflightResponse | null>(null);
+  const [preflightBusy, setPreflightBusy] = useState(false);
   const [loadedAtSec, setLoadedAtSec] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -414,6 +417,20 @@ export function AdminAutoPublishPanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const onRunPreflight = async () => {
+    if (preflightBusy) return;
+    setPreflightBusy(true);
+    setErr("");
+    try {
+      const res = await AutoPublishApi.preflight();
+      setPreflight(res);
+    } catch {
+      setErr("Could not run the live credential preflight. Verify you are signed in as an administrator.");
+    } finally {
+      setPreflightBusy(false);
+    }
+  };
 
   const onToggleKillSwitch = async () => {
     if (!data || toggling) return;
@@ -574,7 +591,7 @@ export function AdminAutoPublishPanel() {
             <div>
               <h3 className="text-[15px] font-bold text-ink">Platform connections</h3>
               <p className="mt-0.5 text-[12.5px] text-ink-3">
-                Official ArtaQuest channels only. Displays configuration status and required vault key names (never secret values).
+                Official ArtaQuest channels only. “Configured” means the vault slots are non-empty. Run the live preflight to confirm each token, account, and publish limit.
               </p>
             </div>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2.5">
@@ -616,6 +633,64 @@ export function AdminAutoPublishPanel() {
                 </div>
               ))}
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => void onRunPreflight()} disabled={preflightBusy}>
+                {preflightBusy ? "Checking tokens…" : "Run live preflight"}
+              </Button>
+              <span className="text-[12px] text-ink-3">
+                Read-only identity checks. Nothing is posted.
+              </span>
+            </div>
+            {preflight && (
+              <div className="flex flex-col gap-2">
+                <p className="text-[12.5px] text-ink-3">
+                  Kill switch{" "}
+                  <strong className="text-ink">{preflight.global.kill_switch.enabled ? "ON" : "OFF"}</strong>
+                  {" · "}
+                  {preflight.summary.ready} ready, {preflight.summary.broken} broken, {preflight.summary.needs_owner_oauth} need owner OAuth.
+                  Uploads {preflight.global.uploads.aq_releases_writable ? "writable" : "not writable"}.
+                </p>
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-2.5">
+                  {preflight.platforms.map((p) => (
+                    <div key={`pf-${p.platform}`} className="flex flex-col gap-1 rounded-field border border-line bg-veil/[0.02] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink">{platformDisplayName(p.platform)}</span>
+                        <span
+                          className={cx(
+                            "rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                            p.status === "ready"
+                              ? "border-yin/50 bg-yin/15 text-yin-ink"
+                              : p.status === "needs_owner_oauth"
+                                ? "border-yang/40 bg-yang/10 text-yang"
+                                : "border-yang bg-yang/20 text-yang",
+                          )}
+                        >
+                          {p.status === "ready" ? "Ready" : p.status === "needs_owner_oauth" ? "Needs OAuth" : "Broken"}
+                        </span>
+                      </div>
+                      {p.account ? (
+                        <span className="text-[12px] text-ink-2" data-ay-skip="1">
+                          {p.account}
+                          {p.account_id ? ` · ${p.account_id}` : ""}
+                        </span>
+                      ) : null}
+                      {p.limits.length > 0 && (
+                        <ul className="list-disc ps-4 text-[11.5px] text-ink-3">
+                          {p.limits.map((lim) => (
+                            <li key={lim}>{lim}</li>
+                          ))}
+                        </ul>
+                      )}
+                      {p.error ? (
+                        <span className="text-[11.5px] text-yang" data-ay-skip="1">{p.error}</span>
+                      ) : p.detail ? (
+                        <span className="text-[11.5px] text-ink-3">{p.detail}</span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </Card>
 
           {/* Revenue import status */}

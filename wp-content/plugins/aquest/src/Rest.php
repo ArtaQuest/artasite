@@ -836,8 +836,10 @@ final class Rest {
 		[ 'GET',    'external-revenue/mine',                     'ExternalRevenue::rest_mine',   'user'   ],
 		// ── Auto-Publish Distribution Queue (src/AutoPublishQueue.php, #354) ─
 		[ 'GET',    'admin/autopublish/status',                  'AutoPublishQueue::rest_admin_status',   'admin' ],
+		[ 'GET',    'admin/autopublish/preflight',               'AutoPublishPreflight::rest_admin',      'admin' ],
 		[ 'POST',   'admin/autopublish/toggle',                  'AutoPublishQueue::rest_admin_toggle',   'admin' ],
 		[ 'POST',   'admin/autopublish/retry',                   'AutoPublishQueue::rest_admin_retry',    'admin' ],
+		[ 'POST',   'admin/autopublish/opt-out',                 'AutoPublishOutbox::rest_admin_opt_out', 'admin' ],
 		[ 'GET',    'studio/autopublish/status',                 'AutoPublishQueue::rest_creator_status', 'user'  ],
 		// ── Facial fingerprint & similar-profile search (src/FacePrint.php, #370) ──
 		[ 'POST',   'profile/face-print',                'FacePrint::update',           'user'   ],

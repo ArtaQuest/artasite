@@ -29,7 +29,7 @@ final class ReleaseCopy {
 	const YT_TAGS_MAX_CHARS  = 500;
 	const IG_CAPTION_MAX     = 2200;
 	const IG_HOOK_MAX        = 125;
-	const TIKTOK_CAPTION_MAX = 4000;
+	const TIKTOK_CAPTION_MAX = 2200;
 	const FB_DESC_MAX        = 5000;
 	const LINKEDIN_MAX       = 3000;
 	const SOUNDCLOUD_MAX     = 4000;
@@ -37,6 +37,7 @@ final class ReleaseCopy {
 	const BSKY_GRAPHEME_MAX  = 300;
 	const X_WEIGHTED_MAX     = 280;
 	const X_URL_WEIGHT       = 23;
+	const THREADS_TEXT_MAX   = 500;
 
 	const PLATFORMS = [
 		'youtube',
@@ -48,6 +49,7 @@ final class ReleaseCopy {
 		'tiktok',
 		'soundcloud',
 		'linkedin',
+		'threads',
 	];
 
 	/** Map common language names and aliases to BCP-47 codes. */
@@ -719,6 +721,7 @@ final class ReleaseCopy {
 			'linkedin'   => [ 3, 5 ],
 			'bsky'       => [ 3, 5 ],
 			'x'          => [ 3, 5 ],
+			'threads'    => [ 1, 3 ],
 			'soundcloud' => [ 0, 0 ],
 		];
 		[ $min_n, $max_n ] = $limits[ $platform ] ?? [ 3, 5 ];
@@ -1018,6 +1021,170 @@ final class ReleaseCopy {
 	}
 
 	/**
+	 * Single caption builder for every auto-publish platform.
+	 * Music releases with lyrics/tags/language keep the existing ReleaseCopy formatters.
+	 * Other public content gets a language-aware title + excerpt + link fitted to the platform limit.
+	 *
+	 * @return array{title:string,text:string,thread:string[],tags:string[],tag_list:string,genre:string,category_id:string,default_language:string,hashtags:string[]}
+	 */
+	public static function build_share_caption( $platform, array $ctx, $author_tag = '' ) {
+		$pf       = strtolower( trim( (string) $platform ) );
+		$optimize = self::should_optimize( $ctx );
+		$lang     = self::pick_caption_language( $ctx );
+		if ( $lang !== '' ) {
+			$ctx['language'] = $lang;
+			$localized       = self::localized_caption_text( $ctx, $lang );
+			if ( $localized !== '' ) {
+				$ctx['caption'] = $localized;
+			}
+			$localized_title = self::localized_title_text( $ctx, $lang );
+			if ( $localized_title !== '' ) {
+				$ctx['title'] = $localized_title;
+			}
+		}
+		if ( $optimize && in_array( $pf, self::PLATFORMS, true ) ) {
+			return self::build_platform_copy( $pf, $ctx, $author_tag );
+		}
+
+		$title   = self::clean_inline( (string) ( $ctx['title'] ?? '' ), 255 );
+		$caption = self::clean_multiline( (string) ( $ctx['caption'] ?? $ctx['summary'] ?? $ctx['abstract'] ?? '' ), self::MAX_CAPTION_STORE );
+		$url     = self::resolve_link( $ctx );
+		$loc     = self::locale_for( $lang !== '' ? $lang : 'en' );
+		$kind    = strtolower( trim( (string) ( $ctx['kind'] ?? '' ) ) );
+		$cta     = self::share_cta( $kind, $loc );
+		$hook    = $title !== '' ? $title : $cta;
+		if ( $caption !== '' && $caption !== $title ) {
+			$hook .= "\n\n" . $caption;
+		}
+		$parts = array_filter( [ $hook, $url !== '' ? $cta . ': ' . $url : '', '#ArtaQuest' ], static fn( $s ) => $s !== '' );
+		$text  = implode( "\n\n", $parts );
+
+		$out_title = $title;
+		if ( $pf === 'shorts' ) {
+			if ( stripos( $out_title, '#shorts' ) === false ) {
+				$out_title = self::yt_sanitize( $out_title !== '' ? $out_title : 'ArtaQuest', 92 ) . ' #Shorts';
+			} else {
+				$out_title = self::yt_sanitize( $out_title, self::YT_TITLE_MAX );
+			}
+		} elseif ( $pf === 'youtube' ) {
+			$out_title = self::yt_sanitize( $out_title !== '' ? $out_title : 'ArtaQuest', self::YT_TITLE_MAX );
+		}
+
+		if ( $pf === 'x' || $pf === 'bsky' || $pf === 'threads' ) {
+			$text = self::build_short_root_post( $pf, $title !== '' ? $title : $cta, '', $url, [ '#ArtaQuest' ], false, $loc, $author_tag, $caption !== '' && $caption !== $title ? $caption : '' );
+		} else {
+			$text = self::append_author_tag_utf8( $text, $author_tag, self::platform_max_chars( $pf ) );
+			if ( $pf === 'youtube' || $pf === 'shorts' ) {
+				$text = self::yt_sanitize( $text, self::YT_DESC_MAX );
+			}
+		}
+
+		return [
+			'title'            => $out_title !== '' ? $out_title : 'ArtaQuest',
+			'text'             => $text,
+			'thread'           => [],
+			'tags'             => [],
+			'tag_list'         => '',
+			'genre'            => '',
+			'category_id'      => '22',
+			'default_language' => self::language_to_bcp47( $lang !== '' ? $lang : 'en' ),
+			'hashtags'         => [ '#ArtaQuest' ],
+		];
+	}
+
+	/** Prefer fa/en/tr (or any carried language) from captions_i18n / titles_i18n / language / lang. */
+	public static function pick_caption_language( array $ctx ) {
+		foreach ( [ 'caption_language', 'language', 'lang' ] as $k ) {
+			$raw = strtolower( trim( (string) ( $ctx[ $k ] ?? '' ) ) );
+			if ( $raw !== '' ) {
+				return self::language_to_bcp47( $raw );
+			}
+		}
+		return '';
+	}
+
+	private static function localized_caption_text( array $ctx, $lang ) {
+		$map = $ctx['captions_i18n'] ?? $ctx['captions'] ?? [];
+		if ( ! is_array( $map ) ) {
+			return '';
+		}
+		$base = explode( '-', strtolower( (string) $lang ) )[0];
+		foreach ( [ $lang, $base, 'en', 'fa', 'tr' ] as $k ) {
+			if ( isset( $map[ $k ] ) && trim( (string) $map[ $k ] ) !== '' ) {
+				return trim( (string) $map[ $k ] );
+			}
+		}
+		return '';
+	}
+
+	private static function localized_title_text( array $ctx, $lang ) {
+		$map = $ctx['titles_i18n'] ?? [];
+		if ( ! is_array( $map ) ) {
+			return '';
+		}
+		$base = explode( '-', strtolower( (string) $lang ) )[0];
+		foreach ( [ $lang, $base ] as $k ) {
+			if ( isset( $map[ $k ] ) && trim( (string) $map[ $k ] ) !== '' ) {
+				return trim( (string) $map[ $k ] );
+			}
+		}
+		return '';
+	}
+
+	private static function share_cta( $kind, array $loc ) {
+		if ( in_array( $kind, [ 'track', 'lyric_video' ], true ) ) {
+			return (string) ( $loc['listen'] ?? 'Listen on ArtaQuest' );
+		}
+		if ( in_array( $kind, [ 'film', 'animation' ], true ) ) {
+			return 'Watch on ArtaQuest';
+		}
+		return 'Read on ArtaQuest';
+	}
+
+	/** Threads length: emoji and other non-BMP characters count as UTF-8 bytes. */
+	public static function threads_len( $s ) {
+		$s = (string) $s;
+		if ( $s === '' ) {
+			return 0;
+		}
+		$chars = preg_split( '//u', $s, -1, PREG_SPLIT_NO_EMPTY );
+		if ( ! is_array( $chars ) ) {
+			return strlen( $s );
+		}
+		$n = 0;
+		foreach ( $chars as $ch ) {
+			$n += strlen( $ch ) > 1 ? strlen( $ch ) : 1;
+		}
+		return $n;
+	}
+
+	public static function clip_threads( $s, $max ) {
+		$s   = (string) $s;
+		$max = max( 0, (int) $max );
+		if ( $max === 0 || $s === '' ) {
+			return '';
+		}
+		if ( self::threads_len( $s ) <= $max ) {
+			return $s;
+		}
+		$chars = preg_split( '//u', $s, -1, PREG_SPLIT_NO_EMPTY );
+		if ( ! is_array( $chars ) ) {
+			return self::clip_utf8( $s, $max );
+		}
+		$out = '';
+		$n   = 0;
+		foreach ( $chars as $ch ) {
+			$cost = strlen( $ch ) > 1 ? strlen( $ch ) : 1;
+			if ( $n + $cost > $max ) {
+				break;
+			}
+			$out .= $ch;
+			$n   += $cost;
+		}
+		return $out;
+	}
+
+	/**
 	 * Build optimized per-platform title, description/caption/root post, optional reply thread,
 	 * tags, hashtags, genre, and language metadata.
 	 *
@@ -1091,8 +1258,8 @@ final class ReleaseCopy {
 		// Explicit per-platform caption template override.
 		if ( ! empty( $ov['caption'] ) ) {
 			$custom = strtr( (string) $ov['caption'], $vars );
-			if ( $pf === 'bsky' || $pf === 'x' ) {
-				$thread = $lyrics !== '' ? self::split_lyrics_thread( $lyrics, $pf ) : [];
+			if ( $pf === 'bsky' || $pf === 'x' || $pf === 'threads' ) {
+				$thread = ( $pf !== 'threads' && $lyrics !== '' ) ? self::split_lyrics_thread( $lyrics, $pf ) : [];
 				$root   = self::fit_short_post( $pf, $custom, $author_tag );
 				return [
 					'title'            => $out_title,
@@ -1155,7 +1322,8 @@ final class ReleaseCopy {
 
 			case 'bsky':
 			case 'x':
-				$thread = $lyrics !== '' ? self::split_lyrics_thread( $lyrics, $pf ) : [];
+			case 'threads':
+				$thread = ( $pf !== 'threads' && $lyrics !== '' ) ? self::split_lyrics_thread( $lyrics, $pf ) : [];
 				$text   = self::build_short_root_post( $pf, $title, $artist, $url, $hashtags, ! empty( $thread ), $loc, $author_tag, $hook_ov );
 				break;
 
@@ -1340,11 +1508,14 @@ final class ReleaseCopy {
 	}
 
 	private static function build_short_root_post( $pf, $title, $artist, $url, array $hashtags, $has_thread, array $loc, $author_tag, $hook_ov ) {
-		$is_x   = ( $pf === 'x' );
-		$limit  = $is_x ? self::X_WEIGHTED_MAX : self::BSKY_GRAPHEME_MAX;
-		$len_fn = $is_x
+		$is_x       = ( $pf === 'x' );
+		$is_threads = ( $pf === 'threads' );
+		$limit      = $is_x ? self::X_WEIGHTED_MAX : ( $is_threads ? self::THREADS_TEXT_MAX : self::BSKY_GRAPHEME_MAX );
+		$len_fn     = $is_x
 			? static fn( $s ) => self::x_weighted_len( $s )
-			: static fn( $s ) => self::grapheme_len( $s );
+			: ( $is_threads
+				? static fn( $s ) => self::threads_len( $s )
+				: static fn( $s ) => self::grapheme_len( $s ) );
 
 		$hook = $hook_ov !== ''
 			? $hook_ov
@@ -1376,7 +1547,7 @@ final class ReleaseCopy {
 			$fixed = implode( "\n", array_filter( [ implode( "\n", $tail_parts ), $hash_line ], static fn( $s ) => $s !== '' ) );
 			$avail = $limit - $len_fn( $fixed ) - 1;
 			if ( $avail >= 12 ) {
-				$clipped_hook = $is_x ? self::clip_x_weighted( $hook, $avail ) : self::clip_graphemes( $hook, $avail );
+				$clipped_hook = $is_x ? self::clip_x_weighted( $hook, $avail ) : ( $is_threads ? self::clip_threads( $hook, $avail ) : self::clip_graphemes( $hook, $avail ) );
 				return trim( $clipped_hook ) . "\n" . $fixed;
 			}
 			if ( ! empty( $tags ) ) {
@@ -1389,14 +1560,19 @@ final class ReleaseCopy {
 
 	/** Ensure an arbitrary short post fits strictly within Bluesky/X limits while preserving `$author_tag`. */
 	private static function fit_short_post( $pf, $text, $author_tag ) {
-		$is_x   = ( $pf === 'x' );
-		$limit  = $is_x ? self::X_WEIGHTED_MAX : self::BSKY_GRAPHEME_MAX;
-		$len_fn = $is_x
+		$is_x       = ( $pf === 'x' );
+		$is_threads = ( $pf === 'threads' );
+		$limit      = $is_x ? self::X_WEIGHTED_MAX : ( $is_threads ? self::THREADS_TEXT_MAX : self::BSKY_GRAPHEME_MAX );
+		$len_fn     = $is_x
 			? static fn( $s ) => self::x_weighted_len( $s )
-			: static fn( $s ) => self::grapheme_len( $s );
+			: ( $is_threads
+				? static fn( $s ) => self::threads_len( $s )
+				: static fn( $s ) => self::grapheme_len( $s ) );
 		$clip_fn = $is_x
 			? static fn( $s, $m ) => self::clip_x_weighted( $s, $m )
-			: static fn( $s, $m ) => self::clip_graphemes( $s, $m );
+			: ( $is_threads
+				? static fn( $s, $m ) => self::clip_threads( $s, $m )
+				: static fn( $s, $m ) => self::clip_graphemes( $s, $m ) );
 
 		$text = trim( (string) $text );
 		if ( $author_tag === '' ) {
@@ -1443,6 +1619,12 @@ final class ReleaseCopy {
 				return self::LINKEDIN_MAX;
 			case 'soundcloud':
 				return self::SOUNDCLOUD_MAX;
+			case 'threads':
+				return self::THREADS_TEXT_MAX;
+			case 'x':
+				return self::X_WEIGHTED_MAX;
+			case 'bsky':
+				return self::BSKY_GRAPHEME_MAX;
 			default:
 				return 4000;
 		}

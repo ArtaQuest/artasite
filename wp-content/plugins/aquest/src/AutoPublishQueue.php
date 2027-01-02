@@ -73,6 +73,7 @@ final class AutoPublishQueue {
 		'tiktok',
 		'soundcloud',
 		'linkedin',
+		'threads',
 	];
 
 	/** Video-upload platforms in LyricVideoPublisher. */
@@ -85,6 +86,16 @@ final class AutoPublishQueue {
 		'bsky',
 		'tiktok',
 		'linkedin',
+		'threads',
+	];
+
+	/** Platforms that can publish a text/link post when no video asset exists. */
+	const TEXT_PLATFORMS = [
+		'facebook',
+		'x',
+		'bsky',
+		'linkedin',
+		'threads',
 	];
 
 	/** Audio-upload platforms in LyricVideoPublisher. */
@@ -269,6 +280,9 @@ final class AutoPublishQueue {
 		if ( $platform === 'x' ) {
 			$names = array_unique( array_merge( $names, [ 'X_PUBLISH_CLIENT_SECRET', 'X_PUBLISH_ACCESS_TOKEN' ] ) );
 		}
+		if ( $platform === 'threads' ) {
+			$names = array_unique( array_merge( $names, [ 'THREADS_ACCESS_TOKEN', 'THREADS_USER_ID' ] ) );
+		}
 		$vals = [];
 		foreach ( $names as $n ) {
 			$v = trim( (string) $get_secret( $n ) );
@@ -366,7 +380,7 @@ final class AutoPublishQueue {
 	}
 
 	/**
-	 * Expand one pending AI outbox item into per-platform queued jobs (idempotent).
+	 * Expand one pending outbox item into per-platform queued jobs (idempotent).
 	 * Honors optional `publish_at` in outbox `meta_json` by setting `next_attempt_at = max(now, publish_at)`.
 	 * Returns the list of target platforms present for `(kind, item_id)` after expansion.
 	 */
@@ -379,7 +393,7 @@ final class AutoPublishQueue {
 		AutoPublishOutbox::ensure_table();
 
 		$outbox = AutoPublishOutbox::get( (string) $kind, (int) $item_id );
-		if ( ! is_array( $outbox ) || ( (string) ( $outbox['status'] ?? '' ) ) !== AutoPublishOutbox::STATUS_PENDING || empty( $outbox['ai_generated'] ) ) {
+		if ( ! is_array( $outbox ) || ( (string) ( $outbox['status'] ?? '' ) ) !== AutoPublishOutbox::STATUS_PENDING ) {
 			return [];
 		}
 
@@ -494,7 +508,7 @@ final class AutoPublishQueue {
 			}
 		}
 
-		// 2. Materialize per-platform jobs for pending AI outbox rows still missing target jobs (never duplicate or starve).
+		// 2. Materialize per-platform jobs for pending outbox rows still missing target jobs (never duplicate or starve).
 		$pending = [];
 		if ( ! empty( $targets ) ) {
 			$placeholders = implode( ', ', array_fill( 0, count( $targets ), '%s' ) );
@@ -508,7 +522,6 @@ final class AutoPublishQueue {
 					"SELECT o.id, o.kind, o.item_id, o.creator_id, o.ai_generated, o.studio, o.ai_model, o.public_url, o.meta_json, o.status
 					 FROM {$outbox_t} o
 					 WHERE o.status = %s
-					   AND o.ai_generated = 1
 					   AND (
 					     SELECT COUNT(*)
 					     FROM {$jobs_t} j
@@ -777,23 +790,23 @@ final class AutoPublishQueue {
 			return "Platform 'shorts' requires a dedicated vertical short_video asset; skipped to avoid uploading a landscape video as a YouTube Short.";
 		}
 
-		// All remaining API platforms in LyricVideoPublisher require video media (`video_bytes` or `video_path`),
-		// except LinkedIn which supports text/article-link organization posts without video (#431).
-		// Tracks that include a rendered video asset are allowed on all video platforms (#416, #450).
+		// Video platforms upload a file when present. Text-capable platforms (Facebook, X, Bluesky,
+		// LinkedIn, Threads) can publish a caption/link post when the item has no video.
 		$video      = (string) ( $media['video_bytes'] ?? '' );
 		$video_path = trim( (string) ( $media['video_path'] ?? '' ) );
 		$video_size = (int) ( $media['video_size'] ?? 0 );
-		if ( $video !== '' || ( $video_path !== '' && $video_size > 0 ) ) {
+		$video_url  = trim( (string) ( $media['video_url'] ?? '' ) );
+		if ( $video !== '' || ( $video_path !== '' && $video_size > 0 ) || ( $platform === 'threads' && $video_url !== '' ) ) {
 			return null;
 		}
-		if ( $platform === 'linkedin' ) {
+		if ( in_array( $platform, self::TEXT_PLATFORMS, true ) ) {
 			$caption = trim( (string) ( $media['caption'] ?? '' ) );
 			$title   = trim( (string) ( $media['title'] ?? '' ) );
 			$url     = trim( (string) ( $media['url'] ?? '' ) );
 			if ( $caption !== '' || $title !== '' || $url !== '' ) {
 				return null;
 			}
-			return "No caption, title, or URL available for {$kind} post to 'linkedin'.";
+			return "No caption, title, or URL available for {$kind} post to '{$platform}'.";
 		}
 		if ( ! in_array( $kind, self::VIDEO_KINDS, true ) ) {
 			return "Platform '{$platform}' requires video media; kind '{$kind}' has no video asset.";
@@ -856,6 +869,38 @@ final class AutoPublishQueue {
 			return '';
 		}
 		return rtrim( $basedir, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . str_replace( [ '/', '\\' ], DIRECTORY_SEPARATOR, $rel );
+	}
+
+	/** Public https URL for a validated uploads path, or '' when the path is outside uploads. */
+	public static function upload_path_to_url( $path ) {
+		$info = self::validate_safe_upload_path( $path, self::MAX_MEDIA_BYTES );
+		if ( $info === null ) {
+			return '';
+		}
+		$basedir = is_string( self::$uploads_dir ) && self::$uploads_dir !== '' ? self::$uploads_dir : '';
+		$baseurl = is_string( self::$uploads_url ) && self::$uploads_url !== '' ? self::$uploads_url : '';
+		if ( ( $basedir === '' || $baseurl === '' ) && function_exists( 'wp_upload_dir' ) ) {
+			$u = wp_upload_dir();
+			if ( is_array( $u ) ) {
+				if ( $basedir === '' ) {
+					$basedir = (string) ( $u['basedir'] ?? '' );
+				}
+				if ( $baseurl === '' ) {
+					$baseurl = (string) ( $u['baseurl'] ?? '' );
+				}
+			}
+		}
+		$real_base = $basedir !== '' ? realpath( $basedir ) : false;
+		if ( $real_base === false ) {
+			return '';
+		}
+		$prefix = rtrim( $real_base, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+		if ( strpos( $info['path'], $prefix ) !== 0 ) {
+			return '';
+		}
+		$rel = str_replace( DIRECTORY_SEPARATOR, '/', substr( $info['path'], strlen( $prefix ) ) );
+		$url = rtrim( $baseurl, '/' ) . '/' . ltrim( $rel, '/' );
+		return ( stripos( $url, 'https://' ) === 0 ) ? $url : '';
 	}
 
 	/** Best-effort MIME inference from a local media path extension. */
@@ -962,14 +1007,16 @@ final class AutoPublishQueue {
 		}
 
 		$media = [
-			'title'      => $title !== '' ? $title : ( ucfirst( (string) ( $outbox_row['kind'] ?? 'item' ) ) . ' #' . (int) ( $outbox_row['item_id'] ?? 0 ) ),
-			'caption'    => $caption,
-			'url'        => $public_url,
-			'privacy'    => 'public',
-			'creator_id' => (int) ( $outbox_row['creator_id'] ?? 0 ),
-			'author_id'  => (int) ( $outbox_row['creator_id'] ?? 0 ),
+			'title'        => $title !== '' ? $title : ( ucfirst( (string) ( $outbox_row['kind'] ?? 'item' ) ) . ' #' . (int) ( $outbox_row['item_id'] ?? 0 ) ),
+			'caption'      => $caption,
+			'url'          => $public_url,
+			'privacy'      => 'public',
+			'creator_id'   => (int) ( $outbox_row['creator_id'] ?? 0 ),
+			'author_id'    => (int) ( $outbox_row['creator_id'] ?? 0 ),
+			'kind'         => (string) ( $outbox_row['kind'] ?? '' ),
+			'ai_generated' => ! empty( $outbox_row['ai_generated'] ),
 		];
-		foreach ( [ 'artist_name', 'language', 'genre', 'lyrics', 'lore', 'sources', 'bpm', 'musical_key' ] as $rk ) {
+		foreach ( [ 'artist_name', 'language', 'lang', 'genre', 'lyrics', 'lore', 'sources', 'bpm', 'musical_key' ] as $rk ) {
 			$rv = trim( (string) ( $meta[ $rk ] ?? '' ) );
 			if ( $rv !== '' ) {
 				$media[ $rk ] = $rv;
@@ -983,6 +1030,12 @@ final class AutoPublishQueue {
 		}
 		if ( ! empty( $meta['notebook_id'] ) && (int) $meta['notebook_id'] > 0 ) {
 			$media['notebook_id'] = (int) $meta['notebook_id'];
+		}
+		if ( ! empty( $meta['captions_i18n'] ) && is_array( $meta['captions_i18n'] ) ) {
+			$media['captions_i18n'] = $meta['captions_i18n'];
+		}
+		if ( ! empty( $meta['titles_i18n'] ) && is_array( $meta['titles_i18n'] ) ) {
+			$media['titles_i18n'] = $meta['titles_i18n'];
 		}
 
 		$video_path       = trim( (string) ( $meta['video_path'] ?? '' ) );
@@ -1038,7 +1091,7 @@ final class AutoPublishQueue {
 				$selected_video_path          = '';
 				$selected_video_mime          = '';
 			}
-		} elseif ( in_array( $pf, [ 'tiktok', 'instagram' ], true ) && $short_video_path !== '' ) {
+		} elseif ( in_array( $pf, [ 'tiktok', 'instagram', 'threads' ], true ) && $short_video_path !== '' ) {
 			if ( self::validate_safe_upload_path( $short_video_path, self::MAX_MEDIA_BYTES ) !== null ) {
 				$selected_video_path = $short_video_path;
 				$selected_video_mime = $short_video_mime;
@@ -1061,6 +1114,22 @@ final class AutoPublishQueue {
 				$vbytes = @file_get_contents( $vinfo['path'] );
 				if ( is_string( $vbytes ) && $vbytes !== '' ) {
 					$media['video_bytes'] = $vbytes;
+				}
+			}
+			$public_video = self::upload_path_to_url( $vinfo['path'] );
+			if ( $public_video !== '' ) {
+				$media['video_url'] = $public_video;
+			}
+		}
+
+		if ( class_exists( '\\AQ\\ReleaseCopy' ) ) {
+			$copy = ReleaseCopy::build_share_caption( (string) $platform, $media, '' );
+			if ( is_array( $copy ) ) {
+				if ( ! empty( $copy['title'] ) ) {
+					$media['title'] = (string) $copy['title'];
+				}
+				if ( isset( $copy['text'] ) && (string) $copy['text'] !== '' ) {
+					$media['caption'] = (string) $copy['text'];
 				}
 			}
 		}
@@ -1141,9 +1210,9 @@ final class AutoPublishQueue {
 			];
 		}
 
-		// 2. Verify outbox row is still pending & AI-generated.
+		// 2. Verify outbox row is still pending.
 		$outbox = AutoPublishOutbox::get( $kind, $item_id );
-		if ( ! is_array( $outbox ) || ( (string) ( $outbox['status'] ?? '' ) ) !== AutoPublishOutbox::STATUS_PENDING || empty( $outbox['ai_generated'] ) ) {
+		if ( ! is_array( $outbox ) || ( (string) ( $outbox['status'] ?? '' ) ) !== AutoPublishOutbox::STATUS_PENDING ) {
 			return self::finish_terminal( $job_id, $claim_token, $platform, self::STATUS_SKIPPED, 'Source item is no longer pending in outbox.' );
 		}
 

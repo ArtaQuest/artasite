@@ -129,6 +129,18 @@ final class Social {
 			'created'   => Data::now(),
 		] );
 		Economy::award_points( $uid, 1, 'volunteer', 'thread' . $id );
+		if ( class_exists( '\\AQ\\AutoPublishOutbox' ) ) {
+			$skip = AutoPublishOutbox::is_truthy_flag( Rest::p( $req, 'skip_autopublish', false ) )
+				|| AutoPublishOutbox::is_truthy_flag( Rest::p( $req, 'autopublish_opt_out', false ) );
+			AutoPublishOutbox::record_discussion( $id, $uid, [
+				'id'        => $id,
+				'author_id' => $uid,
+				'title'     => $title,
+				'body'      => (string) Rest::p( $req, 'body', '' ),
+				'lang'      => self::lang( $req ),
+				'status'    => 'publish',
+			], $skip );
+		}
 		return [ 'id' => $id ];
 	}
 
@@ -1029,6 +1041,9 @@ final class Social {
 		$wpdb->delete( Data::t( 'aq_votes' ), [ 'target_type' => 'thread', 'target_id' => $id ] );
 		$wpdb->delete( Data::t( 'aq_comments' ), [ 'context_type' => 'thread', 'context_id' => $id ] );
 		$wpdb->delete( Data::t( 'aq_threads' ), [ 'id' => $id ] );
+		if ( class_exists( '\\AQ\\AutoPublishOutbox' ) ) {
+			AutoPublishOutbox::mark_unpublished( 'discussion', $id, 'removed' );
+		}
 		return [ 'ok' => true, 'id' => (string) $id, 'redirect' => '/discussions/' ];
 	}
 

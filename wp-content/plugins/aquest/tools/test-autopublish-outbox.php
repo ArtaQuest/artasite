@@ -274,13 +274,13 @@ namespace {
 	$rb = \AQ\AutoPublishOutbox::get( 'book', $book_id );
 	$ok( is_array( $rb ) && (int) $rb['creator_id'] === 15 && $rb['public_url'] === "https://artaquest.com/read/{$book_id}/", 'book publish creates outbox row' );
 
-	// 7. Notebook Studio: request (draft -> pending) creates NONE; human notebook (ai_generated=0) creates NONE;
+	// 7. Notebook Studio: request (draft -> pending) creates NONE; human notebook confirmation creates a row;
 	//    AI notebook saved via REST + confirmed (pending -> published) creates ONE.
 	$nb_human = \AQ\Data::insert( 'aq_notebooks', [ 'author_id' => 16, 'kind' => 'article', 'slug' => 'human-paper', 'title' => 'Human Paper', 'abstract' => 'Hand written', 'status' => 'draft' ] );
 	\AQ\Data::update( 'aq_notebooks', [ 'status' => 'pending', 'updated' => time() ], [ 'id' => $nb_human, 'status' => 'draft' ] );
 	$ok( \AQ\AutoPublishOutbox::get( 'notebook', $nb_human ) === null, 'notebook publish request (pending) creates no outbox row' );
 	\AQ\Data::update( 'aq_notebooks', [ 'status' => 'published', 'updated' => time() ], [ 'id' => $nb_human, 'status' => 'pending' ] );
-	$ok( \AQ\AutoPublishOutbox::get( 'notebook', $nb_human ) === null, 'non-AI notebook confirmation creates no outbox row' );
+	$ok( is_array( \AQ\AutoPublishOutbox::get( 'notebook', $nb_human ) ), 'non-AI notebook confirmation creates an outbox row' );
 
 	$nb_ai = \AQ\Data::insert( 'aq_notebooks', [ 'author_id' => 17, 'kind' => 'music', 'slug' => 'ai-symphony', 'title' => 'AI Symphony', 'abstract' => 'Generated score', 'status' => 'draft' ] );
 	// Persist ai_generated + ai_model via REST save hook (without touching ipynb).
@@ -310,12 +310,12 @@ namespace {
 	$ok( is_array( $rlv ) && (int) $rlv['creator_id'] === 18 && $rlv['status'] === 'pending', 'lyric video publish creates outbox row' );
 	// Repeat same lyric video publish -> no duplicate.
 	\AQ\AutoPublishOutbox::on_rest_post_dispatch( new T_Outbox_Response( $lv_payload, 200 ), null, $lv_req );
-	$ok( $count_outbox() === 7, 'all 7 AI studios produced exactly 7 unique outbox rows' );
+	$ok( $count_outbox() === 8, 'studio publishes including the human notebook produced 8 unique outbox rows' );
 
-	// 9. Non-AI guards: non-AI track + non-AI lyric video + direct record(ai_generated=false) create zero rows.
+	// 9. Non-AI public content is queued; per-item opt-out still skips.
 	$non_ai_track = \AQ\Data::insert( 'aq_tracks', [ 'author_id' => 19, 'slug' => 'human-guitar', 'title' => 'Human Guitar', 'ai_generated' => 0, 'status' => 'draft', 'track_state' => 'review' ] );
 	\AQ\Data::update( 'aq_tracks', [ 'status' => 'published', 'track_state' => 'live', 'updated' => time() ], [ 'id' => $non_ai_track, 'status' => 'draft' ] );
-	$ok( \AQ\AutoPublishOutbox::get( 'track', $non_ai_track ) === null, 'non-AI track creates no outbox row' );
+	$ok( is_array( \AQ\AutoPublishOutbox::get( 'track', $non_ai_track ) ), 'non-AI track creates an outbox row' );
 
 	$lv_non_ai = new T_Outbox_Request( 'POST', '/aq/v1/studio/lyric-video/publish', [
 		'track_id'     => 99,
@@ -323,9 +323,10 @@ namespace {
 		'ai_generated' => false,
 	] );
 	\AQ\AutoPublishOutbox::on_rest_post_dispatch( new T_Outbox_Response( [ 'ok' => true, 'title' => 'Manual Video' ], 200 ), null, $lv_non_ai );
-	$ok( \AQ\AutoPublishOutbox::get( 'lyric_video', 99 ) === null, 'non-AI lyric video creates no outbox row' );
-	$ok( \AQ\AutoPublishOutbox::record( 'book', 999, 20, [ 'ai_generated' => false ] ) === false, 'direct record with ai_generated=false returns false' );
-	$ok( $count_outbox() === 7, 'non-AI publishes add zero outbox rows' );
+	$ok( is_array( \AQ\AutoPublishOutbox::get( 'lyric_video', 99 ) ), 'non-AI lyric video creates an outbox row' );
+	$ok( \AQ\AutoPublishOutbox::record( 'book', 999, 20, [ 'ai_generated' => false, 'title' => 'Human Book' ] ) === true, 'direct record with ai_generated=false still queues public content' );
+	$ok( \AQ\AutoPublishOutbox::record( 'book', 1000, 20, [ 'title' => 'Opted Out', 'skip_autopublish' => true ] ) === false, 'per-item skip_autopublish opt-out creates no outbox row' );
+	$ok( $count_outbox() === 11, 'non-AI publishes add outbox rows unless opted out' );
 
 	// 10. Unpublish / remove / demote marks outbox rows as unpublished.
 	// 10a. Soft delete (Music::remove pattern).
