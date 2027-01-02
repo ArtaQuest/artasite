@@ -422,7 +422,7 @@ final class ReleaseIngest {
 		];
 		self::write_release_meta( $release_dir, $release_meta );
 
-		if ( ( $publish_now || $is_scheduled ) && $ai_generated ) {
+		if ( $publish_now || $is_scheduled ) {
 			AutoPublishOutbox::record(
 				'track',
 				$track_id,
@@ -488,8 +488,8 @@ final class ReleaseIngest {
 		$ai_flag     = array_key_exists( 'ai_generated', $track )
 			? AutoPublishOutbox::is_truthy_flag( $track['ai_generated'] )
 			: ( array_key_exists( 'ai_generated', $stored_meta ) ? AutoPublishOutbox::is_truthy_flag( $stored_meta['ai_generated'] ) : true );
-		if ( ! $ai_flag ) {
-			return Rest::err( 'not_ai_generated', 'Only AI-generated releases can be auto-distributed.', 400 );
+		if ( AutoPublishOutbox::is_opted_out( 'track', [ 'ai_generated' => $ai_flag ] ) ) {
+			return Rest::err( 'opted_out', 'This release is opted out of auto-publish.', 400 );
 		}
 
 		// Resolve optional `publish_at`: enforce >=24h lead when supplied on request;
@@ -625,7 +625,7 @@ final class ReleaseIngest {
 			'musical_key'        => $musical_key,
 			'tags'               => $tags,
 			'platform_overrides' => $platform_overrides,
-			'ai_generated'       => true,
+			'ai_generated'       => $ai_flag,
 			'notebook_id'      => $notebook_id,
 			'audio_path'       => $audio_path,
 			'audio_mime'       => $audio_mime,
@@ -669,7 +669,7 @@ final class ReleaseIngest {
 		} elseif ( $audio_path !== '' || ! empty( $track['audio_url'] ) ) {
 			$target_platforms = array_values( array_unique( array_merge(
 				AutoPublishQueue::AUDIO_PLATFORMS,
-				[ 'x', 'instagram', 'linkedin' ]
+				[ 'x', 'instagram', 'linkedin', 'facebook', 'bsky', 'threads' ]
 			) ) );
 		}
 		$queued_platforms = ! empty( $target_platforms )
@@ -692,10 +692,11 @@ final class ReleaseIngest {
 	// ── Internal helpers ───────────────────────────────────────────────────────
 
 	private static function build_outbox_meta( $track_id, array $m ) {
+		$ai_generated = array_key_exists( 'ai_generated', $m ) ? (bool) $m['ai_generated'] : true;
 		$meta = [
-			'ai_generated' => true,
+			'ai_generated' => $ai_generated,
 			'studio'       => 'artasound',
-			'ai_model'     => 'release-ingest',
+			'ai_model'     => $ai_generated ? 'release-ingest' : '',
 			'public_url'   => AutoPublishOutbox::public_url( '/listen/' . (int) $track_id . '/' ),
 			'title'        => (string) ( $m['title'] ?? '' ),
 			'slug'         => (string) ( $m['slug'] ?? '' ),

@@ -86,6 +86,8 @@ final class LyricVideo {
 		'x'          => [ 'name' => 'X',                     'ratio' => '16:9', 'specs' => '16:9 · 1280x720 · <=280 char post',                'launchUrl' => 'https://x.com/compose/post' ],
 		'facebook'   => [ 'name' => 'Facebook',              'ratio' => '16:9', 'specs' => '16:9 · 1920x1080 · 60 FPS',                        'launchUrl' => 'https://business.facebook.com/' ],
 		'soundcloud' => [ 'name' => 'SoundCloud',            'ratio' => '1:1',  'specs' => '1:1 · 1600x1600 Cover · WAV/MP3 Audio',            'launchUrl' => 'https://soundcloud.com/upload' ],
+		'linkedin'   => [ 'name' => 'LinkedIn',              'ratio' => '16:9', 'specs' => 'Organization post · video or article link',         'launchUrl' => 'https://www.linkedin.com/' ],
+		'threads'    => [ 'name' => 'Threads',               'ratio' => '9:16', 'specs' => 'Video or text · <=500 characters',                  'launchUrl' => 'https://www.threads.net/' ],
 	];
 
 	/** Test seams (null in production). */
@@ -1110,6 +1112,8 @@ final class LyricVideo {
 				$caption = substr( $caption, 0, 277 ) . '...';
 			} elseif ( $k === 'bsky' && strlen( $caption ) > 300 ) {
 				$caption = substr( $caption, 0, 297 ) . '...';
+			} elseif ( $k === 'threads' && strlen( $caption ) > 500 ) {
+				$caption = substr( $caption, 0, 497 ) . '...';
 			}
 			$kit[ $k ] = [
 				'name'      => $meta['name'],

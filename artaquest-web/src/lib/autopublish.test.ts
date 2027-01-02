@@ -63,7 +63,9 @@ describe("autopublish status normalization & labels", () => {
     assert.equal(platformDisplayName("youtube"), "YouTube");
     assert.equal(platformDisplayName("shorts"), "YouTube Shorts");
     assert.equal(platformDisplayName("bsky"), "Bluesky");
+    assert.equal(platformDisplayName("threads"), "Threads");
     assert.equal(kindDisplayName("lyric_video"), "Lyric Video");
+    assert.equal(kindDisplayName("discussion"), "Discussion");
     assert.equal(formatTierSharePct(0), "0%");
     assert.equal(formatTierSharePct(0.5), "50%");
     assert.equal(formatTierSharePct(0.7), "70%");

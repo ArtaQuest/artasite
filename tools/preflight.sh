@@ -406,6 +406,7 @@ run_aq_php_test "AutoPublishAdapters — ArtaQuest targets, adapters, author tag
 run_aq_php_test "AutoPublishE2E — outbox, kill switch, mocked publish, owner scope, revenue" test-autopublish-e2e.php
 run_aq_php_test "AutoPublishOutbox — AI flag, studio publish hooks, idempotency" test-autopublish-outbox.php
 run_aq_php_test "AutoPublishQueue — idempotent worker, leases, backoff, kill switch" test-autopublish-queue.php
+run_aq_php_test "AutoPublishPreflight — live token checks, Threads, captions" test-autopublish-preflight.php
 run_aq_php_test "Calendar — agenda, sorting, cal URLs, VEVENT, gcal"  test-calendar.php
 run_aq_php_test "ArtaCast — primary host resolution"                  test-cast-host.php
 run_aq_php_test "Chat — gc_blobs preserves room attachments (#586)"   test-chat-gc-blobs.php

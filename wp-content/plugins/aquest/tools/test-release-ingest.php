@@ -425,7 +425,7 @@ namespace {
 	$check( (int) ( $dist['distrokid_job_id'] ?? 0 ) > 0, 'distribute enqueues DistroKid job and returns distrokid_job_id' );
 	$check( ( $dist['queue_enabled'] ?? true ) === false, 'distribute reports queue_enabled=false when kill switch is off' );
 	$qpf = $dist['queued_platforms'] ?? [];
-	$check( count( $qpf ) === count( \AQ\AutoPublishQueue::TARGET_PLATFORMS ), 'video-bearing track queues all 9 social platforms' );
+	$check( count( $qpf ) === count( \AQ\AutoPublishQueue::TARGET_PLATFORMS ), 'video-bearing track queues every social platform' );
 	$check( in_array( 'youtube', $qpf, true ) && in_array( 'instagram', $qpf, true ) && in_array( 'soundcloud', $qpf, true ), 'queued_platforms includes youtube, instagram, and soundcloud' );
 
 	$track_pub = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid ] );
@@ -513,15 +513,17 @@ namespace {
 	$tid_a  = (int) ( $ing_audio['track_id'] ?? 0 );
 	$dist_a = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_a ] ) );
 	$check(
-		is_array( $dist_a ) && ( $dist_a['queued_platforms'] ?? [] ) === [ 'instagram', 'x', 'soundcloud', 'linkedin' ],
-		'audio-only track queues instagram, x, soundcloud, and linkedin'
+		is_array( $dist_a ) && ( $dist_a['queued_platforms'] ?? [] ) === [ 'instagram', 'facebook', 'x', 'bsky', 'soundcloud', 'linkedin', 'threads' ],
+		'audio-only track queues soundcloud plus text-capable social platforms'
 	);
 	$outbox_a   = \AQ\AutoPublishOutbox::get( 'track', $tid_a );
 	$media_li_a = \AQ\AutoPublishQueue::resolve_media( $outbox_a, 'linkedin' );
 	$media_x_a  = \AQ\AutoPublishQueue::resolve_media( $outbox_a, 'x' );
 	$media_ig_a = \AQ\AutoPublishQueue::resolve_media( $outbox_a, 'instagram' );
 	$check( null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'linkedin', $media_li_a ), 'audio-only track is allowed on linkedin without video' );
-	$check( is_string( \AQ\AutoPublishQueue::media_skip_reason( 'track', 'x', $media_x_a ) ), 'audio-only track on x returns explicit video-required skip reason' );
+	$check( null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'x', $media_x_a ), 'audio-only track on x can publish a text/link post' );
+	$media_th_a = \AQ\AutoPublishQueue::resolve_media( $outbox_a, 'threads' );
+	$check( null === \AQ\AutoPublishQueue::media_skip_reason( 'track', 'threads', $media_th_a ), 'audio-only track on threads can publish a text/link post' );
 	$check( is_string( \AQ\AutoPublishQueue::media_skip_reason( 'track', 'instagram', $media_ig_a ) ), 'audio-only track on instagram returns explicit video-required skip reason' );
 
 	// Guard (#431): removed audio platform must never reappear in pipeline code, docs, or UI.
@@ -568,8 +570,8 @@ namespace {
 	);
 	$tid_h  = (int) ( $ing_human['track_id'] ?? 0 );
 	$dist_h = \AQ\ReleaseIngest::rest_distribute( new T_Ingest_Request( [ 'id' => $tid_h ] ) );
-	$check( $dist_h instanceof \WP_REST_Response && $dist_h->get_status() === 400, 'non-AI track is rejected on distribute with 400' );
-	$check( null === \AQ\AutoPublishOutbox::get( 'track', $tid_h ), 'non-AI track creates no outbox row' );
+	$check( is_array( $dist_h ) && ! empty( $dist_h['ok'] ), 'non-AI track can be distributed' );
+	$check( is_array( \AQ\AutoPublishOutbox::get( 'track', $tid_h ) ), 'non-AI track creates an outbox row' );
 
 	// 7. Scheduled auto-publish (`publish_at` >= 24h lead enforcement & tick release, #450).
 	$too_soon_iso = gmdate( 'Y-m-d\TH:i:s\Z', $base_now + 3600 ); // 1 hour from now (< 24h)
@@ -669,7 +671,7 @@ namespace {
 	$cur_now  = $sched_ts;
 	$tick_due = \AQ\AutoPublishQueue::tick( 20 );
 	$check( (int) ( $tick_due['scheduled_published'] ?? 0 ) === 1, 'tick at publish_at transitions scheduled track to live' );
-	$check( (int) ( $tick_due['claimed'] ?? 0 ) === 9 && count( $dispatched ) === 9, 'tick at publish_at claims and dispatches all 9 scheduled platform jobs' );
+	$check( (int) ( $tick_due['claimed'] ?? 0 ) === count( \AQ\AutoPublishQueue::TARGET_PLATFORMS ) && count( $dispatched ) === count( \AQ\AutoPublishQueue::TARGET_PLATFORMS ), 'tick at publish_at claims and dispatches every scheduled platform job' );
 	$sched_track4 = \AQ\Data::one( 'SELECT status, track_state FROM wp_aq_tracks WHERE id = %d', [ $tid_s ] );
 	$check( $sched_track4['status'] === 'published' && $sched_track4['track_state'] === 'live', 'track transitions to published/live at publish_at' );
 

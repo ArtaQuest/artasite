@@ -38,7 +38,7 @@ Each language releases at 09:00 in its own local time. There are six releases pe
 - If one platform fails, is missing a token, or needs a browser step, **do not block the others**. Publish to all remaining working platforms at the window.
 - Record each failed or skipped channel separately, with the error and what is needed (token, session, or browser step), and retry that channel as soon as it works. A retry must not create a duplicate post.
 - artaquest.com is one channel among the others. If the `@artaceo` publish or Distribute step cannot run programmatically, the social channels still publish on time. Fill in the artaquest.com listen link afterwards when the track is on the site.
-- Channels in the pipeline: artaquest.com, YouTube (`@ArtaQuestOfficial`, full 1080p video and the 9:16 Short of 60 seconds or less), Bluesky (`@artaquest.com`), X (`@ArtaQuestMedia`), Instagram (`@artaquest`), Facebook (ArtaQuest Page), LinkedIn (company/artaquest), SoundCloud (soundcloud.com/artaquest), TikTok, and DistroKid.
+- Channels in the pipeline: artaquest.com, YouTube (`@ArtaQuestOfficial`, full 1080p video and the 9:16 Short of 60 seconds or less), Bluesky (`@artaquest.com`), X (`@ArtaQuestMedia`), Instagram (`@artaquest`), Facebook (ArtaQuest Page), LinkedIn (company/artaquest), SoundCloud (soundcloud.com/artaquest), TikTok, Threads, and DistroKid.
 
 ## 4. Brand and disclosure rules
 
@@ -84,3 +84,13 @@ These standards apply to every ArtaSong / ArtaQuest music video release, in ever
 - **Subtitles required:** Every music video must have synced subtitles burned in or attached. Never publish a video without subtitles.
 - **Lyrics in descriptions:** Include the track's full lyrics in the video and post descriptions on every platform that supports description text.
 - **Traced and animated illustration (no random lightning):** Do not use random lightning or generic overlay effects. Carefully trace and animate the illustration itself.
+
+## 8. All public content, Threads, captions, and live preflight
+
+- Every publicly published studio work, notebook, lyric video, and discussion is queued to the auto-publish outbox, including human-authored items. AI labelling is kept when the item is AI-generated.
+- Per-item opt-out: `skip_autopublish` or `autopublish_opt_out`. Per-type opt-out: admin option `aq_autopublish_opt_out_kinds`.
+- Repeated publishes and edits update the same `(kind, item_id)` outbox row and never create a second job for a platform that already has one.
+- Threads uses `THREADS_USER_ID` and `THREADS_ACCESS_TOKEN`. Video posts need a public `video_url`; otherwise Threads publishes a text post with the ArtaQuest link.
+- Captions are built once per platform (X 280, Bluesky 300, Threads 500, YouTube title 100) and prefer `fa` / `en` / `tr` copy when the item carries it. Shorts, TikTok, Instagram Reels, and Threads prefer the vertical short video when it exists.
+- Live credential preflight: `GET /wp-json/aq/v1/autopublish/admin/preflight` (admin session only). It never posts. The Auto-publish Ops panel has **Run live preflight**.
+- `aq_autopublish_enabled` stays OFF until an operator turns it on.

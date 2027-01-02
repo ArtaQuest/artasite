@@ -392,6 +392,16 @@ final class SecretRegistry {
 			'LyricVideoPublisher.php · auto-publish',
 			'linkedin.com/developers → the app → Auth → OAuth 2.0 token with w_organization_social for an ArtaQuest Company Page admin.',
 			'LinkedIn organization publishing returns not_connected.' ],
+		'THREADS_USER_ID' => [ 'Social publishing', 'none', 'optional',
+			'Official ArtaQuest Threads user ID (pairs with THREADS_ACCESS_TOKEN).',
+			'LyricVideoPublisher.php · AutoPublishPreflight.php · auto-publish',
+			'developers.facebook.com → the Meta app → Threads → API setup, or GET graph.threads.net/v1.0/me?fields=id while authorised as the official Threads account.',
+			'Threads auto-publishing returns not_connected.' ],
+		'THREADS_ACCESS_TOKEN' => [ 'Social publishing', 'standard', 'optional',
+			'Threads long-lived user access token with threads_basic and threads_content_publish (pairs with THREADS_USER_ID). Used only for the official ArtaQuest Threads account.',
+			'LyricVideoPublisher.php · AutoPublishPreflight.php · auto-publish',
+			'developers.facebook.com → the Meta app → Threads → generate a long-lived token for the official ArtaQuest Threads account with threads_basic and threads_content_publish. Refresh before the 60-day expiry: GET graph.threads.net/refresh_access_token.',
+			'Threads auto-publishing returns not_connected.' ],
 
 		// ── Bot tokens ──────────────────────────────────────────────────────────────────────────
 		'BOT_ARTA_TOKEN' => [ 'Bot tokens', 'standard', 'optional',

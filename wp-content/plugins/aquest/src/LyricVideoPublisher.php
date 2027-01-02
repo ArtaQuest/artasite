@@ -18,6 +18,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   - tiktok           : TikTok Content Posting API v2 (OAuth v2 token refresh + video/init + chunked PUT + status/fetch)
  *   - soundcloud       : SoundCloud POST /tracks multipart audio upload (with optional artwork)
  *   - linkedin         : LinkedIn organization-only Posts/Videos REST API (urn:li:organization:*)
+ *   - threads          : Threads API container flow (create container, wait until FINISHED, publish)
+ *                        for VIDEO (public video_url) and TEXT posts on the official ArtaQuest account
  *
  * Streaming & large media (#450):
  *   - Accepts either in-memory `video_bytes`/`audio_bytes` OR disk paths `video_path`/`audio_path`
@@ -57,6 +59,8 @@ final class LyricVideoPublisher {
 	const SOUNDCLOUD_LOCK_TTL    = 30;
 	const LINKEDIN_API           = 'https://api.linkedin.com/rest/';
 	const LINKEDIN_VERSION       = '202611';
+	const THREADS_API            = 'https://graph.threads.net/v1.0/';
+	const THREADS_TEXT_MAX       = 500;
 	const X_CHUNK_BYTES          = 4194304;  // 4 MiB per X APPEND chunk
 	const TIKTOK_CHUNK_BYTES     = 10485760; // 10 MiB per TikTok upload chunk
 	const TIKTOK_MIN_CHUNK_BYTES = 5242880;  // 5 MiB minimum trailing chunk before merge
@@ -73,6 +77,7 @@ final class LyricVideoPublisher {
 		'tiktok'     => 'tiktok',
 		'soundcloud' => 'soundcloud',
 		'linkedin'   => 'linkedin',
+		'threads'    => 'threads',
 	];
 
 	/** Test seam: callable( $method, $url, $args ) => [ code, body, headers? ]. Null in production. */
@@ -175,6 +180,8 @@ final class LyricVideoPublisher {
 					|| ( $has( 'SOUNDCLOUD_REFRESH_TOKEN' ) && $has( 'SOUNDCLOUD_CLIENT_ID' ) && $has( 'SOUNDCLOUD_CLIENT_SECRET' ) );
 			case 'linkedin':
 				return $has( 'LINKEDIN_PUBLISH_ACCESS_TOKEN' ) && $has( 'LINKEDIN_ORG_URN' );
+			case 'threads':
+				return $has( 'THREADS_ACCESS_TOKEN' ) && $has( 'THREADS_USER_ID' );
 			default:
 				return false;
 		}
@@ -200,6 +207,8 @@ final class LyricVideoPublisher {
 				return [ 'SOUNDCLOUD_ACCESS_TOKEN' ];
 			case 'linkedin':
 				return [ 'LINKEDIN_PUBLISH_ACCESS_TOKEN', 'LINKEDIN_ORG_URN' ];
+			case 'threads':
+				return [ 'THREADS_ACCESS_TOKEN', 'THREADS_USER_ID' ];
 			default:
 				return [];
 		}
@@ -209,7 +218,7 @@ final class LyricVideoPublisher {
 	public static function is_api_platform( $platform ) {
 		return in_array(
 			$platform,
-			[ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok', 'soundcloud', 'linkedin' ],
+			[ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok', 'soundcloud', 'linkedin', 'threads' ],
 			true
 		);
 	}
@@ -221,6 +230,9 @@ final class LyricVideoPublisher {
 		}
 		if ( $platform === 'linkedin' ) {
 			return 'https://www.linkedin.com/';
+		}
+		if ( $platform === 'threads' ) {
+			return 'https://www.threads.net/';
 		}
 		return '';
 	}
@@ -381,7 +393,7 @@ final class LyricVideoPublisher {
 	/**
 	 * Publish rendered media to one official ArtaQuest platform account.
 	 *
-	 * @param string   $platform   Platform key (youtube|shorts|instagram|facebook|x|bsky|tiktok|soundcloud|linkedin).
+	 * @param string   $platform   Platform key (youtube|shorts|instagram|facebook|x|bsky|tiktok|soundcloud|linkedin|threads).
 	 * @param array    $media      [ video_bytes, video_path, video_size, video_mime, video_name,
 	 *                               audio_bytes, audio_path, audio_size, audio_mime, audio_name,
 	 *                               thumb_bytes, thumb_mime, title, caption, privacy, url,
@@ -512,6 +524,9 @@ final class LyricVideoPublisher {
 					break;
 				case 'linkedin':
 					$res = self::publish_linkedin( $media, $secrets, $author_tag );
+					break;
+				case 'threads':
+					$res = self::publish_threads( $media, $secrets, $author_tag );
 					break;
 				default:
 					$res = [ 'status' => 'failed', 'error' => 'Unsupported platform.' ];
@@ -753,10 +768,10 @@ final class LyricVideoPublisher {
 	 * `$media` payload carries release metadata (#451); returns null for legacy minimal payloads.
 	 */
 	private static function prepare_platform_copy( $platform, array $media, $author_tag = '' ) {
-		if ( ! class_exists( '\\AQ\\ReleaseCopy' ) || ! ReleaseCopy::should_optimize( $media ) ) {
+		if ( ! class_exists( '\\AQ\\ReleaseCopy' ) ) {
 			return null;
 		}
-		return ReleaseCopy::build_platform_copy( (string) $platform, $media, (string) $author_tag );
+		return ReleaseCopy::build_share_caption( (string) $platform, $media, (string) $author_tag );
 	}
 
 	// ── YouTube / YouTube Shorts (official ArtaQuest channel ONLY, never @artafather) ──
@@ -1127,10 +1142,7 @@ final class LyricVideoPublisher {
 			: self::apply_author_tag( (string) ( $media['caption'] ?? $title ), $author_tag, 5000 );
 		$vsrc    = self::media_source( $media, 'video' );
 		if ( $vsrc['size'] <= 0 ) {
-			return [
-				'status' => 'failed',
-				'error'  => 'Facebook publish requires rendered video media.',
-			];
+			return self::publish_facebook_text( $page_id, $token, $desc, (string) ( $media['url'] ?? '' ) );
 		}
 		$mime = (string) ( $media['video_mime'] ?? 'video/mp4' );
 		$name = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
@@ -1239,12 +1251,6 @@ final class LyricVideoPublisher {
 
 		$vsrc  = self::media_source( $media, 'video' );
 		$total = $vsrc['size'];
-		if ( $total <= 0 ) {
-			return [
-				'status' => 'failed',
-				'error'  => 'X publish requires rendered video media.',
-			];
-		}
 		$mime   = (string) ( $media['video_mime'] ?? 'video/mp4' );
 		$name   = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
 		$copy   = self::prepare_platform_copy( 'x', $media, $author_tag );
@@ -1254,6 +1260,15 @@ final class LyricVideoPublisher {
 		$thread = ( is_array( $copy ) && ! empty( $copy['thread'] ) && is_array( $copy['thread'] ) )
 			? $copy['thread']
 			: [];
+		if ( $total <= 0 ) {
+			if ( trim( $text ) === '' ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'X publish requires video media or caption text.',
+				];
+			}
+			return self::publish_x_text( $token, $text, $thread, $rotated );
+		}
 
 		// 1. INIT
 		[ $c1, $j1 ] = self::http_full( 'POST', self::X_API . 'media/upload/initialize', [
@@ -1416,18 +1431,111 @@ final class LyricVideoPublisher {
 		return $out;
 	}
 
+	/** Text-only X post used when the source item has no video asset. */
+	private static function publish_x_text( $token, $text, array $thread, $rotated ) {
+		[ $ct, $jt ] = self::http_full( 'POST', self::X_API . 'tweets', [
+			'headers' => [
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'application/json',
+				'Accept'        => 'application/json',
+			],
+			'body' => wp_json_encode( [ 'text' => $text ] ),
+		] );
+		$tweet_id = (string) ( $jt['data']['id'] ?? '' );
+		if ( $ct < 200 || $ct >= 300 || $tweet_id === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'X post creation failed: ' . self::x_error( $ct, $jt ),
+			];
+		}
+		$thread_ids   = [];
+		$thread_error = '';
+		$prev_id      = $tweet_id;
+		foreach ( $thread as $reply_text ) {
+			$reply_text = trim( (string) $reply_text );
+			if ( $reply_text === '' ) {
+				continue;
+			}
+			[ $cr, $jr ] = self::http_full( 'POST', self::X_API . 'tweets', [
+				'headers' => [
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'application/json',
+					'Accept'        => 'application/json',
+				],
+				'body' => wp_json_encode( [
+					'text'  => $reply_text,
+					'reply' => [ 'in_reply_to_tweet_id' => $prev_id ],
+				] ),
+			] );
+			$rid = (string) ( $jr['data']['id'] ?? '' );
+			if ( $cr < 200 || $cr >= 300 || $rid === '' ) {
+				$thread_error = 'X lyrics thread reply failed: ' . self::x_error( $cr, $jr );
+				break;
+			}
+			$thread_ids[] = $rid;
+			$prev_id      = $rid;
+		}
+		$out = [
+			'status'  => 'published',
+			'id'      => $tweet_id,
+			'url'     => 'https://x.com/i/status/' . rawurlencode( $tweet_id ),
+			'message' => 'Published to X.',
+		];
+		if ( ! empty( $thread_ids ) ) {
+			$out['thread_ids'] = $thread_ids;
+		}
+		if ( $thread_error !== '' ) {
+			$out['thread_error'] = $thread_error;
+		}
+		if ( $rotated ) {
+			$out['refresh_token_rotated'] = true;
+		}
+		return $out;
+	}
+
+	/** Facebook Page feed post used when the source item has no video asset. */
+	private static function publish_facebook_text( $page_id, $token, $message, $link ) {
+		$message = trim( (string) $message );
+		if ( $message === '' && trim( (string) $link ) === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Facebook publish requires video media or caption text.',
+			];
+		}
+		$fields = [ 'message' => $message ];
+		if ( self::is_https_url( $link ) ) {
+			$fields['link'] = $link;
+		}
+		[ $code, $j ] = self::http_full( 'POST', self::META_API . rawurlencode( (string) $page_id ) . '/feed', [
+			'headers' => [
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'application/json',
+				'Accept'        => 'application/json',
+			],
+			'body' => wp_json_encode( $fields ),
+		] );
+		$pid = (string) ( $j['id'] ?? '' );
+		if ( $code < 200 || $code >= 300 || $pid === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Facebook feed post failed: ' . self::meta_error( $code, $j ),
+			];
+		}
+		return [
+			'status'  => 'published',
+			'id'      => $pid,
+			'url'     => 'https://www.facebook.com/' . rawurlencode( $pid ),
+			'message' => 'Published to Facebook Page.',
+		];
+	}
+
 	// ── Bluesky (AT Protocol video upload + createRecord) ─────────────────────
 
 	private static function publish_bsky( array $media, array $secrets, array &$extra_secrets = [], $author_tag = '' ) {
 		$handle   = $secrets['BLUESKY_HANDLE'];
 		$password = $secrets['BLUESKY_APP_PASSWORD'];
 		$vsrc     = self::media_source( $media, 'video' );
-		if ( $vsrc['size'] <= 0 ) {
-			return [
-				'status' => 'failed',
-				'error'  => 'Bluesky publish requires rendered video media.',
-			];
-		}
+		$has_video = $vsrc['size'] > 0;
 		$mime      = (string) ( $media['video_mime'] ?? 'video/mp4' );
 		$name      = (string) ( $media['video_name'] ?? 'lyric-video.mp4' );
 		$copy      = self::prepare_platform_copy( 'bsky', $media, $author_tag );
@@ -1486,6 +1594,8 @@ final class LyricVideoPublisher {
 		}
 		$pds_xrpc = $pds_endpoint . '/xrpc/';
 
+		$blob = null;
+		if ( $has_video ) {
 		// 2. Request service auth token for com.atproto.repo.uploadBlob targeting the user's PDS.
 		$exp = time() + 1800;
 		[ $c2, $j2 ] = self::http_full(
@@ -1569,18 +1679,37 @@ final class LyricVideoPublisher {
 				'error'  => 'Bluesky video job did not return a processed video blob.',
 			];
 		}
+		}
 
-		// 5. Create root post record with embedded video (and rich-text facets/langs when optimized).
+		if ( ! $has_video && trim( $text ) === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Bluesky publish requires video media or caption text.',
+			];
+		}
+
+		// 5. Create root post record (video embed when present; text/link otherwise).
 		$root_record = [
 			'$type'     => 'app.bsky.feed.post',
 			'text'      => $text,
 			'createdAt' => gmdate( 'Y-m-d\TH:i:s\Z' ),
-			'embed'     => [
+		];
+		if ( $has_video ) {
+			$root_record['embed'] = [
 				'$type' => 'app.bsky.embed.video',
 				'video' => $blob,
 				'alt'   => $title,
-			],
-		];
+			];
+		} elseif ( ! empty( $media['url'] ) && self::is_https_url( $media['url'] ) ) {
+			$root_record['embed'] = [
+				'$type'    => 'app.bsky.embed.external',
+				'external' => [
+					'uri'         => (string) $media['url'],
+					'title'       => $title !== '' ? $title : 'ArtaQuest',
+					'description' => self::clip_utf8( $text, 300 ),
+				],
+			];
+		}
 		if ( is_array( $copy ) ) {
 			$facets = ReleaseCopy::bsky_facets( $text );
 			if ( ! empty( $facets ) ) {
@@ -2331,6 +2460,192 @@ final class LyricVideoPublisher {
 			'url'     => 'https://www.linkedin.com/feed/update/' . rawurlencode( $post_urn ) . '/',
 			'message' => 'Published to LinkedIn.',
 		];
+	}
+
+	// ── Threads (container create → status poll → publish) ───────────────────
+
+	/**
+	 * Official Threads API flow: POST /{user-id}/threads, poll GET /{container-id}?fields=status,
+	 * then POST /{user-id}/threads_publish. Video posts require a public https video_url.
+	 * Text posts are used when no public video URL is available. Never posts during preflight.
+	 */
+	private static function publish_threads( array $media, array $secrets, $author_tag = '' ) {
+		$token   = $secrets['THREADS_ACCESS_TOKEN'];
+		$user_id = $secrets['THREADS_USER_ID'];
+		$copy    = self::prepare_platform_copy( 'threads', $media, $author_tag );
+		$text    = is_array( $copy )
+			? (string) $copy['text']
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, self::THREADS_TEXT_MAX );
+		$text    = self::clip_threads_text( $text );
+
+		$video_url = trim( (string) ( $media['video_url'] ?? $media['short_video_url'] ?? '' ) );
+		if ( ! self::is_https_url( $video_url ) ) {
+			$video_url = self::stage_public_video_url( $media );
+		}
+		$use_video = self::is_https_url( $video_url );
+		if ( ! $use_video && trim( $text ) === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Threads publish requires a public video URL or caption text.',
+			];
+		}
+
+		$payload = [
+			'media_type' => $use_video ? 'VIDEO' : 'TEXT',
+			'text'       => $text,
+		];
+		if ( $use_video ) {
+			$payload['video_url'] = $video_url;
+		} elseif ( ! empty( $media['url'] ) && self::is_https_url( $media['url'] ) ) {
+			$payload['link_attachment'] = (string) $media['url'];
+		}
+		if ( ! empty( $media['ai_generated'] ) ) {
+			$payload['is_made_with_ai'] = true;
+		}
+
+		$headers = [
+			'Authorization' => 'Bearer ' . $token,
+			'Content-Type'  => 'application/json',
+			'Accept'        => 'application/json',
+		];
+		[ $c1, $j1 ] = self::http_full( 'POST', self::THREADS_API . rawurlencode( $user_id ) . '/threads', [
+			'headers' => $headers,
+			'body'    => wp_json_encode( $payload ),
+		] );
+		$container_id = (string) ( $j1['id'] ?? '' );
+		if ( $c1 < 200 || $c1 >= 300 || $container_id === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Threads container create failed: ' . self::meta_error( $c1, $j1 ),
+			];
+		}
+
+		$ready = false;
+		for ( $i = 0; $i < self::MAX_POLLS; $i++ ) {
+			[ $cs, $js ] = self::http_full(
+				'GET',
+				self::THREADS_API . rawurlencode( $container_id ) . '?fields=status,error_message',
+				[ 'headers' => [ 'Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json' ] ]
+			);
+			$st = strtoupper( (string) ( $js['status'] ?? '' ) );
+			if ( $cs >= 200 && $cs < 300 && ( $st === 'FINISHED' || $st === 'PUBLISHED' ) ) {
+				$ready = true;
+				break;
+			}
+			if ( $st === 'ERROR' || $st === 'EXPIRED' ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'Threads container processing failed (' . $st . '): ' . self::clip_err( (string) ( $js['error_message'] ?? '' ) ),
+				];
+			}
+			if ( $cs < 200 || $cs >= 300 ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'Threads status poll failed: ' . self::meta_error( $cs, $js ),
+				];
+			}
+			self::sleep_s( 2 );
+		}
+		if ( ! $ready ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Threads container did not finish processing in time.',
+			];
+		}
+
+		[ $c3, $j3 ] = self::http_full( 'POST', self::THREADS_API . rawurlencode( $user_id ) . '/threads_publish', [
+			'headers' => $headers,
+			'body'    => wp_json_encode( [ 'creation_id' => $container_id ] ),
+		] );
+		$media_id = (string) ( $j3['id'] ?? '' );
+		if ( $c3 < 200 || $c3 >= 300 || $media_id === '' ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'Threads publish failed: ' . self::meta_error( $c3, $j3 ),
+			];
+		}
+
+		$url = 'https://www.threads.net/';
+		[ $cp, $jp ] = self::http_full(
+			'GET',
+			self::THREADS_API . rawurlencode( $media_id ) . '?fields=permalink,username',
+			[ 'headers' => [ 'Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json' ] ]
+		);
+		if ( $cp >= 200 && $cp < 300 && ! empty( $jp['permalink'] ) && self::is_https_url( $jp['permalink'] ) ) {
+			$url = (string) $jp['permalink'];
+		}
+
+		return [
+			'status'  => 'published',
+			'id'      => $media_id,
+			'url'     => $url,
+			'message' => 'Published to Threads.',
+		];
+	}
+
+	/**
+	 * Threads VIDEO containers fetch a public URL. When the queue only has local bytes/path,
+	 * stage a copy under uploads so Threads can retrieve it. Returns '' when staging is impossible.
+	 */
+	private static function stage_public_video_url( array $media ) {
+		$src = self::media_source( $media, 'video' );
+		if ( $src['size'] <= 0 ) {
+			return '';
+		}
+		if ( $src['path'] !== '' && class_exists( '\\AQ\\AutoPublishQueue' ) ) {
+			$url = AutoPublishQueue::upload_path_to_url( $src['path'] );
+			if ( $url !== '' ) {
+				return $url;
+			}
+		}
+		if ( ! function_exists( 'wp_upload_dir' ) ) {
+			return '';
+		}
+		$up = wp_upload_dir();
+		if ( ! is_array( $up ) || empty( $up['basedir'] ) || empty( $up['baseurl'] ) ) {
+			return '';
+		}
+		$dir = rtrim( (string) $up['basedir'], '/\\' ) . DIRECTORY_SEPARATOR . 'aq-autopublish-tmp';
+		if ( ! is_dir( $dir ) && ! @mkdir( $dir, 0755, true ) && ! is_dir( $dir ) ) {
+			return '';
+		}
+		$name = 'threads-' . substr( hash( 'sha256', (string) ( $src['path'] !== '' ? $src['path'] : $src['bytes'] ) ), 0, 16 ) . '.mp4';
+		$dest = $dir . DIRECTORY_SEPARATOR . $name;
+		if ( $src['path'] !== '' ) {
+			if ( ! @copy( $src['path'], $dest ) ) {
+				return '';
+			}
+		} elseif ( false === @file_put_contents( $dest, (string) $src['bytes'] ) ) {
+			return '';
+		}
+		$url = rtrim( (string) $up['baseurl'], '/' ) . '/aq-autopublish-tmp/' . rawurlencode( $name );
+		return self::is_https_url( $url ) ? $url : '';
+	}
+
+	/** Threads counts emoji as UTF-8 bytes; clip conservatively to the 500-character / byte budget. */
+	private static function clip_threads_text( $text ) {
+		$text = trim( (string) $text );
+		if ( $text === '' ) {
+			return '';
+		}
+		if ( strlen( $text ) <= self::THREADS_TEXT_MAX && self::utf8_len( $text ) <= self::THREADS_TEXT_MAX ) {
+			return $text;
+		}
+		$out = '';
+		$len = 0;
+		$chars = preg_split( '//u', $text, -1, PREG_SPLIT_NO_EMPTY );
+		if ( ! is_array( $chars ) ) {
+			return self::clip_utf8( $text, self::THREADS_TEXT_MAX );
+		}
+		foreach ( $chars as $ch ) {
+			$cost = strlen( $ch ) > 1 ? strlen( $ch ) : 1;
+			if ( $len + $cost > self::THREADS_TEXT_MAX ) {
+				break;
+			}
+			$out .= $ch;
+			$len += $cost;
+		}
+		return $out;
 	}
 
 	// ── Secret persistence helper (rotated OAuth refresh tokens) ──────────────

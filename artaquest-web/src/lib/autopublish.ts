@@ -150,6 +150,41 @@ export type AutoPublishToggleResponse = {
   paused: boolean;
 };
 
+export type AutoPublishPreflightPlatform = {
+  platform: string;
+  configured: boolean;
+  status: "ready" | "broken" | "needs_owner_oauth" | string;
+  required_secrets: string[];
+  missing_secrets: string[];
+  account: string;
+  account_id: string;
+  scopes: string[];
+  limits: string[];
+  expires_at: number;
+  detail: string;
+  error: string;
+};
+
+export type AutoPublishPreflightResponse = {
+  ok: boolean;
+  published: boolean;
+  global: {
+    kill_switch: { option: string; enabled: boolean; paused: boolean };
+    cron: { hook: string; next_scheduled: number; last_ok: number; last_err: string; last_run: number };
+    uploads: { aq_releases_writable: boolean };
+    distrokid: {
+      available: boolean;
+      pending: number;
+      oldest_pending_age: number;
+      last_claimed_at: number;
+      worker_configured: boolean;
+    };
+    site: { channel: string; status: string; detail: string };
+  };
+  platforms: AutoPublishPreflightPlatform[];
+  summary: { ready: number; broken: number; needs_owner_oauth: number; total: number };
+};
+
 export const AUTOPUBLISH_STATUS_LABELS: Record<AutoPublishPlatformStatus, string> = {
   pending: "Pending",
   published: "Published",
@@ -168,6 +203,7 @@ export const AUTOPUBLISH_PLATFORM_LABELS: Record<string, string> = {
   tiktok: "TikTok",
   soundcloud: "SoundCloud",
   linkedin: "LinkedIn",
+  threads: "Threads",
 };
 
 export const AUTOPUBLISH_KIND_LABELS: Record<string, string> = {
@@ -178,6 +214,7 @@ export const AUTOPUBLISH_KIND_LABELS: Record<string, string> = {
   book: "Book",
   notebook: "Notebook",
   lyric_video: "Lyric Video",
+  discussion: "Discussion",
 };
 
 /** Normalize any raw backend/queue status string to one of the 5 canonical UI statuses. */

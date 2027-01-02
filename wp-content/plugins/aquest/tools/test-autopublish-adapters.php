@@ -95,6 +95,8 @@ $expected_slots = [
 	'SOUNDCLOUD_ACCESS_TOKEN',
 	'LINKEDIN_ORG_URN',
 	'LINKEDIN_PUBLISH_ACCESS_TOKEN',
+	'THREADS_USER_ID',
+	'THREADS_ACCESS_TOKEN',
 ];
 $all_registered = true;
 foreach ( $expected_slots as $slot ) {
@@ -850,6 +852,21 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$capt
 		$captured_texts['linkedin'] = (string) ( $j['commentary'] ?? '' );
 		return [ 201, '', [ 'x-restli-id' => 'urn:li:share:7280001' ] ];
 	}
+	// Threads container flow
+	if ( strpos( $url, 'graph.threads.net/v1.0/th_user_1/threads_publish' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'TH_MEDIA_1' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.threads.net/v1.0/th_user_1/threads' ) !== false ) {
+		$j = json_decode( $body_str, true );
+		$captured_texts['threads'] = (string) ( $j['text'] ?? '' );
+		return [ 200, json_encode( [ 'id' => 'TH_CONT_1' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.threads.net/v1.0/TH_CONT_1' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'TH_CONT_1', 'status' => 'FINISHED' ] ), [] ];
+	}
+	if ( strpos( $url, 'graph.threads.net/v1.0/TH_MEDIA_1' ) !== false ) {
+		return [ 200, json_encode( [ 'permalink' => 'https://www.threads.net/@artaquest/post/TH1' ] ), [] ];
+	}
 	return [ 500, '{}', [] ];
 };
 
@@ -868,6 +885,8 @@ $all_secrets = $make_resolver( [
 	'SOUNDCLOUD_ACCESS_TOKEN'         => 'sc_tok',
 	'LINKEDIN_PUBLISH_ACCESS_TOKEN'   => 'li_tok',
 	'LINKEDIN_ORG_URN'                => 'urn:li:organization:105555555',
+	'THREADS_ACCESS_TOKEN'            => 'th_tok',
+	'THREADS_USER_ID'                 => 'th_user_1',
 ] );
 
 $base_media = [
@@ -879,8 +898,11 @@ $base_media = [
 ];
 $all_9_tagged = true;
 $ig_collab_res = null;
-foreach ( [ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok', 'soundcloud', 'linkedin' ] as $plat ) {
+foreach ( [ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok', 'soundcloud', 'linkedin', 'threads' ] as $plat ) {
 	$m = $plat === 'linkedin' ? [ 'title' => 'Japanese Release', 'caption' => 'Official release on ArtaQuest', 'creator_id' => 7 ] : $base_media;
+	if ( $plat === 'threads' ) {
+		$m['video_url'] = 'https://cdn.artaquest.com/releases/japanese.mp4';
+	}
 	$r = LyricVideoPublisher::publish( $plat, $m, $all_secrets );
 	if ( $plat === 'instagram' ) {
 		$ig_collab_res = $r;
@@ -894,7 +916,7 @@ foreach ( [ 'youtube', 'shorts', 'instagram', 'facebook', 'x', 'bsky', 'tiktok',
 		$all_9_tagged = false;
 	}
 }
-$check( $all_9_tagged, 'All 9 social adapters include the resolved author @handle tag in caption/description and return author_tag' );
+$check( $all_9_tagged, 'All social adapters include the resolved author @handle tag in caption/description and return author_tag' );
 
 // ── 8. Instagram Reels collaborator invite + graceful fallback + self-skip ───
 $check(
