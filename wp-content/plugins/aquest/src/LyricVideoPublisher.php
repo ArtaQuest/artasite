@@ -1815,6 +1815,11 @@ final class LyricVideoPublisher {
 
 	// ── TikTok (OAuth v2 token refresh + Content Posting API v2 FILE_UPLOAD) ─
 
+	/** Refresh a TikTok access token. Used by publish and by read-only preflight. */
+	public static function refresh_tiktok_credentials( array $secrets, array &$extra_secrets = [] ) {
+		return self::refresh_tiktok_token( $secrets, $extra_secrets );
+	}
+
 	/** Query Creator Info before a direct post. Read-only: does not publish. */
 	private static function query_tiktok_creator( $token ) {
 		[ $c, $j ] = self::http_full( 'POST', self::TIKTOK_API . 'post/publish/creator_info/query/', [
@@ -2452,9 +2457,13 @@ final class LyricVideoPublisher {
 					];
 				}
 				$etag = trim( (string) ( $uhdrs['etag'] ?? '' ), "\" \t" );
-				if ( $etag !== '' ) {
-					$etags[] = $etag;
+				if ( $etag === '' ) {
+					return [
+						'status' => 'failed',
+						'error'  => 'LinkedIn video part upload returned no ETag (part ' . $idx . ').',
+					];
 				}
+				$etags[] = $etag;
 			}
 
 			// 3. Finalize video upload.
@@ -2472,6 +2481,40 @@ final class LyricVideoPublisher {
 				return [
 					'status' => 'failed',
 					'error'  => 'LinkedIn video finalize failed: ' . self::linkedin_error( $cf, $jf ),
+				];
+			}
+
+			// LinkedIn serves a video only after GET /rest/videos/{urn} reports AVAILABLE.
+			$ready = false;
+			for ( $i = 0; $i < 15; $i++ ) {
+				[ $cs, $js ] = self::http_full(
+					'GET',
+					self::LINKEDIN_API . 'videos/' . rawurlencode( $video_urn ),
+					[ 'headers' => $base_headers ]
+				);
+				$st = strtoupper( (string) ( is_array( $js ) ? ( $js['status'] ?? '' ) : '' ) );
+				if ( $cs >= 200 && $cs < 300 && $st === 'AVAILABLE' ) {
+					$ready = true;
+					break;
+				}
+				if ( $st === 'PROCESSING_FAILED' ) {
+					return [
+						'status' => 'failed',
+						'error'  => 'LinkedIn video processing failed: ' . self::clip_err( (string) ( $js['processingFailureReason'] ?? $st ) ),
+					];
+				}
+				if ( $cs < 200 || $cs >= 300 ) {
+					return [
+						'status' => 'failed',
+						'error'  => 'LinkedIn video status failed: ' . self::linkedin_error( $cs, $js ),
+					];
+				}
+				self::sleep_s( 2 );
+			}
+			if ( ! $ready ) {
+				return [
+					'status' => 'failed',
+					'error'  => 'LinkedIn video did not become AVAILABLE in time.',
 				];
 			}
 		}

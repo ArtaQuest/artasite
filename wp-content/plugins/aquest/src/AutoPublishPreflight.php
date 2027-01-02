@@ -440,40 +440,54 @@ final class AutoPublishPreflight {
 	}
 
 	private static function probe_tiktok( callable $get_secret ) {
-		$token  = trim( (string) $get_secret( 'TIKTOK_ACCESS_TOKEN' ) );
-		$minted = [];
+		$secrets = [
+			'TIKTOK_ACCESS_TOKEN'  => trim( (string) $get_secret( 'TIKTOK_ACCESS_TOKEN' ) ),
+			'TIKTOK_CLIENT_KEY'    => trim( (string) $get_secret( 'TIKTOK_CLIENT_KEY' ) ),
+			'TIKTOK_CLIENT_SECRET' => trim( (string) $get_secret( 'TIKTOK_CLIENT_SECRET' ) ),
+			'TIKTOK_REFRESH_TOKEN' => trim( (string) $get_secret( 'TIKTOK_REFRESH_TOKEN' ) ),
+		];
+		$token   = $secrets['TIKTOK_ACCESS_TOKEN'];
+		$minted  = [];
+		$can_refresh = $secrets['TIKTOK_CLIENT_KEY'] !== '' && $secrets['TIKTOK_CLIENT_SECRET'] !== '' && $secrets['TIKTOK_REFRESH_TOKEN'] !== '';
+		$refreshed = false;
 		if ( $token === '' ) {
-			return [ 'ok' => false, 'needs_owner_oauth' => true, 'error' => 'TikTok access token missing and refresh was not attempted in preflight without a stored access token.' ];
-		}
-		[ $c, $j ] = LyricVideoPublisher::http_full(
-			'POST',
-			LyricVideoPublisher::TIKTOK_API . 'post/publish/creator_info/query/',
-			[
-				'headers' => [
-					'Authorization' => 'Bearer ' . $token,
-					'Content-Type'  => 'application/json; charset=UTF-8',
-					'Accept'        => 'application/json',
-				],
-				'body' => '{}',
-			]
-		);
-		$data = is_array( $j['data'] ?? null ) ? $j['data'] : [];
-		if ( $c < 200 || $c >= 300 || empty( $data ) ) {
-			[ $uc, $uj ] = LyricVideoPublisher::http_full(
-				'GET',
-				LyricVideoPublisher::TIKTOK_API . 'user/info/?fields=open_id,display_name,username',
-				[ 'headers' => [ 'Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json' ] ]
-			);
-			$user = is_array( $uj['data']['user'] ?? null ) ? $uj['data']['user'] : [];
-			if ( $uc < 200 || $uc >= 300 || empty( $user ) ) {
-				return [ 'ok' => false, 'error' => 'TikTok identity probe failed.' ];
+			if ( ! $can_refresh ) {
+				return [ 'ok' => false, 'needs_owner_oauth' => true, 'error' => 'TikTok access token missing.' ];
 			}
-			return [
-				'ok'         => true,
-				'account'    => (string) ( $user['username'] ?? $user['display_name'] ?? '' ),
-				'account_id' => (string) ( $user['open_id'] ?? '' ),
-				'detail'     => 'TikTok user identity confirmed.',
-			];
+			$rf = LyricVideoPublisher::refresh_tiktok_credentials( $secrets, $minted );
+			if ( empty( $rf['ok'] ) ) {
+				return [ 'ok' => false, 'minted' => $minted, 'error' => (string) ( $rf['error'] ?? 'TikTok token refresh failed.' ) ];
+			}
+			$token     = (string) $rf['access_token'];
+			$refreshed = true;
+		}
+		$query = static function ( $bearer ) {
+			return LyricVideoPublisher::http_full(
+				'POST',
+				LyricVideoPublisher::TIKTOK_API . 'post/publish/creator_info/query/',
+				[
+					'headers' => [
+						'Authorization' => 'Bearer ' . $bearer,
+						'Content-Type'  => 'application/json; charset=UTF-8',
+						'Accept'        => 'application/json',
+					],
+					'body' => '{}',
+				]
+			);
+		};
+		[ $c, $j ] = $query( $token );
+		$err = ( is_array( $j ) && isset( $j['error'] ) && is_array( $j['error'] ) ) ? strtolower( (string) ( $j['error']['code'] ?? '' ) ) : '';
+		if ( ( 401 === $c || 'access_token_invalid' === $err ) && $can_refresh && ! $refreshed ) {
+			$rf = LyricVideoPublisher::refresh_tiktok_credentials( $secrets, $minted );
+			if ( empty( $rf['ok'] ) ) {
+				return [ 'ok' => false, 'minted' => $minted, 'error' => (string) ( $rf['error'] ?? 'TikTok token refresh failed.' ) ];
+			}
+			$token = (string) $rf['access_token'];
+			[ $c, $j ] = $query( $token );
+		}
+		$data = is_array( $j['data'] ?? null ) ? $j['data'] : [];
+		if ( $c < 200 || $c >= 300 || empty( $data['privacy_level_options'] ) ) {
+			return [ 'ok' => false, 'minted' => $minted, 'error' => 'TikTok creator info probe failed.' ];
 		}
 		$privacy = is_array( $data['privacy_level_options'] ?? null ) ? $data['privacy_level_options'] : [];
 		$limits  = [];

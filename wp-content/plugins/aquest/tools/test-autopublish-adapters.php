@@ -677,6 +677,9 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$li_a
 	if ( strpos( $url, 'api.linkedin.com/rest/videos?action=finalizeUpload' ) !== false ) {
 		return [ 200, '{}', [] ];
 	}
+	if ( strpos( $url, 'api.linkedin.com/rest/videos/' ) !== false ) {
+		return [ 200, json_encode( [ 'status' => 'AVAILABLE' ] ), [] ];
+	}
 	if ( strpos( $url, 'api.linkedin.com/rest/posts' ) !== false ) {
 		$body           = json_decode( (string) ( $args['body'] ?? '' ), true );
 		$li_author_seen = (string) ( $body['author'] ?? '' );

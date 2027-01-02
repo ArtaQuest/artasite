@@ -314,7 +314,8 @@ $check( ( $sc['status'] ?? '' ) === 'failed' && strpos( json_encode( $sc ), 'sc_
 
 // LinkedIn post failure after a successful video upload must not report published.
 $li_posts = 0;
-LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use ( &$li_posts ) {
+$li_polls = 0;
+LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use ( &$li_posts, &$li_polls ) {
 	if ( strpos( $url, 'videos?action=initializeUpload' ) !== false ) {
 		return [ 200, json_encode( [ 'value' => [ 'video' => 'urn:li:video:1', 'uploadToken' => 'tok', 'uploadInstructions' => [ [ 'uploadUrl' => 'https://www.linkedin.com/dms-uploads/1', 'firstByte' => 0, 'lastByte' => 3 ] ] ] ] ), [] ];
 	}
@@ -324,14 +325,18 @@ LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use (
 	if ( strpos( $url, 'videos?action=finalizeUpload' ) !== false ) {
 		return [ 200, '{}', [] ];
 	}
+	if ( $method === 'GET' && strpos( $url, '/rest/videos/' ) !== false ) {
+		$li_polls++;
+		return [ 200, json_encode( [ 'status' => $li_polls < 2 ? 'PROCESSING' : 'AVAILABLE' ] ), [] ];
+	}
 	if ( strpos( $url, '/rest/posts' ) !== false ) {
 		$li_posts++;
+		if ( $li_polls < 2 ) {
+			return [ 500, json_encode( [ 'message' => 'posted before AVAILABLE' ] ), [] ];
+		}
 		return [ 403, json_encode( [ 'message' => 'forbidden' ] ), [] ];
 	}
-	if ( strpos( $url, '/rest/videos/' ) !== false || strpos( $url, 'videos/urn' ) !== false ) {
-		return [ 200, json_encode( [ 'status' => 'AVAILABLE' ] ), [] ];
-	}
-	return [ 200, json_encode( [ 'status' => 'AVAILABLE' ] ), [] ];
+	return [ 500, '{}', [] ];
 };
 $li = LyricVideoPublisher::publish( 'linkedin', [
 	'video_bytes' => 'LIVI',
@@ -342,7 +347,38 @@ $li = LyricVideoPublisher::publish( 'linkedin', [
 		'LINKEDIN_ORG_URN'              => 'urn:li:organization:105555555',
 	][ $n ] ?? '';
 } );
-$check( ( $li['status'] ?? '' ) === 'failed' && $li_posts === 1, 'LinkedIn post failure after upload does not report published' );
+$check( ( $li['status'] ?? '' ) === 'failed' && $li_posts === 1 && $li_polls >= 2, 'LinkedIn waits for AVAILABLE, then a post failure does not report published' );
+
+$li_fail_posts = 0;
+LyricVideoPublisher::$http = static function ( $method, $url ) use ( &$li_fail_posts ) {
+	if ( strpos( $url, 'videos?action=initializeUpload' ) !== false ) {
+		return [ 200, json_encode( [ 'value' => [ 'video' => 'urn:li:video:2', 'uploadToken' => 'tok', 'uploadInstructions' => [ [ 'uploadUrl' => 'https://www.linkedin.com/dms-uploads/2', 'firstByte' => 0, 'lastByte' => 3 ] ] ] ] ), [] ];
+	}
+	if ( strpos( $url, 'dms-uploads' ) !== false ) {
+		return [ 200, '', [ 'etag' => 'abc' ] ];
+	}
+	if ( strpos( $url, 'videos?action=finalizeUpload' ) !== false ) {
+		return [ 200, '{}', [] ];
+	}
+	if ( $method === 'GET' && strpos( $url, '/rest/videos/' ) !== false ) {
+		return [ 200, json_encode( [ 'status' => 'PROCESSING_FAILED', 'processingFailureReason' => 'bad file' ] ), [] ];
+	}
+	if ( strpos( $url, '/rest/posts' ) !== false ) {
+		$li_fail_posts++;
+		return [ 201, '', [ 'x-restli-id' => 'urn:li:share:1' ] ];
+	}
+	return [ 500, '{}', [] ];
+};
+$li_proc = LyricVideoPublisher::publish( 'linkedin', [
+	'video_bytes' => 'LIVI',
+	'title'       => 'Org video',
+], static function ( $n ) {
+	return [
+		'LINKEDIN_PUBLISH_ACCESS_TOKEN' => 'li',
+		'LINKEDIN_ORG_URN'              => 'urn:li:organization:105555555',
+	][ $n ] ?? '';
+} );
+$check( ( $li_proc['status'] ?? '' ) === 'failed' && $li_fail_posts === 0, 'LinkedIn PROCESSING_FAILED never creates a post' );
 
 // Threads processing ERROR never publishes.
 $th_publish = 0;
@@ -433,6 +469,7 @@ foreach ( $seen as $call ) {
 	[ $method, $url ] = $call;
 	$allowed_post = strpos( $url, 'oauth2.googleapis.com/token' ) !== false
 		|| strpos( $url, 'oauth2/token' ) !== false
+		|| strpos( $url, 'oauth/token' ) !== false
 		|| strpos( $url, 'createSession' ) !== false
 		|| strpos( $url, 'creator_info' ) !== false;
 	if ( $method !== 'GET' && ! $allowed_post ) {
@@ -456,6 +493,63 @@ $check( ( $by['tiktok']['account'] ?? '' ) === 'artaquest', 'TikTok preflight re
 $check( ( $by['soundcloud']['account'] ?? '' ) === 'artaquest', 'SoundCloud preflight returns the username' );
 $check( ( $by['linkedin']['account'] ?? '' ) === 'ArtaQuest', 'LinkedIn preflight returns the organization name' );
 $check( ( $by['threads']['account_id'] ?? '' ) === 'th_user_1', 'Threads preflight returns the user id' );
+
+$tt_refresh_calls = 0;
+LyricVideoPublisher::$persist_secret = static function () { return true; };
+LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use ( &$tt_refresh_calls ) {
+	if ( strpos( $url, 'oauth/token/' ) !== false ) {
+		$tt_refresh_calls++;
+		return [ 200, json_encode( [ 'access_token' => 'tt_prefresh', 'refresh_token' => 'rt_new' ] ), [] ];
+	}
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		$auth = (string) ( $args['headers']['Authorization'] ?? '' );
+		if ( strpos( $auth, 'tt_prefresh' ) === false ) {
+			return [ 401, json_encode( [ 'error' => [ 'code' => 'access_token_invalid' ] ] ), [] ];
+		}
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'SELF_ONLY' ] ] ] ), [] ];
+	}
+	if ( strpos( $url, 'user/info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'user' => [ 'open_id' => 'oid', 'username' => 'should-not-ready' ] ] ] ), [] ];
+	}
+	return [ 404, '{}', [] ];
+};
+AutoPublishPreflight::$secret_resolver = static function ( $n ) {
+	return [
+		'TIKTOK_ACCESS_TOKEN'  => 'tt_expired',
+		'TIKTOK_CLIENT_KEY'    => 'ck',
+		'TIKTOK_CLIENT_SECRET' => 'cs',
+		'TIKTOK_REFRESH_TOKEN' => 'rt',
+	][ $n ] ?? '';
+};
+$tt_pf = AutoPublishPreflight::run();
+$tt_row = [];
+foreach ( $tt_pf['platforms'] as $p ) {
+	if ( ( $p['platform'] ?? '' ) === 'tiktok' ) {
+		$tt_row = $p;
+	}
+}
+$check( ( $tt_row['status'] ?? '' ) === 'ready' && ( $tt_row['account'] ?? '' ) === 'artaquest' && $tt_refresh_calls === 1, 'TikTok preflight refreshes an expired token and then reads creator info' );
+
+LyricVideoPublisher::$http = static function ( $method, $url ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 403, json_encode( [ 'error' => [ 'code' => 'scope_not_authorized' ] ] ), [] ];
+	}
+	if ( strpos( $url, 'user/info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'user' => [ 'open_id' => 'oid', 'username' => 'artaquest' ] ] ] ), [] ];
+	}
+	return [ 404, '{}', [] ];
+};
+AutoPublishPreflight::$secret_resolver = static function ( $n ) {
+	return $n === 'TIKTOK_ACCESS_TOKEN' ? 'tt' : '';
+};
+$tt_bad = AutoPublishPreflight::run();
+$tt_bad_row = [];
+foreach ( $tt_bad['platforms'] as $p ) {
+	if ( ( $p['platform'] ?? '' ) === 'tiktok' ) {
+		$tt_bad_row = $p;
+	}
+}
+$check( ( $tt_bad_row['status'] ?? '' ) === 'broken', 'TikTok preflight stays broken when creator info fails even if user info succeeds' );
 $check( count( AutoPublishQueue::TARGET_PLATFORMS ) === 10, 'preflight covers all 10 publish targets' );
 
 LyricVideoPublisher::$http = null;
