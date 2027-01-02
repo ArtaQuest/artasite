@@ -791,7 +791,7 @@ Admin-only and auto-publish credentials for official ArtaQuest pages/channels on
 
 ### `TIKTOK_ACCESS_TOKEN`
 
-- **Purpose:** TikTok Content Posting API v2 OAuth 2.0 access token (video.publish scope, 24h TTL) for the official ArtaQuest TikTok account. Refreshed automatically when TIKTOK_REFRESH_TOKEN + TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET are set.
+- **Purpose:** TikTok Content Posting API v2 OAuth 2.0 access token (video.publish scope, about 2h TTL) for the official ArtaQuest TikTok account. Refreshed automatically when TIKTOK_REFRESH_TOKEN + TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET are set.
 - **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
 - **Get / rotate:** developers.tiktok.com → the app → Content Posting API → authorize the official ArtaQuest account with video.publish scope.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
@@ -818,7 +818,7 @@ Admin-only and auto-publish credentials for official ArtaQuest pages/channels on
 
 ### `TIKTOK_REFRESH_TOKEN`
 
-- **Purpose:** TikTok OAuth v2 refresh token (365-day TTL, video.publish scope) for refreshing expired 24h access tokens automatically. Updated access and rotated refresh tokens are persisted back to AQ Security.
+- **Purpose:** TikTok OAuth v2 refresh token (about 180-day TTL, video.publish scope) for refreshing expired access tokens automatically. Refresh rotates the refresh token; the new value is persisted back to AQ Security.
 - **Used by:** LyricVideoPublisher.php · POST /aq/v1/studio/lyric-video/publish · auto-publish
 - **Get / rotate:** Authorize TIKTOK_CLIENT_KEY as the official ArtaQuest TikTok account with video.publish scope.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
@@ -883,7 +883,7 @@ Admin-only and auto-publish credentials for official ArtaQuest pages/channels on
 
 - **Purpose:** Official ArtaQuest Threads user ID (pairs with THREADS_ACCESS_TOKEN).
 - **Used by:** LyricVideoPublisher.php · AutoPublishPreflight.php · auto-publish
-- **Get / rotate:** developers.facebook.com → the Meta app → Threads → API setup, or GET graph.threads.net/v1.0/me?fields=id while authorised as the official Threads account.
+- **Get / rotate:** developers.facebook.com → the Meta app → Threads → API setup, or GET graph.threads.com/v1.0/me?fields=id while authorised as the official Threads account.
 - **Rotation:** no rotation
 - **Need:** optional
 - **If missing:** Threads auto-publishing returns not_connected.
@@ -892,7 +892,7 @@ Admin-only and auto-publish credentials for official ArtaQuest pages/channels on
 
 - **Purpose:** Threads long-lived user access token with threads_basic and threads_content_publish (pairs with THREADS_USER_ID). Used only for the official ArtaQuest Threads account.
 - **Used by:** LyricVideoPublisher.php · AutoPublishPreflight.php · auto-publish
-- **Get / rotate:** developers.facebook.com → the Meta app → Threads → generate a long-lived token for the official ArtaQuest Threads account with threads_basic and threads_content_publish. Refresh before the 60-day expiry: GET graph.threads.net/refresh_access_token.
+- **Get / rotate:** developers.facebook.com → the Meta app → Threads → generate a long-lived token for the official ArtaQuest Threads account with threads_basic and threads_content_publish. Refresh before the 60-day expiry: GET graph.threads.com/refresh_access_token.
 - **Rotation:** annual, on the T2 tax filing date (typically 30 June); reminded outside AQ Security (standard)
 - **Need:** optional
 - **If missing:** Threads auto-publishing returns not_connected.

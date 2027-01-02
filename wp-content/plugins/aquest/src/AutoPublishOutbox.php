@@ -288,7 +288,7 @@ final class AutoPublishOutbox {
 	}
 
 	/**
-	 * Record an idempotent outbox entry when AI-generated content becomes public.
+	 * Record an idempotent outbox entry when public content becomes published.
 	 *
 	 * Never throws and never breaks the caller's publish flow.
 	 *
@@ -299,7 +299,7 @@ final class AutoPublishOutbox {
 	 *                           `video_path`, `video_mime`, `short_video_path`, `short_video_mime`, `audio_path`,
 	 *                           `audio_mime`, `thumb_path`, `thumb_mime`, `artist_name`, `language`, `genre`,
 	 *                           `publish_at`, `caption`, `notebook_id`, etc.
-	 * @return bool True if an outbox entry was written/updated, false if skipped (non-AI/invalid) or failed.
+	 * @return bool True if an outbox entry was written/updated, false if skipped (opt-out/invalid) or failed.
 	 */
 	public static function record( $kind, $item_id, $creator_id, array $meta = [] ) {
 		try {

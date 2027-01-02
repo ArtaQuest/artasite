@@ -2794,7 +2794,7 @@ final class Extra {
 		$tok = (string) Secrets::get( 'IG_ACCESS_TOKEN' );
 		$uid = (string) Secrets::get( 'IG_USER_ID' );
 		if ( '' === $tok || '' === $uid ) { return []; } // dormant without a business token
-		$api  = 'https://graph.facebook.com/v21.0/';
+		$api  = 'https://graph.facebook.com/v25.0/';
 		$out  = [];
 		$seen = [];
 		foreach ( self::SOC_EDU_TAGS as $tag ) {

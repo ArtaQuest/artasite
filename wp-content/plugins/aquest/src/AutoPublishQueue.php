@@ -380,7 +380,7 @@ final class AutoPublishQueue {
 	}
 
 	/**
-	 * Expand one pending AI outbox item into per-platform queued jobs (idempotent).
+	 * Expand one pending outbox item into per-platform queued jobs (idempotent).
 	 * Honors optional `publish_at` in outbox `meta_json` by setting `next_attempt_at = max(now, publish_at)`.
 	 * Returns the list of target platforms present for `(kind, item_id)` after expansion.
 	 */
@@ -508,7 +508,7 @@ final class AutoPublishQueue {
 			}
 		}
 
-		// 2. Materialize per-platform jobs for pending AI outbox rows still missing target jobs (never duplicate or starve).
+		// 2. Materialize per-platform jobs for pending outbox rows still missing target jobs (never duplicate or starve).
 		$pending = [];
 		if ( ! empty( $targets ) ) {
 			$placeholders = implode( ', ', array_fill( 0, count( $targets ), '%s' ) );

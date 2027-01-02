@@ -707,6 +707,9 @@ namespace {
 	$tiktok_chunks = [];
 	\AQ\LyricVideoPublisher::$sleep_fn = static function ( $s ) {};
 	\AQ\LyricVideoPublisher::$http     = static function ( $method, $url, $args ) use ( &$tiktok_chunks ) {
+		if ( strpos( $url, 'creator_info' ) !== false ) {
+			return [ 200, json_encode( [ 'error' => [ 'code' => 'ok' ], 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'SELF_ONLY' ] ] ] ) ];
+		}
 		if ( strpos( $url, 'video/init/' ) !== false ) {
 			return [ 200, json_encode( [ 'error' => [ 'code' => 'ok' ], 'data' => [ 'publish_id' => 'pub_999', 'upload_url' => 'https://upload.tiktok.example/put' ] ] ) ];
 		}

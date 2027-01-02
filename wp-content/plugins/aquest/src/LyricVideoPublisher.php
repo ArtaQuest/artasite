@@ -9,9 +9,9 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * Supported API platforms (ArtaQuest pages/channels ONLY — never @artafather YOUTUBE_LIVE_*
  * or personal accounts):
  *   - youtube / shorts : YouTube Data API v3 resumable upload using dedicated YOUTUBE_ARTAQUEST_*
- *   - instagram        : Instagram Graph API v21.0 Reels resumable upload + media_publish
+ *   - instagram        : Instagram Graph API v25.0 Reels resumable upload + media_publish
  *                        (with optional Reels collaborator invite for the ArtaQuest author handle)
- *   - facebook         : Facebook Graph Video API v21.0 Page video upload (with optional thumbnail)
+ *   - facebook         : Facebook Graph Video API v25.0 Page video upload (with optional thumbnail)
  *   - x                : X API v2 OAuth 2.0 refresh (offline.access + rotated token persistence) +
  *                        chunked media upload (INIT/APPEND/FINALIZE/STATUS) + POST /2/tweets
  *   - bsky             : AT Protocol session + PDS service auth + app.bsky.video.uploadVideo + createRecord
@@ -45,8 +45,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  */
 final class LyricVideoPublisher {
 
-	const META_API               = 'https://graph.facebook.com/v21.0/';
-	const META_VIDEO_API         = 'https://graph-video.facebook.com/v21.0/';
+	const META_API               = 'https://graph.facebook.com/v25.0/';
+	const META_VIDEO_API         = 'https://graph-video.facebook.com/v25.0/';
 	const X_API                  = 'https://api.x.com/2/';
 	const BSKY_PDS               = 'https://bsky.social/xrpc/';
 	const BSKY_VIDEO             = 'https://video.bsky.app/xrpc/';
@@ -59,7 +59,7 @@ final class LyricVideoPublisher {
 	const SOUNDCLOUD_LOCK_TTL    = 30;
 	const LINKEDIN_API           = 'https://api.linkedin.com/rest/';
 	const LINKEDIN_VERSION       = '202611';
-	const THREADS_API            = 'https://graph.threads.net/v1.0/';
+	const THREADS_API            = 'https://graph.threads.com/v1.0/';
 	const THREADS_TEXT_MAX       = 500;
 	const X_CHUNK_BYTES          = 4194304;  // 4 MiB per X APPEND chunk
 	const TIKTOK_CHUNK_BYTES     = 10485760; // 10 MiB per TikTok upload chunk
@@ -850,6 +850,7 @@ final class LyricVideoPublisher {
 				'status'  => [
 					'privacyStatus'           => $privacy,
 					'selfDeclaredMadeForKids' => false,
+					'containsSyntheticMedia'  => ! empty( $media['ai_generated'] ),
 				],
 			];
 
@@ -950,7 +951,7 @@ final class LyricVideoPublisher {
 		}
 	}
 
-	// ── Instagram Reels (Graph API v21.0 resumable upload + Reels Collab) ────
+	// ── Instagram Reels (Graph API v25.0 resumable upload + Reels Collab) ────
 
 	private static function publish_instagram( array $media, array $secrets, $author_tag = '', $bare_author = '' ) {
 		$token   = $secrets['IG_PUBLISH_ACCESS_TOKEN'];
@@ -973,6 +974,9 @@ final class LyricVideoPublisher {
 			'upload_type' => 'resumable',
 			'caption'     => $caption,
 		];
+		if ( ! empty( $media['ai_generated'] ) ) {
+			$init_payload['is_ai_generated'] = true;
+		}
 		$want_collab   = ( $media['invite_collaborator'] ?? true ) !== false;
 		$collab_handle = '';
 		$collab_status = '';
@@ -1130,7 +1134,7 @@ final class LyricVideoPublisher {
 		return $out;
 	}
 
-	// ── Facebook Page Video (Graph Video API v21.0) ───────────────────────────
+	// ── Facebook Page Video (Graph Video API v25.0) ───────────────────────────
 
 	private static function publish_facebook( array $media, array $secrets, $author_tag = '' ) {
 		$page_id = $secrets['FB_PAGE_ID'];
@@ -1811,6 +1815,35 @@ final class LyricVideoPublisher {
 
 	// ── TikTok (OAuth v2 token refresh + Content Posting API v2 FILE_UPLOAD) ─
 
+	/** Query Creator Info before a direct post. Read-only: does not publish. */
+	private static function query_tiktok_creator( $token ) {
+		[ $c, $j ] = self::http_full( 'POST', self::TIKTOK_API . 'post/publish/creator_info/query/', [
+			'headers' => [
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'application/json; charset=UTF-8',
+				'Accept'        => 'application/json',
+			],
+			'body' => '{}',
+		] );
+		$err = ( is_array( $j ) && isset( $j['error'] ) && is_array( $j['error'] ) )
+			? strtolower( (string) ( $j['error']['code'] ?? '' ) )
+			: '';
+		$data = is_array( $j['data'] ?? null ) ? $j['data'] : [];
+		if ( $c < 200 || $c >= 300 || ( $err !== '' && $err !== 'ok' ) || empty( $data['privacy_level_options'] ) ) {
+			return [
+				'ok'         => false,
+				'code'       => $c,
+				'error_code' => $err,
+				'error'      => self::tiktok_error( $c, $j ),
+			];
+		}
+		return [
+			'ok'       => true,
+			'options'  => array_values( array_map( 'strval', (array) $data['privacy_level_options'] ) ),
+			'username' => (string) ( $data['creator_username'] ?? '' ),
+		];
+	}
+
 	private static function refresh_tiktok_token( array $secrets, array &$extra_secrets = [] ) {
 		$ckey    = (string) ( $secrets['TIKTOK_CLIENT_KEY'] ?? '' );
 		$csec    = (string) ( $secrets['TIKTOK_CLIENT_SECRET'] ?? '' );
@@ -1904,10 +1937,37 @@ final class LyricVideoPublisher {
 		$copy    = self::prepare_platform_copy( 'tiktok', $media, $author_tag );
 		$title   = is_array( $copy )
 			? (string) $copy['text']
-			: self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 4000 );
-		$privacy = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' )
-			? 'PUBLIC_TO_EVERYONE'
-			: 'SELF_ONLY';
+			: self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, 2200 );
+		$title   = self::clip_utf8( $title, 2200 );
+		$want_public = ( (string) ( $media['privacy'] ?? 'unlisted' ) === 'public' );
+
+		$creator = self::query_tiktok_creator( $token );
+		if ( empty( $creator['ok'] ) && ( 401 === (int) ( $creator['code'] ?? 0 ) || 'access_token_invalid' === (string) ( $creator['error_code'] ?? '' ) ) && ! $token_refreshed && $can_refresh ) {
+			$rf = self::refresh_tiktok_token( $secrets, $extra_secrets );
+			if ( empty( $rf['ok'] ) ) {
+				return [
+					'status' => 'failed',
+					'error'  => (string) ( $rf['error'] ?? 'TikTok OAuth token refresh failed.' ),
+				];
+			}
+			$token           = (string) $rf['access_token'];
+			$token_refreshed = true;
+			$refresh_rotated = ! empty( $rf['rotated'] );
+			$creator         = self::query_tiktok_creator( $token );
+		}
+		if ( empty( $creator['ok'] ) ) {
+			return [
+				'status' => 'failed',
+				'error'  => 'TikTok creator info query failed: ' . (string) ( $creator['error'] ?? 'unknown error' ),
+			];
+		}
+		$options = is_array( $creator['options'] ?? null ) ? $creator['options'] : [];
+		$privacy = 'SELF_ONLY';
+		if ( $want_public && in_array( 'PUBLIC_TO_EVERYONE', $options, true ) ) {
+			$privacy = 'PUBLIC_TO_EVERYONE';
+		} elseif ( ! in_array( 'SELF_ONLY', $options, true ) && ! empty( $options[0] ) ) {
+			$privacy = (string) $options[0];
+		}
 
 		// Build chunk slices (TikTok v2: single chunk <= 10 MiB, else 10 MiB chunks merging trailing < 5 MiB;
 		// when merged into 1 slice, chunk_size MUST equal video_size).
@@ -1932,8 +1992,11 @@ final class LyricVideoPublisher {
 		// 1. Initialize direct-post upload session (refresh and retry once on 401 / access_token_invalid).
 		$init_body = wp_json_encode( [
 			'post_info' => [
-				'title'         => $title,
-				'privacy_level' => $privacy,
+				'title'                 => $title,
+				'privacy_level'         => $privacy,
+				'brand_content_toggle'  => false,
+				'brand_organic_toggle'  => false,
+				'is_aigc'               => ! empty( $media['ai_generated'] ),
 			],
 			'source_info' => [
 				'source'            => 'FILE_UPLOAD',
@@ -2476,7 +2539,7 @@ final class LyricVideoPublisher {
 		$text    = is_array( $copy )
 			? (string) $copy['text']
 			: self::apply_author_tag( (string) ( $media['caption'] ?? $media['title'] ?? '' ), $author_tag, self::THREADS_TEXT_MAX );
-		$text    = self::clip_threads_text( $text );
+		$text    = self::clip_threads_text( self::limit_threads_urls( $text ) );
 
 		$video_url = trim( (string) ( $media['video_url'] ?? $media['short_video_url'] ?? '' ) );
 		if ( ! self::is_https_url( $video_url ) ) {
@@ -2521,7 +2584,8 @@ final class LyricVideoPublisher {
 		}
 
 		$ready = false;
-		for ( $i = 0; $i < self::MAX_POLLS; $i++ ) {
+		$polls = $use_video ? 15 : self::MAX_POLLS;
+		for ( $i = 0; $i < $polls; $i++ ) {
 			[ $cs, $js ] = self::http_full(
 				'GET',
 				self::THREADS_API . rawurlencode( $container_id ) . '?fields=status,error_message',
@@ -2544,7 +2608,7 @@ final class LyricVideoPublisher {
 					'error'  => 'Threads status poll failed: ' . self::meta_error( $cs, $js ),
 				];
 			}
-			self::sleep_s( 2 );
+			self::sleep_s( $use_video ? 2 : 2 );
 		}
 		if ( ! $ready ) {
 			return [
@@ -2620,6 +2684,26 @@ final class LyricVideoPublisher {
 		}
 		$url = rtrim( (string) $up['baseurl'], '/' ) . '/aq-autopublish-tmp/' . rawurlencode( $name );
 		return self::is_https_url( $url ) ? $url : '';
+	}
+
+	/** Threads rejects posts with more than 5 unique URLs. Keep the first 5. */
+	private static function limit_threads_urls( $text ) {
+		$text = (string) $text;
+		if ( ! preg_match_all( '#https?://[^\s]+#i', $text, $m ) ) {
+			return $text;
+		}
+		$seen = [];
+		foreach ( $m[0] as $url ) {
+			$key = strtolower( $url );
+			if ( isset( $seen[ $key ] ) ) {
+				continue;
+			}
+			$seen[ $key ] = true;
+			if ( count( $seen ) > 5 ) {
+				$text = str_replace( $url, '', $text );
+			}
+		}
+		return trim( preg_replace( "/[ \t]{2,}/", ' ', $text ) );
 	}
 
 	/** Threads counts emoji as UTF-8 bytes; clip conservatively to the 500-character / byte budget. */

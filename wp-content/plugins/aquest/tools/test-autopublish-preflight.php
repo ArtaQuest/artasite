@@ -164,7 +164,7 @@ LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use (
 	if ( strtoupper( (string) $method ) === 'POST' && strpos( $url, 'createSession' ) === false && strpos( $url, 'oauth2' ) === false && strpos( $url, 'creator_info' ) === false ) {
 		$posted = true;
 	}
-	if ( strpos( $url, 'graph.threads.net/v1.0/me' ) !== false ) {
+	if ( strpos( $url, 'graph.threads.com/v1.0/me' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'th_user_1', 'username' => 'artaquest' ] ) ];
 	}
 	if ( strpos( $url, 'threads_publishing_limit' ) !== false ) {
@@ -176,7 +176,7 @@ LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) use (
 	if ( strpos( $url, 'createSession' ) !== false ) {
 		return [ 200, json_encode( [ 'accessJwt' => 'jwt', 'did' => 'did:plc:x', 'handle' => 'artaquest.bsky.social' ] ) ];
 	}
-	if ( strpos( $url, '/me?' ) !== false || preg_match( '#/v21.0/[^/]+\?fields=id#', $url ) ) {
+	if ( strpos( $url, '/me?' ) !== false || preg_match( '#/v25.0/[^/]+\?fields=id#', $url ) ) {
 		return [ 200, json_encode( [ 'id' => '1', 'username' => 'artaquest', 'name' => 'ArtaQuest' ] ) ];
 	}
 	if ( strpos( $url, 'me/permissions' ) !== false ) {
@@ -243,6 +243,28 @@ foreach ( $empty['platforms'] as $p ) {
 	}
 }
 $check( $needs === count( AutoPublishQueue::TARGET_PLATFORMS ), 'missing secrets report needs_owner_oauth for every platform' );
+
+AutoPublishPreflight::$secret_resolver = static function ( $n ) use ( $secrets ) {
+	return $secrets[ $n ] ?? '';
+};
+LyricVideoPublisher::$http = static function ( $method, $url, $args = [] ) {
+	if ( strpos( $url, 'graph.threads.com' ) !== false ) {
+		return [ 401, json_encode( [ 'error' => [ 'message' => 'Invalid token th_secret_token_value' ] ] ) ];
+	}
+	if ( strpos( $url, 'users/me' ) !== false ) {
+		return [ 401, json_encode( [ 'detail' => 'Unauthorized xtok' ] ) ];
+	}
+	return [ 401, '{}' ];
+};
+$broken = AutoPublishPreflight::run();
+$broken_json = json_encode( $broken );
+$broken_by = [];
+foreach ( $broken['platforms'] as $p ) {
+	$broken_by[ $p['platform'] ] = $p;
+}
+$check( ( $broken_by['threads']['status'] ?? '' ) === 'broken', 'configured Threads token with failed identity probe reports broken' );
+$check( ( $broken_by['x']['status'] ?? '' ) === 'broken', 'configured X token with failed identity probe reports broken' );
+$check( strpos( $broken_json, 'th_secret_token_value' ) === false && strpos( $broken_json, 'xtok' ) === false, 'broken preflight errors scrub echoed token values' );
 
 $GLOBALS['aq_pf_admin'] = false;
 $denied = AutoPublishPreflight::rest_admin( null );

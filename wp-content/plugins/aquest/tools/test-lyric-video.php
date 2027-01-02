@@ -490,25 +490,25 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use (
 	}
 
 	// Instagram Reels resumable flow
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_777' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media' ) !== false ) {
-		return [ 200, json_encode( [ 'id' => 'IG_CONT_111', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_111' ] ), [] ];
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_CONT_111', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_111' ] ), [] ];
 	}
-	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_111' ) !== false ) {
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_111' ) !== false ) {
 		return [ 200, json_encode( [ 'success' => true ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CONT_111?fields=status_code' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_CONT_111?fields=status_code' ) !== false ) {
 		$ig_polls++;
 		return [ 200, json_encode( [ 'status_code' => $ig_polls >= 2 ? 'FINISHED' : 'IN_PROGRESS' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_777?fields=permalink' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_MEDIA_777?fields=permalink' ) !== false ) {
 		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/MOCKREEL349/' ] ), [] ];
 	}
 
 	// Facebook Page video upload
-	if ( strpos( $url, 'graph-video.facebook.com/v21.0/109900002/videos' ) !== false ) {
+	if ( strpos( $url, 'graph-video.facebook.com/v25.0/109900002/videos' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'FB_VID_555', 'permalink_url' => 'https://www.facebook.com/artaquest/videos/FB_VID_555/' ] ), [] ];
 	}
 
@@ -647,19 +647,19 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( $bsky_
 		return [ 200, json_encode( [ 'uri' => 'at://did:plc:artaquest123/app.bsky.feed.post/3lb409ok' ] ), [] ];
 	}
 	// Instagram permalink failure fallback check
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_FALLBACK' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841400001/media' ) !== false ) {
-		return [ 200, json_encode( [ 'id' => 'IG_CONT_FB', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_FB' ] ), [] ];
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841400001/media' ) !== false ) {
+		return [ 200, json_encode( [ 'id' => 'IG_CONT_FB', 'uri' => 'https://rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_FB' ] ), [] ];
 	}
-	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v21.0/IG_CONT_FB' ) !== false ) {
+	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/v25.0/IG_CONT_FB' ) !== false ) {
 		return [ 200, json_encode( [ 'success' => true ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CONT_FB?fields=status_code' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_CONT_FB?fields=status_code' ) !== false ) {
 		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_FALLBACK?fields=permalink' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_MEDIA_FALLBACK?fields=permalink' ) !== false ) {
 		return [ 500, json_encode( [ 'error' => [ 'message' => 'permalink unavailable' ] ] ), [] ];
 	}
 	return [ 500, json_encode( [ 'error' => 'unexpected URL: ' . $url ] ), [] ];

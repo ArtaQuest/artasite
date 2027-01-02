@@ -258,7 +258,7 @@ final class AutoPublishPreflight {
 			] );
 			$token = ( 200 === $tc && ! empty( $tj['access_token'] ) ) ? (string) $tj['access_token'] : '';
 			if ( $token === '' ) {
-				return [ 'ok' => false, 'needs_owner_oauth' => true, 'error' => 'YouTube refresh failed: ' . (string) ( $tj['error_description'] ?? $tj['error'] ?? 'no token' ) ];
+				return [ 'ok' => false, 'error' => 'YouTube refresh failed: ' . (string) ( $tj['error_description'] ?? $tj['error'] ?? 'no token' ) ];
 			}
 			$minted = [ $token ];
 			$scopes = [];
@@ -334,7 +334,7 @@ final class AutoPublishPreflight {
 		}
 		$scopes = self::meta_permissions( $token );
 		$limits = [];
-		foreach ( [ 'pages_manage_posts', 'publish_video' ] as $need ) {
+		foreach ( [ 'pages_manage_posts', 'pages_read_engagement', 'pages_show_list' ] as $need ) {
 			if ( $scopes && ! in_array( $need, $scopes, true ) ) {
 				$limits[] = $need . ' is not granted.';
 			}
@@ -389,7 +389,7 @@ final class AutoPublishPreflight {
 				$token    = (string) $rj['access_token'];
 				$minted[] = $token;
 			} elseif ( $token === '' ) {
-				return [ 'ok' => false, 'needs_owner_oauth' => true, 'error' => 'X token refresh failed.' ];
+				return [ 'ok' => false, 'error' => 'X token refresh failed.' ];
 			}
 		}
 		[ $c, $j, , $hdrs ] = LyricVideoPublisher::http_full(
@@ -428,7 +428,7 @@ final class AutoPublishPreflight {
 		] );
 		$jwt = (string) ( $j['accessJwt'] ?? '' );
 		if ( $c < 200 || $c >= 300 || $jwt === '' ) {
-			return [ 'ok' => false, 'needs_owner_oauth' => true, 'error' => 'Bluesky session failed.' ];
+			return [ 'ok' => false, 'error' => 'Bluesky session failed.' ];
 		}
 		return [
 			'ok'         => true,
@@ -551,7 +551,7 @@ final class AutoPublishPreflight {
 			[ 'headers' => [ 'Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json' ] ]
 		);
 		if ( $c < 200 || $c >= 300 || empty( $j['id'] ) ) {
-			return [ 'ok' => false, 'needs_owner_oauth' => true, 'error' => 'Threads identity probe failed: ' . (string) ( $j['error']['message'] ?? 'HTTP ' . $c ) ];
+			return [ 'ok' => false, 'error' => 'Threads identity probe failed: ' . (string) ( $j['error']['message'] ?? 'HTTP ' . $c ) ];
 		}
 		$limits = [];
 		[ $qc, $qj ] = LyricVideoPublisher::http_full(

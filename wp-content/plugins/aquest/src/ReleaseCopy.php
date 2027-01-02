@@ -29,7 +29,7 @@ final class ReleaseCopy {
 	const YT_TAGS_MAX_CHARS  = 500;
 	const IG_CAPTION_MAX     = 2200;
 	const IG_HOOK_MAX        = 125;
-	const TIKTOK_CAPTION_MAX = 4000;
+	const TIKTOK_CAPTION_MAX = 2200;
 	const FB_DESC_MAX        = 5000;
 	const LINKEDIN_MAX       = 3000;
 	const SOUNDCLOUD_MAX     = 4000;

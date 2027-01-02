@@ -259,6 +259,9 @@ $check( ( $tt_nc['status'] ?? '' ) === 'not_connected' && ( $tt_nc['missing'] ??
 
 $tt_polls = 0;
 LyricVideoPublisher::$http = function ( $method, $url ) use ( &$tt_polls ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'PUBLIC_TO_EVERYONE', 'SELF_ONLY' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
 	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/video/init/' ) !== false ) {
 		return [
 			200,
@@ -305,6 +308,9 @@ $check(
 $tt_init_info = [];
 $tt_put_ranges = [];
 LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$tt_init_info, &$tt_put_ranges ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'PUBLIC_TO_EVERYONE', 'SELF_ONLY' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
 	if ( strpos( $url, 'open.tiktokapis.com/v2/post/publish/video/init/' ) !== false ) {
 		$j            = json_decode( (string) ( $args['body'] ?? '' ), true );
 		$tt_init_info = $j['source_info'] ?? [];
@@ -367,6 +373,9 @@ $check(
 
 // TikTok FAILED status never reports published and scrubs token.
 LyricVideoPublisher::$http = function ( $method, $url ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'PUBLIC_TO_EVERYONE', 'SELF_ONLY' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
 	if ( strpos( $url, 'post/publish/video/init/' ) !== false ) {
 		return [ 200, json_encode( [ 'data' => [ 'publish_id' => 'tt_fail_1', 'upload_url' => 'https://open-upload.tiktokapis.com/upload/fail' ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
 	}
@@ -388,6 +397,9 @@ $check(
 
 // TikTok rejects non-https upload_url.
 LyricVideoPublisher::$http = function ( $method, $url ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'PUBLIC_TO_EVERYONE', 'SELF_ONLY' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
 	if ( strpos( $url, 'post/publish/video/init/' ) !== false ) {
 		return [ 200, json_encode( [ 'data' => [ 'publish_id' => 'tt_bad', 'upload_url' => 'http://insecure.example/up' ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
 	}
@@ -434,6 +446,9 @@ $check( LyricVideoPublisher::is_configured( 'tiktok', $tt_refresh_only ) === tru
 $tt_refresh_body = '';
 $tt_init_auth    = '';
 LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$tt_refresh_body, &$tt_init_auth ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'PUBLIC_TO_EVERYONE', 'SELF_ONLY' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
 	if ( strpos( $url, 'open.tiktokapis.com/v2/oauth/token/' ) !== false ) {
 		$tt_refresh_body = (string) ( $args['body'] ?? '' );
 		return [
@@ -482,6 +497,9 @@ $tt_init_calls   = 0;
 $tt_refresh_hits = 0;
 $tt_seen_auths   = [];
 LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$tt_init_calls, &$tt_refresh_hits, &$tt_seen_auths ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'PUBLIC_TO_EVERYONE', 'SELF_ONLY' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
 	if ( strpos( $url, 'open.tiktokapis.com/v2/oauth/token/' ) !== false ) {
 		$tt_refresh_hits++;
 		return [
@@ -761,6 +779,9 @@ $check(
 $captured_texts = [];
 $ig_init_payloads = [];
 LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$captured_texts, &$ig_init_payloads ) {
+	if ( strpos( $url, 'creator_info' ) !== false ) {
+		return [ 200, json_encode( [ 'data' => [ 'creator_username' => 'artaquest', 'privacy_level_options' => [ 'PUBLIC_TO_EVERYONE', 'SELF_ONLY' ] ], 'error' => [ 'code' => 'ok' ] ] ), [] ];
+	}
 	$body_str = is_string( $args['body'] ?? null ) ? $args['body'] : '';
 	// YouTube / Shorts
 	if ( strpos( $url, 'oauth2.googleapis.com/token' ) !== false ) {
@@ -776,10 +797,10 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$capt
 		return [ 200, json_encode( [ 'id' => 'YT_TAG_1' ] ), [] ];
 	}
 	// Instagram
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841/media_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_1' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841/media' ) !== false ) {
 		$j = json_decode( $body_str, true );
 		$ig_init_payloads[] = $j;
 		$captured_texts['instagram'] = (string) ( $j['caption'] ?? '' );
@@ -788,14 +809,14 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$capt
 	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/IG_C1' ) !== false ) {
 		return [ 200, json_encode( [ 'success' => true ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_C1?fields=status_code' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_C1?fields=status_code' ) !== false ) {
 		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_1?fields=permalink' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_MEDIA_1?fields=permalink' ) !== false ) {
 		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/AQ355/' ] ), [] ];
 	}
 	// Facebook
-	if ( strpos( $url, 'graph-video.facebook.com/v21.0/9988/videos' ) !== false ) {
+	if ( strpos( $url, 'graph-video.facebook.com/v25.0/9988/videos' ) !== false ) {
 		$captured_texts['facebook'] = $body_str;
 		return [ 200, json_encode( [ 'id' => 'FB_VID_1' ] ), [] ];
 	}
@@ -853,18 +874,18 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$capt
 		return [ 201, '', [ 'x-restli-id' => 'urn:li:share:7280001' ] ];
 	}
 	// Threads container flow
-	if ( strpos( $url, 'graph.threads.net/v1.0/th_user_1/threads_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.threads.com/v1.0/th_user_1/threads_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'TH_MEDIA_1' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.threads.net/v1.0/th_user_1/threads' ) !== false ) {
+	if ( strpos( $url, 'graph.threads.com/v1.0/th_user_1/threads' ) !== false ) {
 		$j = json_decode( $body_str, true );
 		$captured_texts['threads'] = (string) ( $j['text'] ?? '' );
 		return [ 200, json_encode( [ 'id' => 'TH_CONT_1' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.threads.net/v1.0/TH_CONT_1' ) !== false ) {
+	if ( strpos( $url, 'graph.threads.com/v1.0/TH_CONT_1' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'TH_CONT_1', 'status' => 'FINISHED' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.threads.net/v1.0/TH_MEDIA_1' ) !== false ) {
+	if ( strpos( $url, 'graph.threads.com/v1.0/TH_MEDIA_1' ) !== false ) {
 		return [ 200, json_encode( [ 'permalink' => 'https://www.threads.net/@artaquest/post/TH1' ] ), [] ];
 	}
 	return [ 500, '{}', [] ];
@@ -929,10 +950,10 @@ $check(
 // Graceful fallback when Instagram rejects with generic HTTP 400 (e.g. code 100 "Invalid parameter" without "collab").
 $ig_fallback_attempts = 0;
 LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_fallback_attempts ) {
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841/media_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'IG_MEDIA_FB' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841/media' ) !== false ) {
 		$ig_fallback_attempts++;
 		$j = json_decode( (string) ( $args['body'] ?? '' ), true );
 		if ( ! empty( $j['collaborators'] ) ) {
@@ -943,10 +964,10 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_f
 	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/IG_CFB' ) !== false ) {
 		return [ 200, json_encode( [ 'success' => true ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CFB?fields=status_code' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_CFB?fields=status_code' ) !== false ) {
 		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_MEDIA_FB?fields=permalink' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_MEDIA_FB?fields=permalink' ) !== false ) {
 		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/AQFB/' ] ), [] ];
 	}
 	return [ 500, '{}', [] ];
@@ -964,7 +985,7 @@ $check(
 // Auth errors (401/403) MUST NOT retry without collaborators.
 $ig_auth_attempts = 0;
 LyricVideoPublisher::$http = function ( $method, $url ) use ( &$ig_auth_attempts ) {
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841/media' ) !== false ) {
 		$ig_auth_attempts++;
 		return [ 401, json_encode( [ 'error' => [ 'message' => 'Invalid OAuth access token' ] ] ), [] ];
 	}
@@ -979,10 +1000,10 @@ $check(
 // Self-invite guard: @artaquest author skips collaborator invite on @artaquest page.
 $ig_self_seen_collab = null;
 LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_self_seen_collab ) {
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media_publish' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841/media_publish' ) !== false ) {
 		return [ 200, json_encode( [ 'id' => 'IG_SELF' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/17841/media' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/17841/media' ) !== false ) {
 		$j = json_decode( (string) ( $args['body'] ?? '' ), true );
 		$ig_self_seen_collab = array_key_exists( 'collaborators', $j );
 		return [ 200, json_encode( [ 'id' => 'IG_CS', 'uri' => 'https://rupload.facebook.com/ig-api-upload/IG_CS' ] ), [] ];
@@ -990,10 +1011,10 @@ LyricVideoPublisher::$http = function ( $method, $url, $args = [] ) use ( &$ig_s
 	if ( strpos( $url, 'rupload.facebook.com/ig-api-upload/IG_CS' ) !== false ) {
 		return [ 200, json_encode( [ 'success' => true ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_CS?fields=status_code' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_CS?fields=status_code' ) !== false ) {
 		return [ 200, json_encode( [ 'status_code' => 'FINISHED' ] ), [] ];
 	}
-	if ( strpos( $url, 'graph.facebook.com/v21.0/IG_SELF?fields=permalink' ) !== false ) {
+	if ( strpos( $url, 'graph.facebook.com/v25.0/IG_SELF?fields=permalink' ) !== false ) {
 		return [ 200, json_encode( [ 'permalink' => 'https://www.instagram.com/reel/AQSELF/' ] ), [] ];
 	}
 	return [ 500, '{}', [] ];

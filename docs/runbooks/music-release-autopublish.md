@@ -91,6 +91,8 @@ These standards apply to every ArtaSong / ArtaQuest music video release, in ever
 - Per-item opt-out: `skip_autopublish` or `autopublish_opt_out`. Per-type opt-out: admin option `aq_autopublish_opt_out_kinds`.
 - Repeated publishes and edits update the same `(kind, item_id)` outbox row and never create a second job for a platform that already has one.
 - Threads uses `THREADS_USER_ID` and `THREADS_ACCESS_TOKEN`. Video posts need a public `video_url`; otherwise Threads publishes a text post with the ArtaQuest link.
-- Captions are built once per platform (X 280, Bluesky 300, Threads 500, YouTube title 100) and prefer `fa` / `en` / `tr` copy when the item carries it. Shorts, TikTok, Instagram Reels, and Threads prefer the vertical short video when it exists.
+- Captions are built once per platform (X 280, Bluesky 300, Threads 500, TikTok 2200, YouTube title 100) and prefer `fa` / `en` / `tr` copy when the item carries it. Shorts, TikTok, Instagram Reels, and Threads prefer the vertical short video when it exists.
+- Meta Graph calls use v25.0 (v21.0 expires 21 January 2027). Threads calls use `graph.threads.com`. TikTok direct posts query creator info first and send the required brand toggles.
 - Live credential preflight: `GET /wp-json/aq/v1/autopublish/admin/preflight` (admin session only). It never posts. The Auto-publish Ops panel has **Run live preflight**.
 - `aq_autopublish_enabled` stays OFF until an operator turns it on.
+- Turning the kill switch ON will expand every still-pending outbox row, including newly queued discussions and human-authored studio works, and will create Threads jobs for those rows. Opt out a kind first with `aq_autopublish_opt_out_kinds` if discussions or another type should stay off socials.
